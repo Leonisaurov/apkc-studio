@@ -46,6 +46,9 @@ import {
 } from "./layout-editor.js";
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
+// Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
+import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision,
+  permisosDeApk, permisosDeManifiesto, rutasPermiso } from "./permisos.js";
 // El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
 // alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
 import { registrar, EVENTO_INSTALADAS } from "./instaladas.js";
@@ -275,10 +278,13 @@ export function localeValido(valor) {
 // La línea de arranque de `apkc preview`: la apk, sin guion. Con sesión viva los pasos ya no se
 // repiten —el intérprete conserva la máquina—, así que esta forma solo se usa para nacer de cero.
 // El parámetro `guion` sigue en la firma por compatibilidad con quien la llamaba al arrancar; se
-// ignora a propósito para que ninguna orden pueda reenviar los clics anteriores por aquí.
-export function argvDePrevia(guion, apk, locale = "") {
+// ignora a propósito para que ninguna orden pueda reenviar los clics anteriores por aquí. El cuarto
+// argumento, opcional, son los permisos concedidos: viajan como `--permiso` repetible, delante de
+// la apk, igual que en el comando de una pasada.
+export function argvDePrevia(guion, apk, locale = "", concedidos = []) {
   const argv = ["preview"];
   if (localeValido(locale) && locale !== "") argv.push("--locale", locale);
+  argv.push(...banderasPermisos(concedidos));
   argv.push(String(apk));
   return argv;
 }
@@ -832,6 +838,7 @@ const SUPERFICIES = [
     pulsos: { caja: "previa-oyentes", cuenta: "previa-pulsos-cuenta", nota: "previa-pulsos-nota" },
     controles: "previa-emulador-controles",
     menu: { control: "previa-menu-opciones", lista: "previa-menu-lista" },
+    permisos: { control: "previa-permisos", dialogo: "previa-permisos-dialogo" },
     intercambio: { firma: "previa-intercambio-firma", boton: "previa-intercambiar", fichero: "previa-intercambio-fichero" },
     toast: "previa-toast",
   },
@@ -847,6 +854,7 @@ const SUPERFICIES = [
     pulsos: { caja: "vista-oyentes", cuenta: "vista-pulsos-cuenta", nota: "vista-pulsos-nota" },
     controles: "vista-emulador-controles",
     menu: { control: "vista-menu-opciones", lista: "vista-menu-lista" },
+    permisos: { control: "vista-permisos", dialogo: "vista-permisos-dialogo" },
     intercambio: { firma: "vista-intercambio-firma", boton: "vista-intercambiar", fichero: "vista-intercambio-fichero" },
     toast: "vista-toast",
   },
@@ -1069,6 +1077,12 @@ export function crearPreviaPanel({
   // lo que ya está pintado en el desplegable, para no reconstruirlo en cada repintado y no robar el
   // foco al botón que se acaba de pulsar
   let claveMenu = "";
+  // Permisos de la APK en pantalla. `declarados` sale del manifiesto real y `concedidos` es la
+  // decisión de esta persona, persistida por apk. Ninguno de los dos se inventa: sin manifiesto
+  // legible la lista está vacía y el diálogo lo dice.
+  let permisosDeclarados = [];
+  let permisosConcedidos = new Set();
+  let idPermisosApk = "";
   // El último Toast que se enseña sobre el teléfono: su firma (para no reabrirlo en cada repintado)
   // y el temporizador que lo retira. El historial completo sigue en la consola de la app.
   let toastFirma = "";
@@ -2128,7 +2142,8 @@ export function crearPreviaPanel({
       // todos los llamadores añaden UN paso antes de llegar aquí; reenviar `guion` entero hacía
       // que cuatro clics se ejecutaran ocho veces y que el swap repitiera los cuatro anteriores
       const paso = guion[guion.length - 1];
-      return paso ? argvDeOrden(paso, idSesion) : argvDePrevia(guion, apkActual);
+      return paso ? argvDeOrden(paso, idSesion)
+        : argvDePrevia(guion, apkActual, locale, permisosConcedidos);
     }
     return argvDeGuion(guion, apkActual);
   }
@@ -2432,6 +2447,182 @@ export function crearPreviaPanel({
       lista.setAttribute("aria-label", "Menú de opciones de la app");
       lista.hidden = true;
       (canvas.parentElement || canvas).appendChild(lista);
+    }
+  }
+
+  // --- los permisos de la apk ----------------------------------------------------------------
+  // El botón vive junto al de Menú y abre un `<dialog>` modal de verdad: foco atrapado por el
+  // navegador, Escape para cerrar y devolución del foco al botón. El diálogo es una capa aparte
+  // del teléfono (no se dibuja en su canvas), así que la pantalla de la app sigue legible.
+  function idDePermisos() {
+    const modelo = modeloActual();
+    const paquete = modelo && modelo.paquete ? modelo.paquete : "";
+    return (paquete || "sin-paquete") + "|" + apkActual;
+  }
+
+  async function declaracionesDeLaApk() {
+    // La fuente es la APK en pantalla: su AndroidManifest.xml binario. Si no se puede leer (una
+    // apk recién compilada todavía no está en OPFS), se cae al manifiesto de texto del proyecto.
+    try {
+      const bytes = await hospedador.bytes(apkActual);
+      if (bytes && bytes.length) {
+        const declarados = await permisosDeApk(bytes);
+        if (declarados.length) return declarados;
+      }
+    } catch (e) { /* se prueba el manifiesto de texto */ }
+    try {
+      const texto = await hospedador.texto(carpeta + "/AndroidManifest.xml");
+      if (texto) return permisosDeManifiesto(new TextEncoder().encode(texto));
+    } catch (e) { /* sin manifiesto legible: la lista queda vacía */ }
+    return [];
+  }
+
+  function resumenPermisos(dialogo) {
+    const cuenta = dialogo && dialogo.querySelector(".previa-permisos-resumen");
+    if (!cuenta) return;
+    const concedidos = permisosDeclarados.filter((p) => permisosConcedidos.has(p)).length;
+    cuenta.textContent = permisosDeclarados.length
+      ? concedidos + " de " + permisosDeclarados.length + " concedidos"
+      : "Esta apk no declara permisos";
+  }
+
+  function pintarPermisos(dialogo) {
+    const lista = dialogo && dialogo.querySelector(".previa-permisos-lista");
+    if (!lista) return;
+    lista.replaceChildren();
+    if (!permisosDeclarados.length) {
+      const aviso = document.createElement("p");
+      aviso.className = "previa-permisos-vacio";
+      aviso.textContent = "No hay permisos declarados en el manifiesto de esta apk.";
+      lista.appendChild(aviso);
+      resumenPermisos(dialogo);
+      return;
+    }
+    for (const nombre of permisosDeclarados) {
+      const fila = document.createElement("label");
+      fila.className = "previa-permisos-fila";
+      const caja = document.createElement("input");
+      caja.type = "checkbox";
+      caja.className = "previa-permisos-caja";
+      caja.checked = permisosConcedidos.has(nombre);
+      caja.setAttribute("aria-label", "Conceder " + etiquetaPermiso(nombre));
+      caja.addEventListener("change", () => {
+        if (caja.checked) permisosConcedidos.add(nombre);
+        else permisosConcedidos.delete(nombre);
+        aplicarPermisos("Permiso actualizado: " + nombre);
+      });
+      const texto = document.createElement("span");
+      texto.className = "previa-permisos-texto";
+      const nombreLegible = document.createElement("strong");
+      nombreLegible.textContent = etiquetaPermiso(nombre);
+      const codigo = document.createElement("code");
+      codigo.textContent = nombre;
+      texto.append(nombreLegible, codigo);
+      const rutas = rutasPermiso(nombre);
+      if (rutas.length) {
+        const nota = document.createElement("small");
+        nota.className = "previa-permisos-ruta";
+        nota.textContent = "Según la ROM: " + rutas.map((r) =>
+          r.prefijo + (r.conceder ? " (acceso permitido)" : " (acceso denegado)")).join(" · ");
+        texto.appendChild(nota);
+      }
+      fila.append(caja, texto);
+      lista.appendChild(fila);
+    }
+    resumenPermisos(dialogo);
+  }
+
+  // Persistir y volver a lanzar `apkc preview` desde cero: el arranque lleva `--permiso` y la
+  // máquina ejecuta `onCreate` otra vez, así que la pantalla refleja la decisión y no solo el
+  // estado del diálogo. Los pulsos anteriores se descartan, como en un reinicio del dispositivo.
+  async function aplicarPermisos(mensaje) {
+    guardarDecision(idDePermisos(), permisosConcedidos);
+    for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
+    reiniciarGuion();
+    await ejecutarPreviewDe(apkActual);
+    mensajeEmulador(mensaje);
+  }
+
+  function montarPermisos() {
+    for (const superficie of SUPERFICIES) {
+      const barra = el(superficie.controles);
+      if (!barra || el(superficie.permisos.control) || el(superficie.permisos.dialogo)) continue;
+      const boton = document.createElement("button");
+      boton.id = superficie.permisos.control;
+      boton.type = "button";
+      boton.className = "previa-control previa-permisos";
+      boton.title = "Conceder o denegar los permisos que declara la apk";
+      boton.setAttribute("aria-label", "Permisos de la apk");
+      boton.setAttribute("aria-haspopup", "dialog");
+      boton.setAttribute("aria-expanded", "false");
+      boton.setAttribute("aria-controls", superficie.permisos.dialogo);
+      boton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+        '<path d="M12 3l7 3v5c0 4.4-2.9 8.3-7 10-4.1-1.7-7-5.6-7-10V6l7-3z"/>' +
+        '<path d="M9 12l2 2 4-4"/></svg><span class="texto-boton">Permisos</span>';
+
+      const dialogo = document.createElement("dialog");
+      dialogo.id = superficie.permisos.dialogo;
+      dialogo.className = "previa-permisos-dialogo";
+      dialogo.setAttribute("aria-labelledby", superficie.permisos.dialogo + "-titulo");
+      const titular = document.createElement("div");
+      titular.className = "previa-permisos-cabecera";
+      const h2 = document.createElement("h2");
+      h2.id = superficie.permisos.dialogo + "-titulo";
+      h2.textContent = "Permisos de la apk";
+      const resumen = document.createElement("span");
+      resumen.className = "previa-permisos-resumen";
+      titular.append(h2, resumen);
+      const lista = document.createElement("div");
+      lista.className = "previa-permisos-lista";
+      const acciones = document.createElement("div");
+      acciones.className = "previa-permisos-acciones";
+      const todos = document.createElement("button");
+      todos.type = "button";
+      todos.className = "previa-control";
+      todos.textContent = "Conceder todos";
+      todos.addEventListener("click", () => {
+        permisosConcedidos = new Set(permisosDeclarados);
+        pintarPermisos(dialogo);
+        aplicarPermisos("Todos los permisos concedidos");
+      });
+      const ninguno = document.createElement("button");
+      ninguno.type = "button";
+      ninguno.className = "previa-control";
+      ninguno.textContent = "Denegar todos";
+      ninguno.addEventListener("click", () => {
+        permisosConcedidos = new Set();
+        pintarPermisos(dialogo);
+        aplicarPermisos("Todos los permisos denegados");
+      });
+      const cerrar = document.createElement("button");
+      cerrar.type = "button";
+      cerrar.className = "previa-control";
+      cerrar.textContent = "Cerrar";
+      cerrar.addEventListener("click", () => dialogo.close());
+      acciones.append(todos, ninguno, cerrar);
+      dialogo.append(titular, lista, acciones);
+      dialogo.addEventListener("close", () => {
+        boton.setAttribute("aria-expanded", "false");
+        boton.focus();
+      });
+      boton.addEventListener("click", async (e) => {
+        e.preventDefault();
+        // Cada apertura relee el manifiesto: una compilación o una apk soltada puede cambiarlo.
+        idPermisosApk = idDePermisos();
+        permisosDeclarados = await declaracionesDeLaApk();
+        const decidido = leerDecision(idPermisosApk);
+        permisosConcedidos = new Set(
+          ((decidido && decidido.concedidos) || []).filter((p) => permisosDeclarados.includes(p)));
+        pintarPermisos(dialogo);
+        if (typeof dialogo.showModal === "function") dialogo.showModal();
+        else { dialogo.hidden = false; dialogo.setAttribute("open", ""); }
+        boton.setAttribute("aria-expanded", "true");
+        const primera = dialogo.querySelector(".previa-permisos-caja");
+        if (primera) primera.focus();
+      });
+
+      barra.appendChild(boton);
+      document.body.appendChild(dialogo);
     }
   }
 
@@ -2827,7 +3018,7 @@ export function crearPreviaPanel({
     origenPrevia = fuente;
     try {
       await hospedador.cwd(carpeta);
-      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale));
+      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -5688,6 +5879,7 @@ export function crearPreviaPanel({
     conectarEditable();
     conectarControles();
     montarMenuDeOpciones();
+    montarPermisos();
     montarControlIntercambio();
     montarToasts();
     // el desplegable del menú se cierra al tocar fuera o con Escape, como cualquier popup; no toca

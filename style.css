@@ -1835,6 +1835,97 @@ body.arrastrando-paleta { cursor: grabbing; }
 }
 .previa-menu-item:hover { background: var(--boton-hover); border-color: var(--acento); }
 .previa-menu-item:focus-visible { outline: 2px solid var(--acento); outline-offset: -1px; }
+/* Permisos: el botón va al lado del de Menú y el diálogo es una capa aparte, acoplada al borde
+   de la ventana. El backdrop no tiñe el teléfono: la pantalla de la app sigue legible mientras se
+   decide, y el diálogo nunca se dibuja dentro del canvas. */
+.previa-permisos[aria-expanded="true"] {
+  background: var(--acento);
+  color: var(--blanco);
+}
+.previa-permisos-dialogo {
+  position: fixed;
+  top: auto;
+  right: 12px;
+  bottom: 12px;
+  left: auto;
+  width: min(360px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(50vh, 460px);
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  background: var(--superficie2);
+  color: var(--texto-editor);
+  border: 1px solid var(--borde2);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  font: var(--ed-fuente);
+  font-size: 12px;
+  z-index: 20;
+}
+.previa-permisos-dialogo::backdrop { background: transparent; }
+.previa-permisos-cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+.previa-permisos-cabecera h2 {
+  margin: 0;
+  color: var(--texto-fuerte);
+  font-size: 13px;
+}
+.previa-permisos-resumen { color: var(--texto-medio); font-size: 11px; }
+.previa-permisos-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.previa-permisos-fila {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--borde2);
+  cursor: pointer;
+}
+.previa-permisos-fila:last-child { border-bottom: 0; }
+.previa-permisos-caja { margin: 1px 0 0; accent-color: var(--acento); cursor: pointer; }
+.previa-permisos-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.previa-permisos-texto strong { color: var(--texto-fuerte); font-weight: 600; }
+.previa-permisos-texto code {
+  color: var(--texto-medio);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.previa-permisos-ruta { color: var(--texto-medio); font-size: 10px; overflow-wrap: anywhere; }
+.previa-permisos-vacio { margin: 0; color: var(--texto-medio); }
+.previa-permisos-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 10px;
+}
+@media (max-width: 760px) {
+  .previa-permisos-dialogo {
+    top: auto;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    max-height: 52vh;
+  }
+}
 /* El Toast del aparato: una capa efímera sobre el marco del teléfono. No cambia el tamaño del
    canvas, no intercepta clics y no escribe nada; su texto sale de `ejecucion.toast`. */
 .previa-toast {
