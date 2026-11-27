@@ -2945,6 +2945,7 @@ export function crearPreviaPanel({
     if (modo && modo.getAttribute("aria-selected") !== "true") modo.click();
     telefono.activo = true;
     telefono.superficie = superficie;
+    document.documentElement.dataset.telSuperficie = superficie;
     // se guarda antes de que la clase oculte los controles: es el destino del foco al salir
     telefono.foco = typeof document !== "undefined" && document.activeElement
       ? document.activeElement : null;
@@ -2963,6 +2964,7 @@ export function crearPreviaPanel({
     telefono.superficie = null;
     if (typeof document !== "undefined" && document.documentElement) {
       document.documentElement.classList.remove("modo-telefono");
+      delete document.documentElement.dataset.telSuperficie;
       document.documentElement.style.removeProperty("--telefono-alto-vv");
     }
     const barra = el("telefono-barra");
