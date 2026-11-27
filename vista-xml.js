@@ -1,11 +1,14 @@
 // El modelo en vivo del layout: toma el `res/layout/*.xml` tal como está en el editor y lo convierte
 // en el mismo modelo que entiende `vista-previa.js` (pantalla + árbol de nodos con `rect`), sin
-// compilar, sin `apkc` y sin tocar el dex. Es una aproximación declarada: mide con la misma
-// convención que el pintor (dp≈px) y no pretende ser un medidor de Android.
+// compilar, sin `apkc` y sin tocar el dex. La MEDIDA sigue las reglas de `apkc preview`
+// (`studio/apkc-emulador/preview.go`), que es lo que dibuja el modo Emulador; así el layout dibujado
+// y el emulado parten de las mismas cajas y el reparto en líneas del pintor cae en huecos reales.
+// Sigue siendo una aproximación declarada (dp≈px a 160 dpi), no un medidor de Android.
 //
 // Lo que sí entiende del subconjunto que usan las plantillas y el editor:
-//   - jerarquía de vistas y los contenedores `LinearLayout` (vertical/horizontal, pesos) y los de
-//     marco (`FrameLayout`, `RelativeLayout`, `ScrollView`, `ConstraintLayout`… como marco);
+//   - jerarquía de vistas y los contenedores lineales (`LinearLayout`, `RadioGroup`, `TableRow`,
+//     `TableLayout`, `ScrollView` y `HorizontalScrollView`, como `preview.go:3855`) y los de marco
+//     (`FrameLayout`, `RelativeLayout`, `ConstraintLayout`…; `RelativeLayout` aplica sus reglas);
 //   - un tipo propio totalmente cualificado (`com.ejemplo.lienzo.Lienzo`) cuenta como contenedor
 //     por declaración: el editor no resuelve la herencia de Java, así que se dibuja como lineal
 //     (vertical u horizontal según `android:orientation`) para que sus hijos se repartan y no se
@@ -14,22 +17,28 @@
 //   - `android:text` literal y `@string/nombre` con el mapa que se le pase (OPFS lo lee el panel);
 //   - `android:background` y `android:textColor` (`#RGB`, `#ARGB`, `#RRGGBB`, `#AARRGGBB` o
 //     `@color/nombre` con el mapa de colores que también lee el panel), que el canvas usa al pintar;
-//   - `layout_width`/`layout_height` con `match_parent`, `wrap_content` y `Ndp`;
-//   - `layout_weight`, `gravity`, `layout_gravity`, `padding` y `layout_margin` (y sus lados).
+//   - `layout_width`/`layout_height` con `match_parent`, `wrap_content`, `Ndp` y `@dimen/…` (si el
+//     panel pasa el mapa `dimenes`; `preview.go:3626-3638` sigue la referencia en la tabla);
+//   - medidas con especificaciones (`preview.go:3743-3809`): `weight`, `weightSum`, el contenido de
+//     los hijos con peso y la segunda pasada de `match_parent`; `gravity` y `layout_gravity` con
+//     márgenes asimétricos; `textSize`, `padding`, `layout_margin` y las seis reglas relativas.
 //
 // El parser es propio y mínimo (no hay DOMParser en node): etiquetas, atributos, comentarios y
 // cabecera. Un XML a medias no inventa un árbol: devuelve `{ok:false, error, linea}` y el panel
 // conserva el último render bueno. Todo esto es puro y se prueba en `prueba.js`.
 
 const PANTALLA_POR_DEFECTO = { ancho: 360, alto: 640 };
-const ALTO_TEXTO = 24;
-const ALTO_BOTON = 48;
-// Widget.Material.Button (android.jar 34) impone minWidth=88dp y minHeight=48dp. El ancho
-// intrínseco del texto más el relleno de 16dp a cada lado no llega a 88dp con «Pulsar».
-const ANCHO_BOTON = 88;
-const ANCHO_CARACTER = 7;
-const PADDING_TEXTO = 16;
-const PADDING_BOTON = 32;
+// Constantes de la aproximación de `preview.go:47-58` y `:105-107`. El ancho por carácter es 8 dp
+// (NO 7), el alto de línea 24 dp y el del botón 48 dp; NO hay minWidth de 88 dp: el JSON real de
+// `apkc preview` da 64 dp para «Pulsar» (6 × 8 + 16 de relleno).
+const DP_POR_CARACTER = 8;
+const DP_RELLENO_TEXTO = 16;
+const DP_ALTO_TEXTO = 24;
+const DP_ALTO_BOTON = 48;
+const DP_TEXTO_REFERENCIA = 16;
+// Los mismos centinelas que aapt2 usa en `preview.go:60-62`.
+const MEDIDA_MATCH = -1;
+const MEDIDA_WRAP = -2;
 
 function decodificar(texto) {
   return String(texto)
@@ -194,25 +203,46 @@ function colorDeCanvas(valor, colores, profundidad = 0) {
   return "";
 }
 
-// `Ndp`/`Npx`/`Nsp` se toman como dp; match_parent devuelve el máximo y wrap_content devuelve null
-// (que el llamante resuelve con la medida intrínseca).
-function dimension(valor, maximo) {
+// Unidades de `preview.go:3671-3691` (`dpDeTexto`): dp/dip/sp y px valen lo mismo a 160 dpi y pt,
+// in y mm se convierten a esa densidad. `@dimen/…` se sigue en el mapa que pase el panel, como hace
+// `preview.go:3626-3638` en la tabla de recursos; sin mapa no se inventa una medida.
+function aDp(valor, dimenes) {
   if (typeof valor !== "string" || !valor.trim()) return null;
-  const v = valor.trim();
-  if (/^match_parent$|^fill_parent$/.test(v)) return maximo;
-  if (/^wrap_content$/.test(v)) return null;
-  const m = /^(-?\d+(?:\.\d+)?)\s*(dp|dip|dpi|px|sp)?$/.exec(v);
+  let v = valor.trim();
+  const referencia = /^@(?:android:)?dimen\/([A-Za-z_][\w]*)$/.exec(v);
+  if (referencia) {
+    if (!dimenes || !Object.prototype.hasOwnProperty.call(dimenes, referencia[1])) return null;
+    v = String(dimenes[referencia[1]]).trim();
+  }
+  const m = /^(-?\d+(?:\.\d+)?)\s*(dip|dp|sp|px|pt|in|mm)?$/.exec(v);
   if (!m) return null;
-  return Math.max(0, Number(m[1]));
+  const factor = { dip: 1, dp: 1, sp: 1, px: 1, pt: 160 / 72, in: 160, mm: 160 / 25.4 }[m[2] || "px"];
+  return Math.max(0, Math.round(Number(m[1]) * factor));
+}
+
+// Relleno y márgenes: una referencia o una unidad no reconocida valen 0 (`preview.go:3613-3640`).
+function longitud(valor, dimenes) {
+  const n = aDp(valor, dimenes);
+  return n === null ? 0 : n;
+}
+
+// La declaración de `layout_width`/`layout_height`, con los centinelas de `preview.go:60-62`.
+function declaracion(nodo, nombre) {
+  const v = String(local(nodo.atributos, nombre) || "").trim();
+  if (/^match_parent$|^fill_parent$/.test(v)) return MEDIDA_MATCH;
+  if (v === "wrap_content") return MEDIDA_WRAP;
+  const n = aDp(v, nodo.dimenes);
+  return n === null ? MEDIDA_WRAP : n;
 }
 
 export function paddingDe(nodo) {
-  const general = aNumeroOCero(dimension(local(nodo.atributos, "padding"), 0));
-  const horizontal = aNumeroOCero(dimension(local(nodo.atributos, "paddingHorizontal"), 0));
-  const vertical = aNumeroOCero(dimension(local(nodo.atributos, "paddingVertical"), 0));
+  const dimenes = nodo && nodo.dimenes;
+  const general = longitud(local(nodo.atributos, "padding"), dimenes);
+  const horizontal = longitud(local(nodo.atributos, "paddingHorizontal"), dimenes);
+  const vertical = longitud(local(nodo.atributos, "paddingVertical"), dimenes);
   const lados = (nombre, respaldo) => {
     const valor = local(nodo.atributos, nombre);
-    return valor ? aNumeroOCero(dimension(valor, 0)) : respaldo;
+    return valor ? longitud(valor, dimenes) : respaldo;
   };
   return {
     izq: lados("paddingLeft", lados("paddingStart", general + horizontal)),
@@ -223,10 +253,11 @@ export function paddingDe(nodo) {
 }
 
 function margenDe(nodo) {
-  const general = aNumeroOCero(dimension(local(nodo.atributos, "layout_margin"), 0));
+  const dimenes = nodo && nodo.dimenes;
+  const general = longitud(local(nodo.atributos, "layout_margin"), dimenes);
   const lados = (nombre, respaldo) => {
     const valor = local(nodo.atributos, nombre);
-    return valor ? aNumeroOCero(dimension(valor, 0)) : respaldo;
+    return valor ? longitud(valor, dimenes) : respaldo;
   };
   return {
     izq: lados("layout_marginLeft", lados("layout_marginStart", general)),
@@ -240,18 +271,16 @@ function esBoton(tipo) {
   return /^(Button|ImageButton|MaterialButton|AppCompatButton)$/.test(tipo);
 }
 
-function esTexto(tipo) {
-  return /^(TextView|EditText|AutoCompleteTextView|CheckedTextView|TextInputEditText)$/.test(tipo);
-}
-
 export function esLineal(tipo) {
-  return /^(LinearLayout|RadioGroup|TableRow|TableLayout)$/.test(tipo);
+  // `ScrollView` y `HorizontalScrollView` van aquí y no en el marco: `preview.go:3855` los pone en
+  // la rama lineal, así que con más de un hijo los reparte en vez de apilarlos en el origen.
+  return /^(LinearLayout|RadioGroup|TableRow|TableLayout|ScrollView|HorizontalScrollView)$/.test(tipo);
 }
 
 // Los contenedores no lineales que el modelo reconoce por nombre simple: se dibujan como marco.
 // No es la lista de Android, sino la del subconjunto que dibuja este fichero; lo que falte y llegue
 // cualificado se trata como contenedor propio (ver `tipoDeContenedor`).
-const CONTENEDORES_MARCO = /^(FrameLayout|RelativeLayout|ScrollView|HorizontalScrollView|GridLayout|ConstraintLayout|CoordinatorLayout|DrawerLayout|NestedScrollView|ViewPager|ViewPager2)$/;
+const CONTENEDORES_MARCO = /^(FrameLayout|RelativeLayout|GridLayout|ConstraintLayout|CoordinatorLayout|DrawerLayout|NestedScrollView|ViewPager|ViewPager2)$/;
 
 // Las vistas que no admiten hijos, por nombre simple. Sirve para no confundir un tipo del framework
 // escrito con su paquete (`android.widget.TextView`) con un contenedor propio sin resolver.
@@ -296,7 +325,7 @@ function resolverTexto(valor, strings, resolucion) {
   return decodificar(valor);
 }
 
-function crearNodo(elemento, resolucion, strings, colores) {
+function crearNodo(elemento, resolucion, strings, colores, dimenes) {
   const tipo = elemento.nombre.replace(/^.*\./, "");
   const id = (() => {
     const crudo = local(elemento.atributos, "id");
@@ -316,7 +345,9 @@ function crearNodo(elemento, resolucion, strings, colores) {
     tamTexto: String(local(elemento.atributos, "textSize") || "").trim(),
     estilo: String(local(elemento.atributos, "style") || "").trim(),
     estiloTexto: String(local(elemento.atributos, "textStyle") || "").trim(),
-    padding: paddingDe(elemento),
+    // El panel puede pasar `dimenes` junto a `strings` y `colores` para resolver `@dimen/…`.
+    dimenes: dimenes || {},
+    padding: paddingDe(Object.assign(elemento, { dimenes: dimenes || {} })),
     // `android:src` tal cual (`@drawable/foto`, `@android:drawable/ic_delete`): el panel lee el PNG
     // del proyecto para pintarlo; el modelo de `apkc preview` no trae esta clave.
     recurso: String(local(elemento.atributos, "src") || "").trim(),
@@ -327,182 +358,392 @@ function crearNodo(elemento, resolucion, strings, colores) {
   resolucion.elementos++;
   for (const hijo of elemento.hijos) {
     if (hijo.nombre === "#texto") continue;
-    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores));
+    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes));
   }
   return nodo;
 }
 
-function intrinseco(nodo) {
+// `contenidoHoja` de `preview.go:3811-3848`: el ancho sale del texto visible y el alto del tipo,
+// escalados ambos por `textSize` (referencia 16 sp). El relleno declarado sustituye al del tema
+// (16 dp) y se suma al alto; NO hay minWidth de 88 dp para el botón, solo su alto mínimo de 48 dp
+// (`preview.go:3836-3838`). El JSON real da 64 dp para «Pulsar»: 6 × 8 + 16.
+function contenidoHoja(nodo) {
   const pad = paddingDe(nodo);
-  const hijos = nodo.hijos;
-  if (!hijos.length) {
-    if (esBoton(nodo.tipo)) {
-      return { ancho: Math.max(ANCHO_BOTON, Math.ceil(nodo.texto.length * ANCHO_CARACTER) + PADDING_BOTON), alto: ALTO_BOTON };
-    }
-    if (esTexto(nodo.tipo)) {
-      return { ancho: Math.max(24, Math.ceil(nodo.texto.length * ANCHO_CARACTER) + PADDING_TEXTO), alto: ALTO_TEXTO };
-    }
-    if (/Image/.test(nodo.tipo)) return { ancho: 48, alto: 48 };
-    return { ancho: 48, alto: ALTO_TEXTO };
+  const visible = nodo.texto || "";
+  const sp = aDp(nodo.tamTexto, nodo.dimenes);
+  let porCaracter = DP_POR_CARACTER;
+  let alto = DP_ALTO_TEXTO;
+  if (sp > 0) {
+    // `preview.go:3824-3834`: round(8 × sp / 16) por carácter y round(sp × 1.5) de alto.
+    porCaracter = Math.max(1, Math.round(DP_POR_CARACTER * sp / DP_TEXTO_REFERENCIA));
+    alto = Math.max(1, Math.round(sp * 1.5));
   }
-  const vertical = local(nodo.atributos, "orientation") !== "horizontal";
-  let ancho = 0, alto = 0;
-  for (const hijo of hijos) {
-    const m = margenDe(hijo);
-    const tam = medirNodo(hijo, 0, 0);
-    if (vertical) {
-      ancho = Math.max(ancho, tam.ancho + m.izq + m.der);
-      alto += tam.alto + m.arriba + m.abajo;
-    } else {
-      ancho += tam.ancho + m.izq + m.der;
-      alto = Math.max(alto, tam.alto + m.arriba + m.abajo);
-    }
+  if (esBoton(nodo.tipo) && alto < DP_ALTO_BOTON) alto = DP_ALTO_BOTON;
+  let relleno = pad.izq + pad.der;
+  if (relleno === 0) relleno = DP_RELLENO_TEXTO;
+  let ancho = [...visible].length * porCaracter + relleno;
+  if (ancho < 2 * DP_RELLENO_TEXTO) ancho = 2 * DP_RELLENO_TEXTO;
+  if (nodo.imagenAncho > 0 && nodo.imagenAlto > 0) {
+    // `preview.go:3815-3817`: un PNG conocido mide lo que mide la imagen.
+    return { ancho: nodo.imagenAncho + pad.izq + pad.der, alto: nodo.imagenAlto + pad.arriba + pad.abajo };
   }
-  return { ancho: ancho + pad.izq + pad.der, alto: alto + pad.arriba + pad.abajo };
+  if (/Image/.test(nodo.tipo)) {
+    // Frontera: el editor todavía no conoce el PNG, así que conserva la caja de la paleta.
+    return { ancho: 48 + pad.izq + pad.der, alto: 48 + pad.arriba + pad.abajo };
+  }
+  return { ancho, alto: alto + pad.arriba + pad.abajo };
 }
 
-function medirNodo(nodo, anchoMax, altoMax) {
-  const intr = intrinseco(nodo);
-  const ancho = dimension(local(nodo.atributos, "layout_width"), anchoMax);
-  const alto = dimension(local(nodo.atributos, "layout_height"), altoMax);
-  return { ancho: ancho === null ? intr.ancho : ancho, alto: alto === null ? intr.alto : alto };
+// `especDeHijo` y `tamanoPropio` de `preview.go:3752-3809`. `limita` es AT_MOST y `exacto` EXACTLY:
+// un `match_parent` bajo un padre sin límite mide su contenido (era el bug del contenedor
+// `wrap_content` con un hijo `match_parent`, que antes colapsaba a 0 dp).
+function especDeHijo(esp, relleno, margenes, decl) {
+  const disponible = Math.max(0, esp.tam - relleno - margenes);
+  if (decl >= 0) return { tam: decl, limita: true, exacto: true };
+  if (decl === MEDIDA_MATCH) {
+    if (!esp.limita) return { tam: 0, limita: false, exacto: false };
+    return { tam: disponible, limita: true, exacto: esp.exacto };
+  }
+  if (esp.limita) return { tam: disponible, limita: true, exacto: false };
+  return { tam: 0, limita: false, exacto: false };
 }
 
-function medidaCruz(nodo, cruzMax, vertical) {
-  const tam = medirNodo(nodo, vertical ? cruzMax : 0, vertical ? 0 : cruzMax);
-  return vertical ? tam.ancho : tam.alto;
+function tamanoPropio(decl, esp, contenido) {
+  if (esp.exacto) return esp.tam;
+  if (decl >= 0) return decl;
+  const c = Math.max(0, contenido);
+  return esp.limita && c > esp.tam ? esp.tam : c;
 }
 
-function colocarLineal(nodo, caja, vertical) {
-  let principalMax = vertical ? caja.alto : caja.ancho;
-  const cruzMax = vertical ? caja.ancho : caja.alto;
-  const piezas = nodo.hijos.map((hijo) => {
-    const margen = margenDe(hijo);
-    const dimPrincipal = dimension(local(hijo.atributos, vertical ? "layout_height" : "layout_width"), principalMax);
-    const peso = aNumeroOCero(local(hijo.atributos, "layout_weight"));
-    const flexible = peso > 0 && (dimPrincipal === 0 || dimPrincipal === null);
-    const tam = flexible ? null : medirNodo(hijo, caja.ancho, caja.alto);
-    const fijo = (tam ? (vertical ? tam.alto : tam.ancho) : 0) +
-      (vertical ? margen.arriba + margen.abajo : margen.izq + margen.der);
-    return { nodo: hijo, margen, peso, flexible, tam, fijo };
-  });
-  const sumaFijos = piezas.reduce((s, p) => s + (p.flexible ? 0 : p.fijo), 0);
-  const pesoTotal = piezas.reduce((s, p) => s + (p.flexible ? p.peso : 0), 0);
-  const resto = Math.max(0, principalMax - sumaFijos);
-  for (const p of piezas) {
-    if (!p.flexible) continue;
-    const disponible = pesoTotal > 0 ? resto * (p.peso / pesoTotal) : 0;
-    const margenPrincipal = vertical ? p.margen.arriba + p.margen.abajo : p.margen.izq + p.margen.der;
-    const principal = Math.max(0, disponible - margenPrincipal);
-    const cruz = medidaCruz(p.nodo, cruzMax, vertical);
-    p.tam = vertical ? { ancho: cruz, alto: principal } : { ancho: principal, alto: cruz };
+// `medir` de `preview.go:3871-3888`: un contenedor mide a sus hijos con SU espec y después decide.
+function medir(nodo, espAncho, espAlto) {
+  const pad = paddingDe(nodo);
+  const declAncho = declaracion(nodo, "layout_width");
+  const declAlto = declaracion(nodo, "layout_height");
+  const tipo = contenedorDe(nodo);
+  if (tipo === "lineal") {
+    medirLineal(nodo, local(nodo.atributos, "orientation") !== "horizontal",
+      espAncho, espAlto, pad, declAncho, declAlto);
+    return;
   }
-  let tamPila = piezas.reduce((s, p) => s + (vertical
-    ? p.margen.arriba + p.tam.alto + p.margen.abajo
-    : p.margen.izq + p.tam.ancho + p.margen.der), 0);
-  // Un padre `wrap_content` crece con sus hijos ya medidos con mínimos: encogerlos para que quepan
-  // en una caja calculada con el botón sin mínimos era lo que dejaba el layout de ApkShare más
-  // chico que el botón «Search». Si el eje está limitado (match_parent o un dp fijo), se mantiene el
-  // reflujo proporcional de §336 para que ningún hijo desborde su hueco.
-  const esWrap = String(local(nodo.atributos, vertical ? "layout_height" : "layout_width") || "")
-    .trim() === "wrap_content";
-  if (tamPila > principalMax && principalMax > 0 && esWrap) {
-    const extra = tamPila - principalMax;
-    if (vertical) {
-      nodo.rect.alto += extra;
-      caja.alto += extra;
-    } else {
-      nodo.rect.ancho += extra;
-      caja.ancho += extra;
-    }
-    principalMax = tamPila;
+  if (tipo === "marco") {
+    medirApilado(nodo, espAncho, espAlto, pad, declAncho, declAlto);
+    return;
   }
-  // Cinco botones con mínimos de 88dp no caben en una fila de 360dp. En vez de podar la fila,
-  // refluimos: encogemos proporcionalmente tamaños y márgenes para que todos sigan visibles
-  // dentro del padre, sin cambiar el centro de una fila de un solo botón (§293).
-  if (tamPila > principalMax && principalMax > 0 && piezas.length > 1) {
-    const factor = principalMax / tamPila;
-    for (const p of piezas) {
-      if (p.flexible) continue;
-      if (vertical) {
-        p.tam = { ancho: p.tam.ancho, alto: Math.max(1, Math.round(p.tam.alto * factor)) };
-        p.margen = { ...p.margen, arriba: Math.round(p.margen.arriba * factor),
-          abajo: Math.round(p.margen.abajo * factor) };
-      } else {
-        p.tam = { ancho: Math.max(1, Math.round(p.tam.ancho * factor)), alto: p.tam.alto };
-        p.margen = { ...p.margen, izq: Math.round(p.margen.izq * factor),
-          der: Math.round(p.margen.der * factor) };
+  const c = contenidoHoja(nodo);
+  nodo.med = {
+    ancho: tamanoPropio(declAncho, espAncho, c.ancho),
+    alto: tamanoPropio(declAlto, espAlto, c.alto),
+  };
+}
+
+// `medirLineal` de `preview.go:3893-3995`: suma de hijos y márgenes, reparto del hueco por peso con
+// `weightSum` como denominador, medida EXACTLY de cada hijo con peso y segunda pasada de los
+// `match_parent`. El contenido de un hijo con peso se conserva: el reparto se SUMA a lo ya medido.
+function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto) {
+  const padAncho = pad.izq + pad.der;
+  const padAlto = pad.arriba + pad.abajo;
+  const espPrincipal = vertical ? espAlto : espAncho;
+  let total = 0;
+  const pesados = [];
+  for (const h of nodo.hijos) {
+    const m = margenDe(h);
+    const espHijoAncho = especDeHijo(espAncho, padAncho, m.izq + m.der, declaracion(h, "layout_width"));
+    const espHijoAlto = especDeHijo(espAlto, padAlto, m.arriba + m.abajo, declaracion(h, "layout_height"));
+    medir(h, espHijoAncho, espHijoAlto);
+    total += (vertical ? h.med.alto : h.med.ancho) +
+      (vertical ? m.arriba + m.abajo : m.izq + m.der);
+    const peso = aNumeroOCero(local(h.atributos, "layout_weight"));
+    if (peso > 0) pesados.push({ hijo: h, espAncho: espHijoAncho, espAlto: espHijoAlto, peso });
+  }
+  const sumaPesos = pesados.reduce((s, p) => s + p.peso, 0);
+  if (sumaPesos > 0 && espPrincipal.limita) {
+    let restante = espPrincipal.tam - (vertical ? padAlto : padAncho) - total;
+    let denominador = sumaPesos;
+    const pesoSuma = aNumeroOCero(local(nodo.atributos, "weightSum"));
+    if (pesoSuma > 0) denominador = pesoSuma;
+    if (restante !== 0) {
+      for (const p of pesados) {
+        if (denominador <= 0) break;
+        const reparto = Math.trunc(p.peso * restante / denominador);
+        restante -= reparto;
+        denominador -= p.peso;
+        const antes = vertical ? p.hijo.med.alto : p.hijo.med.ancho;
+        const tam = Math.max(0, antes + reparto);
+        if (vertical) medir(p.hijo, p.espAncho, { tam, limita: true, exacto: true });
+        else medir(p.hijo, { tam, limita: true, exacto: true }, p.espAlto);
+        total += (vertical ? p.hijo.med.alto : p.hijo.med.ancho) - antes;
       }
     }
-    tamPila = piezas.reduce((s, p) => s + (vertical
-      ? p.margen.arriba + p.tam.alto + p.margen.abajo
-      : p.margen.izq + p.tam.ancho + p.margen.der), 0);
+  }
+  let contenidoAncho = 0, contenidoAlto = 0;
+  if (vertical) {
+    contenidoAlto = total;
+    for (const h of nodo.hijos) {
+      const m = margenDe(h);
+      contenidoAncho = Math.max(contenidoAncho, h.med.ancho + m.izq + m.der);
+    }
+  } else {
+    contenidoAncho = total;
+    for (const h of nodo.hijos) {
+      const m = margenDe(h);
+      contenidoAlto = Math.max(contenidoAlto, h.med.alto + m.arriba + m.abajo);
+    }
+  }
+  nodo.med = {
+    ancho: tamanoPropio(declAncho, espAncho, contenidoAncho + padAncho),
+    alto: tamanoPropio(declAlto, espAlto, contenidoAlto + padAlto),
+  };
+  for (const h of nodo.hijos) {
+    const dAncho = declaracion(h, "layout_width");
+    const dAlto = declaracion(h, "layout_height");
+    // Un hijo con peso ya recibió su medida exacta: remedirlo lo devolvería a su `0dp`.
+    if (aNumeroOCero(local(h.atributos, "layout_weight")) > 0 ||
+        (dAncho !== MEDIDA_MATCH && dAlto !== MEDIDA_MATCH)) continue;
+    const m = margenDe(h);
+    medir(h,
+      especDeHijo({ tam: nodo.med.ancho, limita: true, exacto: true }, padAncho, m.izq + m.der, dAncho),
+      especDeHijo({ tam: nodo.med.alto, limita: true, exacto: true }, padAlto, m.arriba + m.abajo, dAlto));
+  }
+}
+
+// `medirApilado` de `preview.go:4000-4025`: el mayor de los hijos, con segunda pasada para quien
+// declare `match_parent`.
+function medirApilado(nodo, espAncho, espAlto, pad, declAncho, declAlto) {
+  const padAncho = pad.izq + pad.der;
+  const padAlto = pad.arriba + pad.abajo;
+  let maxAncho = 0, maxAlto = 0;
+  for (const h of nodo.hijos) {
+    const m = margenDe(h);
+    medir(h,
+      especDeHijo(espAncho, padAncho, m.izq + m.der, declaracion(h, "layout_width")),
+      especDeHijo(espAlto, padAlto, m.arriba + m.abajo, declaracion(h, "layout_height")));
+    maxAncho = Math.max(maxAncho, h.med.ancho + m.izq + m.der);
+    maxAlto = Math.max(maxAlto, h.med.alto + m.arriba + m.abajo);
+  }
+  nodo.med = {
+    ancho: tamanoPropio(declAncho, espAncho, maxAncho + padAncho),
+    alto: tamanoPropio(declAlto, espAlto, maxAlto + padAlto),
+  };
+  for (const h of nodo.hijos) {
+    const dAncho = declaracion(h, "layout_width");
+    const dAlto = declaracion(h, "layout_height");
+    if (dAncho !== MEDIDA_MATCH && dAlto !== MEDIDA_MATCH) continue;
+    const m = margenDe(h);
+    medir(h,
+      especDeHijo({ tam: nodo.med.ancho, limita: true, exacto: true }, padAncho, m.izq + m.der, dAncho),
+      especDeHijo({ tam: nodo.med.alto, limita: true, exacto: true }, padAlto, m.arriba + m.abajo, dAlto));
+  }
+}
+
+// Los bits de gravity como dos ejes independientes (`preview.go:3694-3741`): `center` lo es de
+// ambos, y se añaden `top`, `left` y `start`, que el medidor viejo ignoraba.
+function gravedadDe(valor) {
+  const partes = String(valor || "").split(/[\s|]+/);
+  const horizontal = partes.includes("center") || partes.includes("center_horizontal") ? "centro"
+    : (partes.includes("right") || partes.includes("end")) ? "derecha"
+      : (partes.includes("left") || partes.includes("start")) ? "izquierda" : "";
+  const vertical = partes.includes("center") || partes.includes("center_vertical") ? "centro"
+    : partes.includes("bottom") ? "abajo" : partes.includes("top") ? "arriba" : "";
+  return { horizontal, vertical };
+}
+
+function gravedadHijo(hijo, gravedadPadre) {
+  return gravedadDe(local(hijo.atributos, "layout_gravity") || gravedadPadre);
+}
+
+// `colocarVertical`/`colocarHorizontal` de `preview.go:4227-4320`. El bloque se centra en el hueco
+// interior (descontado el padding) y cada hijo se alinea en el eje cruzado con
+// `(hueco − medido)/2 + margenInicio − margenFin`, de modo que los márgenes asimétricos cuentan.
+// El reflujo proporcional existe SOLO en la fila horizontal (`:4280-4291`): la pila vertical
+// desborda sin encoger hijos, que era el reflujo inventado por el medidor anterior.
+function colocarLineal(nodo, vertical) {
+  const pad = paddingDe(nodo);
+  const interiorAncho = nodo.med.ancho - (pad.izq + pad.der);
+  const interiorAlto = nodo.med.alto - (pad.arriba + pad.abajo);
+  const principal = vertical ? interiorAlto : interiorAncho;
+  let total = 0;
+  for (const h of nodo.hijos) {
+    const m = margenDe(h);
+    total += (vertical ? h.med.alto : h.med.ancho) +
+      (vertical ? m.arriba + m.abajo : m.izq + m.der);
+  }
+  if (!vertical && total > interiorAncho && interiorAncho > 0 && nodo.hijos.length > 1) {
+    const factor = interiorAncho / total;
+    for (const h of nodo.hijos) {
+      const m = margenDe(h);
+      h.med.ancho = Math.max(1, Math.trunc(h.med.ancho * factor));
+      h.margenAjustado = { ...m, izq: Math.trunc(m.izq * factor), der: Math.trunc(m.der * factor) };
+    }
+    total = interiorAncho;
   }
   const gravedad = local(nodo.atributos, "gravity");
-  let cursor = vertical ? caja.y : caja.x;
+  const g = gravedadDe(gravedad);
+  let cursor = vertical ? nodo.rect.y + pad.arriba : nodo.rect.x + pad.izq;
   if (vertical) {
-    if (/(^|\|)(center_vertical|center)(\||$)/.test(gravedad)) cursor += Math.max(0, (caja.alto - tamPila) / 2);
-    else if (/(^|\|)(bottom)(\||$)/.test(gravedad)) cursor += Math.max(0, caja.alto - tamPila);
+    if (g.vertical === "abajo") cursor += principal - total;
+    else if (g.vertical === "centro") cursor += Math.trunc((principal - total) / 2);
   } else {
-    if (/(^|\|)(center_horizontal|center)(\||$)/.test(gravedad)) cursor += Math.max(0, (caja.ancho - tamPila) / 2);
-    else if (/(^|\|)(right|end)(\||$)/.test(gravedad)) cursor += Math.max(0, caja.ancho - tamPila);
+    if (g.horizontal === "derecha") cursor += principal - total;
+    else if (g.horizontal === "centro") cursor += Math.trunc((principal - total) / 2);
   }
-  for (const p of piezas) {
-    const gravedadHijo = local(p.nodo.atributos, "layout_gravity") || gravedad;
-    const cruz = vertical ? p.tam.ancho : p.tam.alto;
-    let cruzIni = vertical ? caja.x : caja.y;
-    const centrada = vertical
-      ? /(^|\|)(center_horizontal|center)(\||$)/.test(gravedadHijo)
-      : /(^|\|)(center_vertical|center)(\||$)/.test(gravedadHijo);
-    const alFinal = vertical ? /(^|\|)(right|end)(\||$)/.test(gravedadHijo) : /(^|\|)(bottom)(\||$)/.test(gravedadHijo);
-    if (centrada) cruzIni += Math.max(0, (cruzMax - cruz) / 2);
-    else if (alFinal) cruzIni += Math.max(0, cruzMax - cruz);
-    p.nodo.rect = {
-      x: vertical ? cruzIni + p.margen.izq : cursor + p.margen.izq,
-      y: vertical ? cursor + p.margen.arriba : cruzIni + p.margen.arriba,
-      ancho: p.tam.ancho,
-      alto: p.tam.alto,
-    };
-    cursor += vertical
-      ? p.margen.arriba + p.tam.alto + p.margen.abajo
-      : p.margen.izq + p.tam.ancho + p.margen.der;
-    disponer(p.nodo);
+  for (const h of nodo.hijos) {
+    const m = h.margenAjustado || margenDe(h);
+    if (vertical) {
+      let x = nodo.rect.x + pad.izq + m.izq;
+      const gh = gravedadHijo(h, gravedad).horizontal;
+      if (gh === "centro") {
+        x = nodo.rect.x + pad.izq + Math.trunc((interiorAncho - h.med.ancho) / 2) + m.izq - m.der;
+      } else if (gh === "derecha") {
+        x = nodo.rect.x + pad.izq + interiorAncho - h.med.ancho + m.izq - m.der;
+      }
+      colocar(h, x, cursor + m.arriba);
+      cursor += h.med.alto + m.abajo;
+    } else {
+      let y = nodo.rect.y + pad.arriba + m.arriba;
+      const gv = gravedadHijo(h, gravedad).vertical;
+      if (gv === "centro") {
+        y = nodo.rect.y + pad.arriba + Math.trunc((interiorAlto - h.med.alto) / 2) + m.arriba - m.abajo;
+      } else if (gv === "abajo") {
+        y = nodo.rect.y + pad.arriba + interiorAlto - h.med.alto + m.arriba - m.abajo;
+      }
+      colocar(h, cursor + m.izq, y);
+      cursor += h.med.ancho + m.der;
+    }
   }
 }
 
-function colocarMarco(nodo, caja) {
-  for (const hijo of nodo.hijos) {
-    const margen = margenDe(hijo);
-    const tam = medirNodo(hijo,
-      Math.max(0, caja.ancho - margen.izq - margen.der),
-      Math.max(0, caja.alto - margen.arriba - margen.abajo));
-    const g = local(hijo.atributos, "layout_gravity") || local(nodo.atributos, "gravity");
-    let x = caja.x + margen.izq;
-    let y = caja.y + margen.arriba;
-    if (/(^|\|)(center_horizontal|center)(\||$)/.test(g)) {
-      x = caja.x + Math.max(0, (caja.ancho - tam.ancho) / 2);
+// El id de una referencia relativa: `@id/uno` y `@+id/uno` apuntan al mismo nodo `id/uno`.
+function idRelativo(valor) {
+  const v = String(valor || "").trim();
+  const m = /^@\+?(?:(id)\/)?(.+)$/.exec(v);
+  if (!m) return "";
+  return m[1] ? "id/" + m[2] : v;
+}
+
+function referenciaDe(hijo, atributo) {
+  const v = idRelativo(local(hijo.atributos, atributo));
+  return /^id\//.test(v) ? v : "";
+}
+
+function banderaDe(hijo, atributo) {
+  return /^(true|1)$/i.test(String(local(hijo.atributos, atributo) || "").trim());
+}
+
+function tieneReglas(hijo) {
+  return !!(referenciaDe(hijo, "layout_toRightOf") || referenciaDe(hijo, "layout_toLeftOf") ||
+    referenciaDe(hijo, "layout_below") || referenciaDe(hijo, "layout_above") ||
+    banderaDe(hijo, "layout_alignParentRight") || banderaDe(hijo, "layout_centerInParent"));
+}
+
+// Las seis reglas que resuelve `preview.go:2616-2644` y `:4056-4221`, en dos pasadas para que las
+// referencias adelantadas se resuelvan. Un ancla ausente conserva el rectángulo inicial en vez de
+// inventar una posición; el resto de `layout_*` relativos siguen sin aplicarse.
+function resolverRelativas(nodo) {
+  const porId = {};
+  for (const h of nodo.hijos) {
+    h.resueltoRel = !tieneReglas(h);
+    if (h.id) porId[h.id] = h;
+  }
+  for (let pasada = 0; pasada < 2; pasada++) {
+    for (const h of nodo.hijos) {
+      if (!tieneReglas(h)) continue;
+      const m = margenDe(h);
+      const der = porId[referenciaDe(h, "layout_toRightOf")] || null;
+      const izq = porId[referenciaDe(h, "layout_toLeftOf")] || null;
+      const abajo = porId[referenciaDe(h, "layout_below")] || null;
+      const arriba = porId[referenciaDe(h, "layout_above")] || null;
+      let pendiente = false;
+      let x = h.rect.x;
+      let y = h.rect.y;
+      if (der) {
+        if (!der.resueltoRel) pendiente = true;
+        else {
+          x = der.rect.x + der.rect.ancho + m.izq;
+          if (izq && izq.resueltoRel) {
+            const ancho = Math.max(0, izq.rect.x - m.der - x);
+            h.med.ancho = ancho;
+          } else if (declaracion(h, "layout_width") === MEDIDA_MATCH) {
+            const ancho = nodo.rect.x + nodo.med.ancho - m.der - x;
+            if (ancho > 0) h.med.ancho = ancho;
+          }
+        }
+      } else if (izq) {
+        if (!izq.resueltoRel) pendiente = true;
+        else x = izq.rect.x - h.med.ancho - m.der;
+      } else if (banderaDe(h, "layout_alignParentRight")) {
+        x = nodo.rect.x + nodo.med.ancho - h.med.ancho - m.der;
+      } else if (banderaDe(h, "layout_centerInParent")) {
+        x = nodo.rect.x + Math.trunc((nodo.med.ancho - h.med.ancho) / 2);
+      }
+      if (abajo) {
+        if (!abajo.resueltoRel) pendiente = true;
+        else {
+          y = abajo.rect.y + abajo.rect.alto + m.arriba;
+          if (declaracion(h, "layout_height") === MEDIDA_MATCH) {
+            const alto = nodo.rect.y + nodo.med.alto - m.abajo - y;
+            if (alto > 0) h.med.alto = alto;
+          }
+        }
+      } else if (arriba) {
+        if (!arriba.resueltoRel) pendiente = true;
+        else y = arriba.rect.y - h.med.alto - m.abajo;
+      } else if (banderaDe(h, "layout_centerInParent")) {
+        y = nodo.rect.y + Math.trunc((nodo.med.alto - h.med.alto) / 2);
+      }
+      if (pendiente) continue;
+      h.rect.x = x;
+      h.rect.y = y;
+      h.resueltoRel = true;
+      colocar(h, x, y);
     }
-    if (/(^|\|)(center_vertical|center)(\||$)/.test(g)) {
-      y = caja.y + Math.max(0, (caja.alto - tam.alto) / 2);
-    }
-    if (/(^|\|)(right|end)(\||$)/.test(g)) x = caja.x + Math.max(0, caja.ancho - tam.ancho - margen.der);
-    if (/(^|\|)(bottom)(\||$)/.test(g)) y = caja.y + Math.max(0, caja.alto - tam.alto - margen.abajo);
-    hijo.rect = { x, y, ancho: tam.ancho, alto: tam.alto };
-    disponer(hijo);
   }
 }
 
-function disponer(nodo) {
+// `colocarFrame` de `preview.go:4324-4348`: cada hijo nace en el origen del padding y su propio
+// `layout_gravity` lo desplaza dentro del hueco interior, con los márgenes a cada lado de la cuenta.
+// `RelativeLayout` no es un marco: sus hijos arrancan en el origen y solo se mueven por sus reglas.
+function colocarMarco(nodo, relativo) {
   const pad = paddingDe(nodo);
-  const caja = {
-    x: nodo.rect.x + pad.izq,
-    y: nodo.rect.y + pad.arriba,
-    ancho: Math.max(0, nodo.rect.ancho - pad.izq - pad.der),
-    alto: Math.max(0, nodo.rect.alto - pad.arriba - pad.abajo),
-  };
+  const interiorAncho = nodo.med.ancho - (pad.izq + pad.der);
+  const interiorAlto = nodo.med.alto - (pad.arriba + pad.abajo);
+  for (const h of nodo.hijos) {
+    const m = margenDe(h);
+    let x = nodo.rect.x + pad.izq + m.izq;
+    let y = nodo.rect.y + pad.arriba + m.arriba;
+    if (!relativo) {
+      const g = gravedadDe(local(h.atributos, "layout_gravity"));
+      if (g.horizontal === "centro") {
+        x = nodo.rect.x + pad.izq + Math.trunc((interiorAncho - h.med.ancho) / 2) + m.izq - m.der;
+      } else if (g.horizontal === "derecha") {
+        x = nodo.rect.x + pad.izq + interiorAncho - h.med.ancho + m.izq - m.der;
+      }
+      if (g.vertical === "centro") {
+        y = nodo.rect.y + pad.arriba + Math.trunc((interiorAlto - h.med.alto) / 2) + m.arriba - m.abajo;
+      } else if (g.vertical === "abajo") {
+        y = nodo.rect.y + pad.arriba + interiorAlto - h.med.alto + m.arriba - m.abajo;
+      }
+    }
+    colocar(h, x, y);
+  }
+  if (relativo) resolverRelativas(nodo);
+}
+
+// `colocar` de `preview.go:4037-4087`: deja el rect con lo ya medido y reparte a los hijos.
+function colocar(nodo, x, y) {
+  nodo.rect = { x, y, ancho: nodo.med.ancho, alto: nodo.med.alto };
   if (!nodo.hijos.length) return;
-  if (contenedorDe(nodo) === "lineal") colocarLineal(nodo, caja, local(nodo.atributos, "orientation") !== "horizontal");
-  else colocarMarco(nodo, caja);
+  if (contenedorDe(nodo) === "lineal") {
+    colocarLineal(nodo, local(nodo.atributos, "orientation") !== "horizontal");
+  } else {
+    colocarMarco(nodo, /RelativeLayout/.test(nodo.tipo));
+  }
+}
+
+// `coloca` de `preview.go:4028-4034`: la raíz se mide EXACTamente contra la pantalla (`setContentView`).
+function coloca(nodo, x, y, ancho, alto) {
+  medir(nodo, { tam: ancho, limita: true, exacto: true }, { tam: alto, limita: true, exacto: true });
+  colocar(nodo, x, y);
 }
 
 // El modelo de la vista en vivo. La raíz ocupa la pantalla (como el `setContentView`), y el resto
@@ -522,9 +763,9 @@ export function modeloDeLayout(xml, opciones = {}) {
       ? Number(opciones.pantalla.alto) : PANTALLA_POR_DEFECTO.alto,
   };
   const resolucion = { elementos: 0, sinStrings: 0 };
-  const raiz = crearNodo(elemento, resolucion, opciones.strings || {}, opciones.colores || {});
-  raiz.rect = { x: 0, y: 0, ancho: pantalla.ancho, alto: pantalla.alto };
-  disponer(raiz);
+  const raiz = crearNodo(elemento, resolucion, opciones.strings || {}, opciones.colores || {},
+    opciones.dimenes || {});
+  coloca(raiz, 0, 0, pantalla.ancho, pantalla.alto);
   const modelo = {
     layout: typeof opciones.layout === "string" ? opciones.layout : "",
     pantalla,
