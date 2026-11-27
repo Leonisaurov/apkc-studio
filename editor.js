@@ -28,6 +28,9 @@ const PAST_JAVA = new RegExp(
   "|\\b(0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?[fFdDlL]?)\\b", "g");
 const PAST_XML = /(&lt;!--[^]*?--&gt;)|(&lt;\/?)([\w.:-]+)|(&quot;[^\n]*?&quot;)|([\w.:-]+)(?==)/g;
 
+// Identificadores como `onClick` u `onError` no son palabras reservadas y quedan como texto
+// desnudo. Eso es correcto: `htmlConfiable` (tt.js) solo inspecciona etiquetas literales, así que
+// un ` onError =` del fuente ya no se toma por un atributo de evento y el resaltado no se rechaza.
 function resaltar(texto, modo) {
   const escapado = textoHtml(texto);
   if (modo === "xml") {

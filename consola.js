@@ -17,11 +17,13 @@ function enlazarSalidas(html) {
 
 // La consola de apkc escribe colores ANSI (`\u001b[34m...\u001b[0m`). En un <pre> se veían
 // los códigos crudos; aquí se convierten en spans con clase y el resto de secuencias CSI
-// (borrar línea, mover cursor) se descartan. Es puro para poder probarlo en node.
+// (borrar línea, mover cursor) se descartan. Los parámetros admiten `;` y `:` para que las
+// secuencias extendidas (`38:2::r:g:b`, `38;5;n`) se consuman enteras y no quede código crudo,
+// aunque la paleta solo traduzca los colores básicos. Es puro para probarlo en node.
 function consolaHtml(texto) {
   const limpio = String(texto).replace(/\r\n/g, "\n").replace(/\r/g, "\n")
     .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "");
-  const patron = /\u001b\[([0-9;?]*)([A-Za-z])/g;
+  const patron = /\u001b\[([0-9;?:]*)([A-Za-z])/g;
   let salida = "", desde = 0, clases = [];
   const anadir = (c) => { if (!clases.includes(c)) clases.push(c); };
   const quitar = (...cs) => { clases = clases.filter((c) => !cs.includes(c)); };
@@ -39,7 +41,8 @@ function consolaHtml(texto) {
     salida += envolver(limpio.slice(desde, m.index));
     desde = patron.lastIndex;
     if (m[2] !== "m") continue;                       // otra CSI: no se pinta
-    const codigos = m[1] === "" ? [0] : m[1].split(";").map((x) => Number(x) || 0);
+    const codigos = m[1] === "" ? [0]
+      : m[1].split(/[;:]/).filter((x) => x !== "").map((x) => Number(x) || 0);
     for (let i = 0; i < codigos.length; i++) {
       const c = codigos[i];
       if (c === 0) clases = [];
@@ -57,10 +60,11 @@ function consolaHtml(texto) {
       else if (c >= 40 && c <= 47) color("consola-bg-", c - 40);
       else if (c >= 100 && c <= 107) color("consola-bg-", c - 100 + 8);
       else if (c === 38 || c === 48) {
-        // colores extendidos: se consume la secuencia para que no quede el número suelto
-        const modo = codigos[++i];
-        if (modo === 5) i++;
-        else if (modo === 2) i += 3;
+        // colores extendidos (256 colores o RGB, con `;` o con `:`): se descarta la secuencia
+        // completa sin teñir, porque aquí solo hay clases para la paleta básica de 16 colores
+        const modo = codigos[i + 1];
+        if (modo === 5) i += 2;                       // 38;5;n o 38:5:n
+        else if (modo === 2) i += 4;                  // 38;2;r;g;b o 38:2::r:g:b
       }
     }
   }
@@ -71,7 +75,13 @@ function consolaHtml(texto) {
 // Las operaciones con OPFS (leer un apk para el blob, sacar un jar de 26 MB o abrir un
 // fichero grande) no son la compilación, pero tardan y antes no decían nada. Se muestra un
 // velo con una rueda solo si pasan de 120 ms, para no parpadear en las rápidas.
-let cargaSecuencia = 0;
+// Las operaciones pueden solaparse (abrir un fichero dentro de empaquetar, por ejemplo). Un id
+// único retiraba el velo en cuanto terminaba la última, aunque siguiera otra en curso: ahora se
+// cuenta la profundidad. Solo la operación más externa programa el temporizador y conserva su
+// texto, de modo que un hijo no cambia el aviso ni esconde el velo antes de tiempo.
+let profundidadCarga = 0;
+let textoCarga = "";
+let temporizadorCarga = null;
 function mostrarCarga(texto) {
   const velo = document.getElementById("cargando");
   const aviso = document.getElementById("cargando-texto");
@@ -83,13 +93,22 @@ function ocultarCarga() {
   if (velo) velo.hidden = true;
 }
 async function conCarga(texto, tarea) {
-  const id = ++cargaSecuencia;
-  const temporizador = setTimeout(() => { if (id === cargaSecuencia) mostrarCarga(texto); }, 120);
+  if (profundidadCarga === 0) {
+    textoCarga = texto;
+    temporizadorCarga = setTimeout(() => {
+      if (profundidadCarga > 0) mostrarCarga(textoCarga);
+    }, 120);
+  }
+  profundidadCarga++;
   try {
     return await tarea();
   } finally {
-    clearTimeout(temporizador);
-    if (id === cargaSecuencia) ocultarCarga();
+    profundidadCarga--;
+    if (profundidadCarga === 0) {
+      clearTimeout(temporizadorCarga);
+      temporizadorCarga = null;
+      ocultarCarga();
+    }
   }
 }
 
@@ -105,8 +124,12 @@ const CONSOLA = {
 function pintarConsola() {
   const cuadro = document.getElementById("consola-pestana");
   if (!cuadro) return;
+  // Solo se sigue al final si el usuario ya estaba ahí: desplazarse a mano para leer una línea
+  // anterior no debe verse arrastrado por el siguiente trozo de salida. La tolerancia cubre el
+  // redondeo de `scrollHeight` y `clientHeight` en los motores que usan fracciones de píxel.
+  const alFinal = cuadro.scrollHeight - cuadro.scrollTop - cuadro.clientHeight <= 2;
   cuadro.innerHTML = htmlConfiable(consolaHtml(CONSOLA.texto));
-  cuadro.scrollTop = cuadro.scrollHeight;
+  if (alFinal) cuadro.scrollTop = cuadro.scrollHeight;
 }
 
 export { textoHtml, consolaHtml, enlazarSalidas, mostrarCarga, ocultarCarga, conCarga,
