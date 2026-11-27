@@ -313,17 +313,20 @@ export function escalaPara(modelo, ancho, alto) {
   const escala = cajaAncho / anchoPantalla;
   // 1e400 llega como Infinity y su división da 0 o NaN: ninguna de las dos es una escala
   if (!Number.isFinite(escala) || escala <= 0) return cajaNula();
+  // El alto se encaja por separado: en el framebuffer 960×640 del cell el modelo de 360×640 dp
+  // llena el ancho a 960/360 pero conserva su alto de 640 px. Escalar también el alto por 2,667
+  // inflaba la cabecera de 68 dp a 181 px (el cell mide 88) y duplicaba la tinta del oráculo.
+  const escalaY = cajaAlto / altoPantalla;
+  if (!Number.isFinite(escalaY) || escalaY <= 0) return cajaNula();
   const x = -(aNumeroOFinito(pantalla.x) || 0) * escala;
-  // Cuando la altura escalada no cabe, el cell enseña la parte alta de la actividad; centrar
-  // sacaría ese contenido por encima del lienzo y dejaría la franja equivocada.
-  const margenAlto = Math.max(0, (cajaAlto - altoPantalla * escala) / 2);
-  const y = margenAlto - (aNumeroOFinito(pantalla.y) || 0) * escala;
+  const y = -(aNumeroOFinito(pantalla.y) || 0) * escalaY;
   const caja = {
     escala,
+    escalaY,
     x,
     y,
     ancho: anchoPantalla * escala,
-    alto: altoPantalla * escala,
+    alto: altoPantalla * escalaY,
     valida: true,
   };
   if (![caja.escala, caja.x, caja.y, caja.ancho, caja.alto].every(Number.isFinite)) return cajaNula();
@@ -437,7 +440,7 @@ export function cabeceraDeModelo(modelo, caja) {
   const altoDp = Math.min(elegido.y + elegido.alto, altoPantalla / 2);
   return {
     altoDp,
-    alto: Math.max(1, altoDp * caja.escala),
+    alto: Math.max(1, altoDp * (Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala)),
     color,
     texto: textoDeNodo(elegido.nodo),
     id: String(elegido.nodo.id || ""),
@@ -665,6 +668,23 @@ export function rectsEscalados(modelo, ancho, alto) {
     for (const hijo of hijos) marcar(hijo);
   };
   marcar(modelo.raiz);
+  // Los botones de acción de una cabecera (atrás, menú,SearchView…) son transparentes en el
+  // framework: el gris que el modelo aproximado les asigna no aparece en el framebuffer del cell.
+  // Se marcan por jerarquía, no por color ni por nombre de app: cualquier nodo identificado como
+  // toolbar/header cerca de y=0 y con hijos medidos transmite la transparencia a sus descendientes.
+  const botonesCabecera = new Set();
+  const marcarCabecera = (nodo, dentro) => {
+    if (!nodo || typeof nodo !== "object") return;
+    const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
+    const r = nodo.rect || {};
+    const esCabecera = dentro || (aNumeroOFinito(r.y) !== null && aNumeroOFinito(r.y) <= 8 &&
+      ID_BARRA.test(String(nodo.id || "") + " " + String(nodo.tipo || "")) &&
+      hijos.some((h) => h && h.rect && aNumeroOFinito(h.rect.ancho) > 0 &&
+        aNumeroOFinito(h.rect.alto) > 0));
+    if (esCabecera) for (const h of hijos) botonesCabecera.add(h);
+    for (const h of hijos) marcarCabecera(h, esCabecera);
+  };
+  marcarCabecera(modelo.raiz, false);
   for (const { nodo, profundidad } of nodosAplanados(modelo)) {
     const r = nodo.rect;
     if (!r || typeof r !== "object") continue;
@@ -681,9 +701,9 @@ export function rectsEscalados(modelo, ancho, alto) {
     const apariencia = aparienciaDe(nodo);
     const escalado = {
       x: caja.x + x * caja.escala,
-      y: caja.y + y * caja.escala,
+      y: caja.y + y * (Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala),
       ancho: Math.max(1, ancho * caja.escala),
-      alto: Math.max(1, alto * caja.escala),
+      alto: Math.max(1, alto * (Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala)),
       tipo: String(nodo.tipo || ""),
       id: String(nodo.id || ""),
       // el id de recurso numérico y la marca de oyente son lo que necesita el clic del canvas: el
@@ -698,6 +718,9 @@ export function rectsEscalados(modelo, ancho, alto) {
       fondo: apariencia.fondo,
       colorTexto: apariencia.colorTexto,
       boton: apariencia.boton,
+      // Los botones de acción de la cabecera no pintan fondo: su gris aproximado sería tinta
+      // ajena en la comparación con la captura del aparato, donde solo se ve el icono.
+      fondoCabecera: botonesCabecera.has(nodo),
       tamanoDp: apariencia.tamanoDp,
       peso: apariencia.peso,
       mayusculas: apariencia.mayusculas,
@@ -1198,10 +1221,10 @@ export function pintarModelo(canvas, modelo, medir) {
     }
     // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
     // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
-    if (r.fondo) {
+    if (r.fondo && !r.fondoCabecera) {
       ctx.fillStyle = r.fondo;
       ctx.fillRect(r.x, r.y, r.ancho, r.alto);
-    } else if (r.boton) {
+    } else if (r.boton && !r.fondoCabecera) {
       pintarFondoBoton(ctx, r, marcoRect.escala);
     } else if (TIPOS_CON_TECLADO.has(r.tipo)) {
       // Un EditText sin fondo declarado deja ver el blanco del tema, nunca el gris del botón, y
