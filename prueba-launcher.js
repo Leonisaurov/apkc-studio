@@ -224,7 +224,7 @@ async function conductor() {
           texto: boton.textContent,
           vacias: document.getElementById("apps-vacias").hidden,
           sesion: document.getElementById("apps-sesion").textContent,
-          idSesion: sessionStorage.getItem("apkc-studio/ventana"),
+          idSesion: localStorage.getItem("apkc-studio/instaladas/sesion").replace(/^v2:/, ""),
         };
       }
       await new Promise((r) => setTimeout(r, 100));
@@ -239,6 +239,9 @@ async function conductor() {
        /^[0-9a-f]{64}$/.test(String(vistaApps.sha || "")) && vistaApps.vacias === true &&
        String(vistaApps.sesion).includes(String(vistaApps.idSesion))),
     JSON.stringify(vistaApps).slice(0, 420));
+
+  const shaFicha = String((vistaApps && vistaApps.sha) || "");
+  const shaLiteral = JSON.stringify(shaFicha);
 
   // 3. abrir desde el launcher y capturar el segundo modelo
   const desdeLauncher = await evaluar(`(async () => {
@@ -296,11 +299,13 @@ async function conductor() {
   // 5. un cambio en los bytes de la copia registrada convierte la fila en «no disponible» y no
   // reescribe el manifiesto: el hash se vuelve a medir antes de tocar la zona de prueba.
   const manipulado = await evaluar(`(async () => {
-    const id = sessionStorage.getItem("apkc-studio/ventana");
+    const id = localStorage.getItem("apkc-studio/instaladas/sesion").replace(/^v2:/, "");
     const rutaManifiesto = "/sdk/instaladas/" + id + "/manifiesto.json";
     const antes = await window.hospedador.texto(rutaManifiesto);
     const ficha = JSON.parse(antes).apps[0];
     const original = await window.hospedador.bytes(ficha.ruta);
+    window.__rutaFicha = ficha.ruta;
+    window.__bytesOriginales = original;
     const cambiado = new Uint8Array(original.length + 1);
     cambiado.set(original);
     cambiado[original.length] = 0x41;
@@ -321,6 +326,175 @@ async function conductor() {
     !!(manipulado && /no disponible: hash distinto/.test(manipulado.motivo) &&
        manipulado.manifiestoIgual === true && manipulado.filas === 1),
     JSON.stringify(manipulado));
+
+  // 6. persistencia real: se devuelven los bytes que se manipularon, se recarga la página y la
+  // fila con su SHA sigue ahí. El registro ya no depende de sessionStorage.
+  const prepararRecarga = await evaluar(`(async () => {
+    await window.hospedador.escribir(window.__rutaFicha, window.__bytesOriginales);
+    sessionStorage.setItem("apkc-launcher-recarga", "1");
+    // La marca cambia JUSTO antes de navegar: así una evaluación en el contexto viejo no se
+    // confunde con la página recargada.
+    setTimeout(() => {
+      sessionStorage.setItem("apkc-launcher-recarga", "2");
+      location.reload();
+    }, 150);
+    return true;
+  })()`);
+  comprueba("se restauran los bytes y se recarga la página", prepararRecarga === true);
+  let trasRecarga = null;
+  for (let i = 0; i < 120 && !trasRecarga; i++) {
+    try {
+      trasRecarga = await evaluar(`(async () => {
+        const SHA = ${shaLiteral};
+        if (sessionStorage.getItem("apkc-launcher-recarga") !== "2") return null;
+        if (!window.PREVIA_PANEL || !window.LAUNCHER || !window.crossOriginIsolated) return null;
+        document.querySelector('.actividad [data-vista="apps"]').click();
+        for (let j = 0; j < 150; j++) {
+          const fila = document.querySelector("#apps-lista li[data-sha='" + SHA + "']");
+          if (fila) {
+            const boton = fila.querySelector("button[data-indice]");
+            return { sha: fila.dataset.sha, botonSha: boton ? boton.dataset.sha : "",
+              filas: document.querySelectorAll("#apps-lista > li").length,
+              clave: localStorage.getItem("apkc-studio/instaladas/sesion") };
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return { error: "sin fila tras recargar",
+          aviso: document.getElementById("apps-estado").textContent };
+      })()`);
+    } catch (e) { /* la navegación destruyó el contexto de evaluación */ }
+    if (!trasRecarga) await esperar(500);
+  }
+  comprueba("persistencia: la recarga conserva la ficha y el sha",
+    !!(trasRecarga && trasRecarga.sha === shaFicha && trasRecarga.botonSha === shaFicha &&
+       trasRecarga.filas === 1 && trasRecarga.clave === "v2:compartido"),
+    JSON.stringify(trasRecarga));
+
+  // 7. borrar una: el botón exige que el borrado llegue al disco antes de quitar la ficha.
+  const borrarUna = await evaluar(`(async () => {
+    const SHA = ${shaLiteral};
+    const id = localStorage.getItem("apkc-studio/instaladas/sesion").replace(/^v2:/, "");
+    const rutaManifiesto = "/sdk/instaladas/" + id + "/manifiesto.json";
+    const antes = JSON.parse(await window.hospedador.texto(rutaManifiesto));
+    const ficha = antes.apps.find((a) => a.sha256 === SHA);
+    if (!ficha) return { error: "sin ficha que borrar" };
+    const boton = document.getElementById("apps-borrar-0");
+    if (!boton) return { error: "sin botón para borrar una" };
+    boton.click();
+    for (let i = 0; i < 200; i++) {
+      const ahora = JSON.parse(await window.hospedador.texto(rutaManifiesto));
+      const lectura = await window.hospedador.leer(ficha.ruta);
+      // El worker devuelve tipo contenido con bytes null cuando el fichero ya no está.
+      if (!ahora.apps.some((a) => a.sha256 === SHA) && !lectura.bytes &&
+          !document.querySelector("#apps-lista li[data-sha='" + SHA + "']")) {
+        return { apps: ahora.apps.length, lectura: lectura.tipo, bytes: lectura.bytes,
+          filas: document.querySelectorAll("#apps-lista > li").length };
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return { error: "no se borró la ficha",
+      apps: JSON.parse(await window.hospedador.texto(rutaManifiesto)).apps.length };
+  })()`);
+  comprueba("borrar una: bytes y ficha ausentes",
+    !!(borrarUna && borrarUna.apps === 0 && borrarUna.bytes === null &&
+       borrarUna.filas === 0), JSON.stringify(borrarUna));
+
+  // 8. borrar todas: se registra una apk nueva y se borra la carpeta entera de un golpe.
+  const soltarDeNuevo = `(async () => {
+    const r = await fetch("/apk-ejemplo");
+    if (!r.ok) return { error: "HTTP " + r.status };
+    const bytes = await r.arrayBuffer();
+    const archivo = new File([bytes], "launcher-borrar.apk",
+      { type: "application/vnd.android.package-archive" });
+    const dt = new DataTransfer();
+    dt.items.add(archivo);
+    const canvas = document.getElementById("vista-previa");
+    for (const tipo of ["dragenter", "dragover", "drop"]) {
+      canvas.dispatchEvent(new DragEvent(tipo, { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }
+    for (let i = 0; i < 300; i++) {
+      const texto = document.querySelector("#vista-previa-progreso .previa-progreso-texto");
+      const id = localStorage.getItem("apkc-studio/instaladas/sesion").replace(/^v2:/, "");
+      const crudo = await window.hospedador.texto("/sdk/instaladas/" + id + "/manifiesto.json");
+      const apps = crudo ? JSON.parse(crudo).apps : [];
+      if (texto && /^APK soltado launcher-borrar\.apk/.test(texto.textContent) && apps.length) {
+        return { ruta: apps[0].ruta, apps: apps.length };
+      }
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    return { error: "no se registró la apk al soltarla" };
+  })`;
+  const paraTodas = await evaluar(soltarDeNuevo + "()");
+  const borrarTodas = await evaluar(`(async () => {
+    const id = localStorage.getItem("apkc-studio/instaladas/sesion").replace(/^v2:/, "");
+    const rutaManifiesto = "/sdk/instaladas/" + id + "/manifiesto.json";
+    const boton = document.getElementById("apps-borrar-todas");
+    if (!boton || boton.disabled) return { error: "sin botón de borrar todas" };
+    boton.click();
+    for (let i = 0; i < 200; i++) {
+      const crudo = await window.hospedador.texto(rutaManifiesto);
+      const apps = crudo ? JSON.parse(crudo).apps : null;
+      const lectura = await window.hospedador.leer(${JSON.stringify(
+        paraTodas && paraTodas.ruta ? paraTodas.ruta : "/sdk/instaladas/compartido/apps/ninguna.apk")});
+      if (apps && apps.length === 0 && !lectura.bytes) {
+        return { apps: apps.length, lectura: lectura.tipo, bytes: lectura.bytes,
+          filas: document.querySelectorAll("#apps-lista > li").length };
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return { error: "borrar todas no terminó" };
+  })()`);
+  comprueba("borrar todas: manifiesto apps=[]",
+    !!(borrarTodas && borrarTodas.apps === 0 && borrarTodas.bytes === null &&
+       borrarTodas.filas === 0), JSON.stringify(paraTodas) + " " + JSON.stringify(borrarTodas));
+
+  // 9. interleaved: registrar mientras corre un borrado de todas. Con el mismo Web Lock, el
+  // manifiesto y los bytes tienen que quedar coherentes sea cual sea el orden en que acaben.
+  const preparaInterleaved = await evaluar(soltarDeNuevo + "()");
+  const interleaved = await evaluar(`(async () => {
+    const id = localStorage.getItem("apkc-studio/instaladas/sesion").replace(/^v2:/, "");
+    const rutaManifiesto = "/sdk/instaladas/" + id + "/manifiesto.json";
+    const shaDe = async (bytes) => {
+      const resumen = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
+      return [...new Uint8Array(resumen)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    };
+    const soltar = ${soltarDeNuevo};
+    if (!${JSON.stringify(!!(preparaInterleaved && preparaInterleaved.ruta))}) {
+      return { error: "sin primera ficha para el cruce" };
+    }
+    const primera = ${JSON.stringify(preparaInterleaved && preparaInterleaved.ruta ? preparaInterleaved.ruta : "")};
+    const borrando = window.LAUNCHER.borrarTodo()
+      .catch((e) => ({ error: "el borrado cruzado falló: " + String((e && e.message) || e) }));
+    const registrando = soltar().catch(() => ({ error: "el registro cruzado falló" }));
+    const resultados = await Promise.all([borrando, registrando]);
+    let dato = JSON.parse(await window.hospedador.texto(rutaManifiesto));
+    for (let i = 0; i < 100 && dato.apps.length > 1; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      dato = JSON.parse(await window.hospedador.texto(rutaManifiesto));
+    }
+    const medidos = [];
+    for (const ficha of dato.apps) {
+      const leida = await window.hospedador.leer(ficha.ruta);
+      if (leida.tipo !== "contenido" || !leida.bytes) {
+        return { error: "ficha sin bytes", apps: dato.apps.length, resultados: resultados.length };
+      }
+      const medido = await shaDe(leida.bytes);
+      if (medido !== ficha.sha256) {
+        return { error: "hash distinto", apps: dato.apps.length, medido, esperado: ficha.sha256 };
+      }
+      medidos.push(medido.slice(0, 12));
+    }
+    const lecturaPrimera = await window.hospedador.leer(primera);
+    if (dato.apps.length === 0 && lecturaPrimera.bytes) {
+      return { error: "bytes huérfanos tras borrar y registrar", apps: 0 };
+    }
+    return { apps: dato.apps.length, medidos, primera: lecturaPrimera.tipo,
+      resultados: resultados.length };
+  })()`);
+  comprueba("interleaved: manifiesto y bytes coherentes",
+    !!(interleaved && (interleaved.apps === 0 || interleaved.apps === 1) &&
+       interleaved.medidos && interleaved.medidos.length === interleaved.apps &&
+       interleaved.resultados === 2), JSON.stringify(interleaved));
 
   ws.close();
   if (distintos.length === 0 && fallos === 0) {

@@ -6,6 +6,7 @@ import { CONTRATO_NUCLEO } from "./wisp.js";
 import "./autocompletado.js";
 import { mostrar, EVENTO_VISTA } from "./vistas.js";
 import { crearLauncher } from "./launcher.js";
+import { SESION_INSTALADAS, conBloqueoInstaladas, migrar } from "./instaladas-sesion.js";
 import "./diagnostico.js";
 // la paleta de comandos (Ctrl+Mayús+P) es de toda la página, no del panel de Inicio: vive aquí y
 // no dentro de `diagnostico.js`, que solo pinta `analyze()`
@@ -14,18 +15,33 @@ import "./idioma.js";
 import "./offline.js";
 import "./reparar.js";
 
-// El launcher solo lista el registro de la sesión. El panel es dueño de leer los bytes, medir el
-// hash y ejecutar `apkc preview`; `vistas.js` sigue siendo el único que decide qué vista se ve.
+// El launcher lista el registro del origen (la clave `localStorage` lo dice) y usa el mismo
+// candado que el panel para no cruzarse con un borrado. El panel es dueño de leer los bytes, medir
+// el hash y ejecutar `apkc preview`; `vistas.js` decide qué vista se ve.
 const launcher = crearLauncher({
   hospedador,
-  sesion: VENTANA,
-  conBloqueo,
+  sesion: SESION_INSTALADAS,
+  conBloqueo: conBloqueoInstaladas,
   abrirFicha: (ficha) => PREVIA_PANEL.abrirFicha(ficha),
   conmutar: mostrar,
   aplicarModo: (modo) => PREVIA_PANEL.aplicarModo(modo, true),
   eventoVista: EVENTO_VISTA,
 });
 launcher.iniciar();
+
+// Migración al cargar: mueve el registro de la ventana al origen y solo escribe la clave cuando
+// los bytes y la carpeta vieja están verificados. Si falla, se sigue con `VENTANA` en esta pestaña,
+// se avisa y se reintenta en el próximo cargue (la clave sigue sin estar).
+migrar({ hospedador, sesionAnterior: VENTANA, conBloqueoInstaladas })
+  .then(() => launcher.actualizar())
+  .catch((e) => {
+    const aviso = typeof document === "undefined" ? null : document.getElementById("apps-estado");
+    if (aviso) {
+      aviso.textContent = "las apps siguen en esta ventana: no se pudo migrar el registro (" +
+        String((e && e.message) || e) + ")";
+      aviso.hidden = false;
+    }
+  });
 // puente solo para las pruebas CDP; el código de la página usa los imports de arriba
 if (typeof window !== "undefined") window.LAUNCHER = launcher;
 

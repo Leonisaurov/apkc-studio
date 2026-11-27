@@ -3,13 +3,14 @@
 // copias propias: al abrir una ficha le pide al panel que vuelva a ejecutar `apkc preview` sobre
 // los bytes del registro. Por eso dos filas del mismo paquete con distinto hash son dos apps.
 //
-// El registro es de la sesión de la ventana (`VENTANA`, sessionStorage), no de localStorage: aquí
-// solo se lee y se dice en la vista. La persistencia entre sesiones se decidirá en otra fase.
+// El registro es del origen: `SESION_INSTALADAS` lee la clave de `localStorage` y, mientras la
+// migración no la escribe, cae a la sesión de la ventana. Aquí solo se lee, se borra con borrado
+// verificado y se dice en la vista; nunca se guarda una copia propia del manifiesto.
 //
 // Este módulo no importa `pestana.js` ni `vistas.js`: el hospedador, el panel y la conmutación
 // llegan como dependencias desde `main.js`, para que las pruebas de node puedan importarlo sin DOM.
 
-import { listar, EVENTO_INSTALADAS } from "./instaladas.js";
+import { listar, borrarFicha, borrarTodas, EVENTO_INSTALADAS } from "./instaladas.js";
 
 export const EVENTO_VISTA_POR_DEFECTO = "apkc:vista";
 
@@ -19,6 +20,9 @@ export function crearLauncher({
 } = {}) {
   let fichas = [];
   let turno = 0;
+  // La sesión puede llegar como función (`SESION_INSTALADAS`) para resolverla tarde, tras la
+  // migración del cargue, o como texto fijo en las pruebas de nodo.
+  const idSesion = () => (typeof sesion === "function" ? sesion() : sesion);
 
   function el(id) {
     return typeof document === "undefined" ? null : document.getElementById(id);
@@ -45,8 +49,10 @@ export function crearLauncher({
     for (const [indice, ficha] of fichas.entries()) {
       const fila = document.createElement("li");
       fila.className = "apps-fila";
+      fila.dataset.sha = String(ficha.sha256 || "").toLowerCase();
       const boton = document.createElement("button");
       boton.type = "button";
+      boton.className = "apps-abrir";
       boton.id = "apps-abrir-" + indice;
       boton.dataset.indice = String(indice);
       boton.dataset.paquete = String(ficha.paquete || "");
@@ -62,7 +68,14 @@ export function crearLauncher({
       detalle.textContent = [ficha.paquete, ficha.actividad,
         Number(ficha.bytes || 0) + " bytes", "sha256 " + sha12].filter(Boolean).join(" · ");
       boton.append(nombre, detalle);
-      fila.append(boton);
+      const borrarBoton = document.createElement("button");
+      borrarBoton.type = "button";
+      borrarBoton.className = "apps-borrar";
+      borrarBoton.id = "apps-borrar-" + indice;
+      borrarBoton.dataset.borrar = String(indice);
+      borrarBoton.title = "Borrar esta app del registro y del disco";
+      borrarBoton.textContent = "Borrar";
+      fila.append(boton, borrarBoton);
       lista.append(fila);
     }
     for (const no of Array.isArray(dato.noDisponibles) ? dato.noDisponibles : []) {
@@ -78,9 +91,13 @@ export function crearLauncher({
       lista.append(fila);
     }
     if (vacias) vacias.hidden = fichas.length > 0 || lista.children.length > 0;
+    const todas = el("apps-borrar-todas");
+    if (todas) todas.disabled = fichas.length === 0;
     if (sesionVista) {
-      sesionVista.textContent = "Registro de la sesión " + String(sesion || "") +
-        " (solo esta ventana, sessionStorage).";
+      const id = String(idSesion() || "");
+      sesionVista.textContent = id === "compartido"
+        ? "Registro compartido del origen, sesión compartido (localStorage y OPFS)."
+        : "Registro de la sesión " + id + " (solo esta ventana, sessionStorage).";
     }
   }
 
@@ -91,7 +108,7 @@ export function crearLauncher({
     }
     const mio = ++turno;
     try {
-      const dato = await listar({ hospedador, sesion, conBloqueo });
+      const dato = await listar({ hospedador, sesion: idSesion(), conBloqueo });
       if (mio !== turno) return;
       pintar(dato);
       decir("");
@@ -123,11 +140,54 @@ export function crearLauncher({
     }
   }
 
+  // Los borrados usan la MISMA cerradura que el registro y el panel: si una apk se está
+  // registrando mientras se borra, la una espera a la otra y el manifiesto nunca ve mediados.
+  async function borrarUno(indice) {
+    const ficha = fichas[indice];
+    if (!ficha) return { cambio: "sin-cambios" };
+    decir("Borrando " + rotulo(ficha) + "…");
+    try {
+      const resultado = await borrarFicha({
+        hospedador, sesion: idSesion(), paquete: ficha.paquete, sha256: ficha.sha256,
+        conBloqueoInstaladas: typeof conBloqueo === "function" ? conBloqueo : undefined,
+      });
+      if (resultado.cambio === "borrada") decir("");
+      await actualizar();
+      return resultado;
+    } catch (e) {
+      decir("no se pudo borrar " + rotulo(ficha) + ": " + String((e && e.message) || e));
+      throw e;
+    }
+  }
+
+  async function borrarTodo() {
+    decir("Borrando todas las apps del registro…");
+    try {
+      const resultado = await borrarTodas({
+        hospedador, sesion: idSesion(),
+        conBloqueoInstaladas: typeof conBloqueo === "function" ? conBloqueo : undefined,
+      });
+      decir("");
+      await actualizar();
+      return resultado;
+    } catch (e) {
+      decir("no se pudieron borrar las apps: " + String((e && e.message) || e));
+      throw e;
+    }
+  }
+
   function iniciar() {
     if (typeof document === "undefined") return;
     const lista = el("apps-lista");
     if (lista) {
       lista.addEventListener("click", (e) => {
+        const borrar = e.target && typeof e.target.closest === "function"
+          ? e.target.closest("button[data-borrar]") : null;
+        if (borrar && lista.contains(borrar)) {
+          const indice = Number(borrar.dataset.borrar);
+          if (Number.isInteger(indice)) borrarUno(indice).catch(() => {});
+          return;
+        }
         const boton = e.target && typeof e.target.closest === "function"
           ? e.target.closest("button[data-indice]") : null;
         if (!boton || !lista.contains(boton)) return;
@@ -135,6 +195,8 @@ export function crearLauncher({
         if (Number.isInteger(indice)) abrir(indice);
       });
     }
+    const todas = el("apps-borrar-todas");
+    if (todas) todas.addEventListener("click", () => { borrarTodo().catch(() => {}); });
     document.addEventListener(EVENTO_INSTALADAS, () => { actualizar(); });
     if (eventoVista) {
       document.addEventListener(eventoVista, (e) => {
@@ -145,5 +207,5 @@ export function crearLauncher({
     if (document.body && document.body.dataset.vista === "apps") actualizar();
   }
 
-  return { iniciar, actualizar };
+  return { iniciar, actualizar, borrarUno, borrarTodo };
 }

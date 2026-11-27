@@ -12,6 +12,7 @@ import { modeloDeSalida, pintarVistaPrevia, mensajeVistaPrevia, modeloActual } f
 import { crearPreviaPanel, claseOyenteDe } from "./previa-panel.js";
 import { crearPanelDeps } from "./deps.js";
 import { guardarUltimaApk, EVENTO_ULTIMA_APK } from "./ultima-apk.js";
+import { SESION_INSTALADAS } from "./instaladas-sesion.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
 import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ } from "./paneles.js";
@@ -512,7 +513,9 @@ const EDITOR = {
 // estado del editor ni del modelo de la vista previa.
 const PREVIA_PANEL = crearPreviaPanel({
   hospedador, proyecto: PROYECTO, estadoPestana, editor: EDITOR, conBloqueo,
-  sesion: VENTANA,
+  // VENTANA sigue siendo la identidad del editor y su undo tree; el registro de apps apunta al
+  // origen compartido cuando la clave de migración está escrita.
+  sesion: SESION_INSTALADAS,
 });
 
 // Ln/Col del cursor, en la barra de estado. Se cuenta sobre el valor real, no sobre el HTML

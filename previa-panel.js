@@ -49,6 +49,7 @@ import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
 // El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
 // alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
 import { registrar, EVENTO_INSTALADAS } from "./instaladas.js";
+import { conBloqueoInstaladas } from "./instaladas-sesion.js";
 // Geometría y constantes compartidas con los módulos flotantes (§340). Se importan, no se
 // redefinen: `paneles.js` es puro y no importa de aquí, así que no hay ciclo ESM.
 import {
@@ -807,8 +808,9 @@ export function crearPreviaPanel({
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
   // igual, como el resto del módulo.
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
-  // La sesión del registro es la de la ventana (sessionStorage), la misma que usa el editor para
-  // su undo tree. No es persistencia entre ventanas: el launcher lo dice en su vista.
+  // La sesión del registro la decide la clave del origen (`SESION_INSTALADAS`), no la del editor:
+  // `VENTANA` sigue siendo solo la identidad del undo tree. Se resuelve al registrar, no aquí,
+  // para que la migración del cargue pueda cambiarla sin reconstruir el panel.
   const sesionInstaladas = sesion;
   // la caja efectiva y la que se guarda: la efectiva se recorta contra la fila, la guardada no
   const caja = { ancho: ANCHO_POR_DEFECTO, alto: null, arriba: 0 };
@@ -2728,7 +2730,7 @@ export function crearPreviaPanel({
         try {
           const sha256 = await hashSha256(bytes);
           await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256, modelo,
-            archivo: nombre, conBloqueo: bloquear, fecha: new Date().toISOString() });
+            archivo: nombre, conBloqueo: conBloqueoInstaladas, fecha: new Date().toISOString() });
           if (typeof document !== "undefined" && typeof CustomEvent === "function") {
             document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
           }

@@ -1,10 +1,11 @@
-// Registro de apps instaladas de la fase I, guardado SOLO en OPFS.
+// Registro de apps instaladas, guardado SOLO en OPFS. El puntero a la sesión compartida del
+// origen vive en `localStorage` (`instaladas-sesion.js`); los bytes y el manifiesto, aquí.
 //
-// No hay endpoint HTTP, ni ficheros en el disco del servidor, ni launcher: esto es únicamente
-// el registro que la página consultará cuando la fase II abra una app. El módulo vive en la
-// página (no lo importa `hospedador.js`) y habla con el worker por el mismo contrato que ya usa
-// el editor: `hospedador.leer(ruta)` → `{tipo:"contenido", bytes}` y
-// `hospedador.escribir(ruta, Uint8Array)` → respuesta con `tipo:"error"` si falla (pestana.js).
+// No hay endpoint HTTP, ni ficheros en el disco del servidor: esto es únicamente el registro que
+// consulta el launcher. El módulo vive en la página (no lo importa `hospedador.js`) y habla con
+// el worker por el mismo contrato que ya usa el editor: `hospedador.leer(ruta)` →
+// `{tipo:"contenido", bytes}`, `hospedador.escribir(ruta, Uint8Array)` y `hospedador.limpiar(ruta)`,
+// con respuesta `tipo:"error"` si falla (pestana.js).
 //
 // El SHA-256 se calcula EN LA PÁGINA con `hashSha256` de `ultima-apk.js`, la ruta existente:
 // dentro del worker `crypto` es de solo lectura y no se puede reasignar (§12 y AGENTS.md).
@@ -28,6 +29,19 @@ const RE_SEGMENTO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function texto(valor) {
   return typeof valor === "string" ? valor.trim() : "";
+}
+
+// `SESION_INSTALADAS` se pasa como función para que la migración del cargue pueda cambiar la
+// sesión sin reconstruir los módulos ya importados. Las pruebas de nodo siguen pasando un texto.
+function idDe(sesion) {
+  return sanitizarSesion(typeof sesion === "function" ? sesion() : sesion);
+}
+
+function avisar() {
+  if (typeof document === "undefined" || typeof CustomEvent !== "function") return;
+  try {
+    document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
+  } catch (e) { /* sin eventos, el launcher se refresca al entrar en la vista */ }
 }
 
 // La sesión es un componente de ruta: solo letras, dígitos, guion y guion bajo, hasta 64.
@@ -155,7 +169,7 @@ export async function registrar({
       typeof hospedador.escribir !== "function") {
     throw new Error("el hospedador no expone leer/escribir");
   }
-  const id = sanitizarSesion(sesion);
+  const id = idDe(sesion);
   if (!bytes || !bytes.length) throw new Error("no hay bytes de apk para registrar");
   const datos = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
   const suma = String(sha256 || "").toLowerCase() || await hashSha256(datos);
@@ -204,7 +218,7 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
   if (!hospedador || typeof hospedador.leer !== "function") {
     throw new Error("el hospedador no expone leer");
   }
-  const id = sanitizarSesion(sesion);
+  const id = idDe(sesion);
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
   return bloquear(async () => {
     const manifiesto = await leerManifiesto(hospedador, id);
@@ -245,4 +259,90 @@ async function motivoNoDisponible(hospedador, sesion, ficha) {
   if (!RE_SHA.test(esperado)) return "sin hash verificable";
   const medido = await hashSha256(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
   return medido === esperado ? "" : "hash distinto";
+}
+
+// Un borrado no se dice: se comprueba en la respuesta del worker. `borrarSiPuede` se tragaba los
+// fallos para no versionar apks al reemplazar; aquí un borrado fallido tiene que abortar, porque
+// dejar los bytes sin ficha (o la ficha sin bytes) rompería la atomicidad del registro.
+export async function borrarVerificado(hospedador, ruta) {
+  if (!hospedador || typeof hospedador.limpiar !== "function") {
+    throw new Error("el hospedador no expone limpiar");
+  }
+  const respuesta = await hospedador.limpiar(ruta);
+  if (!respuesta || respuesta.borradoDelDisco !== true) {
+    throw new Error((respuesta && respuesta.error) || "el borrado no llegó al disco: " + ruta);
+  }
+  return respuesta;
+}
+
+function bloqueoDeInstaladas(conBloqueoInstaladas, conBloqueo) {
+  if (typeof conBloqueoInstaladas === "function") return conBloqueoInstaladas;
+  if (typeof conBloqueo === "function") return conBloqueo;
+  return (tarea) => tarea();
+}
+
+function escribirManifiesto(hospedador, id, actualizado, apps) {
+  return escribirBytes(hospedador, id, rutaManifiesto(id),
+    new TextEncoder().encode(JSON.stringify({
+      version: 1, sesion: id, actualizado, apps,
+    })));
+}
+
+// Borra una ficha por identidad (paquete + sha256), no por índice: entre pintar la lista y pulsar
+// otra ventana puede haber reemplazado la apk. El manifiesto solo se reescribe si el disco confirmó
+// que los bytes desaparecieron; si algo falla, la ficha sigue exactamente como estaba.
+export async function borrarFicha({
+  hospedador, sesion, paquete, sha256, conBloqueoInstaladas, conBloqueo,
+} = {}) {
+  if (!hospedador || typeof hospedador.leer !== "function" ||
+      typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
+    throw new Error("el hospedador no expone leer/escribir/limpiar");
+  }
+  const id = idDe(sesion);
+  const paq = texto(paquete);
+  const suma = String(sha256 || "").toLowerCase();
+  if (!paq || !RE_SHA.test(suma)) throw new Error("la ficha a borrar necesita paquete y sha256");
+  return bloqueoDeInstaladas(conBloqueoInstaladas, conBloqueo)(async () => {
+    const manifiesto = await leerManifiesto(hospedador, id);
+    const esObjetivo = (a) => !!a && a.paquete === paq &&
+      texto(a.sha256).toLowerCase() === suma;
+    const objetivo = manifiesto.apps.find(esObjetivo);
+    if (!objetivo) return { cambio: "sin-cambios", manifiesto };
+    await borrarVerificado(hospedador, rutaDentroDe(id, objetivo.ruta));
+    if (typeof hospedador.refrescar === "function") {
+      await hospedador.refrescar(RAIZ_INSTALADAS);
+    }
+    const actual = await leerManifiesto(hospedador, id);
+    const apps = actual.apps.filter((a) => !esObjetivo(a));
+    const actualizado = new Date().toISOString();
+    const final = { version: 1, sesion: id, actualizado, apps };
+    await escribirManifiesto(hospedador, id, actualizado, apps);
+    avisar();
+    return { cambio: "borrada", ficha: objetivo, manifiesto: final };
+  });
+}
+
+// Borra la carpeta entera de esta sesión de un golpe y solo después escribe un manifiesto vacío.
+// Borrar ficha a ficha dejaría la carpeta (y sus handles) vivos, y un fallo a medias mezclaría
+// fichas viejas con el manifiesto nuevo.
+export async function borrarTodas({
+  hospedador, sesion, conBloqueoInstaladas, conBloqueo,
+} = {}) {
+  if (!hospedador || typeof hospedador.leer !== "function" ||
+      typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
+    throw new Error("el hospedador no expone leer/escribir/limpiar");
+  }
+  const id = idDe(sesion);
+  return bloqueoDeInstaladas(conBloqueoInstaladas, conBloqueo)(async () => {
+    const anterior = await leerManifiesto(hospedador, id);
+    await borrarVerificado(hospedador, RAIZ_INSTALADAS + "/" + id);
+    if (typeof hospedador.refrescar === "function") {
+      await hospedador.refrescar(RAIZ_INSTALADAS);
+    }
+    const actualizado = new Date().toISOString();
+    const manifiesto = { version: 1, sesion: id, actualizado, apps: [] };
+    await escribirManifiesto(hospedador, id, actualizado, []);
+    avisar();
+    return { cambio: anterior.apps.length ? "borradas" : "sin-cambios", manifiesto };
+  });
 }

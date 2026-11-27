@@ -3,8 +3,8 @@
 // servidor, no usa red, no escribe en disco y no necesita navegador ni wasm.
 //   node prueba-instaladas.js
 import { hashSha256 } from "./ultima-apk.js";
-import { registrar, listar, rutaDentroDe, rutaApk, rutaManifiesto,
-  sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
+import { registrar, listar, borrarFicha, borrarTodas, borrarVerificado,
+  rutaDentroDe, rutaApk, rutaManifiesto, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
 
 let fallos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
@@ -26,8 +26,12 @@ function hospedadorMemoria() {
       return { tipo: "montado", ruta, bytes: datos.length };
     },
     async limpiar(ruta) {
-      ficheros.delete(ruta);
-      return { tipo: "limpiado", ruta };
+      // Igual que `removeEntry(..., {recursive:true})`: borra el fichero o el subárbol entero y
+      // dice si había algo en el disco, que es lo que exige `borrarVerificado`.
+      const afectados = [...ficheros.keys()].filter((k) => k === ruta || k.startsWith(ruta + "/"));
+      for (const clave of afectados) ficheros.delete(clave);
+      return { tipo: "limpiado", ruta, existia: afectados.length > 0,
+        borradoDelDisco: afectados.length > 0 };
     },
   };
 }
@@ -135,6 +139,47 @@ function textoDe(ficheros, ruta) {
   const rutaRara = rutaApk(sesion, "../../escape", sumaA.slice(0, 12));
   comprueba(rutaRara.startsWith(RAIZ_INSTALADAS + "/" + sesion + "/apps/") &&
     !rutaRara.includes(".."), "un paquete con .. escapó de la raíz");
+
+  // 7. borrados atómicos: borrar una exige borradoDelDisco; un borrado que falla no toca el
+  // manifiesto; borrar todas deja el manifiesto vacío y los bytes fuera de OPFS.
+  const bSesion = "borrar";
+  const bytesUno = apk(11, 12, 13);
+  const bytesDos = apk(21, 22, 23);
+  const sumaUno = await hashSha256(bytesUno);
+  const sumaDos = await hashSha256(bytesDos);
+  const modeloUno = { paquete: "com.uno", actividad: ".MainActivity", nombre: "Uno" };
+  const modeloDos = { paquete: "com.dos", actividad: ".MainActivity", nombre: "Dos" };
+  const uno = await registrar({ hospedador: h, sesion: bSesion, bytes: bytesUno, sha256: sumaUno,
+    modelo: modeloUno, archivo: "uno.apk", conBloqueo });
+  const dos = await registrar({ hospedador: h, sesion: bSesion, bytes: bytesDos, sha256: sumaDos,
+    modelo: modeloDos, archivo: "dos.apk", conBloqueo });
+  const borrada = await borrarFicha({ hospedador: h, sesion: bSesion, paquete: "com.uno",
+    sha256: sumaUno, conBloqueoInstaladas: conBloqueo });
+  const trasBorrarUna = await listar({ hospedador: h, sesion: bSesion });
+  comprueba(borrada.cambio === "borrada" && !h.ficheros.has(uno.ficha.ruta) &&
+    h.ficheros.has(dos.ficha.ruta) && trasBorrarUna.apps.length === 1 &&
+    trasBorrarUna.apps[0].paquete === "com.dos",
+  "borrar una no dejó la ficha y los bytes coherentes");
+  const sinVerificar = { ...h, limpiar: async () => ({ tipo: "limpiado" }) };
+  let lanzoBorrado = false;
+  const manifiestoAntesFallo = textoDe(h.ficheros, rutaManifiesto(bSesion));
+  try {
+    await borrarFicha({ hospedador: sinVerificar, sesion: bSesion, paquete: "com.dos",
+      sha256: sumaDos });
+  } catch (e) { lanzoBorrado = true; }
+  comprueba(lanzoBorrado && h.ficheros.has(dos.ficha.ruta) &&
+    textoDe(h.ficheros, rutaManifiesto(bSesion)) === manifiestoAntesFallo,
+  "un borrado sin borradoDelDisco no debía tocar el manifiesto");
+  let rechazaBorrado = false;
+  try { await borrarVerificado(sinVerificar, dos.ficha.ruta); } catch (e) { rechazaBorrado = true; }
+  comprueba(rechazaBorrado, "borrarVerificado tragó una respuesta sin borradoDelDisco");
+  const todas = await borrarTodas({ hospedador: h, sesion: bSesion,
+    conBloqueoInstaladas: conBloqueo });
+  const vacio = JSON.parse(textoDe(h.ficheros, rutaManifiesto(bSesion)));
+  const lecturaBorrada = await h.leer(dos.ficha.ruta);
+  comprueba(todas.cambio === "borradas" && vacio.apps.length === 0 &&
+    !h.ficheros.has(dos.ficha.ruta) && !lecturaBorrada.bytes,
+  "borrar todas no dejó apps=[] y los bytes fuera de OPFS");
 
   if (idaVuelta && huérfanaRechazada) {
     console.log("manifiesto 1 app, sha256 coincide, huérfana rechazada");

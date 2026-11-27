@@ -1238,10 +1238,11 @@
         <section id="apps" class="vista vista-apps">
           <div class="bienvenida">
             <h1>Aplicaciones instaladas</h1>
-            <p class="sub">Las apk que abras aquí quedan en el almacenamiento de esta pestaña. El
-              launcher guarda solo el nombre y la ruta: ni dibuja ni conserva modelos. Al abrir una,
-              se vuelve a ejecutar <code>apkc preview</code> sobre los bytes guardados y se comprueba
-              su SHA-256 antes de enseñar nada.</p>
+            <p class="sub">Las apk que abras aquí quedan en el almacenamiento de este origen: otra
+              ventana las ve y una recarga no las pierde. El launcher guarda solo el nombre y la
+              ruta: ni dibuja ni conserva modelos. Al abrir una, se vuelve a ejecutar
+              <code>apkc preview</code> sobre los bytes guardados y se comprueba su SHA-256 antes de
+              enseñar nada.</p>
             <p class="nota" id="apps-sesion">Registro de la sesión actual.</p>
           </div>
 
@@ -1250,6 +1251,8 @@
             registradas en esta sesión. Abre un <code>.apk</code> en el emulador para añadir la
             primera.</p>
           <ul class="apps-lista" id="apps-lista"></ul>
+          <p><button id="apps-borrar-todas" type="button" class="peligro" disabled>Borrar todas
+            las apps instaladas…</button></p>
         </section>
 
         <section id="deps" class="vista vista-deps">
