@@ -53,15 +53,34 @@ function recursosDeRutas(rutas, tipos) {
   return destino;
 }
 
+// Los comentarios XML no son marcado: se tapan con espacios (conservando los saltos de línea)
+// antes de buscar declaraciones. Sin esto un `<string name="fantasma">` dentro de `<!-- … -->`
+// entraba en `R.string.` y un `@+id/fantasma` comentado entraba en `R.id.`. El texto se recorre
+// una sola vez y se devuelve con la misma longitud, así que los índices siguen siendo válidos.
+function sinComentariosXml(texto) {
+  const fuente = String(texto || "");
+  const salida = fuente.split("");
+  let i = 0;
+  while (i < fuente.length) {
+    if (!fuente.startsWith("<!--", i)) { i++; continue; }
+    const cierre = fuente.indexOf("-->", i + 4);
+    const fin = cierre < 0 ? fuente.length : cierre + 3;
+    for (let j = i; j < fin; j++) {
+      if (fuente[j] !== "\n" && fuente[j] !== "\r") salida[j] = " ";
+    }
+    i = fin;
+  }
+  return salida.join("");
+}
+
 // Añade los recursos declarados por un XML de `res/values*`. Se leen las etiquetas con `name`
 // (string, color, dimen, integer, bool, style, arreglos, plurals, fraction, attr y
 // declare-styleable) y los `<item name="x" type="id|string|…">`, que es como se declara un id
-// suelto fuera de un layout. No es un parser de XML: un atributo `name` en un comentario no
-// cuenta porque los comentarios no llegan aquí (el texto se lee entero y la etiqueta tiene que
-// empezar por `<`).
+// suelto fuera de un layout. No es un parser de XML: se buscan las etiquetas del texto ya sin
+// comentarios, que es donde pueden estar las declaraciones reales.
 function agregarValores(xml, tipos) {
   const destino = tipos || {};
-  const texto = String(xml || "");
+  const texto = sinComentariosXml(xml);
   for (const m of texto.matchAll(/<([\w-]+)\b([^>]*)>/g)) {
     const etiqueta = m[1];
     const atributos = m[2] || "";
@@ -78,10 +97,11 @@ function agregarValores(xml, tipos) {
 }
 
 // Los ids que declara un layout (o un drawable) con `@+id/nombre`. Sin esto `R.id.` estaría
-// vacío: los ids no tienen fichero propio y solo existen dentro del XML que los usa.
+// vacío: los ids no tienen fichero propio y solo existen dentro del XML que los usa. Los que
+// están dentro de un comentario se tapan antes de buscar, igual que en `agregarValores`.
 function agregarIdsDeXml(xml, tipos) {
   const destino = tipos || {};
-  const texto = String(xml || "");
+  const texto = sinComentariosXml(xml);
   for (const m of texto.matchAll(/@\+id\/([A-Za-z_]\w*)/g)) {
     if (!destino.id) destino.id = new Set();
     destino.id.add(m[1]);
@@ -206,18 +226,30 @@ function offsetDeDatosLocales(bytes) {
   return 30 + vista.getUint16(26, true) + vista.getUint16(28, true);
 }
 
-// Nombres de método de un .class, saltando el pool de constantes y los campos. Devuelve también
-// el descriptor y si es público: la lista enseña el descriptor y no todas las sobrecargas
-// repetidas. Un fichero raro devuelve [] en vez de reventar la pestaña.
-function metodosDeClase(bytes) {
+// Nombre de clase del pool de constantes: una referencia (tag 7) apunta a una cadena UTF-8 con
+// barras (`android/view/View`). La lista del jar usa puntos, así que se normaliza aquí.
+function nombreDeClase(utf8, referencias, indice) {
+  const nombre = utf8.get(referencias.get(indice));
+  if (!nombre || nombre.startsWith("[")) return null;
+  return nombre.replace(/\//g, ".");
+}
+
+// Lo que se lee de un `.class`: su nombre, el de su superclase y sus métodos. Los dos nombres
+// hacen falta para ofrecer los métodos heredados sin inflar todo el jar: de `Button` se sube a
+// `TextView`, de ahí a `View`, y cada clase se lee una sola vez. Devuelve también el descriptor
+// y si el método es público o estático: la lista enseña el descriptor y no las sobrecargas
+// repetidas. Un fichero raro devuelve una lista vacía en vez de reventar la pestaña.
+function infoDeClase(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  if (b.length < 10) return [];
+  const vacio = { nombre: null, superclase: null, metodos: [] };
+  if (b.length < 10) return vacio;
   const vista = vistaDe(b);
-  if (vista.getUint32(0, false) !== 0xcafebabe) return [];
+  if (vista.getUint32(0, false) !== 0xcafebabe) return vacio;
 
   let pos = 10;
   const total = vista.getUint16(8, false);
   const utf8 = new Map();
+  const referencias = new Map();
   for (let k = 1; k < total; k++) {
     const tag = vista.getUint8(pos);
     pos += 1;
@@ -231,18 +263,23 @@ function metodosDeClase(bytes) {
       pos += 8;
       k++; // long y double ocupan dos casillas del pool
     } else if (tag === 7 || tag === 8 || tag === 16 || tag === 19 || tag === 20) {
+      const referencia = vista.getUint16(pos, false);
+      if (tag === 7) referencias.set(k, referencia);
       pos += 2;
     } else if (tag === 15) {
       pos += 3;
     } else if (tag === 17 || tag === 18) {
       pos += 4;
     } else {
-      return [];
+      return vacio;
     }
   }
 
-  // access_flags, this_class, super_class e interfaces: los 2 bytes de `interfaces_count` también
-  // se saltan, que si no se leía como `fields_count` y la lista de métodos salía siempre vacía
+  // access_flags, this_class, super_class e interfaces antes de los campos. Los 2 bytes de
+  // `interfaces_count` también se saltan: si no, se leía como `fields_count` y la lista salía
+  // siempre vacía.
+  const nombre = nombreDeClase(utf8, referencias, vista.getUint16(pos + 2, false));
+  const superclase = nombreDeClase(utf8, referencias, vista.getUint16(pos + 4, false));
   pos += 8 + 2 * vista.getUint16(pos + 6, false);
   const campos = vista.getUint16(pos, false);
   pos += 2;
@@ -255,31 +292,36 @@ function metodosDeClase(bytes) {
       pos += 4 + vista.getUint32(pos, false);
     }
   }
-  if (pos + 2 > b.length) return [];
+  if (pos + 2 > b.length) return { nombre, superclase, metodos: [] };
   const cuantos = vista.getUint16(pos, false);
   pos += 2;
   const salida = [];
   for (let i = 0; i < cuantos; i++) {
-    if (pos + 6 > b.length) return salida;
+    if (pos + 6 > b.length) return { nombre, superclase, metodos: salida };
     const acceso = vista.getUint16(pos, false);
-    const nombre = utf8.get(vista.getUint16(pos + 2, false)) || "";
+    const mNombre = utf8.get(vista.getUint16(pos + 2, false)) || "";
     const descriptor = utf8.get(vista.getUint16(pos + 4, false)) || "";
     pos += 6;
     const atributos = vista.getUint16(pos, false);
     pos += 2;
     for (let j = 0; j < atributos; j++) {
-      if (pos + 6 > b.length) return salida;
+      if (pos + 6 > b.length) return { nombre, superclase, metodos: salida };
       pos += 2;
       pos += 4 + vista.getUint32(pos, false);
     }
-    if (!nombre) continue;
+    if (!mNombre) continue;
     salida.push({
-      nombre, descriptor,
+      nombre: mNombre, descriptor,
       publico: (acceso & 0x0001) !== 0,
       estatico: (acceso & 0x0008) !== 0,
     });
   }
-  return salida;
+  return { nombre, superclase, metodos: salida };
+}
+
+// La interfaz que ya usaba el editor y las pruebas: solo los métodos del `.class`.
+function metodosDeClase(bytes) {
+  return infoDeClase(bytes).metodos;
 }
 
 // ¿El cursor está dentro de un comentario o de una cadena? Se recorre el texto desde el principio
@@ -334,20 +376,111 @@ function enComentarioOcadena(antes) {
   return estadoDeComentario(antes) !== "codigo";
 }
 
+// Igual que `estadoDeComentario`, pero devuelve el texto con comentarios, cadenas y bloques de
+// texto tapados con espacios (los saltos de línea se conservan). Así una declaración escrita
+// dentro de un `//`, de un `/* … */` o de una cadena no puede convertirse en una sugerencia de
+// clase ni en el tipo de una variable. La longitud no cambia: los índices del editor siguen
+// valiendo para recortar por ámbitos.
+function sinComentariosJava(texto) {
+  const fuente = String(texto || "");
+  const salida = fuente.split("");
+  const ocultar = (desde, hasta) => {
+    for (let j = desde; j < hasta; j++) {
+      if (fuente[j] !== "\n" && fuente[j] !== "\r") salida[j] = " ";
+    }
+  };
+  let estado = "codigo";
+  let i = 0;
+  while (i < fuente.length) {
+    if (estado === "codigo") {
+      if (fuente.startsWith("\"\"\"", i)) { ocultar(i, i + 3); estado = "bloqueTexto"; i += 3; }
+      else if (fuente[i] === "\"") { ocultar(i, i + 1); estado = "cadena"; i++; }
+      else if (fuente[i] === "'") { ocultar(i, i + 1); estado = "caracter"; i++; }
+      else if (fuente.startsWith("//", i)) { ocultar(i, i + 2); estado = "linea"; i += 2; }
+      else if (fuente.startsWith("/*", i)) { ocultar(i, i + 2); estado = "bloque"; i += 2; }
+      else i++;
+      continue;
+    }
+    if (estado === "linea") {
+      if (fuente[i] === "\n") { estado = "codigo"; i++; continue; }
+      ocultar(i, i + 1); i++; continue;
+    }
+    if (estado === "bloque") {
+      if (fuente.startsWith("*/", i)) { ocultar(i, i + 2); estado = "codigo"; i += 2; }
+      else { ocultar(i, i + 1); i++; }
+      continue;
+    }
+    // cadena, carácter o bloque de texto: la barra inversa escapa al siguiente carácter
+    if (fuente[i] === "\\") { ocultar(i, Math.min(i + 2, fuente.length)); i += 2; continue; }
+    const fin = estado === "bloqueTexto" ? 3 : 1;
+    const cierre = estado === "bloqueTexto" ? "\"\"\"" : (estado === "cadena" ? "\"" : "'");
+    if (fuente.startsWith(cierre, i)) {
+      ocultar(i, i + fin); estado = "codigo"; i += fin;
+    } else { ocultar(i, i + 1); i++; }
+  }
+  return salida.join("");
+}
+
+// Ámbitos visibles desde el cursor, de dentro hacia fuera. Cada bloque `{ … }` abierto guarda su
+// cabecera (donde están los parámetros de un método o las variables de un `for`/`catch`) y los
+// tramos de código que están directamente en él, sin el cuerpo de los bloques anidados. Así una
+// declaración en `b()` no se cuela en `c()`, pero un campo de la clase sí se ve desde cualquier
+// método. El texto ya viene sin comentarios ni cadenas.
+function ambitosDe(texto) {
+  const marcos = [{ cabecera: 0, apertura: 0, directo: [] }];
+  let desde = 0;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i];
+    if (c === "{") {
+      // la cabecera empieza tras la última sentencia, llave o bloque cerrado de este nivel
+      let cabecera = desde;
+      for (let j = i - 1; j >= desde; j--) {
+        if (texto[j] === ";" || texto[j] === "{" || texto[j] === "}") { cabecera = j + 1; break; }
+      }
+      marcos[marcos.length - 1].directo.push([desde, cabecera]);
+      marcos.push({ cabecera, apertura: i, directo: [] });
+      desde = i + 1;
+    } else if (c === "}") {
+      marcos[marcos.length - 1].directo.push([desde, i]);
+      marcos.pop();
+      if (!marcos.length) marcos.push({ cabecera: 0, apertura: 0, directo: [] });
+      desde = i + 1;
+    }
+  }
+  marcos[marcos.length - 1].directo.push([desde, texto.length]);
+  return marcos.slice().reverse().map((marco) => {
+    const partes = marco.directo.slice();
+    if (marco.apertura > marco.cabecera) partes.unshift([marco.cabecera, marco.apertura]);
+    return partes;
+  });
+}
+
 // Tipo declarado de una variable local, un parámetro o un campo del propio buffer. Es lo que
 // convierte `v.` en `TextView.` sin adivinar: si no hay declaración, no se inventa la clase y el
-// contexto devuelve `null` (mejor ninguna lista que una lista de otro tipo). No cubre campos
-// heredados de otra clase ni tipos que solo existen en otro fichero; eso se queda como frontera.
+// contexto devuelve `null` (mejor ninguna lista que una lista de otro tipo). La búsqueda se
+// limita al ámbito del caret y a sus padres; no cubre campos heredados de otra clase ni tipos
+// que solo existen en otro fichero; eso se queda como frontera.
 function tipoDeVariable(texto, nombre, hasta) {
-  const fuente = String(texto || "").slice(0, hasta == null ? undefined : hasta);
+  const corte = hasta == null ? undefined : hasta;
+  const fuente = String(texto || "").slice(0, corte);
   if (!fuente || !nombre) return null;
+  const limpio = sinComentariosJava(fuente);
   const re = /(?:^|[^\w$])(?:\bfinal\s+)?((?:[A-Za-z_$][\w$]*\.)*[A-Z][\w$]*)(?:\s*<[^<>;{}()=]*>)?(?:\s*\[\s*\])?\s+([a-z_$][\w$]*)\s*(?=[=;,):]|$)/g;
-  let tipo = null;
-  let m;
-  while ((m = re.exec(fuente))) {
-    if (m[2] === nombre) tipo = m[1];
+  for (const partes of ambitosDe(limpio)) {
+    let tipo = null;
+    for (const [desde, hastaParte] of partes) {
+      if (hastaParte <= desde) continue;
+      // el `;` final cierra una declaración que termina justo en el borde del tramo
+      const tramo = limpio.slice(desde, hastaParte) + ";";
+      let m;
+      re.lastIndex = 0;
+      while ((m = re.exec(tramo))) {
+        if (m[2] === nombre) tipo = m[1];
+      }
+    }
+    if (tipo) return tipo.slice(tipo.lastIndexOf(".") + 1);
   }
-  return tipo ? tipo.slice(tipo.lastIndexOf(".") + 1) : null;
+  return null;
 }
 
 // La extensión decide el lenguaje del completado, y los dos contextos no se mezclan: un `.xml`
@@ -358,11 +491,12 @@ function esRutaXml(ruta) {
 }
 
 // Clases declaradas en el propio buffer (`class`, `interface`, `enum`, `record`): son los tipos
-// del proyecto que se pueden sugerir sin leer OPFS ni el jar.
+// del proyecto que se pueden sugerir sin leer OPFS ni el jar. Los comentarios y las cadenas se
+// tapan antes: `// class Falso` no declara nada.
 function clasesDeclaradas(texto) {
   const salida = [];
   const vistos = new Set();
-  for (const m of String(texto || "").matchAll(/\b(?:class|interface|enum|record)\s+([A-Z][\w$]*)/g)) {
+  for (const m of sinComentariosJava(texto).matchAll(/\b(?:class|interface|enum|record)\s+([A-Z][\w$]*)/g)) {
     if (vistos.has(m[1])) continue;
     vistos.add(m[1]);
     salida.push(m[1]);
@@ -409,6 +543,12 @@ function contextoDeCompletado(texto, cursor) {
   m = /(?:^|[^\w$.])(?:android\.)?R\.(\w+)\.(\w*)$/.exec(antes);
   if (m) return { modo: "valores", tipo: m[1], prefijo: m[2], desde: hasta - m[2].length, hasta };
 
+  // Nombre cualificado (`android.view.View.`): el punto delante de la clase no puede tomarse por
+  // un receptor de variable. Se prueba antes de la rama de minúsculas para que el paquete se
+  // conserve y el editor pueda elegir la entrada exacta del jar entre nombres repetidos.
+  m = /(?:^|[^\w$])((?:[a-z_$][\w$]*\.)*[A-Z][\w$]*)\.(\w*)$/.exec(antes);
+  if (m) return { modo: "metodos", clase: m[1], prefijo: m[2], desde: hasta - m[2].length, hasta };
+
   m = /(?:^|[^\w$])(?:this\.)?([a-z_$][\w$]*)\.(\w*)$/.exec(antes);
   if (m) {
     const tipo = tipoDeVariable(texto, m[1], hasta);
@@ -434,7 +574,8 @@ export {
   TIPO_POR_CARPETA, TIPO_POR_ETIQUETA,
   tipoDeCarpeta, nombreDeFicheroDeRecurso,
   recursosDeRutas, agregarValores, agregarIdsDeXml, recursosDeRJava,
+  sinComentariosXml, sinComentariosJava,
   buscarFinDirectorio, leerEntradasDirectorio, clasesDelJar, offsetDeDatosLocales,
-  metodosDeClase, enComentarioOcadena, estadoDeComentario, tipoDeVariable, esRutaXml,
+  metodosDeClase, infoDeClase, enComentarioOcadena, estadoDeComentario, tipoDeVariable, esRutaXml,
   clasesDeclaradas, clasesDeRutas, contextoDeCompletado,
 };

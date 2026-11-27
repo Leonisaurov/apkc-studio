@@ -485,9 +485,15 @@ function sugerenciasXml(ctx, datos) {
     if (!tipo) {
       const tipos = ["string", "color", "dimen", "layout", "drawable", "mipmap", "style",
         "menu", "xml", "array", "bool", "integer", "font", "raw", "anim"];
+      // `@` suelto o `@te` sin la barra: lo tecleado después de la arroba filtra los tipos, pero
+      // si no coincide con ninguno (`@tx`) se siguen ofreciendo todos. Antes el filtro global del
+      // popup comparaba `@te` con `@tipo/` y dejaba la lista vacía.
+      const escrito = String(ctx.prefijo || "").replace(/^@/, "").toLowerCase();
+      const filtrados = escrito ? tipos.filter((t) => t.includes(escrito)) : tipos;
+      const visibles = filtrados.length ? filtrados : tipos;
       return {
-        estado: `xml · tipos de recurso · ${tipos.length}`,
-        lista: tipos.map((t) => ({ texto: "@" + t + "/", insertar: "@" + t + "/",
+        estado: `xml · tipos de recurso · ${visibles.length}`,
+        lista: visibles.map((t) => ({ texto: "@" + t + "/", insertar: "@" + t + "/",
           pista: "referencia", clase: "referencia" })),
       };
     }

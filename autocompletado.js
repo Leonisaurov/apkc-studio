@@ -22,7 +22,7 @@
 import { hospedador, EDITOR, RUTA_JAR, estadoPestana } from "./pestana.js";
 import {
   buscarFinDirectorio, leerEntradasDirectorio, clasesDelJar, offsetDeDatosLocales,
-  metodosDeClase, contextoDeCompletado, agregarIdsDeXml, clasesDeclaradas, esRutaXml,
+  infoDeClase, contextoDeCompletado, agregarIdsDeXml, clasesDeclaradas, esRutaXml,
 } from "./autocompletado-datos.js";
 import {
   cargarRecursosProyecto, cargarClasesProyecto, invalidarRecursosProyecto, recursosEnCache,
@@ -78,10 +78,11 @@ export async function inflarConTope(bytes, tope, nombre) {
 
   const MAXIMO = 50;
 
-  let jar = null;               // { clases: Map(simple -> entrada), leidos, medida }
+  let jar = null;               // { clases, porSimple, rutas, leidos, medida }
   let jarFallo = null;          // motivo del último fallo al leer el jar
   let jarFalloCuando = 0;       // cuándo falló: si la página trae el jar después, se reintenta
-  const metodosVistos = new Map();
+  const metodosVistos = new Map(); // lista final por clase pedida (métodos propios + heredados)
+  const clasesLeidas = new Map();  // información de cada `.class` inflado, por offset local
   // Cuentas para poder medir el overhead sin abrir la pestaña: cuántas veces se pidió el índice
   // del jar, cuántos `.class` se inflaron y cuántos métodos salieron de la caché.
   let lecturasJar = 0;
@@ -114,9 +115,19 @@ export async function inflarConTope(bytes, tope, nombre) {
 
   // ---- el jar, por trozos ------------------------------------------------------------
 
+  // Los nombres simples se repiten en el jar (96 en android-34): `Manifest` vive en `android`
+  // y en `java.util.jar`. La entrada `android.*` manda en el completado corriente; las demás se
+  // guardan para ofrecerlas con su paquete y poder elegir la correcta por nombre cualificado.
+  function prioridadDeClase(ruta) {
+    if (ruta.startsWith("android.")) return 0;
+    if (ruta.startsWith("java.lang.")) return 1;
+    if (ruta.startsWith("java.")) return 2;
+    return 3;
+  }
+
   // El android.jar no se baja ni se copia: se pide su tamaño, la cola donde vive el EOCD y el
   // directorio central. Los nombres de clase salen de ahí; los de método, solo de la clase que se
-  // está completando.
+  // está completando y de sus superclases.
   async function cargarJar() {
     if (jar) return jar;
     // Si el jar no estaba, el aviso se queda, pero no para siempre: la página lo puede traer del
@@ -136,13 +147,23 @@ export async function inflarConTope(bytes, tope, nombre) {
       // el offset local de cada entrada es relativo al principio del fichero: sin pasarle el
       // inicio del directorio, `metodosDe` leería la cabecera local en un sitio equivocado y
       // `View.` salía con cero métodos (los nombres de clase sí se leían: van en el nombre)
-      const clases = clasesDelJar(leerEntradasDirectorio(directorio.bytes, fin.inicioDirectorio));
+      const clases = clasesDelJar(leerEntradasDirectorio(directorio.bytes));
       const leidos = (cola.bytes ? cola.bytes.length : 0) + (directorio.bytes ? directorio.bytes.length : 0);
-      jar = {
+      const porSimple = new Map();
+      const rutas = new Map();
+      for (const c of clases) {
         // la entrada del zip, con su ruta punteada: el lector de métodos necesita `local`,
         // `comprimido` y `metodo`, que viven en la entrada y no en el nombre de la clase
-        clases: new Map(clases.map((c) => [c.simple, Object.assign({}, c.entrada, { ruta: c.ruta })])),
-        leidos,
+        const entrada = Object.assign({}, c.entrada, { ruta: c.ruta });
+        if (!porSimple.has(c.simple)) porSimple.set(c.simple, []);
+        porSimple.get(c.simple).push(entrada);
+        rutas.set(c.ruta, entrada);
+      }
+      const preferidas = new Map([...porSimple].map(([simple, lista]) => [simple,
+        lista.slice().sort((a, b) => prioridadDeClase(a.ruta) - prioridadDeClase(b.ruta) ||
+          a.ruta.localeCompare(b.ruta))[0]]));
+      jar = {
+        clases: preferidas, porSimple, rutas, leidos,
         medida: {
           clases: clases.length, bytes: leidos, tamanoArchivo: vacio.tamano,
           ms: Math.round(performance.now() - t0),
@@ -156,22 +177,55 @@ export async function inflarConTope(bytes, tope, nombre) {
     }
   }
 
-  async function metodosDe(entrada) {
-    if (!entrada || !Number.isFinite(entrada.local)) return [];
-    // una clase se lee una vez aunque se teclee `View.`, `View.ge` y `View.getW`: la caché no
-    // depende del prefijo, solo de la entrada del zip
-    if (metodosVistos.has(entrada.local)) return metodosVistos.get(entrada.local);
+  // Infla un `.class` una sola vez, aunque aparezca en varias cadenas de herencia. La caché va
+  // por el offset de la entrada del zip, no por el prefijo tecleado.
+  async function leerClase(entrada) {
+    if (!entrada || !Number.isFinite(entrada.local)) return null;
+    if (clasesLeidas.has(entrada.local)) return clasesLeidas.get(entrada.local);
     lecturasMetodos++;
     const cabecera = await hospedador.rango(RUTA_JAR, entrada.local, 30);
     const desde = offsetDeDatosLocales(cabecera.bytes);
-    if (desde < 0) return [];
+    if (desde < 0) { clasesLeidas.set(entrada.local, null); return null; }
     const datos = await hospedador.rango(RUTA_JAR, entrada.local + desde, entrada.comprimido);
     const bytes = entrada.metodo === 8
       ? await inflarConTope(datos.bytes, MAX_CLASE, entrada.ruta || "sin ruta")
       : datos.bytes;
-    const metodos = bytes ? metodosDeClase(bytes) : [];
-    metodosVistos.set(entrada.local, metodos);
-    return metodos;
+    const info = bytes ? infoDeClase(bytes) : null;
+    clasesLeidas.set(entrada.local, info);
+    return info;
+  }
+
+  // Métodos públicos de una clase y de sus superclases. `TextView` declara `setText` y hereda
+  // `findViewById` de `View`; sin recorrer la cadena la lista estaba a medias. El coste se midió
+  // sobre el android.jar de android-34: 2 `.class` para `TextView`, 3 para `Button`, una media de
+  // 1,69 y una cadena máxima de 6; cada clase se infla una vez y se reutiliza en la caché.
+  async function metodosDe(entrada, indice) {
+    if (!entrada || !Number.isFinite(entrada.local)) return [];
+    if (metodosVistos.has(entrada.local)) return metodosVistos.get(entrada.local);
+    const vistos = new Set();
+    const recorridas = new Set();
+    const lista = [];
+    let actual = entrada;
+    while (actual && !recorridas.has(actual.local)) {
+      recorridas.add(actual.local);
+      const info = await leerClase(actual);
+      if (!info) break;
+      for (const m of info.metodos) {
+        // `<init>`/`<clinit>` no se llaman con un punto: el constructor se escribe con `new`.
+        // La subclase gana: el mismo nombre no se repite con el descriptor de la superclase.
+        if (!m.publico || m.nombre.startsWith("<") || vistos.has(m.nombre)) continue;
+        vistos.add(m.nombre);
+        lista.push({
+          texto: m.nombre, insertar: m.nombre,
+          pista: (m.estatico ? "static " : "") + m.descriptor, clase: "metodo",
+        });
+      }
+      if (!info.superclase) break;
+      const simple = info.superclase.slice(info.superclase.lastIndexOf(".") + 1);
+      actual = indice.rutas.get(info.superclase) || indice.clases.get(simple) || null;
+    }
+    metodosVistos.set(entrada.local, lista);
+    return lista;
   }
 
   // ---- qué se sugiere ----------------------------------------------------------------
@@ -241,7 +295,17 @@ export async function inflarConTope(bytes, tope, nombre) {
       let sinJar = "";
       try {
         const indice = await cargarJar();
-        for (const c of indice.clases.keys()) pistas.set(c, indice.clases.get(c).ruta);
+        for (const [simple, lista] of indice.porSimple) {
+          const elegida = indice.clases.get(simple);
+          pistas.set(simple, elegida.ruta);
+          // Alternativas cualificadas: `Manifest` resuelve la de `android`, pero `java.util.jar.Manifest`
+          // sigue estando en la lista para quien quiera esa otra clase.
+          for (const entrada of lista) {
+            if (entrada !== elegida && !pistas.has(entrada.ruta)) {
+              pistas.set(entrada.ruta, entrada.ruta);
+            }
+          }
+        }
       } catch (e) {
         sinJar = (e && e.message) || String(e);
       }
@@ -262,20 +326,13 @@ export async function inflarConTope(bytes, tope, nombre) {
       return { estado, lista };
     }
     const indice = await cargarJar();
-    const entrada = indice.clases.get(ctx.clase);
+    // Un nombre cualificado elige la entrada exacta del jar; uno simple, la preferida. Así
+    // `Manifest.` no acaba en los métodos de `java.util.jar.Manifest` por el orden del zip.
+    const simple = ctx.clase.slice(ctx.clase.lastIndexOf(".") + 1);
+    const entrada = indice.rutas.get(ctx.clase) || indice.clases.get(ctx.clase) ||
+      indice.clases.get(simple);
     if (!entrada) return { estado: `sin ${ctx.clase} en el android.jar`, lista: [] };
-    const metodos = await metodosDe(entrada);
-    const vistos = new Set();
-    const lista = [];
-    for (const m of metodos) {
-      // `<init>`/`<clinit>` no se llaman con un punto: el constructor se escribe con `new`
-      if (!m.publico || m.nombre.startsWith("<") || vistos.has(m.nombre)) continue;
-      vistos.add(m.nombre);
-      lista.push({
-        texto: m.nombre, insertar: m.nombre,
-        pista: (m.estatico ? "static " : "") + m.descriptor, clase: "metodo",
-      });
-    }
+    const lista = await metodosDe(entrada, indice);
     lista.sort((a, b) => a.texto.localeCompare(b.texto));
     return { estado: `métodos de ${entrada.ruta} · ${lista.length}`, lista };
   }
@@ -376,7 +433,12 @@ export async function inflarConTope(bytes, tope, nombre) {
     }
     if (mio !== generacion) return;
     contexto = ctx;
-    candidatos = conPrefijo(resultado.lista, ctx.prefijo);
+    // Tras `@` sin barra (`@`, `@te`, `@tx`) `sugerenciasXml` ya ha filtrado los tipos por lo
+    // tecleado y ha conservado todos si no hay coincidencia: volver a filtrar por `@te` aquí
+    // dejaría la lista vacía.
+    candidatos = ctx.modo === "referencia" && !ctx.tipo
+      ? resultado.lista
+      : conPrefijo(resultado.lista, ctx.prefijo);
     activo = 0;
     const total = resultado.lista.length;
     const nota = total > candidatos.length ? `${candidatos.length} de ${total}` : `${total}`;
@@ -394,11 +456,27 @@ export async function inflarConTope(bytes, tope, nombre) {
     }
   }
 
+  // El contexto se capturó al abrir la lista, pero el caret puede haberse movido después con
+  // ArrowLeft, Home, un clic o una selección sin que llegara `input`. Se recalcula sobre el buffer
+  // y el caret actuales; solo se acepta si sigue siendo el mismo contexto y el mismo rango.
+  function contextoActual() {
+    return esFicheroXml()
+      ? contextoXml(area.value, area.selectionStart)
+      : contextoDeCompletado(area.value, area.selectionStart);
+  }
+
+  function mismoContexto(a, b) {
+    return !!a && !!b && a.modo === b.modo && a.desde === b.desde && a.hasta === b.hasta &&
+      a.prefijo === b.prefijo && a.clase === b.clase && a.tipo === b.tipo &&
+      a.variable === b.variable;
+  }
+
   function aceptar(elegido) {
     if (cargando()) { cerrar(); return; }
     const c = elegido || candidatos[activo];
-    const ctx = contexto;
-    if (!c || !ctx) { cerrar(); return; }
+    if (!c || !contexto) { cerrar(); return; }
+    const ctx = contextoActual();
+    if (!mismoContexto(contexto, ctx)) { cerrar(); return; }
     cerrar();
     const desde = ctx.desde;
     const hasta = ctx.hasta;
@@ -480,7 +558,7 @@ export async function inflarConTope(bytes, tope, nombre) {
         // la página puede guardar o cambiar el jar (SDK local, .zip oficial): el índice cacheado
         // y el aviso de «sin jar» se tiran para volver a leerlo
         olvidarJar: () => {
-          jar = null; jarFallo = null; metodosVistos.clear();
+          jar = null; jarFallo = null; metodosVistos.clear(); clasesLeidas.clear();
           lecturasJar = 0; lecturasMetodos = 0;
         },
         textoSinJar: sinJar,
@@ -489,7 +567,8 @@ export async function inflarConTope(bytes, tope, nombre) {
         medida: () => ({
           jar: jar ? { clases: jar.medida.clases, bytes: jar.medida.bytes, ms: jar.medida.ms,
             lecturas: lecturasJar } : null,
-          metodos: { leidos: lecturasMetodos, enCache: metodosVistos.size },
+          metodos: { leidos: lecturasMetodos, enCache: metodosVistos.size,
+            clasesLeidas: clasesLeidas.size },
           recursos: { nombres: totalDeNombres(recursosEnCache()),
             tipos: Object.keys(recursosEnCache()).length },
         }),
