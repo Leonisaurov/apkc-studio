@@ -287,21 +287,30 @@ export const Historial = (() => {
   async function renombrarBajo(ventana, de, a) {
     const db = await abrirDB();
     if (!db) return false;
-    const prefijo = String(ventana) + "|" + String(de);
+    // B6: un prefijo de texto remapea `/resguardo/Main.java` al renombrar `/res`. Exigimos que
+    // lo que sigue al prefijo sea el final de la clave o un separador `/`, igual que hace
+    // `pestana.js` con los documentos; la raíz (`/`) es el único prefijo sin separador propio.
+    const origen = String(de).replace(/\/+$/, "") || "/";
+    const destino = String(a).replace(/\/+$/, "");
+    const esRaiz = origen === "/";
+    const prefijo = String(ventana) + "|" + origen;
     return new Promise((resolver) => {
       try {
         const almacen = transaccion(db, "readwrite");
         const peticion = almacen.getAll();
         peticion.onsuccess = () => {
           for (const dato of peticion.result || []) {
-            if (!String(dato.clave).startsWith(prefijo)) continue;
-            const sufijo = String(dato.clave).slice(prefijo.length);
-            const nuevaRuta = String(a) + sufijo;
+            const claveVieja = String(dato.clave);
+            if (!claveVieja.startsWith(prefijo)) continue;
+            const sufijo = claveVieja.slice(prefijo.length);
+            if (sufijo && !esRaiz && !sufijo.startsWith("/")) continue;
+            // `destino` ya llegó sin la barra final, así que el separador va en `sufijo`
+            const nuevaRuta = esRaiz ? "/" + sufijo : destino + sufijo;
             dato.clave = String(ventana) + "|" + nuevaRuta;
             dato.ruta = nuevaRuta;
             dato.arbol.ruta = nuevaRuta;
             almacen.put(dato);
-            almacen.delete(String(ventana) + "|" + String(de) + sufijo);
+            almacen.delete(claveVieja);
           }
         };
         const tx = almacen.transaction;

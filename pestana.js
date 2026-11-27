@@ -372,6 +372,11 @@ const EDITOR = {
     actualizarCursor();
   },
 
+  // B2/B3: los módulos que escriben o diagnostican desde fuera necesitan saber si el buffer
+  // todavía pertenece al fichero anterior. Es solo una lectura: no cambia ninguna decisión de
+  // quien ya consultaba `cargandoDocumento` directamente.
+  estadoCarga() { return cargandoDocumento; },
+
   texto() { return document.getElementById("codigo").value; },
 
   poner(texto) {
@@ -1077,12 +1082,28 @@ async function recibirRemoto(msg) {
   if (msg.tipo === "proyecto") {
     await hospedador.refrescar(PROYECTO)
       .catch((e) => falloSilencioso("refrescar el espejo tras crear un proyecto en otra ventana", e));
+    const activa = DOCUMENTOS.activa;
     for (const doc of DOCUMENTOS.lista) {
       if (doc.sucio) doc.remotoEliminado = true;
       else doc.texto = null;
     }
     await refrescarArbol();
-    nota("otra ventana creó un proyecto; el árbol se ha actualizado");
+    // B7: poner `texto = null` no basta: el textarea sigue con el buffer del proyecto anterior y
+    // un Ctrl+S lo escribiría en la ruta nueva. La activa limpia se relee con la misma guardia de
+    // carga que una activación normal. La activa sucia conserva su texto: es trabajo sin guardar.
+    const doc = activa ? documentoDe(activa) : null;
+    if (doc && !doc.sucio) {
+      const turno = ++activacion;
+      cargandoDocumento += 1;
+      bloquearTecleo();
+      try {
+        await cargarDocumentoEnEditor(doc, activa, turno);
+      } finally {
+        cargandoDocumento -= 1;
+        bloquearTecleo();
+      }
+    }
+    nota("otra ventana creó un proyecto; el árbol y el fichero activo se han actualizado");
   }
 }
 
@@ -1542,6 +1563,10 @@ function limpiarEstadoEditor() {
   estadoPestana.ruta = null;
   estadoPestana.sucio = false;
   ARBOL.abiertos.clear();
+  // B3 (gestor): el filtro del explorador no es estado del proyecto. Si sobrevive a crear o
+  // importar, el siguiente `refrescarArbol()` enseña un árbol vacío sin motivo aparente.
+  const filtro = document.getElementById("filtro-arbol");
+  if (filtro) filtro.value = "";
   EDITOR.poner("");
   renderPestanas();
   renderHistorial();
@@ -2632,48 +2657,52 @@ function nota(texto) {
 
 async function firmar() {
   const cfg = KEYSTORES.firmar;
-  const k = await prepararKeystore(cfg);
-  if (!k) return;
-  const entrada = document.getElementById("apk-a-firmar");
-  const origen = (entrada.value || PROYECTO + "/build/app.apk").trim();
-  const esAab = /\.aab$/i.test(origen);
-  const destino = PROYECTO + "/build/firmado." + (esAab ? "aab" : "apk");
-  const v4 = document.getElementById("v4-firmar").checked;
-  nota("firmando " + origen + " con " + k.alias + " (no sale de esta pestaña)");
-  // `sign` escribe `firmado.*.tmp` junto al destino y no crea la carpeta. Si el proyecto no se
-  // compiló nunca, build/ no existe: se crea con un fichero vacío (escribir crea los padres) y se
-  // borra antes de firmar.
-  await hospedador.escribir(PROYECTO + "/build/.carpeta", new Uint8Array(0));
-  await hospedador.limpiar(PROYECTO + "/build/.carpeta");
-  const argv = ["sign", "--keystore", k.ruta, "--storepass", k.pass,
-    "--keyalias", k.alias, "--v4=" + (v4 ? "true" : "false")];
-  if (document.getElementById("usar-rotacion").checked) {
-    if (esAab) { nota("un .aab no lleva bloque v3/v3.1: la rotación es para apk"); return; }
-    const passV = document.getElementById("storepass-viejo").value;
-    const aliasV = (document.getElementById("keyalias-viejo").value || "androiddebugkey").trim();
-    const rotMin = (document.getElementById("rotation-min-sdk").value || "33").trim();
-    if (!passV) { nota("falta la contraseña del keystore viejo para la rotación"); return; }
-    if (!(await hospedador.leer(RUTA_LINAJE)).bytes) {
-      nota("crea el linaje antes de firmar con rotación");
-      return;
+  // La limpieza va en `finally`, no detrás de `correr()`: si la pasada falla o lanza (por
+  // ejemplo, un `refrescarArbol()` que revienta), la clave no puede quedarse en el campo.
+  // Se borran `#storepass-firmar` (`cfg.pass`) y `#storepass-viejo` si hubo rotación.
+  try {
+    const k = await prepararKeystore(cfg);
+    if (!k) return;
+    const entrada = document.getElementById("apk-a-firmar");
+    const origen = (entrada.value || PROYECTO + "/build/app.apk").trim();
+    const esAab = /\.aab$/i.test(origen);
+    const destino = PROYECTO + "/build/firmado." + (esAab ? "aab" : "apk");
+    const v4 = document.getElementById("v4-firmar").checked;
+    nota("firmando " + origen + " con " + k.alias + " (no sale de esta pestaña)");
+    // `sign` escribe `firmado.*.tmp` junto al destino y no crea la carpeta. Si el proyecto no se
+    // compiló nunca, build/ no existe: se crea con un fichero vacío (escribir crea los padres) y se
+    // borra antes de firmar.
+    await hospedador.escribir(PROYECTO + "/build/.carpeta", new Uint8Array(0));
+    await hospedador.limpiar(PROYECTO + "/build/.carpeta");
+    const argv = ["sign", "--keystore", k.ruta, "--storepass", k.pass,
+      "--keyalias", k.alias, "--v4=" + (v4 ? "true" : "false")];
+    if (document.getElementById("usar-rotacion").checked) {
+      if (esAab) { nota("un .aab no lleva bloque v3/v3.1: la rotación es para apk"); return; }
+      const passV = document.getElementById("storepass-viejo").value;
+      const aliasV = (document.getElementById("keyalias-viejo").value || "androiddebugkey").trim();
+      const rotMin = (document.getElementById("rotation-min-sdk").value || "33").trim();
+      if (!passV) { nota("falta la contraseña del keystore viejo para la rotación"); return; }
+      if (!(await hospedador.leer(RUTA_LINAJE)).bytes) {
+        nota("crea el linaje antes de firmar con rotación");
+        return;
+      }
+      argv.push("--lineage", RUTA_LINAJE, "--old-keystore", RUTA_VIEJO,
+        "--old-storepass", passV, "--old-keyalias", aliasV, "--rotation-min-sdk", rotMin);
     }
-    argv.push("--lineage", RUTA_LINAJE, "--old-keystore", RUTA_VIEJO,
-      "--old-storepass", passV, "--old-keyalias", aliasV, "--rotation-min-sdk", rotMin);
-  }
-  argv.push("--out", destino, origen);
-  const r = await correr(argv);
-  // la contraseña se limpia también cuando falla: un campo con la clave abierta en una pestaña
-  // que se queda delante no es un detalle de estilo
-  const campoPass = document.getElementById(cfg.pass);
-  if (campoPass) campoPass.value = "";
-  const campoViejo = document.getElementById("storepass-viejo");
-  if (campoViejo) campoViejo.value = "";
-  if (r && r.codigo === 0) {
-    // el verify es un paso interno: no pisa `#ultimo-codigo` ni cambia lo que repite Ctrl+Enter
-    const v = await correr(["verify", destino], { recordar: false });
-    await descargar(destino);
-    await ofrecerDescarga(destino + ".idsig", "descargar-idsig");
-    if (v && v.codigo === 0) nota("firmado y verificado: " + destino.split("/").pop());
+    argv.push("--out", destino, origen);
+    const r = await correr(argv);
+    if (r && r.codigo === 0) {
+      // el verify es un paso interno: no pisa `#ultimo-codigo` ni cambia lo que repite Ctrl+Enter
+      const v = await correr(["verify", destino], { recordar: false });
+      await descargar(destino);
+      await ofrecerDescarga(destino + ".idsig", "descargar-idsig");
+      if (v && v.codigo === 0) nota("firmado y verificado: " + destino.split("/").pop());
+    }
+  } finally {
+    const campoPass = document.getElementById(cfg.pass);
+    if (campoPass) campoPass.value = "";
+    const campoViejo = document.getElementById("storepass-viejo");
+    if (campoViejo) campoViejo.value = "";
   }
 }
 
@@ -3498,60 +3527,65 @@ async function intercambiarTrasCompilar() {
 // `opciones.incremental` manda siempre para que la prueba pueda pedir un build completo sin
 // tener que tocar la casilla.
 async function compilarCon(k, tipo, opciones = {}) {
-  const v4 = document.getElementById("v4-compilar").checked;
-  const version = (document.getElementById("sdk-version").value || "34").trim();
-  const codename = (document.getElementById("codename").value || "14").trim();
-  const casillaInc = document.getElementById("inc-compilar");
-  const inc = opciones.incremental === undefined
-    ? (casillaInc ? casillaInc.checked : true)
-    : opciones.incremental !== false;
-  // lo que se ve en el editor es lo que se compila: el build no lee el textarea (ver
-  // guardarParaCompilar). El motivo de un fallo al guardar ya lo dejó en la barra.
-  const guardados = await guardarParaCompilar();
-  // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
-  if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
-  if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
-  await hospedador.cwd(PROYECTO);
-  const argv = ["build"];
-  if (inc) argv.push("--inc");
-  argv.push("--linker", "go", "--compiler", "go",
-    "--android-jar", RUTA_JAR, "--sdk-version", version, "--codename", codename,
-    "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
-    "--v4=" + (v4 ? "true" : "false"));
-  // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
-  const r = await correr(argv, { build: tipo });
-  // la contraseña de release no se queda escrita aunque el build falle
-  if (tipo !== "debug") {
-    const campoPass = document.getElementById(KEYSTORES.compilar.pass);
-    if (campoPass) campoPass.value = "";
-  }
-  // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
-  // resultado, que es lo que la persona mira cuando vuelve a la pestaña
-  if (!r || r.codigo !== 0) nota("la compilación falló; el motivo está en la consola");
-  else nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
-  if (r && r.codigo === 0) {
-    await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
-    await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
-    await verificarLoCompilado();
-    // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
-    // falla se dice en la barra, pero no se invalida un build que ya salió bien
-    try {
-      const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk", { tipo });
-      if (meta && typeof document !== "undefined") {
-        document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+  // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
+  // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
+  // La rama `debug` no toca el campo, igual que antes.
+  try {
+    const v4 = document.getElementById("v4-compilar").checked;
+    const version = (document.getElementById("sdk-version").value || "34").trim();
+    const codename = (document.getElementById("codename").value || "14").trim();
+    const casillaInc = document.getElementById("inc-compilar");
+    const inc = opciones.incremental === undefined
+      ? (casillaInc ? casillaInc.checked : true)
+      : opciones.incremental !== false;
+    // lo que se ve en el editor es lo que se compila: el build no lee el textarea (ver
+    // guardarParaCompilar). El motivo de un fallo al guardar ya lo dejó en la barra.
+    const guardados = await guardarParaCompilar();
+    // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
+    if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
+    if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
+    await hospedador.cwd(PROYECTO);
+    const argv = ["build"];
+    if (inc) argv.push("--inc");
+    argv.push("--linker", "go", "--compiler", "go",
+      "--android-jar", RUTA_JAR, "--sdk-version", version, "--codename", codename,
+      "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
+      "--v4=" + (v4 ? "true" : "false"));
+    // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
+    const r = await correr(argv, { build: tipo });
+    // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
+    // resultado, que es lo que la persona mira cuando vuelve a la pestaña
+    if (!r || r.codigo !== 0) nota("la compilación falló; el motivo está en la consola");
+    else nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
+    if (r && r.codigo === 0) {
+      await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
+      await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
+      await verificarLoCompilado();
+      // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
+      // falla se dice en la barra, pero no se invalida un build que ya salió bien
+      try {
+        const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk", { tipo });
+        if (meta && typeof document !== "undefined") {
+          document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+        }
+      } catch (e) {
+        nota("el build salió bien, pero no se pudo guardar la última apk: " +
+          (e && e.message ? e.message : e));
       }
-    } catch (e) {
-      nota("el build salió bien, pero no se pudo guardar la última apk: " +
-        (e && e.message ? e.message : e));
+      // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
+      // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
+      // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
+      const casillaHotswap = document.getElementById("hotswap-compilar");
+      if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
+      else await previsualizarLoCompilado();
     }
-    // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
-    // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
-    // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
-    const casillaHotswap = document.getElementById("hotswap-compilar");
-    if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
-    else await previsualizarLoCompilado();
+    return r;
+  } finally {
+    if (tipo !== "debug") {
+      const campoPass = document.getElementById(KEYSTORES.compilar.pass);
+      if (campoPass) campoPass.value = "";
+    }
   }
-  return r;
 }
 
 // La vista previa después de compilar: `apkc preview` lee el apk recién escrito y devuelve una

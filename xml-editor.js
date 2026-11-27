@@ -417,8 +417,12 @@ function contextoXml(texto, cursor) {
   if (ultimo && !ultimo.igual && base + analisis.fin === hasta) {
     return { modo: "atributo", prefijo: ultimo.nombre, desde: base + ultimo.inicio, hasta };
   }
-  if (ultimo && ultimo.igual && /=\s*$/.test(cuerpo) && !ultimo.comilla) {
-    return { modo: "valor", atributo: ultimo.nombre, prefijo: "", desde: hasta, hasta };
+  // Un valor sin comillas también es un valor: `android:text=@string/app` debe completar la
+  // referencia, no ofrecer nombres de atributo como si el `=` no llevara nada detrás. El cuerpo
+  // analizado llega solo hasta el cursor, así que `fin` es el final del valor en tecleo.
+  if (ultimo && ultimo.igual && !ultimo.comilla && base + analisis.fin === hasta) {
+    return clasificarValor(ultimo.nombre, ultimo.valor,
+      base + ultimo.valorDesde, base + analisis.fin);
   }
   // posición de nombre de atributo: lo tecleado desde el final del último atributo
   const cola = cuerpo.slice(analisis.fin);

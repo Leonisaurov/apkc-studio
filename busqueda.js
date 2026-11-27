@@ -1,7 +1,25 @@
 // Barra de búsqueda, reemplazo e ir a línea del editor. Se monta con las piezas que le
 // pasa pestana.js para no importar el orquestador desde aquí.
 
+// `String.replace` interpreta `$&`, `` $` ``, `$'` y `$$` en el texto de reemplazo: lo que la
+// persona escribió en la barra no es un patrón. Pasar una función lo inserta tal cual, y sigue
+// siendo una función pura para poder probarla sin DOM.
+export function reemplazarEnTexto(texto, patron, nuevo) {
+  return String(texto).replace(patron, () => nuevo);
+}
+
 export function crearBusqueda({ EDITOR, actualizarCursor, irALinea }) {
+  // Con una pestaña abriéndose, el textarea todavía tiene el buffer del fichero anterior: las
+  // tres operaciones que lo leen o escriben consultan la misma guardia que el tecleo directo.
+  function cargando() {
+    return typeof EDITOR.estadoCarga === "function" && EDITOR.estadoCarga() > 0;
+  }
+
+  function avisoCarga() {
+    const estado = document.getElementById("buscar-estado");
+    if (estado) estado.textContent = "espera a que se abra el fichero";
+  }
+
   // --- buscar, reemplazar e ir a línea --------------------------------------------------------
   // La barra es del editor, no del navegador: buscar dentro de un fuente no puede abrir el panel
   // de búsqueda de la página, que no conoce el resaltado ni el undo tree.
@@ -37,6 +55,7 @@ export function crearBusqueda({ EDITOR, actualizarCursor, irALinea }) {
     const campo = document.getElementById("buscar-texto");
     const estado = document.getElementById("buscar-estado");
     if (!area || !campo) return false;
+    if (cargando()) { avisoCarga(); return false; }
     const aguja = campo.value;
     if (!aguja) return false;
     const pajar = area.value.toLowerCase();
@@ -64,6 +83,7 @@ export function crearBusqueda({ EDITOR, actualizarCursor, irALinea }) {
     const aguja = (document.getElementById("buscar-texto") || {}).value || "";
     const nuevo = (document.getElementById("reemplazar-texto") || {}).value || "";
     if (!area || !aguja) return;
+    if (cargando()) { avisoCarga(); return; }
     const elegido = area.value.slice(area.selectionStart, area.selectionEnd);
     if (elegido.toLowerCase() !== aguja.toLowerCase()) {
       if (!buscarSiguiente(false)) return;
@@ -79,13 +99,14 @@ export function crearBusqueda({ EDITOR, actualizarCursor, irALinea }) {
     const nuevo = (document.getElementById("reemplazar-texto") || {}).value || "";
     const estado = document.getElementById("buscar-estado");
     if (!area || !aguja) return;
+    if (cargando()) { avisoCarga(); return; }
     const patron = new RegExp(aguja.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
     const cuantos = (area.value.match(patron) || []).length;
     if (!cuantos) {
       if (estado) estado.textContent = "sin coincidencias";
       return;
     }
-    EDITOR.cambiar(0, area.value.length, area.value.replace(patron, nuevo));
+    EDITOR.cambiar(0, area.value.length, reemplazarEnTexto(area.value, patron, nuevo));
     if (estado) estado.textContent = cuantos + " reemplazadas";
     actualizarCursor();
   }

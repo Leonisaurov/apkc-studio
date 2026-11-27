@@ -11,7 +11,7 @@
 // Los errores de un lenguaje no se mezclan con los del otro: cada fila lleva su origen (`Java` o
 // `XML`) y cambiar de fichero reemplaza la lista entera. Ambos comparten el debounce de 350 ms,
 // el mismo formato `archivo:línea:columna` (§200) y la misma capa de subrayado.
-import { hospedador, estadoPestana, DOCUMENTOS, RUTA_JAR, irALinea } from "./pestana.js";
+import { hospedador, EDITOR, estadoPestana, DOCUMENTOS, RUTA_JAR, irALinea } from "./pestana.js";
 import { cargarRecursosProyecto } from "./recursos-proyecto.js";
 import { diagnosticarXml } from "./xml-editor.js";
 
@@ -56,6 +56,10 @@ import { diagnosticarXml } from "./xml-editor.js";
   // una mutación del proyecto (guardar, crear, mover, importar) o un cambio en la R.java que dejó
   // un build puede cambiar el diagnóstico aunque el texto del editor sea el mismo: se invalida.
   document.addEventListener("apkc:proyecto-cambio", () => { ultimaLimpia = null; });
+  // B4: invalidar la caché sin reprogramar dejaba el veredicto anterior (incluso «sin errores»)
+  // congelado hasta que la persona tecleara o cambiara de pestaña. El primer oyente sigue
+  // limpiando la clave; este lanza la pasada nueva que la invalidación pide.
+  document.addEventListener("apkc:proyecto-cambio", programar);
 
   // El resalto y el textarea comparten fuente y padding (10px 12px en style.css); el alto de
   // línea se pregunta al navegador para no copiar aquí el valor de la variable del tema.
@@ -205,6 +209,18 @@ import { diagnosticarXml } from "./xml-editor.js";
     temporizador = setTimeout(verificar, ESPERA);
   }
 
+  // B2/B3: al abrir una pestaña la ruta activa ya es la nueva, pero el textarea todavía tiene el
+  // buffer anterior. La guardia que expone `EDITOR` es la misma que protege guardar y teclear.
+  function cargando() {
+    return typeof EDITOR.estadoCarga === "function" && EDITOR.estadoCarga() > 0;
+  }
+
+  // Una pasada asíncrona solo puede pintar si nadie ha cambiado el buffer, la ruta o la serie
+  // mientras corría; si no, sus errores pertenecen al fichero anterior.
+  function vigente(mio, texto, ruta) {
+    return mio === serie && !cargando() && area.value === texto && rutaActiva() === ruta;
+  }
+
   function rutaActiva() {
     return estadoPestana.ruta || (DOCUMENTOS && DOCUMENTOS.activa) || "";
   }
@@ -223,7 +239,7 @@ import { diagnosticarXml } from "./xml-editor.js";
     return cargarRecursosProyecto()
       .catch(() => ({}))
       .then((recursos) => {
-        if (mio !== serie) return;
+        if (!vigente(mio, texto, ruta)) return;
         const encontrados = diagnosticarXml(texto, { archivo: ruta, recursos });
         errores = encontrados.map((e) => ({
           ...e,
@@ -242,6 +258,16 @@ import { diagnosticarXml } from "./xml-editor.js";
 
   async function verificar() {
     clearTimeout(temporizador);
+    if (cargando()) {
+      // el buffer no es del fichero activo: se invalida lo que estuviera en curso, se vacía el
+      // panel y se sigue intentando (no hay evento propio cuando termina la lectura de OPFS)
+      serie++;
+      errores = [];
+      pintar();
+      estado.textContent = "abriendo el fichero: esperando para comprobar…";
+      programar();
+      return;
+    }
     if (enCurso) {
       // una pasada vieja no puede pintar su resultado encima de la nueva: se invalida su serie
       serie++;
@@ -326,7 +352,7 @@ import { diagnosticarXml } from "./xml-editor.js";
       if (r && r.tipo === "error") throw new Error(r.error);
       const dato = leerJson(r && r.consola);
       if (!dato) throw new Error("apkc check no devolvió JSON");
-      if (mio !== serie) return;
+      if (!vigente(mio, texto, ruta)) return;
       // D6: toda fila dice dónde. Si `apkc` trae `posicion` se respeta; si el error nació en el
       // parser y solo hay línea, se compone `archivo:línea` con el nombre real del fichero (el
       // temporal solo saldría si no hubiera nombre, y el mensaje no repite esa posición).
@@ -348,7 +374,7 @@ import { diagnosticarXml } from "./xml-editor.js";
       pintar();
       ultimaLimpia = errores.length ? null : { ...clave, estado: estado.textContent };
     } catch (e) {
-      if (mio === serie) {
+      if (vigente(mio, texto, ruta)) {
         errores = [];
         ultimaLimpia = null;
         pintar();

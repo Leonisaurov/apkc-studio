@@ -96,6 +96,13 @@ export async function inflarConTope(bytes, tope, nombre) {
   let activo = 0;
   let contexto = null;
 
+  // B2: el keydown de esta lista va en captura, así que se salta el rechazo de tecleo del editor
+  // mientras se abre una pestaña. Sin esta guardia, Enter/Tab podían insertar el buffer anterior
+  // y Ctrl+Espacio mezclaba el contexto del fichero viejo con la ruta del nuevo.
+  function cargando() {
+    return typeof EDITOR.estadoCarga === "function" && EDITOR.estadoCarga() > 0;
+  }
+
   const sinJar = () => "sin android.jar en OPFS: las clases y los métodos del jar no se pueden " +
     "sugerir (los recursos del proyecto sí, que salen de res/ y de R.java, y nada de esto usa la red)";
 
@@ -349,6 +356,7 @@ export async function inflarConTope(bytes, tope, nombre) {
   }
 
   async function sugerir() {
+    if (cargando()) { cerrar(); return; }
     const mio = ++generacion;
     const enXml = esFicheroXml();
     const ctx = enXml
@@ -387,6 +395,7 @@ export async function inflarConTope(bytes, tope, nombre) {
   }
 
   function aceptar(elegido) {
+    if (cargando()) { cerrar(); return; }
     const c = elegido || candidatos[activo];
     const ctx = contexto;
     if (!c || !ctx) { cerrar(); return; }
@@ -409,6 +418,12 @@ export async function inflarConTope(bytes, tope, nombre) {
   // paleta, Ctrl+G y los atajos de la página siguen funcionando con la lista abierta).
   document.addEventListener("keydown", (e) => {
     if (document.activeElement !== area) return;
+    if (cargando()) {
+      // el editor ya avisa de que hay que esperar; aquí solo cerramos para que ni Enter ni Tab
+      // lleguen a `aceptar()` y escriban sobre un buffer que no es del fichero activo
+      if (abierta) cerrar();
+      return;
+    }
     if (!abierta) {
       if (e.key === " " && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
