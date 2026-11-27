@@ -482,6 +482,59 @@ export function modeloParaEmulador(modelo, ancho, alto) {
   return modeloConPantalla(modeloConMinimos(modelo), ancho, alto);
 }
 
+// Los controles de ancho fijo no crecen con la pantalla: en el cell un Button de 80dp sigue
+// midiendo unos 80 px en una pantalla de 960 px, mientras que el campo a su lado ocupa el
+// hueco. `modeloConPantalla` escala todos los rectángulos por eje y ensancha el botón hasta
+// 213 px; aquí se devuelve a esos controles su medida declarada y se reparte el resto a sus
+// hermanos de texto. Solo se aplica al ensanchar, es una transformación de vista y no muta
+// el modelo entrado. La posición a la derecha se ancla al borde de la pantalla destino.
+const WIDGETS_DE_ANCHO_FIJO = /^(?:Button|ImageButton|CheckBox|RadioButton|ToggleButton|Switch|ImageView|ProgressBar|SeekBar|RatingBar|Spinner)$/;
+export function modeloParaFramebuffer(modelo, ancho, alto) {
+  const escalado = modeloParaEmulador(modelo, ancho, alto);
+  if (!escalado || escalado === modelo || !modelo || typeof modelo !== "object") return escalado;
+  const pantalla = modelo.pantalla && typeof modelo.pantalla === "object" ? modelo.pantalla : {};
+  const baseAncho = Number.isFinite(Number(pantalla.ancho)) && Number(pantalla.ancho) > 0
+    ? Number(pantalla.ancho) : PANTALLA_POR_DEFECTO.ancho;
+  const destinoAncho = escalado.pantalla && Number.isFinite(Number(escalado.pantalla.ancho))
+    ? Number(escalado.pantalla.ancho) : baseAncho;
+  if (!(destinoAncho > baseAncho)) return escalado;
+  const visitar = (n, o) => {
+    if (!n || !o || typeof n !== "object" || typeof o !== "object") return;
+    const hijos = Array.isArray(n.hijos) ? n.hijos : [];
+    const originales = Array.isArray(o.hijos) ? o.hijos : [];
+    if (hijos.length === originales.length && hijos.length > 1) {
+      const fijos = [], flexibles = [];
+      for (let i = 0; i < hijos.length; i++) {
+        const hn = hijos[i], ho = originales[i];
+        if (!hn || !ho || !hn.rect || !ho.rect ||
+            ![hn.rect.x, hn.rect.ancho, ho.rect.x, ho.rect.ancho].every(Number.isFinite)) continue;
+        (WIDGETS_DE_ANCHO_FIJO.test(String(ho.tipo || "")) ? fijos : flexibles)
+          .push({ n: hn, o: ho });
+      }
+      if (fijos.length && flexibles.length) {
+        for (const { n, o } of fijos) {
+          const aLaDerecha = o.rect.x + o.rect.ancho >= baseAncho * 0.9;
+          n.rect = { ...n.rect,
+            x: aLaDerecha ? destinoAncho - o.rect.ancho : o.rect.x,
+            ancho: o.rect.ancho };
+        }
+        for (const { n, o } of flexibles) {
+          const izquierdos = fijos.filter((f) => f.o.rect.x + f.o.rect.ancho <= o.rect.x);
+          const derechos = fijos.filter((f) => f.o.rect.x >= o.rect.x + o.rect.ancho);
+          const x = izquierdos.length
+            ? Math.max(...izquierdos.map((f) => f.n.rect.x + f.n.rect.ancho)) : n.rect.x;
+          const der = derechos.length
+            ? Math.min(...derechos.map((f) => f.n.rect.x)) : destinoAncho;
+          if (der > x) n.rect = { ...n.rect, x, ancho: der - x };
+        }
+      }
+    }
+    for (let i = 0; i < hijos.length; i++) visitar(hijos[i], originales[i]);
+  };
+  visitar(escalado.raiz, modelo.raiz);
+  return escalado;
+}
+
 // Las vistas que responden a un clic, con su aspecto en el modelo. `ejecucion.oyentes` es la fuente
 // (lo que el intérprete registró); el árbol solo aporta el tipo y el texto para la etiqueta. El
 // `idRef` es lo que se manda a `apkc preview --pulsar`, porque no depende del idioma ni del nombre.
@@ -3479,7 +3532,7 @@ export function crearPreviaPanel({
       // las medidas del canvas, las mismas con que se convirtieron x e y; usar el tamaño de pantalla
       // elegido mezclaba dos cajas y el toque caía en el EditText anterior.
       if (apagado) return;
-      const modelo = modeloParaEmulador(modeloActual(), ancho, alto);
+      const modelo = modeloParaFramebuffer(modeloActual(), ancho, alto);
       // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
       // contenedor que pueda tener listener, igual que en el framework.
       const editable = editableEnPunto(modelo, ancho, alto, x, y);
@@ -3644,7 +3697,7 @@ export function crearPreviaPanel({
   function modeloDelEmulador() {
     const modelo = modeloActual();
     if (!modelo) return null;
-    const escalado = modeloParaEmulador(modelo, pantalla.ancho, pantalla.alto);
+    const escalado = modeloParaFramebuffer(modelo, pantalla.ancho, pantalla.alto);
     // Mientras el `<input>` tiene el foco, el `textoDinamico` del nodo enfocado se vería dos veces:
     // una en el canvas y otra dentro del campo. Se quita SOLO en esta copia escalada (en memoria),
     // nunca en el modelo de la ejecución: al cerrar el campo el siguiente pintado lo vuelve a leer

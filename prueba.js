@@ -955,6 +955,45 @@ if (vistaPrevia.textoDeNodo({ texto: "Loading...", textoDinamico: "" }) !== "") 
   mal("textoDeNodo resucita un texto viejo tras un último setText vacío");
 }
 if (vistaPrevia.textoDeNodo(null) !== "" || vistaPrevia.textoDeNodo({}) !== "") mal("textoDeNodo no tolera nodos vacíos");
+// Los TextView.setText de `ejecucion` llegan al MODELO antes de pintar: gana el último de cada
+// id y, para las filas sin id del adaptador, los últimos textos no vacíos. Nada se inventa y el
+// modelo entrado no se muta (contrato de la vista dividida).
+{
+  const base = { pantalla: { x: 0, y: 0, ancho: 360, alto: 640 },
+    ejecucion: { pasos: 9, capturas: [
+      { origen: "TextView.setText", id: "id/titulo", texto: "viejo" },
+      { origen: "Log.d", texto: "no es un setText" },
+      { origen: "TextView.setText", id: "id/titulo", texto: "/storage/emulated/0" },
+      { origen: "TextView.setText", texto: "fila UNO" },
+      { origen: "TextView.setText", texto: "fila DOS" },
+      { origen: "TextView.setText", texto: "" },
+    ] },
+    raiz: { tipo: "RelativeLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "TextView", id: "id/titulo", texto: "del layout",
+        rect: { x: 0, y: 0, ancho: 360, alto: 32 } },
+      { tipo: "LinearLayout", id: "id/lista", rect: { x: 0, y: 32, ancho: 360, alto: 300 },
+        hijos: [
+          { tipo: "TextView", texto: "del layout", rect: { x: 0, y: 32, ancho: 360, alto: 40 } },
+          { tipo: "TextView", texto: "del layout", rect: { x: 0, y: 72, ancho: 360, alto: 40 } },
+        ] },
+    ] } };
+  const aplicado = vistaPrevia.modeloConEjecucion(base);
+  const hijos = aplicado.raiz.hijos;
+  if (vistaPrevia.textoDeNodo(hijos[0]) !== "/storage/emulated/0" ||
+      vistaPrevia.textoDeNodo(hijos[1].hijos[0]) !== "fila UNO" ||
+      vistaPrevia.textoDeNodo(hijos[1].hijos[1]) !== "fila DOS") {
+    mal("modeloConEjecucion no aplica el último setText por id ni los del adaptador: " +
+      JSON.stringify(aplicado.raiz));
+  }
+  if (base.raiz.hijos[0].texto !== "del layout" ||
+      base.raiz.hijos[0].textoDinamico !== undefined) {
+    mal("modeloConEjecucion muta el modelo entrado");
+  }
+  const sinCapturas = { ...base, ejecucion: { capturas: [] } };
+  if (vistaPrevia.modeloConEjecucion(sinCapturas) !== sinCapturas) {
+    mal("modeloConEjecucion copia un modelo sin capturas");
+  }
+}
 const planos = vistaPrevia.nodosAplanados(modeloPrevia);
 if (planos.length !== 3 || planos[0].nodo.tipo !== "LinearLayout" || planos[1].nodo.tipo !== "TextView") {
   mal("nodosAplanados no recorre el árbol en orden: " + planos.map((p) => p.nodo.tipo).join(","));
@@ -963,6 +1002,13 @@ const cajaPrevia = vistaPrevia.escalaPara(modeloPrevia, 360, 640);
 if (cajaPrevia.escala !== 1 || cajaPrevia.x !== 0 || cajaPrevia.y !== 0) mal("escalaPara no deja 1:1 la pantalla de 360x640");
 const cajaDoble = vistaPrevia.escalaPara(modeloPrevia, 720, 1280);
 if (cajaDoble.escala !== 2 || cajaDoble.ancho !== 720 || cajaDoble.alto !== 1280) mal("escalaPara no escala x2");
+// La captura del Gestor es 960x640 px para un modelo de 360x640 dp: manda el ancho
+// (densidad 960/360) y la pantalla se ancla arriba, sin la franja central del editor.
+const cajaCell = vistaPrevia.escalaPara(modeloPrevia, 960, 640);
+if (cajaCell.escala !== 960 / 360 || cajaCell.x !== 0 || cajaCell.y !== 0 ||
+    cajaCell.ancho !== 960) {
+  mal("escalaPara no llena el ancho del cell 960x640: " + JSON.stringify(cajaCell));
+}
 // El modelo de `apkc preview` da 64×48dp para el botón. ART pinta 88×40dp (ancho de
 // Widget.Material.Button; alto medido en la captura de Droidloom: 52 px a density 213 ≈ 39dp) y
 // centra la caja: x=0−(88−64)/2=−12dp, y=24+(48−40)/2=28dp. Los mínimos se aplican al MODELO,
@@ -3262,6 +3308,68 @@ if (!cerca(botonMedio.ancho, 44) || !cerca(botonMedio.alto, 20) ||
   mal("modeloParaEmulador no aplica los mínimos antes de escalar: " + JSON.stringify(botonMedio));
 }
 if (modeloPrevia.raiz.hijos[1].rect.ancho !== 64) mal("modeloParaEmulador muta el modelo original");
+
+// La pantalla física del cell ensancha la actividad, pero sus botones conservan sus dp: el
+// campo de texto ocupa el hueco entre el botón de la izquierda y el anclado a la derecha.
+{
+  const modeloFisico = { pantalla: { x: 0, y: 0, ancho: 360, alto: 640 },
+    raiz: { tipo: "RelativeLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "RelativeLayout", id: "id/header", rect: { x: 0, y: 0, ancho: 360, alto: 68 }, hijos: [
+        { tipo: "Button", id: "id/back", rect: { x: 0, y: 0, ancho: 80, alto: 68 } },
+        { tipo: "TextView", id: "id/title", rect: { x: 80, y: 0, ancho: 185, alto: 30 } },
+        { tipo: "EditText", id: "id/filter", rect: { x: 80, y: 30, ancho: 185, alto: 24 } },
+        { tipo: "Button", id: "id/menu", rect: { x: 265, y: 0, ancho: 95, alto: 68 } },
+      ] },
+    ] } };
+  const ancho = previaPanel.modeloParaFramebuffer(modeloFisico, 960, 640);
+  const hijos = ancho.raiz.hijos[0].hijos.map((h) => h.rect);
+  if (hijos[0].ancho !== 80 || hijos[3].ancho !== 95 || hijos[3].x !== 865 ||
+      hijos[1].x !== 80 || hijos[1].ancho !== 785 || hijos[2].ancho !== 785) {
+    mal("modeloParaFramebuffer no conserva los controles fijos ni reparte el hueco: " +
+      JSON.stringify(hijos));
+  }
+  if (modeloFisico.raiz.hijos[0].hijos[1].rect.ancho !== 185) {
+    mal("modeloParaFramebuffer muta el modelo original");
+  }
+  const sinEnsanchar = previaPanel.modeloParaFramebuffer(modeloFisico, 360, 640);
+  const caminoNormal = previaPanel.modeloParaEmulador(modeloFisico, 360, 640);
+  if (sinEnsanchar.pantalla.ancho !== 360 ||
+      sinEnsanchar.raiz.hijos[0].hijos[2].rect.ancho !==
+      caminoNormal.raiz.hijos[0].hijos[2].rect.ancho) {
+    mal("modeloParaFramebuffer reencaja sin ensanchar la pantalla");
+  }
+}
+// El campo de texto sale del tema derivado del modelo: gris claro en tema oscuro (medido en
+// gestor-4.png) y blanco en el tema claro medido en Contador.apk.
+{
+  const conCampo = (fondo) => {
+    const { canvas, llamadas } = lienzoFalso(360, 640);
+    vistaPrevia.pintarModelo(canvas, { pantalla: { ancho: 360, alto: 640 },
+      raiz: { tipo: "LinearLayout", fondo, rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+        { tipo: "EditText", rect: { x: 8, y: 8, ancho: 200, alto: 24 } },
+      ] } });
+    return llamadas.some((l, i) => l.tipo === "metodo" && l.nombre === "fillRect" &&
+      estiloAntes(llamadas, i, "fillStyle") === "#ededed");
+  };
+  if (!conCampo("#2c2c2c") || conCampo("#ffffff")) {
+    mal("el fondo del EditText no se deriva del tema del modelo");
+  }
+}
+// Un TextView ancho pegado arriba es el título, no una franja del sistema: la cabecera debe
+// seguir saliendo de la barra cuando las dos compiten en el mismo modelo.
+{
+  const caja = vistaPrevia.escalaPara({ pantalla: { ancho: 360, alto: 640 } }, 360, 640);
+  const modeloBarraYTexto = { pantalla: { ancho: 360, alto: 640 },
+    raiz: { tipo: "X", fondo: "#000000", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "TextView", rect: { x: 0, y: 0, ancho: 360, alto: 30 }, color: "#ededed" },
+      { tipo: "Toolbar", id: "id/toolbar", rect: { x: 0, y: 0, ancho: 360, alto: 56 },
+        fondo: "#112233" },
+    ] } };
+  const elegida = vistaPrevia.cabeceraDeModelo(modeloBarraYTexto, caja);
+  if (!elegida || elegida.color !== "#112233" || elegida.alto !== 56) {
+    mal("cabeceraDeModelo toma un TextView por la barra del sistema: " + JSON.stringify(elegida));
+  }
+}
 
 // las vistas que responden a un clic, con su etiqueta tomada del árbol, y la vista bajo un punto del
 // canvas: las dos son puras y son lo que convierte un clic en un `--pulsar`

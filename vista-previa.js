@@ -24,6 +24,11 @@ const NODOS_MAXIMOS = 512;
 // `Widget.Material.Button` sale #d6d7d7. Son del tema de la APP, no del editor: el lienzo
 // representa la pantalla del teléfono aunque quien lo mire esté en tema oscuro.
 const TEMA_APARATO = { fondo: "#ffffff", texto: "#30323a", boton: "#d6d7d7" };
+// En un tema oscuro el campo de texto no es blanco: en la captura del Gestor
+// (`~/.cache/apkc-web/gestor-oraculo/gestor-4.png`, cubo #ececec del oráculo de paridad)
+// el fondo del filtro mide #ededed. Es una medida del framebuffer, no un color de la app:
+// al revés que `TEMA_APARATO`, se elige por el contraste con el fondo que declara el modelo.
+const CAMPO_EN_TEMA_OSCURO = "#ededed";
 // La franja superior de una APK (barra de herramientas, cabecera o banda del sistema) rara vez
 // llega como un nodo pintado en el modelo aproximado: `apkc preview` no ejecuta al sistema. Se
 // deriva del propio árbol —un nodo identificado como toolbar/header cerca de y=0, o, si no lo
@@ -270,9 +275,26 @@ function temaDerivado(modelo) {
 // nombre público que declara el contrato del modelo.
 export { temaDerivado as temaDelModelo };
 
+// Fondo del campo de texto cuando el layout no declara uno: el blanco del tema medido en
+// Contador.apk para los temas claros, y el gris claro medido en el cell para los oscuros.
+function colorCampoDe(tema) {
+  const fondo = colorOpacoDe(tema && tema.fondo) || TEMA_APARATO.fondo;
+  const rojo = parseInt(fondo.slice(1, 3), 16);
+  const verde = parseInt(fondo.slice(3, 5), 16);
+  const azul = parseInt(fondo.slice(5, 7), 16);
+  const luminancia = (0.2126 * rojo + 0.7152 * verde + 0.0722 * azul) / 255;
+  return luminancia < 0.5 ? CAMPO_EN_TEMA_OSCURO : TEMA_APARATO.fondo;
+}
+
 // Encaja la pantalla del modelo en una caja (el canvas en píxeles CSS) sin deformarla: una sola
-// escala para los dos ejes y centrada. La traslación resta el origen de `pantalla` y centra el
-// rectángulo de la pantalla dentro de la caja.
+// escala para los dos ejes, guiada por el ANCHO para que la pantalla llene el lienzo de lado a
+// lado. La traslación resta el origen de `pantalla`. Antes se usaba `min(ancho/W, alto/H)` y se
+// centraba: con un lienzo 960×640 y un modelo 360×640 dp eso daba escala 1 y la pantalla quedaba
+// en x=300, con 300 px vacíos a cada lado; el oráculo de paridad medía tinta 0,10 frente a 0,29
+// del cell y ningún color clave coincidía. Ahora la escala es ancho_caja / ancho_pantalla (el
+// modelo de 360 dp ocupa los 960 px, como en el framebuffer del aparato) y solo se centra en
+// vertical si la pantalla escalada cabe; si desborda, se ancla arriba para que la cabecera y las
+// primeras filas —lo que enseña la captura del cell— sigan dentro del recorte.
 export function escalaPara(modelo, ancho, alto) {
   const pantalla = (modelo && modelo.pantalla) || {};
   const anchoDeclarado = aNumeroOFinito(pantalla.ancho);
@@ -285,11 +307,17 @@ export function escalaPara(modelo, ancho, alto) {
   const altoCaja = aNumeroOFinito(alto);
   const cajaAncho = anchoCaja !== null && anchoCaja > 0 ? anchoCaja : anchoPantalla;
   const cajaAlto = altoCaja !== null && altoCaja > 0 ? altoCaja : altoPantalla;
-  const escala = Math.min(cajaAncho / anchoPantalla, cajaAlto / altoPantalla);
+  // El ancho manda: el cell entrega 960x640 px para un modelo de 360x640 dp, así que la
+  // densidad del aparato es 960/360. Tomar el mínimo con la altura reducía la pantalla a
+  // 360 px y dejaba el resto del lienzo con el fondo del editor.
+  const escala = cajaAncho / anchoPantalla;
   // 1e400 llega como Infinity y su división da 0 o NaN: ninguna de las dos es una escala
   if (!Number.isFinite(escala) || escala <= 0) return cajaNula();
-  const x = (cajaAncho - anchoPantalla * escala) / 2 - (aNumeroOFinito(pantalla.x) || 0) * escala;
-  const y = (cajaAlto - altoPantalla * escala) / 2 - (aNumeroOFinito(pantalla.y) || 0) * escala;
+  const x = -(aNumeroOFinito(pantalla.x) || 0) * escala;
+  // Cuando la altura escalada no cabe, el cell enseña la parte alta de la actividad; centrar
+  // sacaría ese contenido por encima del lienzo y dejaría la franja equivocada.
+  const margenAlto = Math.max(0, (cajaAlto - altoPantalla * escala) / 2);
+  const y = margenAlto - (aNumeroOFinito(pantalla.y) || 0) * escala;
   const caja = {
     escala,
     x,
@@ -338,8 +366,8 @@ function cabeceraConContenidoMedido(nodo) {
 // oráculo de paridad, § del frente gestor-render). Es una HIPÓTESIS falsable, no un dato de la
 // app: solo se compone cuando el modelo trae una cabecera medida, porque en ese caso la franja
 // sintetizada no puede hacer las veces de barra del sistema sin tapar la cabecera real.
-const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24 };
-function decorDelSistema(modelo, caja) {
+const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24, referencia: 640 };
+function decorDelSistema(modelo, caja, altoLienzo) {
   if (!modelo || !modelo.raiz || !caja || !caja.valida) return null;
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
   const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
@@ -354,11 +382,15 @@ function decorDelSistema(modelo, caja) {
       aNumeroOFinito(r.alto) >= 8 && aNumeroOFinito(r.alto) <= altoPantalla / 2;
   });
   if (!conCabeceraMedida) return null;
-  const escala = caja.alto / altoPantalla;
+  // 48/24 son píxeles de la captura de 640px de alto, no dp del modelo: escalarlos con la
+  // caja del modelo los convertía en 128/64px cuando el lienzo se dibujaba a 960/360.
+  const altoReferencia = aNumeroOFinito(altoLienzo);
+  const factor = (altoReferencia !== null && altoReferencia > 0 ? altoReferencia : caja.alto) /
+    DECORO_SISTEMA.referencia;
   return {
     color: DECORO_SISTEMA.color,
-    arriba: Math.max(1, Math.round(DECORO_SISTEMA.arriba * escala)),
-    abajo: Math.max(1, Math.round(DECORO_SISTEMA.abajo * escala)),
+    arriba: Math.max(1, Math.round(DECORO_SISTEMA.arriba * factor)),
+    abajo: Math.max(1, Math.round(DECORO_SISTEMA.abajo * factor)),
   };
 }
 
@@ -383,10 +415,15 @@ export function cabeceraDeModelo(modelo, caja) {
     if ([x, y, ancho, alto].some((v) => v === null)) continue;
     if (y > 8 || alto < 8 || alto > altoPantalla / 2) continue;
     const porId = ID_BARRA.test(String(nodo.id || "")) || ID_BARRA.test(String(nodo.tipo || ""));
-    if (!porId && (profundidad === 0 || ancho < anchoPantalla * 0.7)) continue;
+    // Una franja del sistema es un contenedor o una barra: un TextView ancho pegado al borde
+    // superior es el título de la actividad, no decoración, y taparía su propia cabecera.
+    const esContenedor = /Layout|ScrollView/.test(String(nodo.tipo || ""));
+    if (!porId && !esContenedor) continue;
+    if (profundidad === 0 || ancho < anchoPantalla * 0.7) continue;
     if (cabeceraConContenidoMedido(nodo)) continue;
-    candidatos.push({ nodo, profundidad, y, alto, porId,
-      fondo: colorOpacoDe(nodo.fondo) || colorOpacoDe(nodo.color) });
+    // `color` es la tinta del texto, no el fondo: usarlo aquí pintaba de blanco la banda
+    // superior de un TextView con texto claro (visible en el Gestor del cell).
+    candidatos.push({ nodo, profundidad, y, alto, porId, fondo: colorOpacoDe(nodo.fondo) });
   }
   if (!candidatos.length) return null;
   candidatos.sort((a, b) => (Number(b.porId) - Number(a.porId)) ||
@@ -543,6 +580,61 @@ export function modeloConMinimos(modelo) {
   refluyeFilaBotones(raiz);
   propagaMinimos(raiz, cambios);
   return { ...modelo, raiz };
+}
+
+// Estado final de la ejecución sobre el MODELO, antes de pintar. `apkc preview` publica cada
+// `TextView.setText` en `ejecucion.capturas` con el id de la vista cuando lo conoce; el intérprete
+// ya escribe `textoDinamico` en ese nodo, pero un adaptador que rellena filas sin id deja en el
+// modelo el texto que declaró el layout. La última captura de cada vista manda, y para las filas
+// sin id se toman los últimos textos no vacíos escritos tras la última captura identificada:
+// son los que la app dejó en pantalla al terminar `onCreate`. Es una copia: mirar no muta el
+// modelo. Ninguna cadena se inventa: todo sale de `ejecucion.capturas`.
+export function modeloConEjecucion(modelo) {
+  if (!modelo || typeof modelo !== "object" || !modelo.raiz) return modelo;
+  const ejecucion = modelo.ejecucion && typeof modelo.ejecucion === "object"
+    ? modelo.ejecucion : null;
+  const capturas = ejecucion && Array.isArray(ejecucion.capturas)
+    ? ejecucion.capturas.filter((c) => c && c.origen === "TextView.setText" &&
+      typeof c.texto === "string") : [];
+  if (!capturas.length) return modelo;
+
+  const porClave = new Map();
+  let ultimaIdentificada = -1;
+  for (let i = 0; i < capturas.length; i++) {
+    const clave = String(capturas[i].idRef || capturas[i].id || "");
+    if (!clave) continue;
+    porClave.set(clave, capturas[i].texto);
+    ultimaIdentificada = i;
+  }
+  // Los textos sin id posteriores a la última vista identificada son los del adaptador. Se
+  // cuentan solo los no vacíos: una cadena vacía es el estado final de un EditText, no una fila.
+  const filas = capturas.slice(ultimaIdentificada + 1)
+    .map((c) => c.texto).filter((t) => t !== "");
+
+  const destinos = nodosAplanados(modelo).filter(({ nodo }) => {
+    if (nodo.visible === false || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
+      return false;
+    }
+    return !String(nodo.id || "") && !String(nodo.idRef || "");
+  });
+  // Un TextView con texto del layout, pista o recurso es una fila candidata; un contenedor con
+  // hijos no se sustituye nunca por una cadena del adaptador.
+  const filasNodos = destinos.filter(({ nodo }) =>
+    (!Array.isArray(nodo.hijos) || !nodo.hijos.length) &&
+    (typeof nodo.texto === "string" || typeof nodo.pista === "string" || !!nodo.imagen));
+  const textosPorFila = filas.slice(-filasNodos.length);
+
+  const copiar = (nodo) => {
+    if (!nodo || typeof nodo !== "object") return nodo;
+    const copia = { ...nodo };
+    const clave = String(nodo.idRef || nodo.id || "");
+    if (clave && porClave.has(clave)) copia.textoDinamico = porClave.get(clave);
+    const indice = filasNodos.findIndex(({ nodo: n }) => n === nodo);
+    if (indice >= 0 && indice < textosPorFila.length) copia.textoDinamico = textosPorFila[indice];
+    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(copiar);
+    return copia;
+  };
+  return { ...modelo, raiz: copiar(modelo.raiz) };
 }
 
 // Los rectángulos ya escalados, en el orden de pintado. Un nodo sin `rect` numérico se omite en
@@ -1012,6 +1104,9 @@ export function pintarModelo(canvas, modelo, medir) {
   if (!canvas || !canvas.getContext || !modelo) return null;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+  // Un solo pintor: el estado final de `TextView.setText` entra aquí, antes de medir y de
+  // recorrer el árbol, para que la página y el arnés del oráculo vean exactamente el mismo modelo.
+  modelo = modeloConEjecucion(modelo);
 
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
   const caja = medir || {
@@ -1058,7 +1153,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // #aarrggbb y el canvas los lee como #rrggbbaa, así que el fondo semitransparente de la raíz
   // taparía una banda dibujada antes del bucle.
   const cabecera = cabeceraDeModelo(modelo, marcoRect);
-  const decor = decorDelSistema(modelo, marcoRect);
+  const decor = decorDelSistema(modelo, marcoRect, alto);
   const bajada = decor ? decor.arriba : 0;
   // El marco no lleva contorno de editor: el canvas es la pantalla del aparato y en ella no hay
   // ningún borde de selección. Antes el acento del editor dibujaba dos líneas azules que Droidloom
@@ -1111,7 +1206,7 @@ export function pintarModelo(canvas, modelo, medir) {
     } else if (TIPOS_CON_TECLADO.has(r.tipo)) {
       // Un EditText sin fondo declarado deja ver el blanco del tema, nunca el gris del botón, y
       // lleva un subrayado inferior de 1dp escalada: es lo que lo distingue de un TextView en ART.
-      ctx.fillStyle = TEMA_APARATO.fondo;
+      ctx.fillStyle = colorCampoDe(tema);
       ctx.fillRect(r.x, r.y, r.ancho, r.alto);
       // HIPÓTESIS (sin medición propia): el color del subrayado es el del texto del tema. No se ha
       // medido en el aparato el tono exacto del EditText de Theme.DeviceDefault.Light, así que se
@@ -1277,8 +1372,9 @@ export function pintarModelo(canvas, modelo, medir) {
   if (decor) {
     ctx.fillStyle = decor.color;
     ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, decor.arriba);
-    ctx.fillRect(marcoRect.x, marcoRect.y + marcoRect.alto - decor.abajo,
-      marcoRect.ancho, decor.abajo);
+    // La banda inferior se ancla al lienzo, no al marco escalado: con 960/360 el marco mide
+    // 1707px de alto y una banda pegada a su borde caería fuera del canvas de 640px.
+    ctx.fillRect(marcoRect.x, alto - decor.abajo, marcoRect.ancho, decor.abajo);
   }
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.
