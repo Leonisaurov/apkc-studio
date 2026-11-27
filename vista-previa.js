@@ -169,10 +169,20 @@ export function densidadLienzo() {
 // medir: los ctx falsos de las pruebas de node y cualquier navegador sin `measureText` caen al
 // respaldo, sin dejar de pintar. `fontBoundingBox*` es la métrica de la familia; si el navegador
 // solo da la de la tinta, esa sirve para centrar el renglón.
+//
+// El lienzo lleva `textBaseline = "top"` mientras recorre los nodos, pero el pintor coloca la tinta
+// con `"alphabetic"`. En Chromium `fontBoundingBoxAscent/Descent` y
+// `actualBoundingBoxAscent/Descent` se expresan respecto de `textBaseline`, así que medir en "top"
+// y usar la medida en "alphabetic" movía la línea base arriba y el clip recortaba la tinta. Se mide
+// siempre en "alphabetic", que es la línea base con la que se pinta, y se restaura la anterior en
+// todos los caminos (incluso si `measureText` lanza). El ancho no cambia con la línea base: solo
+// cambian `sube` y `baja`, que son los que centran el renglón.
 export function medirTexto(ctx, texto, px, peso, familia) {
   if (!ctx || typeof ctx.measureText !== "function") return null;
+  const baseAnterior = ctx.textBaseline;
   try {
     ctx.font = peso + " " + px + "px " + familia;
+    ctx.textBaseline = "alphabetic";
     const m = ctx.measureText(texto);
     if (!m || !Number.isFinite(m.width)) return null;
     const sube = Number.isFinite(m.fontBoundingBoxAscent) ? m.fontBoundingBoxAscent
@@ -182,6 +192,12 @@ export function medirTexto(ctx, texto, px, peso, familia) {
     return { ancho: m.width, sube, baja };
   } catch (e) {
     return null;
+  } finally {
+    if (baseAnterior === undefined) {
+      if ("textBaseline" in ctx) delete ctx.textBaseline;
+    } else {
+      ctx.textBaseline = baseAnterior;
+    }
   }
 }
 
