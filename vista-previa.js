@@ -5,6 +5,8 @@
 // únicamente en la página: ninguna de las funciones puras lee `document`, así que importar este
 // módulo desde `prueba.js` no necesita navegador.
 //
+import { esImagenEnLinea, imagenDePixeles, colorDominante, medidaDp } from "./lienzo.js";
+
 // El modelo de la Fase 1 es:
 //   {paquete, version, actividad, layout, pantalla:{x,y,ancho,alto}, aproximado, nodos,
 //    raiz:{tipo, id, idRef, texto, estilo, ancho, alto, rect, hijos:[…]}}
@@ -410,12 +412,31 @@ export function rectsEscalados(modelo, ancho, alto) {
   const caja = escalaPara(modelo, ancho, alto);
   if (!caja.valida) return [];
   const rects = [];
+  // Un contenedor `gone`/`invisible` oculta también a sus hijos: el intérprete solo marca al
+  // padre, pero ART no pinta los descendientes. Sin esto los botones de un menú cerrado se
+  // dibujaban sobre la lista y el lienzo no se parecía a la pantalla de la app.
+  const ocultos = new Set();
+  const marcar = (nodo) => {
+    if (!nodo || typeof nodo !== "object" || ocultos.has(nodo)) return;
+    const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
+    if (nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
+      const pila = [nodo];
+      while (pila.length) {
+        const actual = pila.pop();
+        ocultos.add(actual);
+        for (const h of Array.isArray(actual.hijos) ? actual.hijos : []) pila.push(h);
+      }
+      return;
+    }
+    for (const hijo of hijos) marcar(hijo);
+  };
+  marcar(modelo.raiz);
   for (const { nodo, profundidad } of nodosAplanados(modelo)) {
     const r = nodo.rect;
     if (!r || typeof r !== "object") continue;
     // una vista que la app puso gone o invisible no se pinta ni responde al clic: el nodo sigue en
     // el árbol (su id y su sitio los necesita la colocación), pero no sale en el lienzo
-    if (nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") continue;
+    if (ocultos.has(nodo)) continue;
     // las cuatro medidas se leen con la misma regla que la pantalla: `null` o una cadena vacía
     // no valen cero, valen «este nodo no se puede situar»
     const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y);
@@ -448,6 +469,9 @@ export function rectsEscalados(modelo, ancho, alto) {
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen: nodo.imagen || null,
+      // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
+      // se usa en el marcador cuando el recurso no se pudo decodificar, nunca como una ruta
+      nombreImagen: nodo.imagen && typeof nodo.imagen.nombre === "string" ? nodo.imagen.nombre : "",
       // lo que el `onDraw` de una vista propia pidió al Canvas del modelo (`previewdibujo.go`):
       // viaja con el nodo y se pinta dentro de este rect. Sin `dibujo` no cambia nada.
       dibujo: nodo.dibujo && typeof nodo.dibujo === "object" ? nodo.dibujo : null,
@@ -699,10 +723,14 @@ export function pintarModelo(canvas, modelo, medir) {
     // un modelo sin pantalla medible deja el fondo y lo dice el estado; no se inventan rectángulos
     return { ancho, alto, nodos: 0, escala: 0, valida: false, modelo };
   }
-  // La pantalla del teléfono lleva el fondo de su tema, no el del editor: es lo que mide
-  // `windowBackground=@android:color/white` en el APK real. El marco oscuro de alrededor
-  // sigue siendo la diferencia visual entre el lienzo y la interfaz de la página.
-  ctx.fillStyle = TEMA_APARATO.fondo;
+  // La pantalla del teléfono lleva el fondo de su tema, no el del editor. Si la raíz declara
+  // fondo se respeta; si no, se toma el color opaco dominante del icono que el propio JSON trae
+  // en `icono.imagen` (sin rutas fijas ni colores escritos por app). Solo cuando no hay ni fondo
+  // ni icono legible se mantiene el blanco medido en el tema de referencia.
+  const fondoRaiz = modelo.raiz && typeof modelo.raiz.fondo === "string" &&
+    modelo.raiz.fondo.trim() ? modelo.raiz.fondo : "";
+  const colorIcono = colorDominante(modelo.icono && modelo.icono.imagen);
+  ctx.fillStyle = fondoRaiz || colorIcono || TEMA_APARATO.fondo;
   ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
   ctx.strokeStyle = borde;
   ctx.lineWidth = 1;
@@ -773,15 +801,27 @@ export function pintarModelo(canvas, modelo, medir) {
     ctx.beginPath();
     ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, r.alto - 2));
     ctx.clip();
-    // Una vista con `android:src` pinta su imagen si el panel pudo decodificar el PNG del proyecto
-    // (`r.imagen`); si es un recurso del framework o no se pudo leer, deja un marcador con el nombre
-    // del recurso. Nunca es una URL: los bytes salen del OPFS del propio proyecto.
-    if (r.imagen && typeof ctx.drawImage === "function") {
-      const iw = r.imagen.width || 1;
-      const ih = r.imagen.height || 1;
+    // Una vista con `android:src` pinta su drawable. El modelo publica los píxeles del recurso
+    // dentro del JSON (`r.imagen` con `pixeles` en `#rrggbbaa`); `imagenDePixeles` los convierte
+    // en un bitmap del lienzo. Antes se pasaba el objeto al `drawImage` del canvas, que lo
+    // rechazaba y dejaba la fila vacía. El panel también puede entregar un ImageBitmap leído del
+    // OPFS del proyecto; las dos formas se pintan aquí, sin URL ni ruta fija.
+    const enLinea = esImagenEnLinea(r.imagen);
+    const bitmap = enLinea ? imagenDePixeles(r.imagen) : null;
+    if (bitmap && typeof ctx.drawImage === "function") {
+      const iw = bitmap.width || 1, ih = bitmap.height || 1;
+      // La densidad del recurso (o la del icono de la app, 160 por defecto) fija su tamaño
+      // intrínseco en dp: un drawable de alta densidad no se agranda como si fuera mdpi.
+      const dp = medidaDp(r.imagen, modelo.icono && modelo.icono.densidad);
+      const topeW = dp ? dp.ancho * marcoRect.escala : r.ancho;
+      const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
+      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih, topeW / iw, topeH / ih);
+      const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
+      ctx.drawImage(bitmap, r.x + (r.ancho - w) / 2, r.y + (r.alto - h) / 2, w, h);
+    } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
+      const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
       const escalaImagen = Math.min(r.ancho / iw, r.alto / ih);
-      const w = Math.max(1, iw * escalaImagen);
-      const h = Math.max(1, ih * escalaImagen);
+      const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
       ctx.drawImage(r.imagen, r.x + (r.ancho - w) / 2, r.y + (r.alto - h) / 2, w, h);
     } else if (r.recurso && r.alto >= 10) {
       ctx.setLineDash([4, 3]);
@@ -789,7 +829,7 @@ export function pintarModelo(canvas, modelo, medir) {
       ctx.lineWidth = 1;
       ctx.strokeRect(r.x + 2.5, r.y + 2.5, Math.max(1, r.ancho - 5), Math.max(1, r.alto - 5));
       ctx.setLineDash([]);
-      const nombre = String(r.recurso).replace(/^@/, "");
+      const nombre = String(r.nombreImagen || r.recurso).replace(/^@/, "");
       ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.fillStyle = r.colorTexto || tinta;
       ctx.fillText(nombre, r.x + 4, r.y + 3, Math.max(0, r.ancho - 8));

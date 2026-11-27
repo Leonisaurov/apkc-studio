@@ -12,6 +12,7 @@ import { fusionar } from "./fusion.js";
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip, rutaSegura,
   ajustesDelManifiesto, conAjustes } from "./proyecto.js";
 import * as vistaPrevia from "./vista-previa.js";
+import * as lienzoRecursos from "./lienzo.js";
 import * as previaPanel from "./previa-panel.js";
 import * as paneles from "./paneles.js";
 import * as autocompletado from "./autocompletado-datos.js";
@@ -1346,6 +1347,32 @@ const fuenteAntigua = fuenteDeDrawText(
   { operacion: "texto", x1: 2, y1: 8, texto: "28", color: "#445566" }, 100, 100);
 if (!/^12px\b/.test(String(fuenteAntigua))) {
   mal("una operación sin tamano dejó de usar el respaldo de 12px: " + fuenteAntigua);
+}
+
+// 6b-sexies-ter. Los recursos en línea que publica `apkc preview` se leen del propio JSON: píxeles
+// `#rrggbbaa`, color del icono y densidad. Sin document (node) no se crea ningún canvas.
+{
+  if (lienzoRecursos.colorDePixel("#d27a00ff") !== "#d27a00" ||
+      lienzoRecursos.colorDePixel("#80ff0000") !== "rgba(128, 255, 0, 0)" ||
+      lienzoRecursos.colorDePixel("#zzzzzz") !== null) {
+    mal("colorDePixel no lee el formato #rrggbbaa de los píxeles del modelo");
+  }
+  const icono = { ancho: 2, alto: 2, pixeles: ["#00000000", "#00000000", "#cd201fff", "#00000000"] };
+  if (lienzoRecursos.colorDominante(icono) !== "#cd201f") {
+    mal("colorDominante no ignora los píxeles transparentes del icono");
+  }
+  if (lienzoRecursos.colorDominante({ ancho: 1, alto: 1, pixeles: ["#00000000"] }) !== null) {
+    mal("colorDominante inventa un color en un icono vacío");
+  }
+  const dpAlta = lienzoRecursos.medidaDp({ ancho: 48, alto: 48, densidad: 320 }, 160);
+  const dpMdpi = lienzoRecursos.medidaDp({ ancho: 48, alto: 48 }, 160);
+  if (!dpAlta || dpAlta.ancho !== 24 || dpAlta.alto !== 24 ||
+      !dpMdpi || dpMdpi.ancho !== 48) {
+    mal("medidaDp no aplica la densidad del recurso ni su respaldo");
+  }
+  if (typeof document === "undefined" && lienzoRecursos.imagenDePixeles(icono) !== null) {
+    mal("imagenDePixeles crea un canvas fuera de la página");
+  }
 }
 
 // 6b-ter-bis. El texto se mide con la fuente real: el tamaño se reduce para caber, no se comprime
