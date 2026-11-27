@@ -6,7 +6,7 @@ import { buildProject, DESCRIPCIONES } from "./app.js";
 import {
   PROYECTO, hospedador, abrir, refrescarArbol, estaSucio,
   hayDocumentosSucios, confirmarDescartes, limpiarEstadoEditor,
-  conBloqueo, publicar, PREVIA_PANEL,
+  conBloqueo, publicar, PREVIA_PANEL, decidirImportacion,
 } from "./pestana.js";
 
 // Cinco vistas: Inicio, Editor, Pantalla (la vista previa a página completa), Dependencias y
@@ -21,13 +21,51 @@ export const NOMBRES = {
 // porque el panel junto al teléfono vive en Pantalla y también tiene que leer el registro de OPFS.
 // No es una petición ni un estado nuevo; es el mismo cambio de vista.
 export const EVENTO_VISTA = "apkc:vista";
+// Seis superficies en móvil: las cuatro pedidas (archivos, creador, Pantalla y editor) y las
+// dos vistas auxiliares que ya existen. No son ids nuevos: `archivos` es el `<aside>` y el resto
+// son las secciones de `#vistas`.
+export const SUPERFICIES_MOVIL = ["archivos", "crear", "pestana", "vista", "apps", "deps"];
+
+const CONSULTA_MOVIL = typeof window !== "undefined" && window.matchMedia
+  ? window.matchMedia("(max-width: 760px)") : null;
+const desplazamientos = new Map();
+let vistaActual = "crear";
+let superficieActual = "crear";
+
+// El modo teléfono de `previa-panel.js` guarda su propio estado (barra de salida, fullscreen);
+// aplicar solo la clase sin ese estado dejaría al usuario sin navegación. Por eso la clase se
+// recompone aquí cada vez que el otro módulo la retira, y la barra `.actividad` sigue visible.
+export function aplicarSuperficieMovil(nombre) {
+  if (typeof document === "undefined" || !document.documentElement) return;
+  const raiz = document.documentElement;
+  superficieActual = SUPERFICIES_MOVIL.includes(nombre) ? nombre : "crear";
+  if (!CONSULTA_MOVIL || !CONSULTA_MOVIL.matches) {
+    raiz.classList.remove("pantallas-movil", "modo-telefono");
+    if (raiz.dataset.telSuperficie) delete raiz.dataset.telSuperficie;
+    return;
+  }
+  raiz.classList.add("pantallas-movil", "modo-telefono");
+  raiz.dataset.telSuperficie = superficieActual;
+  for (const boton of document.querySelectorAll("[data-vista], [data-movil]")) {
+    const destino = boton.dataset.movil || boton.dataset.vista;
+    const activo = destino === superficieActual;
+    if (boton.classList.contains("pestana-vista")) boton.classList.toggle("activa", activo);
+    else boton.classList.toggle("activo", activo);
+  }
+}
 
 export function mostrar(vista) {
   // Un gesto de un módulo (asa, tirador o acople) no es un cambio de vista: `data-vista` solo lo
   // ponen los botones de navegación, así que un objeto sin id reconocido no conmuta nada (§344).
   if (typeof vista !== "string") return;
-  if (!document.getElementById(vista)) vista = "crear";
-  for (const seccion of document.querySelectorAll("#vistas > .vista")) {
+  // B4: un id cualquiera que exista en el DOM (`form`, `codigo`…) no es una vista. Validar contra
+  // `#vistas > .vista` mantiene el selector que gobierna la navegación y evita dejar cero activas.
+  const secciones = [...document.querySelectorAll("#vistas > .vista")];
+  if (!secciones.some((seccion) => seccion.id === vista)) vista = "crear";
+  if (!secciones.some((seccion) => seccion.id === vista)) return;
+  const vistas = document.getElementById("vistas");
+  if (vistas) desplazamientos.set(vistaActual, vistas.scrollTop);
+  for (const seccion of secciones) {
     seccion.classList.toggle("activa", seccion.id === vista);
   }
   for (const boton of document.querySelectorAll("[data-vista]")) {
@@ -36,21 +74,30 @@ export function mostrar(vista) {
     else boton.classList.toggle("activo", activo);
   }
   document.body.dataset.vista = vista;
+  vistaActual = vista;
+  if (vistas) {
+    vistas.classList.toggle("modo-editor", vista === "pestana");
+    // Cada vista recupera su propio desplazamiento: volver a Inicio no debe devolver al principio
+    // una lista que el usuario estaba leyendo, pero sí empezar arriba la primera vez.
+    vistas.scrollTop = desplazamientos.get(vista) || 0;
+  }
+  aplicarSuperficieMovil(vista);
   // al entrar en Pantalla se repinta con el último modelo: compilar puede ocurrir con esta
   // pestaña oculta y entonces el canvas mide cero. El panel es el ÚNICO dueño de `#vista-previa`
   // en este momento: antes lo pintaban también `vista-previa.js` y él, con modelos distintos
   // (el crudo y el reescalado), y a media pantalla ganaba el crudo. `vista-previa.js` sigue
   // publicando el modelo; su pintado inicial se corrige siempre con el evento del panel.
   if (vista === "vista" && PREVIA_PANEL && typeof PREVIA_PANEL.repintar === "function") {
-    PREVIA_PANEL.repintar();
+    // Tras conmutar, el CSS acaba de dar altura al lienzo: repintar en el mismo turno mediría
+    // cero en móvil, donde la sección nacía oculta.
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => PREVIA_PANEL.repintar());
+    } else {
+      PREVIA_PANEL.repintar();
+    }
   }
   const estado = document.getElementById("estado-general");
   if (estado) estado.textContent = NOMBRES[vista] || vista;
-  const vistas = document.getElementById("vistas");
-  if (vistas) {
-    vistas.classList.toggle("modo-editor", vista === "pestana");
-    vistas.scrollTop = 0;
-  }
   if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
     document.dispatchEvent(new CustomEvent(EVENTO_VISTA, { detail: { vista } }));
   }
@@ -73,6 +120,56 @@ export function mostrar(vista) {
     boton.addEventListener("click", () => {
       mostrar(boton.dataset.vista);
       try { history.replaceState(null, "", "#" + boton.dataset.vista); } catch (e) { /* file:// sin historial */ }
+    });
+  }
+
+  // El gestor de archivos no es una sección de `#vistas`: alterna superficie sin cambiar
+  // `body.dataset.vista`, así que `mostrar()` sigue siendo el único dueño de las cinco vistas.
+  // Delegado en el documento: el botón puede vivir dentro de un módulo que se vuelve a montar
+  // (el explorador y la barra se reconstruyen) y un listener directo se perdería con ese nodo.
+  document.addEventListener("click", (evento) => {
+    const boton = evento.target && evento.target.closest
+      ? evento.target.closest("[data-movil]") : null;
+    if (boton) aplicarSuperficieMovil(boton.dataset.movil);
+  });
+
+  // La tira de pestañas tiene desplazamiento horizontal: sin esto, Tab puede dejar el foco en
+  // «Dependencias» fuera del viewport. Al enfocarlo se desplaza solo lo justo para verlo.
+  const pestanas = document.getElementById("pestanas");
+  if (pestanas) {
+    pestanas.addEventListener("focusin", (evento) => {
+      const boton = evento.target && evento.target.closest
+        ? evento.target.closest(".pestana-vista") : null;
+      if (!boton) return;
+      const caja = boton.getBoundingClientRect();
+      const marco = pestanas.getBoundingClientRect();
+      if (caja.right > marco.right) pestanas.scrollLeft += caja.right - marco.right;
+      else if (caja.left < marco.left) pestanas.scrollLeft -= marco.left - caja.left;
+    });
+  }
+
+  if (CONSULTA_MOVIL) {
+    const alCambiar = () => aplicarSuperficieMovil(superficieActual);
+    if (typeof CONSULTA_MOVIL.addEventListener === "function") {
+      CONSULTA_MOVIL.addEventListener("change", alCambiar);
+    } else if (typeof CONSULTA_MOVIL.addListener === "function") {
+      CONSULTA_MOVIL.addListener(alCambiar);
+    }
+  }
+  // `#modo-telefono` sale del modo por Esc; en móvil la alternancia es la navegación normal,
+  // así que se vuelve a poner la clase en cuanto el otro módulo la quita. Nunca se fuerza una
+  // superficie distinta: si el usuario entró en el emulador explícito, se respeta mientras dura.
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    new MutationObserver(() => {
+      if (!CONSULTA_MOVIL || !CONSULTA_MOVIL.matches) return;
+      const raiz = document.documentElement;
+      if (!raiz.classList.contains("pantallas-movil") ||
+          !raiz.classList.contains("modo-telefono") ||
+          !raiz.dataset.telSuperficie) {
+        aplicarSuperficieMovil(superficieActual);
+      }
+    }).observe(document.documentElement, {
+      attributes: true, attributeFilter: ["class", "data-tel-superficie"],
     });
   }
 
@@ -167,10 +264,18 @@ export function mostrar(vista) {
         .replace("<application ", '<application android:icon="@drawable/icono" ');
     }
 
-    await conBloqueo(async () => {
+    const cancelado = await conBloqueo(async () => {
       // se borra el proyecto anterior: un /proyecto viejo se traga el create siguiente
       const limpieza = await hospedador.limpiar(PROYECTO);
       if (limpieza && limpieza.tipo === "error") throw new Error(limpieza.error);
+      // B2: `limpiar` puede decir «0 nodos» y aun así no haber borrado del disco (otra pestaña
+      // tiene un handle abierto). Escribir encima mezclaría el proyecto viejo con el nuevo;
+      // se usa el mismo criterio que la importación y no se escribe nada.
+      const decision = decidirImportacion(limpieza);
+      if (!decision.puede) {
+        return "no se pudo borrar /proyecto del disco (¿otra pestaña tiene un fichero abierto?); " +
+          "la creación se cancela para no mezclar el proyecto nuevo con el anterior";
+      }
       // y las pestañas y el árbol anterior no pueden quedar apuntando a ficheros que ya no existen
       if (typeof limpiarEstadoEditor === "function") limpiarEstadoEditor();
       for (const [ruta, contenido] of Object.entries(p.files)) {
@@ -188,6 +293,7 @@ export function mostrar(vista) {
         if (iconoEscrito && iconoEscrito.tipo === "error") throw new Error(iconoEscrito.error);
       }
     });
+    if (cancelado) return cancelado;
     publicar({ tipo: "proyecto" });
 
     await refrescarArbol();
