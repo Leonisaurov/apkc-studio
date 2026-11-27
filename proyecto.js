@@ -11,9 +11,11 @@ const FIRMA_CENTRAL = 0x02014b50;
 const FIRMA_EOCD = 0x06054b50;
 
 // Una ruta del zip vale si es relativa, usa `/` y no tiene tramos que salgan del proyecto.
+// `C:/…` y `C:\…` son absolutas para Windows aunque no empiecen por `/`, así que tampoco entran.
 export function rutaSegura(nombre) {
   const ruta = String(nombre || "").replace(/\/+$/, "");
-  if (!ruta || ruta.startsWith("/") || ruta.includes("\\") || ruta.includes("\0")) return false;
+  if (!ruta || ruta.startsWith("/") || /^[A-Za-z]:/.test(ruta) ||
+      ruta.includes("\\") || ruta.includes("\0")) return false;
   return ruta.split("/").every((tramo) => tramo && tramo !== "." && tramo !== "..");
 }
 
@@ -102,7 +104,18 @@ function dato(bytes) {
 function buscaEocd(vista) {
   const desde = Math.max(0, vista.byteLength - 65557);
   for (let i = vista.byteLength - 22; i >= desde; i--) {
-    if (vista.getUint32(i, true) === FIRMA_EOCD) return i;
+    if (vista.getUint32(i, true) !== FIRMA_EOCD) continue;
+    // La firma también puede estar dentro del comentario de un zip legítimo. Solo es el EOCD
+    // si el comentario que declara termina justo donde termina el fichero y si su directorio
+    // central acaba donde empieza el propio EOCD; un comentario de 22 bytes que empieza con la
+    // firma y declara cero entradas cumple lo primero, pero no lo segundo. Los centinelas de
+    // ZIP64 se dejan pasar para que `leerZip` dé el aviso de ZIP64, no el de zip roto.
+    const largoComentario = vista.getUint16(i + 20, true);
+    if (i + 22 + largoComentario !== vista.byteLength) continue;
+    const tamCentral = vista.getUint32(i + 12, true);
+    const inicioCentral = vista.getUint32(i + 16, true);
+    if (tamCentral === 0xffffffff || inicioCentral === 0xffffffff) return i;
+    if (inicioCentral + tamCentral === i) return i;
   }
   return -1;
 }
@@ -147,8 +160,11 @@ export async function leerZip(bytes) {
   const eocd = buscaEocd(vista);
   if (eocd < 0) throw new Error("no es un zip: falta el fin del directorio central");
   const total = vista.getUint16(eocd + 10, true);
+  // El tamaño del directorio central sí es de 32 bits: es la medida con la que se comprueba
+  // que el recuento de 16 bits del EOCD no fue truncado al exportar.
+  const tamCentral = vista.getUint32(eocd + 12, true);
   const inicioCentral = vista.getUint32(eocd + 16, true);
-  if (total === 0xffff || inicioCentral === 0xffffffff) {
+  if (total === 0xffff || tamCentral === 0xffffffff || inicioCentral === 0xffffffff) {
     throw new Error("el zip usa ZIP64, que esta página no lee; vuelve a exportarlo sin ZIP64");
   }
   const salida = [];
@@ -203,6 +219,13 @@ export async function leerZip(bytes) {
     if (totalDescomprimido > MAX_TOTAL) throw new Error("el zip importado pasaría la cota total de memoria");
 
     salida.push({ ruta: nombre, dir: false, datos });
+  }
+  // Si el EOCD dice menos entradas de las que hay, recorrer solo las declaradas dejaría el
+  // resto invisible y `reemplazarProyecto` borraría el proyecto para escribir una parte.
+  if (at !== inicioCentral + tamCentral) {
+    throw new Error("el recuento del EOCD no cuadra con el directorio central: se leyeron " +
+      (at - inicioCentral) + " bytes y el zip declara " + tamCentral +
+      "; se rechaza para no importar solo una parte del proyecto");
   }
   return salida;
 }

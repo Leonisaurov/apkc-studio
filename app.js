@@ -1898,10 +1898,24 @@ function makeZip(entries) {
   const central = [];
   let offset = 0;
 
+  // El EOCD clásico guarda el recuento en 16 bits y reserva `0xffff` para ZIP64. Pasar de ahí
+  // calló el contador en silencio: al importar se leía solo un prefijo y se reemplazaba el
+  // proyecto con una parte de él. Si no cabe, se dice antes de escribir ni un byte.
+  if (entries.length > 0xfffe) {
+    throw new Error("el zip tendría " + entries.length + " entradas y el formato clásico no pasa de " +
+      0xfffe + "; divide el contenido antes de exportarlo");
+  }
+
   for (const [name, contenido] of entries) {
     const nameBytes = enc.encode(name);
     const data = contenido instanceof Uint8Array ? contenido : enc.encode(contenido);
     const crc = crc32(data);
+    // Los tamaños y desplazamientos del central directory son de 32 bits: truncarlos daría
+    // un fichero que apunta a los bytes equivocados.
+    if (data.length > 0xffffffff || offset > 0xffffffff || nameBytes.length > 0xffff) {
+      throw new Error("el zip no puede representar la entrada " + name +
+        ": supera los 32 bits del formato clásico");
+    }
 
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
@@ -1941,6 +1955,9 @@ function makeZip(entries) {
 
   const cdStart = offset;
   for (const c of central) { parts.push(c); offset += c.length; }
+  if (cdStart > 0xffffffff || offset - cdStart > 0xffffffff) {
+    throw new Error("el directorio central del zip supera los 32 bits del formato clásico");
+  }
 
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);

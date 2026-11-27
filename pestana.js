@@ -679,10 +679,25 @@ export function decidirImportacion(limpieza) {
   };
 }
 
-async function escribirEntradas(entradas, prefijo, escribir) {
+async function escribirEntradas(entradas, prefijo, escribir, limpiar) {
   for (const entrada of entradas) {
-    if (entrada.dir) continue;
-    const ruta = prefijo + "/" + entrada.ruta;
+    const base = prefijo + "/" + entrada.ruta;
+    const ruta = entrada.dir && !base.endsWith("/") ? base + "/" : base;
+    if (entrada.dir) {
+      // Un directorio vacío no se puede escribir como fichero. Se crea con un `.keep` como
+      // en la creación de proyectos (vistas.js) y después se borra solo ese fichero: la
+      // carpeta queda, y el zip exportado no gana un fichero que no estaba en el original.
+      const marcador = ruta + ".keep";
+      const creado = await escribir(marcador, new Uint8Array(0));
+      if (creado && creado.tipo === "error") {
+        throw new Error(creado.error || "no se pudo crear " + ruta);
+      }
+      const borrado = await limpiar(marcador);
+      if (borrado && borrado.tipo === "error") {
+        throw new Error(borrado.error || "no se pudo quitar el fichero temporal de " + ruta);
+      }
+      continue;
+    }
     const r = await escribir(ruta, entrada.datos);
     if (r && r.tipo === "error") throw new Error(r.error || "no se pudo escribir " + ruta);
   }
@@ -695,7 +710,7 @@ async function restaurarProyecto(previo, prefijo, limpiar, escribir) {
   try {
     const limpieza = await limpiar(prefijo);
     if (!decidirImportacion(limpieza).puede) return false;
-    await escribirEntradas(previo, prefijo, escribir);
+    await escribirEntradas(previo, prefijo, escribir, limpiar);
     return true;
   } catch (e) {
     return false;
@@ -717,7 +732,7 @@ export async function reemplazarProyecto({ entradas, previo = [], prefijo, limpi
     return { ok: false, motivo: decision.motivo, restaurado: true };
   }
   try {
-    await escribirEntradas(entradas, prefijo, escribir);
+    await escribirEntradas(entradas, prefijo, escribir, limpiar);
     return { ok: true, motivo: "", restaurado: false };
   } catch (e) {
     const motivo = "la escritura falló a mitad: " + (e && e.message ? e.message : e);
@@ -726,15 +741,21 @@ export async function reemplazarProyecto({ entradas, previo = [], prefijo, limpi
 }
 
 // Copia del proyecto actual, antes de tocarlo: es a lo que se vuelve si la escritura falla a
-// mitad. Los directorios no hacen falta porque `escribir` crea los padres de cada fichero.
+// mitad. Los directorios también se copian: si no, el rollback perdería los directorios vacíos
+// del proyecto anterior, que son los que no tienen ningún fichero del que derivar los padres.
 async function copiaDelProyecto() {
   const arbol = await hospedador.arbol();
   const nodos = (arbol.nodos || []).filter(
-    (n) => !n.dir && n.ruta.startsWith(PROYECTO + "/"));
+    (n) => n.ruta.startsWith(PROYECTO + "/"));
   const copia = [];
   for (const n of nodos) {
+    const rel = n.ruta.slice(PROYECTO.length + 1);
+    if (n.dir) {
+      copia.push({ ruta: rel.endsWith("/") ? rel : rel + "/", dir: true, datos: null });
+      continue;
+    }
     const bytes = await hospedador.bytes(n.ruta);
-    if (bytes) copia.push({ ruta: n.ruta.slice(PROYECTO.length + 1), datos: bytes });
+    if (bytes) copia.push({ ruta: rel, dir: false, datos: bytes });
   }
   return copia;
 }
@@ -756,7 +777,9 @@ async function importarProyecto(archivo) {
       let resultado = null;
       await conBloqueo(async () => {
         resultado = await reemplazarProyecto({
-          entradas: ficheros, previo, prefijo: PROYECTO,
+          // entran también las carpetas: `escribirEntradas` las recrea, y sin ellas un
+          // directorio vacío del zip desaparecería al reemplazar `/proyecto`
+          entradas, previo, prefijo: PROYECTO,
           limpiar: hospedador.limpiar, escribir: hospedador.escribir,
           refrescar: hospedador.refrescar,
         });
