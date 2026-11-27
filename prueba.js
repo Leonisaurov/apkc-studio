@@ -11,6 +11,7 @@ import { Historial } from "./historial.js";
 import { fusionar } from "./fusion.js";
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip, rutaSegura,
   ajustesDelManifiesto, conAjustes } from "./proyecto.js";
+import { htmlConfiable } from "./tt.js";
 import * as vistaPrevia from "./vista-previa.js";
 import * as lienzoRecursos from "./lienzo.js";
 import * as previaPanel from "./previa-panel.js";
@@ -2768,13 +2769,15 @@ if (!enVivo.ok) {
     mal("el Button no se mide con su alto: " + JSON.stringify(boton));
   }
   // gravity=center del LinearLayout vertical: cada hijo centrado en horizontal y la pila centrada.
-  // El botón mide 88dp de ancho (minWidth de Widget.Material.Button), no los 74dp del texto.
+  // «Hello!» resuelto mide 6×8+16=64 dp y «Pulsar» 64 dp con 48 de alto: los dos quedan
+  // centrados en x=148. Ya no hay minWidth de 88 dp inventado.
   if (texto.rect.y !== 284 || boton.rect.y !== 308 ||
-      Math.round(texto.rect.x) !== 151 || Math.round(boton.rect.x) !== 136) {
+      Math.round(texto.rect.x) !== 148 || Math.round(boton.rect.x) !== 148) {
     mal("gravity/centrado del LinearLayout no se aplica: " + JSON.stringify({ texto: texto.rect, boton: boton.rect }));
   }
-  if (texto.rect.alto !== 24 || Math.round(texto.rect.ancho) !== 58) {
-    mal("el TextView de wrap_content no se mide por su texto: " + JSON.stringify(texto.rect));
+  if (texto.rect.alto !== 24 || Math.round(texto.rect.ancho) !== 64 ||
+      boton.rect.alto !== 48 || Math.round(boton.rect.ancho) !== 64) {
+    mal("el editor no mide como apkc preview: " + JSON.stringify({ texto: texto.rect, boton: boton.rect }));
   }
   for (const nodo of [texto, boton]) {
     if (nodo.rect.x < 0 || nodo.rect.y < 0 || nodo.rect.x + nodo.rect.ancho > 361 ||
@@ -4175,6 +4178,26 @@ if (!/<a href="#" class="salto" data-ruta="src\/com\/x\/Main\.java" data-linea="
   mal("consolaHtml no enlaza ruta:línea: " + conSalto);
 }
 if (/class="salto"[^>]*>.*&lt;/.test(conSalto)) mal("el enlace de la consola se come el texto escapado");
+
+// La política de Trusted Types no puede rechazar TEXTO ESCAPADO que parezca marcado, y los
+// identificadores Java corrientes no pueden dejar el editor sin resaltado.
+{
+  const ttAnterior = globalThis.trustedTypes;
+  globalThis.trustedTypes = { createPolicy: (_nombre, reglas) => reglas };
+  try {
+    const escapado = pestanaMod.consolaHtml("<a onclick=alert(1)>");
+    htmlConfiable(escapado);
+    htmlConfiable(pestanaMod.resaltar('String onError = "x";', "java"));
+    if (/\u001b/.test(pestanaMod.consolaHtml("\u001b[38:2::255:0:0mHOLA"))) {
+      mal("consolaHtml deja un SGR con ':' sin traducir");
+    }
+  } catch (e) {
+    mal("la política rechaza texto escapado o resaltado corriente: " + e.message);
+  } finally {
+    if (ttAnterior === undefined) delete globalThis.trustedTypes;
+    else globalThis.trustedTypes = ttAnterior;
+  }
+}
 
 // 8. el árbol de deshacer: ramas, reconstrucción y poda sin tocar la rama actual
 const historial = Historial;

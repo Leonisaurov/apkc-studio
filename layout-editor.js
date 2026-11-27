@@ -183,22 +183,23 @@ export function infoTipo(tipo) {
 
 // El tamaño por defecto con el que entra cada tipo en el editor (dp). Es el mismo que pinta el
 // indicador de destino: contenedores 160×96; vistas, el intrínseco que mide `vista-xml.js` con su
-// texto por defecto (7 px por carácter, 16/32 de padding y 24/48 de alto: las mismas constantes,
-// `prueba.js` comprueba que el modelo del nodo insertado coincide con esto). El botón entra a
-// 88×48dp porque Widget.Material.Button impone ese minWidth medido en el aparato.
+// texto por defecto (8 px por carácter, 16 dp de relleno, mínimo 32 dp y 24/48 de alto: las mismas
+// constantes que `apkc preview`). No hay minWidth de 88 dp: el modelo real da 64 dp para «Pulsar».
 export function tamanoDeTipo(tipo) {
   const t = TIPOS[tipo];
   if (!t) return null;
   if (t.contenedor) return { ancho: 160, alto: 96 };
   const texto = t.texto || "";
   if (/^(Button|ImageButton)$/.test(tipo)) {
-    return { ancho: Math.max(88, Math.ceil(texto.length * 7) + 32), alto: 48 };
+    return /^Image/.test(tipo) ? { ancho: 48, alto: 48 }
+      : { ancho: Math.max(32, Math.ceil(texto.length * 8) + 16), alto: 48 };
   }
-  if (/^(TextView|EditText)$/.test(tipo)) {
-    return { ancho: Math.max(24, Math.ceil(texto.length * 7) + 16), alto: 24 };
+  if (/^(TextView|EditText|CheckBox|RadioButton|Switch)$/.test(tipo)) {
+    return { ancho: Math.max(32, Math.ceil(texto.length * 8) + 16), alto: 24 };
   }
   if (/^Image/.test(tipo)) return { ancho: 48, alto: 48 };
-  return { ancho: 48, alto: 24 };
+  if (/^(View|Space)$/.test(tipo)) return { ancho: 48, alto: 24 };
+  return { ancho: 32, alto: 24 };
 }
 
 export function tiposRaizDisponibles() {

@@ -75,6 +75,9 @@ const hospedador = (() => {
       worker = null;
       puenteWisp.desactivar();
       raizPedida = null;
+      // El vigilante ya terminó el worker: el siguiente comando debe crear otra instancia en vez
+      // de rechazarse por el `roto` de esta pasada.
+      roto = null;
     }, ESPERA_WORKER);
   };
   // cualquier mensaje del worker es una señal de vida: reinicia el vigilante de lo que siga pendiente
