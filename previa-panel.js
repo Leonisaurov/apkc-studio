@@ -1159,15 +1159,10 @@ export function crearPreviaPanel({
   // y el temporizador que lo retira. El historial completo sigue en la consola de la app.
   let toastFirma = "";
   let toastTemporizador = 0;
-  // Qué modelo produjo el Toast visible y cuántas emisiones se han visto. Un repintado repite el
-  // mismo objeto y no reinicia la cuenta; una emisión nueva trae otro y sí, aunque el texto sea igual.
-  let toastModelo = null;
-  let toastFecha = 0;
-  // Identidad de la ejecución que produjo el Toast: un WeakMap da un número a cada objeto
-  // `ejecucion`. Un repintado o un cambio de tamaño conservan la misma referencia (el modelo
-  // escalado comparte `ejecucion`), y un build nuevo trae otra, así que su Toast vuelve a salir.
-  const ejecucionesDeToast = new WeakMap();
-  let ejecucionToast = 0;
+  // La firma del Toast sale del CONTENIDO de la ejecución, no de la identidad del modelo: el reloj
+  // reemite el mismo aviso en objetos nuevos y, si eso contara como aviso nuevo, el temporizador
+  // nunca caducaría. Cada `Toast.show()` añade una línea con origen "Toast" a la consola de la app.
+
   // el modelo que produjo el último clic, por identidad. Un repintado del MISMO modelo —entrar en
   // Pantalla, cambiar el tamaño, mover la consola— llega con `pulsando` ya en false y antes se
   // confundía con un build nuevo: borraba `pulsos` y el primer toque volvía a «Pulsos: 1».
@@ -2723,37 +2718,22 @@ export function crearPreviaPanel({
     console.warn("[apkc-previa] " + contexto + ": " + (e && e.message ? e.message : e));
   }
 
-  // La firma distingue una ejecución nueva de un repintado del mismo modelo: si el usuario redimensiona
-  // o entra en Pantalla, el Toast ya visible no vuelve a empezar su cuenta atrás; si vuelve a pulsar el
-  // ítem o recompila, la identidad de `ejecucion` cambia y el aviso se muestra otra vez.
-  function firmaDeToast(modelo, resumen) {
+  // La firma distingue un aviso nuevo de un repintado del mismo modelo: si el usuario redimensiona
+  // o entra en Pantalla, el Toast ya visible no vuelve a empezar su cuenta atrás; si la app vuelve a
+  // avisar, hay una línea más con origen "Toast" y el aviso se muestra otra vez. Ni la identidad del
+  // modelo ni la de `ejecucion` entran en la firma: el reloj reemitía el mismo contenido en objetos
+  // nuevos y rearmaba el temporizador sin que existiera un aviso nuevo.
+  function firmaDeToast(resumen) {
     if (!resumen || !resumen.toast) return "";
-    const ejecucion = modelo && typeof modelo === "object" ? modelo.ejecucion : null;
-    let id = 0;
-    if (ejecucion && typeof ejecucion === "object") {
-      id = ejecucionesDeToast.get(ejecucion) || 0;
-      if (!id) {
-        id = ++ejecucionToast;
-        ejecucionesDeToast.set(ejecucion, id);
-      }
-    }
-    // `toastFecha` cuenta las emisiones (modelos nuevos), no los repintados: dos avisos con el
-    // mismo texto son firmas distintas y el segundo reinicia la cuenta atrás. Sin esto, repetir el
-    // mismo Toast a los 2,9 s se ocultaba a los 3 s del primero.
-    return JSON.stringify([id, toastFecha, resumen.toast, resumen.pulsaciones, resumen.interacciones,
-      resumen.consola.length, resumen.error]);
+    const consola = Array.isArray(resumen.consola) ? resumen.consola : [];
+    const avisos = consola.filter((linea) => linea && linea.origen === "Toast").length;
+    return JSON.stringify([avisos, resumen.toast, resumen.pulsaciones, resumen.interacciones,
+      consola.length, resumen.error]);
   }
 
   function pintarToast(modelo) {
-    // el modelo CRUDO distingue una emisión de un repintado: `modeloConPantalla` devuelve una copia
-    // escalada del mismo modelo cuando el tamaño elegido no coincide con el suyo
-    const fuente = modeloActual() || modelo;
-    if (fuente !== toastModelo) {
-      toastModelo = fuente;
-      toastFecha++;
-    }
     const resumen = apagado ? null : resumenEjecucion(modelo);
-    const firma = firmaDeToast(modelo, resumen);
+    const firma = firmaDeToast(resumen);
     if (!firma) {
       // sin Toast en el modelo: se oculta y se olvida la firma, para que una ejecución posterior con
       // el mismo texto pueda volver a enseñarlo
@@ -4431,15 +4411,55 @@ export function crearPreviaPanel({
     return nodo.id ? nodo.id + " (" + nodo.tipo + ")" : String(nodo.tipo || "vista");
   }
 
-  // El cambio mínimo entre dos textos: `editor.cambiar(ini, fin, medio)` sustituye solo lo que
-  // cambió, que es lo que hace legible el undo tree.
-  function diferencia(a, b) {
-    const max = Math.min(a.length, b.length);
-    let ini = 0;
-    while (ini < max && a[ini] === b[ini]) ini++;
-    let fa = a.length, fb = b.length;
-    while (fa > ini && fb > ini && a[fa - 1] === b[fb - 1]) { fa--; fb--; }
-    return { ini, fin: fa, medio: b.slice(ini, fb) };
+  // El bloque común más largo dentro de un tramo que difiere. Separa las dos ediciones del cambio
+  // de tipo de raíz: la etiqueta de apertura y la de cierre quedan como tramos sueltos, y los hijos
+  // sirven de ancla y no se reescriben. Se acota el trabajo para no cuadrar un documento entero.
+  function anclaComun(a, b, iniA, finA, iniB, finB) {
+    const na = finA - iniA, nb = finB - iniB;
+    if (na * nb > 250000) return null;
+    let mejor = { longitud: 0, iniA: 0, iniB: 0 };
+    let anterior = new Int32Array(nb + 1), actual = new Int32Array(nb + 1);
+    for (let i = 1; i <= na; i++) {
+      actual.fill(0);
+      for (let j = 1; j <= nb; j++) {
+        if (a[iniA + i - 1] === b[iniB + j - 1]) {
+          actual[j] = anterior[j - 1] + 1;
+          if (actual[j] > mejor.longitud) {
+            mejor = { longitud: actual[j], iniA: iniA + i - actual[j], iniB: iniB + j - actual[j],
+              finA: iniA + i, finB: iniB + j };
+          }
+        }
+      }
+      const vuelta = anterior; anterior = actual; actual = vuelta;
+    }
+    return mejor.longitud >= 8 ? mejor : null;
+  }
+
+  // Los cambios mínimos entre dos textos: cada tramo contiguo que difiere es una edición
+  // independiente. `editor.cambiar(ini, fin, medio)` sustituye solo ese tramo, así que el undo tree
+  // y los hijos del layout conservan los bytes que no cambiaron. Se devuelven de derecha a
+  // izquierda para aplicarlos sin correr los índices de los tramos anteriores.
+  function diferencias(a, b) {
+    const cambios = [];
+    const pendiente = [[0, a.length, 0, b.length]];
+    while (pendiente.length) {
+      const [desdeA, hastaA, desdeB, hastaB] = pendiente.pop();
+      let iniA = desdeA, iniB = desdeB;
+      const max = Math.min(hastaA - desdeA, hastaB - desdeB);
+      while (iniA - desdeA < max && a[iniA] === b[iniB]) { iniA++; iniB++; }
+      let finA = hastaA, finB = hastaB;
+      while (finA > iniA && finB > iniB && a[finA - 1] === b[finB - 1]) { finA--; finB--; }
+      if (finA === iniA && finB === iniB) continue;
+      const ancla = anclaComun(a, b, iniA, finA, iniB, finB);
+      if (ancla) {
+        pendiente.push([ancla.finA, finA, ancla.finB, finB]);
+        pendiente.push([iniA, ancla.iniA, iniB, ancla.iniB]);
+      } else {
+        cambios.push({ ini: iniA, fin: finA, medio: b.slice(iniB, finB) });
+      }
+    }
+    if (!cambios.length) cambios.push({ ini: 0, fin: a.length, medio: b });
+    return cambios.sort((x, y) => y.ini - x.ini);
   }
 
   function motivoNoEditable() {
@@ -4499,6 +4519,8 @@ export function crearPreviaPanel({
   // La ficha de propiedades pasa `enfocar: false`: el foco se queda en el campo que se está
   // editando y el canvas se repinta igual. Cada cambio del diseñador entra en su propia pila
   // (`pilaDeshacer`); `historial: false` lo usa el deshacer/rehacer para no apilar lo que revive.
+  // Un cambio puede necesitar varios tramos (apertura y cierre de la raíz): se aplican todos antes
+  // de apilar una sola entrada del diseñador.
   function aplicarXml(nuevo, mensaje, opciones) {
     if (!editor || typeof editor.texto !== "function") return false;
     const antes = String(editor.texto());
@@ -4506,15 +4528,22 @@ export function crearPreviaPanel({
       if (mensaje) avisarEdicion(mensaje);
       return false;
     }
-    const d = diferencia(antes, nuevo);
+    const cambios = diferencias(antes, nuevo);
     const registrar = !opciones || opciones.historial !== false;
     const seleccionAplicada = seleccion ? seleccion.slice() : null;
-    // el texto esperado se pone ANTES de escribir: el `input` de `execCommand` llega de forma
-    // sincrónica y, si el valor todavía fuera el viejo, la pila se limpiaría a sí misma
+    // el texto esperado se pone ANTES de cada tramo: el `input` de `execCommand` llega de forma
+    // sincrónica y, si el valor no fuera el que toca en ese instante, la pila se limpiaría a sí
+    // misma a mitad del cambio (con dos tramos, el primero dejaría un texto intermedio).
     const textoPrevio = textoDiseno;
-    textoDiseno = nuevo;
     try {
-      editor.cambiar(d.ini, d.fin, d.medio, [d.ini + d.medio.length, d.ini + d.medio.length]);
+      // de derecha a izquierda: así los índices de los tramos que quedan por escribir no se mueven
+      let esperado = antes;
+      for (const cambio of cambios) {
+        esperado = esperado.slice(0, cambio.ini) + cambio.medio + esperado.slice(cambio.fin);
+        textoDiseno = esperado;
+        editor.cambiar(cambio.ini, cambio.fin, cambio.medio,
+          [cambio.ini + cambio.medio.length, cambio.ini + cambio.medio.length]);
+      }
     } catch (e) {
       textoDiseno = textoPrevio;
       throw e;

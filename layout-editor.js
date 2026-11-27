@@ -418,6 +418,13 @@ export function moverEnMarco(xml, ruta, posicion) {
   const arriba = Math.max(0, Math.round(Number(posicion && posicion.arriba) || 0));
   let tag = fuente.slice(nodo.desde, nodo.hasta);
   tag = conAtributo(tag, "android:layout_gravity", null);
+  // Android hace prevalecer el margen general sobre el de cada lado: si se deja `layout_margin`,
+  // `start`, `end` u `horizontal`, el nodo no se mueve en el aparato aunque el canvas lo pinte en
+  // su sitio nuevo. Se quitan antes de escribir los lados que sí gobierna el arrastre.
+  tag = conAtributo(tag, "android:layout_margin", null);
+  tag = conAtributo(tag, "android:layout_marginStart", null);
+  tag = conAtributo(tag, "android:layout_marginEnd", null);
+  tag = conAtributo(tag, "android:layout_marginHorizontal", null);
   tag = conAtributo(tag, "android:layout_marginLeft", izquierda + "dp");
   tag = conAtributo(tag, "android:layout_marginTop", arriba + "dp");
   const nuevo = fuente.slice(0, nodo.desde) + tag + fuente.slice(nodo.hasta);
