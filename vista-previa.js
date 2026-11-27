@@ -1,6 +1,7 @@
 // La vista previa de la pestaña: toma el JSON que imprime `apkc preview` y lo pinta en un
 // <canvas> de solo lectura (no se arrastra ni se edita nada). Las funciones de modelo —
-// `modeloDeSalida`, `textoDeNodo`, `nodosAplanados`, `escalaPara` y `rectsEscalados` — son puras y
+// `modeloDeSalida`, `textoDeNodo`, `nodosAplanados`, `escalaPara`, `rectsEscalados`,
+// `medirTexto`, `ajustarTexto` y `partirTextoEnLineas` — son puras y
 // se prueban en node; solo `pintarModelo` y `pintarVistaPrevia` tocan el DOM. El canvas existe
 // únicamente en la página: ninguna de las funciones puras lee `document`, así que importar este
 // módulo desde `prueba.js` no necesita navegador.
@@ -231,6 +232,138 @@ export function ajustarTexto(ctx, texto, px, hueco, peso, familia, densidad) {
   salida.baja = medido ? medido.baja : inicial.baja;
   salida.recortado = medido ? medido.ancho > hueco : false;
   return salida;
+}
+
+// Un atributo de ajuste puede venir en el nodo que emite `apkc preview` (`singleLine`,
+// `ellipsize`, `maxLines` como claves del objeto) o en el XML que convierte `vista-xml.js`
+// (`atributos["android:singleLine"]`). Solo se lee lo que el modelo publica: no hay valores
+// por defecto que elijan elipsis en nombre de la app.
+function atributoDeTexto(nodo, nombre) {
+  if (nodo && typeof nodo === "object" && Object.prototype.hasOwnProperty.call(nodo, nombre)) {
+    return nodo[nombre];
+  }
+  const atributos = nodo && nodo.atributos;
+  if (!atributos || typeof atributos !== "object") return undefined;
+  const prefijado = atributos["android:" + nombre];
+  return prefijado !== undefined ? prefijado : atributos[nombre];
+}
+
+function opcionesDeTexto(nodo) {
+  const salida = {};
+  const unaLinea = atributoDeTexto(nodo, "singleLine");
+  if (unaLinea !== undefined) salida.singleLine = unaLinea === true ||
+    /^true$/i.test(String(unaLinea));
+  const elipsis = atributoDeTexto(nodo, "ellipsize");
+  if (typeof elipsis === "string" && elipsis.trim() !== "") {
+    salida.ellipsize = elipsis.trim().toLowerCase();
+  }
+  const maximo = atributoDeTexto(nodo, "maxLines");
+  if (maximo !== undefined) {
+    const n = Number(maximo);
+    if (Number.isFinite(n) && n >= 1) salida.maxLines = Math.floor(n);
+  }
+  return salida;
+}
+
+// ART parte el texto en líneas cuando no cabe: primero agrupa palabras y, si una palabra
+// sola no cabe, la rompe por caracteres. Es lo que se mide en el cell con «PULSAR» a 18sp
+// en 48dp: `PU / LS / AR` en un Button y `PULS / AR` en un TextView (oráculo del
+// 2026-11-27). La fuente se mide siempre al sp declarado; el piso de legibilidad es solo
+// una red de seguridad para modelos sin tamaño. La elipsis y el recorte seco se aplican
+// únicamente cuando el modelo publica `singleLine`, `ellipsize` o `maxLines`: sin esos
+// atributos el comportamiento por defecto es partir.
+//
+// Devuelve `lineas` —cada una con su texto y su ancho medido—, `interlineado`, `partido`,
+// `elipsizado`, `recortado` y los mismos campos de métrica que `ajustarTexto` (`px`,
+// `ancho`, `sube`, `baja`, `medido`), para que el pintor conserve la línea base alfabética
+// corregida y la sonda pueda leer el resultado sin depender del DOM.
+export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opciones) {
+  const opt = opciones && typeof opciones === "object" ? opciones : {};
+  const dpr = Number.isFinite(opt.densidad) && opt.densidad > 0 ? opt.densidad : densidadLienzo();
+  const minPx = Number.isFinite(opt.minPx) && opt.minPx > 0 ? opt.minPx : PX_APARATO_LEGIBLES / dpr;
+  const deseado = Math.max(minPx, Number.isFinite(px) && px > 0 ? px : minPx);
+  const cadena = texto === null || texto === undefined ? "" : String(texto);
+  const inicial = medirTexto(ctx, cadena, deseado, peso, familia);
+  const interlineado = inicial && inicial.sube !== null && inicial.baja !== null
+    ? inicial.sube + inicial.baja : deseado * 1.2;
+  const comun = {
+    originalPx: px, partido: false, elipsizado: false, recortado: false,
+    interlineado, lineas: [{ texto: cadena, ancho: inicial ? inicial.ancho : null }],
+  };
+  // Un renglón que cabe se mide con `ajustarTexto`, que conserva su contrato de una línea.
+  if (inicial && (!(hueco > 0) || inicial.ancho <= hueco)) {
+    const base = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr);
+    return { ...base, ...comun, ancho: base.ancho };
+  }
+  const salida = {
+    px: deseado, ancho: inicial ? inicial.ancho : null,
+    sube: inicial ? inicial.sube : null, baja: inicial ? inicial.baja : null,
+    medido: !!inicial, ...comun,
+  };
+  if (!inicial || !(hueco > 0)) return salida;
+
+  const anchoDe = (parte) => {
+    const m = medirTexto(ctx, parte, deseado, peso, familia);
+    return m ? m.ancho : null;
+  };
+  const unaLinea = opt.singleLine === true || opt.maxLines === 1;
+  // `singleLine` implica elipsis aunque no se escriba `ellipsize`, como en el caso 6 del
+  // oráculo. `start` y `middle` se aproximan al final: el cell solo midió `end`.
+  const elipsis = opt.ellipsize !== undefined && opt.ellipsize !== "none" ||
+    opt.singleLine === true;
+  const limite = Number.isFinite(opt.maxLines) && opt.maxLines > 1
+    ? Math.floor(opt.maxLines) : Infinity;
+  const terminar = (lineas, cortado) => {
+    const visibles = lineas.slice(0, limite);
+    if (cortado && visibles.length) {
+      let ultima = visibles[visibles.length - 1];
+      while (ultima.length > 0) {
+        const candidata = elipsis ? ultima + "..." : ultima;
+        const ancho = anchoDe(candidata);
+        if (ancho !== null && ancho <= hueco) { ultima = candidata; break; }
+        ultima = ultima.slice(0, -1);
+      }
+      // Ni siquiera los puntos caben: ART deja la elipsis y recorta el marco.
+      if (elipsis && !ultima) ultima = "...";
+      visibles[visibles.length - 1] = ultima;
+      salida.elipsizado = !!elipsis && cortado;
+      salida.recortado = true;
+    }
+    salida.lineas = visibles.map((t) => ({ texto: t, ancho: anchoDe(t) }));
+    salida.ancho = salida.lineas.reduce((mayor, l) => Math.max(mayor, l.ancho || 0), 0);
+    salida.partido = salida.lineas.length > 1;
+    return salida;
+  };
+  if (unaLinea) return terminar([cadena], true);
+
+  const palabras = cadena.split(/\s+/).filter((p) => p !== "");
+  const lineas = [];
+  let actual = "";
+  for (const palabra of palabras) {
+    const candidato = actual ? actual + " " + palabra : palabra;
+    const anchoCandidato = anchoDe(candidato);
+    if (anchoCandidato !== null && anchoCandidato <= hueco) {
+      actual = candidato;
+      continue;
+    }
+    if (actual) { lineas.push(actual); actual = ""; }
+    const anchoPalabra = anchoDe(palabra);
+    if (anchoPalabra !== null && anchoPalabra <= hueco) { actual = palabra; continue; }
+    // La palabra sola no cabe: se rompe por caracteres, como hace ART.
+    let trozo = "";
+    for (const caracter of Array.from(palabra)) {
+      const prueba = trozo + caracter;
+      const anchoPrueba = anchoDe(prueba);
+      if (trozo !== "" && (anchoPrueba === null || anchoPrueba > hueco)) {
+        lineas.push(trozo);
+        trozo = caracter;
+      } else trozo = prueba;
+    }
+    actual = trozo;
+  }
+  if (actual) lineas.push(actual);
+  if (!lineas.length) lineas.push(cadena);
+  return terminar(lineas, lineas.length > limite);
 }
 
 // La apariencia por defecto de una vista sin atributos, tal como la pinta ART con el tema medido.
@@ -776,6 +909,13 @@ export function rectsEscalados(modelo, ancho, alto) {
       peso: apariencia.peso,
       mayusculas: apariencia.mayusculas,
       relleno: apariencia.relleno,
+      // `apkc preview` publica el alto declarado (`wrap_content` cuando la vista crece con
+      // su contenido) y puede publicar `singleLine`/`ellipsize`/`maxLines`. El editor guarda
+      // lo declarado en `atributos`. Solo se reenvía lo que el modelo dice: sin atributos
+      // el pintor parte en líneas, que es el comportamiento por defecto de ART.
+      creceAlto: /wrap_content/i.test(String(
+        nodo.alto || atributoDeTexto(nodo, "layout_height") || "")),
+      opcionesTexto: opcionesDeTexto(nodo),
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen: nodo.imagen || null,
@@ -1296,7 +1436,8 @@ export function pintarModelo(canvas, modelo, medir) {
   ctx.clip();
   ctx.translate(0, bajada);
   let operacionesPintadas = 0;
-  const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, minPx: null, maxPx: null };
+  const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
+    elipsizados: 0, minPx: null, maxPx: null };
   for (const r of rects) {
     // el nodo raíz es el contenedor de toda la pantalla: solo se rellena si el layout le dio fondo
     if (r.profundidad === 0) {
@@ -1318,36 +1459,10 @@ export function pintarModelo(canvas, modelo, medir) {
       }
       continue;
     }
-    // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
-    // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
-    if (r.fondo && !r.fondoCabecera) {
-      ctx.fillStyle = r.fondo;
-      ctx.fillRect(r.x, r.y, r.ancho, r.alto);
-    } else if (r.boton && !r.fondoCabecera) {
-      pintarFondoBoton(ctx, r, marcoRect.escala);
-    } else if (TIPOS_CON_TECLADO.has(r.tipo)) {
-      // Un EditText sin fondo declarado deja ver el blanco del tema, nunca el gris del botón, y
-      // lleva un subrayado inferior de 1dp escalada: es lo que lo distingue de un TextView en ART.
-      ctx.fillStyle = colorCampoDe(tema);
-      ctx.fillRect(r.x, r.y, r.ancho, r.alto);
-      // HIPÓTESIS (sin medición propia): el color del subrayado es el del texto del tema. No se ha
-      // medido en el aparato el tono exacto del EditText de Theme.DeviceDefault.Light, así que se
-      // reutiliza `colorTexto`/`texto` del tema en vez de inventar un literal nuevo.
-      const grosorSubrayado = Math.max(1, marcoRect.escala);
-      ctx.strokeStyle = r.colorTexto || TEMA_APARATO.texto;
-      ctx.lineWidth = grosorSubrayado;
-      ctx.beginPath();
-      ctx.moveTo(r.x, r.y + r.alto - grosorSubrayado / 2);
-      ctx.lineTo(r.x + r.ancho, r.y + r.alto - grosorSubrayado / 2);
-      ctx.stroke();
-    }
-    // ART no pone ningún borde alrededor de las vistas que tienen oyente: antes se dibujaba aquí
-    // un píxel de acento que en el aparato no existe. La lista de vistas que responden sigue en el
-    // panel de Pulsar y en `r.oyente`; el canvas solo pinta lo que pinta la app.
-    // El texto se mide antes del recorte: una vista con `alto=0` en el modelo (los dos botones del
-    // cajón de Termux lo declaran así) no tiene caja donde quepa la tinta, pero sí un texto real y
-    // un ancho. Su renglón mide lo que mide la fuente —la misma métrica de siempre— y ese es el
-    // hueco que se recorta. Ningún texto se inventa ni se fija por paquete.
+    // ART decide cuántas líneas caben ANTES de pintar el fondo: una vista `wrap_content`
+    // crece con ellas y su color cubre toda la tinta (el amarillo de `t1` mide 66 px en el
+    // cell, dos renglones, frente a los 27 dp de una línea que estima `apkc preview`).
+    // Se mide aquí, antes del relleno, en vez de achicar la fuente hasta un piso y recortar la cola.
     const visibleTexto = r.texto || r.pista;
     const escalaTexto = marcoRect.escala;
     const sinAltura = !!visibleTexto && r.alto < 8 && r.ancho >= 8;
@@ -1365,15 +1480,55 @@ export function pintarModelo(canvas, modelo, medir) {
       // para que quepa como si fuera una cadena de texto.
       medida = simbolos
         ? { px: r.tamanoDp * escalaTexto, originalPx: r.tamanoDp * escalaTexto,
-            ancho: null, sube: null, baja: null, medido: false, recortado: false }
-        : ajustarTexto(ctx, visible, r.tamanoDp * escalaTexto, hueco,
-          r.peso, FUENTE_APP, dpr);
+            ancho: null, sube: null, baja: null, medido: false, recortado: false,
+            elipsizado: false, partido: false, interlineado: r.tamanoDp * escalaTexto,
+            lineas: [{ texto: visible, ancho: null }] }
+        : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
+          r.peso, FUENTE_APP, { ...r.opcionesTexto, densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
       if (sinAltura) {
         const sube = medida.sube !== null ? medida.sube : medida.px;
         const baja = medida.baja !== null ? medida.baja : 0;
         altoTexto = Math.max(1, sube + baja);
       }
+      // Una caja declarada se queda y recorta; `wrap_content` crece con el número de líneas,
+      // con su interlineado y con el relleno vertical que el nodo declare.
+      if (r.creceAlto && !simbolos && medida.lineas.length > 0) {
+        const altoLineas = medida.lineas.length * medida.interlineado +
+          (r.relleno.arr + r.relleno.aba) * escalaTexto;
+        if (altoLineas > altoTexto) altoTexto = altoLineas;
+      }
     }
+    const altoFondo = r.creceAlto ? Math.max(r.alto, altoTexto) : r.alto;
+    // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
+    // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
+    if (r.fondo && !r.fondoCabecera) {
+      ctx.fillStyle = r.fondo;
+      ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+    } else if (r.boton && !r.fondoCabecera) {
+      pintarFondoBoton(ctx, r.creceAlto && altoFondo > r.alto ? { ...r, alto: altoFondo } : r,
+        marcoRect.escala);
+    } else if (TIPOS_CON_TECLADO.has(r.tipo)) {
+      // Un EditText sin fondo declarado deja ver el blanco del tema, nunca el gris del botón, y
+      // lleva un subrayado inferior de 1dp escalada: es lo que lo distingue de un TextView en ART.
+      ctx.fillStyle = colorCampoDe(tema);
+      ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+      // HIPÓTESIS (sin medición propia): el color del subrayado es el del texto del tema. No se ha
+      // medido en el aparato el tono exacto del EditText de Theme.DeviceDefault.Light, así que se
+      // reutiliza `colorTexto`/`texto` del tema en vez de inventar un literal nuevo.
+      const grosorSubrayado = Math.max(1, marcoRect.escala);
+      ctx.strokeStyle = r.colorTexto || TEMA_APARATO.texto;
+      ctx.lineWidth = grosorSubrayado;
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y + altoFondo - grosorSubrayado / 2);
+      ctx.lineTo(r.x + r.ancho, r.y + altoFondo - grosorSubrayado / 2);
+      ctx.stroke();
+    }
+    // ART no pone ningún borde alrededor de las vistas que tienen oyente: antes se dibujaba aquí
+    // un píxel de acento que en el aparato no existe. La lista de vistas que responden sigue en el
+    // panel de Pulsar y en `r.oyente`; el canvas solo pinta lo que pinta la app.
+    // El texto ya se midió arriba, antes del fondo. Una vista con `alto=0` en el modelo (los
+    // dos botones del cajón de Termux lo declaran así) sigue sin caja, pero conserva su texto
+    // y su ancho: el renglón mide lo que mide la fuente y ese es el hueco que se recorta.
     ctx.save();
     ctx.beginPath();
     // La caja del renglón no es una vista con borde: no le corresponde el margen de un píxel que
@@ -1450,7 +1605,8 @@ export function pintarModelo(canvas, modelo, medir) {
       // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.
       // El relleno declarado desplaza la tinta dentro de su caja: más padding abajo sube el
       // renglón, como hace Gravity center_vertical con ese margen. Sin padding no hay cambio.
-      const centro = r.y + (sinAltura ? altoTexto / 2 : r.alto / 2) +
+      const cajaCentro = sinAltura || r.creceAlto ? altoTexto : r.alto;
+      const centro = r.y + cajaCentro / 2 +
         (r.relleno.arr - r.relleno.aba) * escalaTexto / 2;
       if (simbolos) {
         // El centro de los trazos sube respecto del centro de la caja: el relleno superior del
@@ -1460,12 +1616,23 @@ export function pintarModelo(canvas, modelo, medir) {
           (aLaIzquierda ? 0.35 : 0.9);
         pintarSimbolos(ctx, simbolos, xTextoFinal + desplazamiento,
           centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
-      } else if (medida.medido && medida.sube !== null && medida.baja !== null) {
-        ctx.textBaseline = "alphabetic";
-        ctx.fillText(visible, xTextoFinal, centro + (medida.sube - medida.baja) / 2);
       } else {
-        ctx.textBaseline = "middle";
-        ctx.fillText(visible, xTextoFinal, centro);
+        // Cada línea se centra en su renglón: la primera sube y la última baja medio
+        // interlineado respecto del centro de la caja, como el reparto de ART.
+        const lineas = medida.lineas && medida.lineas.length ? medida.lineas
+          : [{ texto: visible, ancho: medida.ancho }];
+        const interlineado = medida.interlineado || Math.max(1, medida.px);
+        const primera = centro - (lineas.length - 1) * interlineado / 2;
+        for (let i = 0; i < lineas.length; i++) {
+          const y = primera + i * interlineado;
+          if (medida.medido && medida.sube !== null && medida.baja !== null) {
+            ctx.textBaseline = "alphabetic";
+            ctx.fillText(lineas[i].texto, xTextoFinal, y + (medida.sube - medida.baja) / 2);
+          } else {
+            ctx.textBaseline = "middle";
+            ctx.fillText(lineas[i].texto, xTextoFinal, y);
+          }
+        }
       }
       ctx.globalAlpha = 1;
       ctx.textAlign = "left";
@@ -1473,6 +1640,8 @@ export function pintarModelo(canvas, modelo, medir) {
       metricasTexto.nodos++;
       if (medida.medido) metricasTexto.medidos++;
       if (medida.recortado) metricasTexto.recortados++;
+      if (medida.partido) metricasTexto.partidos++;
+      if (medida.elipsizado) metricasTexto.elipsizados++;
       metricasTexto.minPx = metricasTexto.minPx === null ? medida.px : Math.min(metricasTexto.minPx, medida.px);
       metricasTexto.maxPx = metricasTexto.maxPx === null ? medida.px : Math.max(metricasTexto.maxPx, medida.px);
     }
