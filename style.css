@@ -3703,7 +3703,9 @@ pre {
     overflow-x: auto;
     overflow-y: hidden;
   }
-  html.pantallas-movil[data-movil-superficie="vista"] #vista-layout {
+  /* Ojo con `[hidden]`: sin `:not([hidden])` esta regla obliga a pintar el panel de layout
+     también cuando la pestaña Emulador está activa, y los dos se reparten el alto a medias. */
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-layout:not([hidden]) {
     display: flex !important;
   }
   /* El lienzo vacío no es una pantalla rota: el aviso dice qué falta sin tapar el dibujo. */
@@ -3736,6 +3738,84 @@ pre {
   html.pantallas-movil #vista-previa {
     max-inline-size: 100%;
     max-block-size: 100%;
+  }
+  /* `ajustarCanvas` (previa-panel.js) escribe alto y ancho en píxeles en línea para conservar la
+     relación dp del modelo. En la Pantalla móvil los dos canvas son la misma superficie: el del
+     emulador debe llenar el marco como `#vista-layout-canvas`, no dejar un hueco vertical. El
+     pintor ya escala con `clientWidth`/`clientHeight`, así que no necesita la caja del modelo. */
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-previa {
+    inline-size: 100% !important;
+    block-size: 100% !important;
+  }
+  /* El cromo del editor se pliega, pero los controles del emulador no: encender, reiniciar,
+     usar la última APK, pedir red, abrir el menú de opciones y consultar permisos son la única
+     forma de conducir la app desde el teléfono. Van en una barra sobre el lienzo, por encima de
+     la navegación, para no quitarle alto al dibujo; se desplaza en horizontal y cada acción
+     mide al menos 44 px. Los `aria-label` ya viven en el marcado. */
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles {
+    display: flex !important;
+    position: absolute;
+    inset: auto 0 var(--movil-nav-alto) 0;
+    z-index: 9;
+    flex-wrap: nowrap;
+    min-block-size: 48px;
+    max-block-size: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 0;
+    box-sizing: border-box;
+  }
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control-campo input,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control-campo select {
+    min-block-size: 44px;
+  }
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control {
+    flex: 0 0 auto;
+    min-inline-size: 44px;
+    max-inline-size: 120px;
+    justify-content: center;
+    padding: 4px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Los botones con icono llevan su nombre en `aria-label`: en la barra estrecha se quita la
+     etiqueta de texto para que no se monte encima del botón de al lado; los que solo tienen texto
+     se recortan con elipsis sin perder el objetivo táctil de 44 px. */
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control svg + .texto-boton {
+    display: none;
+  }
+  /* El desplegable avanzado del swap nace con el resumen partido en dos líneas: en la barra
+     ocupaba 72 px y la levantaba a 102. Con el resumen en una línea cabe en la misma altura; al
+     abrirlo se le devuelve su alto para que el campo y el botón sigan siendo utilizables. */
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control-avanzado {
+    flex: 0 0 auto;
+    margin-block: 0;
+  }
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-avanzado:not([open]) {
+    max-block-size: 44px;
+    overflow: hidden;
+  }
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-avanzado > summary {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+    white-space: nowrap;
+  }
+  /* «Registro y consola» es la entrada a la capa de salidas: se pone sobre la barra, nunca debajo. */
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-inspector-abrir:not([hidden]) {
+    display: inline-flex !important;
+    inset: auto 8px calc(var(--movil-nav-alto) + 56px) auto;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    align-items: center;
+    justify-content: center;
   }
   /* El aviso de pantalla estrecha es parte del contrato de §311: el modo teléfono oculta
      todas las `.nota`, pero este aviso sigue siendo visible cuando no hay tiradores. */
