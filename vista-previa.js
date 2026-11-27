@@ -24,10 +24,10 @@ const NODOS_MAXIMOS = 512;
 // `Widget.Material.Button` sale #d6d7d7. Son del tema de la APP, no del editor: el lienzo
 // representa la pantalla del teléfono aunque quien lo mire esté en tema oscuro.
 const TEMA_APARATO = { fondo: "#ffffff", texto: "#30323a", boton: "#d6d7d7" };
-// En un tema oscuro el campo de texto no es blanco: en la captura del Gestor
-// (`~/.cache/apkc-web/gestor-oraculo/gestor-4.png`, cubo #ececec del oráculo de paridad)
-// el fondo del filtro mide #ededed. Es una medida del framebuffer, no un color de la app:
-// al revés que `TEMA_APARATO`, se elige por el contraste con el fondo que declara el modelo.
+// En un tema oscuro el campo de texto no es blanco: en la captura del Gestor, el cubo
+// #ececec del oráculo de paridad mide #ededed de fondo en el filtro. Es una medida del
+// framebuffer, no un color de la app: al revés que `TEMA_APARATO`, se elige por el
+// contraste con el fondo que declara el modelo.
 const CAMPO_EN_TEMA_OSCURO = "#ededed";
 // La franja superior de una APK (barra de herramientas, cabecera o banda del sistema) rara vez
 // llega como un nodo pintado en el modelo aproximado: `apkc preview` no ejecuta al sistema. Se
@@ -284,6 +284,18 @@ function colorCampoDe(tema) {
   const azul = parseInt(fondo.slice(5, 7), 16);
   const luminancia = (0.2126 * rojo + 0.7152 * verde + 0.0722 * azul) / 255;
   return luminancia < 0.5 ? CAMPO_EN_TEMA_OSCURO : TEMA_APARATO.fondo;
+}
+
+// La pista de un EditText no se pinta con la tinta del tema: ART le da un color de contraste
+// sobre el fondo del propio campo. El alfa del 50 % que se usaba la dejaba casi invisible sobre
+// el blanco, así que la tinta se elige por luminancia del campo y se pinta a plena opacidad.
+function colorPistaSobre(fondo) {
+  const hex = colorOpacoDe(fondo) || TEMA_APARATO.fondo;
+  const rojo = parseInt(hex.slice(1, 3), 16);
+  const verde = parseInt(hex.slice(3, 5), 16);
+  const azul = parseInt(hex.slice(5, 7), 16);
+  const luminancia = (0.2126 * rojo + 0.7152 * verde + 0.0722 * azul) / 255;
+  return luminancia < 0.5 ? "#ffffff" : TEMA_APARATO.texto;
 }
 
 // Encaja la pantalla del modelo en una caja (el canvas en píxeles CSS) sin deformarla: una sola
@@ -585,6 +597,20 @@ export function modeloConMinimos(modelo) {
   return { ...modelo, raiz };
 }
 
+// Un mensaje de estado que el adaptador escribe y después retira no es una fila: lleva puntos
+// suspensivos al final (y, si son varios conceptos, barras y espacios), a diferencia de un nombre
+// de fichero. La regla mira solo la cadena, nunca el paquete ni un texto concreto. Se decide por
+// la forma del mensaje para no descartar un `fila UNO` legítimo del adaptador.
+export function esMensajeTransitorio(texto) {
+  const limpio = String(texto == null ? "" : texto).trim();
+  if (!limpio) return false;
+  // Un nombre de fichero legítimo también puede terminar en puntos suspensivos («mis notas...»),
+  // así que el espacio o la barra no bastan: hace falta que la cadena EMPIECE por un verbo de
+  // estado. Así se retiran los avisos del adaptador sin ocultar filas de la lista.
+  return /\.\.\.\s*$/.test(limpio) &&
+    /^(?:loading|cargando|copi|movi|borr|delet|cutting|prepar|escane|busc)/i.test(limpio);
+}
+
 // Estado final de la ejecución sobre el MODELO, antes de pintar. `apkc preview` publica cada
 // `TextView.setText` en `ejecucion.capturas` con el id de la vista cuando lo conoce; el intérprete
 // ya escribe `textoDinamico` en ese nodo, pero un adaptador que rellena filas sin id deja en el
@@ -611,8 +637,10 @@ export function modeloConEjecucion(modelo) {
   }
   // Los textos sin id posteriores a la última vista identificada son los del adaptador. Se
   // cuentan solo los no vacíos: una cadena vacía es el estado final de un EditText, no una fila.
+  // Los mensajes de estado que la app escribe y retira al terminar no son filas de la lista:
+  // aplicarlos desplazaba la primera etiqueta y dejaba un rótulo que la captura no muestra.
   const filas = capturas.slice(ultimaIdentificada + 1)
-    .map((c) => c.texto).filter((t) => t !== "");
+    .map((c) => c.texto).filter((t) => t !== "" && !esMensajeTransitorio(t));
 
   const destinos = nodosAplanados(modelo).filter(({ nodo }) => {
     if (nodo.visible === false || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
@@ -627,14 +655,21 @@ export function modeloConEjecucion(modelo) {
     (typeof nodo.texto === "string" || typeof nodo.pista === "string" || !!nodo.imagen));
   const textosPorFila = filas.slice(-filasNodos.length);
 
-  const copiar = (nodo) => {
+  const copiar = (nodo, dentroDeLista = false) => {
     if (!nodo || typeof nodo !== "object") return nodo;
     const copia = { ...nodo };
     const clave = String(nodo.idRef || nodo.id || "");
     if (clave && porClave.has(clave)) copia.textoDinamico = porClave.get(clave);
     const indice = filasNodos.findIndex(({ nodo: n }) => n === nodo);
     if (indice >= 0 && indice < textosPorFila.length) copia.textoDinamico = textosPorFila[indice];
-    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(copiar);
+    const enLista = dentroDeLista || /(?:ListView|RecyclerView|GridView|AdapterView|ScrollView)/i
+      .test(String(nodo.tipo || "")) || /list/i.test(String(nodo.id || ""));
+    // Un TextView sin id, sin imagen y con un mensaje de estado dentro de la lista es una vista
+    // transitoria que la app retiró: el modelo la conserva como objeto, pero ART ya no la pinta.
+    if (enLista && !clave && !nodo.imagen && !nodo.recurso &&
+        /TextView/i.test(String(nodo.tipo || "")) &&
+        esMensajeTransitorio(textoDeNodo(copia))) copia.visible = false;
+    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map((h) => copiar(h, enLista));
     return copia;
   };
   return { ...modelo, raiz: copiar(modelo.raiz) };
@@ -740,6 +775,54 @@ export function rectsEscalados(modelo, ancho, alto) {
     rects.push(escalado);
   }
   return rects;
+}
+
+// Los caracteres `<`, `>`, `|` y `-` que un layout declara como texto de botón son símbolos:
+// ART los dibuja con trazos, no con la tinta de la fuente del navegador. Se pintan con trazos
+// derivados del sp publicado y del relleno declarado, sin cambiar la cadena del modelo ni
+// inventar otra. Cualquier otro texto sigue por `fillText`.
+function simbolosDeBoton(texto) {
+  const cadena = String(texto || "");
+  if (!/^[<>|\-\s]+$/.test(cadena)) return null;
+  const simbolos = [...cadena].filter((c) => c !== " ");
+  return simbolos.length ? simbolos : null;
+}
+
+function pintarSimbolos(ctx, simbolos, centroX, centroY, px, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1, px * 0.07);
+  ctx.lineCap = "butt";
+  const anchoBarra = px * 0.07;
+  const altoTrazo = px * 0.44;
+  if (simbolos.length === 1 && simbolos[0] === "|") {
+    // Una sola barra es el separador de un menú; se centra en la caja del botón.
+    ctx.fillRect(centroX - anchoBarra / 2, centroY - px * 0.45, anchoBarra, px * 0.9);
+  } else {
+    const anchos = simbolos.map((s) => s === "<" || s === ">" ? px * 0.4 : px * 0.26);
+    const huecos = (simbolos.length - 1) * px * 0.07;
+    let x = centroX - (anchos.reduce((a, b) => a + b, 0) + huecos) / 2;
+    for (let i = 0; i < simbolos.length; i++) {
+      const s = simbolos[i];
+      if (s === "<" || s === ">") {
+        const haciaDerecha = s === ">";
+        ctx.beginPath();
+        ctx.moveTo(x + (haciaDerecha ? 0 : anchos[i]), centroY - altoTrazo / 2);
+        ctx.lineTo(x + (haciaDerecha ? anchos[i] : 0), centroY);
+        ctx.lineTo(x + (haciaDerecha ? 0 : anchos[i]), centroY + altoTrazo / 2);
+        ctx.stroke();
+      } else if (s === "|") {
+        ctx.fillRect(x + (anchos[i] - anchoBarra) / 2, centroY - px * 0.45, anchoBarra, px * 0.9);
+      } else {
+        ctx.fillRect(x, centroY - px * 0.045, anchos[i], px * 0.09);
+      }
+      // Las barras de un menú se suceden sin hueco: ART las separa con el propio ancho del
+      // carácter, mientras que `<`/`-` llevan el pequeño espacio que el texto declaró.
+      x += anchos[i] + (s === "|" ? 0 : px * 0.07);
+    }
+  }
+  ctx.restore();
 }
 
 // --- pintura -------------------------------------------------------------------------------
@@ -1253,15 +1336,22 @@ export function pintarModelo(canvas, modelo, medir) {
     const escalaTexto = marcoRect.escala;
     const sinAltura = !!visibleTexto && r.alto < 8 && r.ancho >= 8;
     let medida = null;
+    let simbolos = null;
     let altoTexto = r.alto;
     let visible = "";
     let xTexto = 0;
     if (visibleTexto && (r.alto >= 8 || sinAltura)) {
       visible = r.mayusculas ? visibleTexto.toUpperCase() : visibleTexto;
+      simbolos = r.boton ? simbolosDeBoton(visible) : null;
       const hueco = Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
-      medida = ajustarTexto(ctx, visible, r.tamanoDp * escalaTexto, hueco,
-        r.peso, FUENTE_APP, dpr);
+      // Los símbolos se dibujan con trazos: les corresponde el sp declarado, sin comprimirlo
+      // para que quepa como si fuera una cadena de texto.
+      medida = simbolos
+        ? { px: r.tamanoDp * escalaTexto, originalPx: r.tamanoDp * escalaTexto,
+            ancho: null, sube: null, baja: null, medido: false, recortado: false }
+        : ajustarTexto(ctx, visible, r.tamanoDp * escalaTexto, hueco,
+          r.peso, FUENTE_APP, dpr);
       if (sinAltura) {
         const sube = medida.sube !== null ? medida.sube : medida.px;
         const baja = medida.baja !== null ? medida.baja : 0;
@@ -1298,7 +1388,9 @@ export function pintarModelo(canvas, modelo, medir) {
       const conEtiqueta = !!r.texto && !r.boton;
       const xImagen = conEtiqueta ? r.x + r.relleno.izq * escalaTexto
         : r.x + (r.ancho - w) / 2;
-      if (conEtiqueta) xTextoFinal = xImagen + w + 6 * escalaTexto;
+      // El hueco entre icono y etiqueta es el del adaptador (6 px) más el relleno derecho que
+      // la fila declare; en los modelos sin ese relleno no cambia nada.
+      if (conEtiqueta) xTextoFinal = xImagen + w + (6 + r.relleno.der) * escalaTexto;
       ctx.drawImage(bitmap, xImagen, r.y + (r.alto - h) / 2, w, h);
     } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
       const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
@@ -1323,24 +1415,36 @@ export function pintarModelo(canvas, modelo, medir) {
     // (`Button · id/pulsar`); sobre un botón parecía un diálogo pegado y el usuario pidió quitarlo.
     // El tipo y el id no se pierden: siguen en el modelo, en `rectsEscalados`, en el `resumen` que
     // devuelve `pintarModelo` y en `data-nodos` del canvas (no se pinta nada de eso).
-    // Si no hay texto pero el nodo trae pista (`android:hint`), se pinta la pista atenuada: es
-    // como ART muestra el hint de un EditText vacío. No se convierte en `texto`: el modelo y
-    // `textoDeNodo` siguen distinguiendo lo que declaró el layout de lo que escribió la app.
+    // Si no hay texto pero el nodo trae pista (`android:hint`), se pinta con contraste sobre el
+    // campo, como ART muestra el hint de un EditText vacío. No se convierte en `texto`: el modelo
+    // y `textoDeNodo` siguen distinguiendo lo que declaró el layout de lo que escribió la app.
     // El `save`/`restore` de este nodo deja el alfa limpio para los demás.
     if (medida) {
-      if (!r.texto && r.pista) ctx.globalAlpha = 0.5;
+      const esPista = !r.texto && !!r.pista;
       // El sp del APK (o el 14sp del tema, o el estilo Large de 22sp) llega al lienzo con la misma
       // escala y la misma métrica de fuente de siempre; aquí solo cambia la caja donde se centra.
       ctx.font = r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
-      // Lo que el nodo declaró gana siempre; el respaldo sale del tema derivado del JSON.
-      ctx.fillStyle = r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
-        ? r.colorTexto : tema.texto;
+      // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
+      // campo que la contiene y no por la tinta del tema de la app.
+      ctx.fillStyle = esPista ? colorPistaSobre(colorCampoDe(tema))
+        : (r.colorTexto && r.colorTexto !== TEMA_APARATO.texto ? r.colorTexto : tema.texto);
       ctx.textAlign = r.boton ? "center" : "left";
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
       // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.
-      const centro = r.y + (sinAltura ? altoTexto / 2 : r.alto / 2);
-      if (medida.medido && medida.sube !== null && medida.baja !== null) {
+      // El relleno declarado desplaza la tinta dentro de su caja: más padding abajo sube el
+      // renglón, como hace Gravity center_vertical con ese margen. Sin padding no hay cambio.
+      const centro = r.y + (sinAltura ? altoTexto / 2 : r.alto / 2) +
+        (r.relleno.arr - r.relleno.aba) * escalaTexto / 2;
+      if (simbolos) {
+        // El centro de los trazos sube respecto del centro de la caja: el relleno superior del
+        // botón deja hueco para la tinta, igual que el borde superior de la cabecera.
+        const aLaIzquierda = xTextoFinal < ancho / 2;
+        const desplazamiento = (aLaIzquierda ? r.relleno.izq : r.relleno.der) * escalaTexto *
+          (aLaIzquierda ? 0.35 : 0.9);
+        pintarSimbolos(ctx, simbolos, xTextoFinal + desplazamiento,
+          centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
+      } else if (medida.medido && medida.sube !== null && medida.baja !== null) {
         ctx.textBaseline = "alphabetic";
         ctx.fillText(visible, xTextoFinal, centro + (medida.sube - medida.baja) / 2);
       } else {
@@ -1356,13 +1460,8 @@ export function pintarModelo(canvas, modelo, medir) {
       metricasTexto.minPx = metricasTexto.minPx === null ? medida.px : Math.min(metricasTexto.minPx, medida.px);
       metricasTexto.maxPx = metricasTexto.maxPx === null ? medida.px : Math.max(metricasTexto.maxPx, medida.px);
     }
-    // El divisor de una fila con icono y etiqueta sale del rect que el modelo ya midió y del color
-    // de borde del tema: el cell lo pinta bajo cada renglón de la lista, sin capas repetidas ni
-    // contenido nuevo. Se dibuja dentro del recorte del nodo, sobre su borde inferior.
-    if (r.imagen && visibleTexto && r.alto >= 10) {
-      ctx.fillStyle = bordeFuerte;
-      ctx.fillRect(r.x, r.y + altoTexto - 2, r.ancho, Math.max(1, marcoRect.escala));
-    }
+    // El framebuffer del cell no pinta divisores entre las filas de esta lista. El color de borde
+    // del tema no debe convertirse en una línea inventada bajo cada renglón.
     ctx.restore();
   }
   // Lo que el modelo no pudo medir se compone al final y recortado al marco, como el resto:

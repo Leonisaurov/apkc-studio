@@ -993,6 +993,24 @@ if (vistaPrevia.textoDeNodo(null) !== "" || vistaPrevia.textoDeNodo({}) !== "") 
   if (vistaPrevia.modeloConEjecucion(sinCapturas) !== sinCapturas) {
     mal("modeloConEjecucion copia un modelo sin capturas");
   }
+  // Un nombre de fichero con puntos suspensivos es una fila, no un aviso del adaptador.
+  for (const aviso of ["Loading...", "cutting/copying/deleting files...",
+    "Copiando archivos...", "Preparando..."]) {
+    if (!vistaPrevia.esMensajeTransitorio(aviso)) mal(`aviso transitorio no reconocido: ${aviso}`);
+  }
+  for (const fila of ["mis notas...", "fila UNO", "notas/2026...", ""]) {
+    if (vistaPrevia.esMensajeTransitorio(fila)) mal(`fila legítima ocultada como transitoria: ${fila}`);
+  }
+  const conNotas = { ...base, ejecucion: { capturas: [
+    { origen: "TextView.setText", texto: "Loading..." },
+    { origen: "TextView.setText", texto: "mis notas..." },
+  ] } };
+  const notasAplicadas = vistaPrevia.modeloConEjecucion(conNotas);
+  const filasNotas = notasAplicadas.raiz.hijos[1].hijos;
+  if (vistaPrevia.textoDeNodo(filasNotas[0]) !== "mis notas..." ||
+      filasNotas.some((f) => f.visible === false)) {
+    mal("modeloConEjecucion esconde la fila «mis notas...» del adaptador");
+  }
 }
 const planos = vistaPrevia.nodosAplanados(modeloPrevia);
 if (planos.length !== 3 || planos[0].nodo.tipo !== "LinearLayout" || planos[1].nodo.tipo !== "TextView") {
@@ -1901,8 +1919,8 @@ if (conDinamico.length !== 2 || conDinamico[1].texto !== "Pulsos: 1") {
 }
 
 // 6c-ter. la pista del EditText viaja aparte del texto: `apkc preview` publica `pista` con `texto`
-// vacío, el rect la propaga y el pintor la dibuja atenuada sobre el fondo blanco del tema con un
-// subrayado inferior de 1dp. Nunca se convierte en `texto`, y el clip del marco sigue recortando.
+// vacío, el rect la propaga y el pintor la dibuja con contraste sobre el fondo del campo, a plena
+// opacidad, con un subrayado inferior de 1dp. Nunca se convierte en `texto` y el clip recorta.
 {
   const nodo = { tipo: "EditText", id: "id/editor", idRef: "0x7f010002", pista: "Escribe una nota",
     texto: "", rect: { x: 0, y: 48, ancho: 100, alto: 24 } };
@@ -1921,8 +1939,12 @@ if (conDinamico.length !== 2 || conDinamico[1].texto !== "Pulsos: 1") {
   else {
     const y = llamadas[pista].args[2];
     if (!(y >= 48 && y <= 72)) mal("la pista no se pinta en la fila del EditText: y=" + y);
+    // El pintor ya no toca `globalAlpha`: la pista se lee por el color de contraste, no por
+    // un alfa que sobre el blanco la dejaba casi invisible.
     const alfa = estiloAntes(llamadas, pista, "globalAlpha");
-    if (!(alfa > 0 && alfa < 1)) mal("la pista no se pinta atenuada: " + alfa);
+    if (alfa !== null) mal("la pista no se pinta a plena opacidad: " + alfa);
+    const colorPista = estiloAntes(llamadas, pista, "fillStyle");
+    if (colorPista !== "#30323a") mal("la pista no se pinta con contraste sobre el campo: " + colorPista);
   }
   const relleno = llamadas.findIndex((c, i) => c.nombre === "fillRect" &&
     c.args.join(",") === "0,48,100,24" && estiloAntes(llamadas, i, "fillStyle") === "#ffffff");

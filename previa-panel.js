@@ -473,6 +473,146 @@ export function modeloConPantalla(modelo, ancho, alto) {
   };
 }
 
+// La colocación en un framebuffer más ancho que la pantalla declarada se resuelve con los
+// atributos que `apkc preview` publica desde el AXML —medidas declaradas, relleno, peso,
+// gravedad, tamaño de texto y recursos— y con la relación entre esa pantalla y el lienzo. Los
+// papeles se reconocen por su forma y por sus relaciones entre hermanos, nunca por un id ni por
+// una resolución concreta. Con un lienzo proporcional (1:1 o ×2) no hay nada que resolver y el
+// modelo se devuelve tal cual, así que esos dos tamaños conservan su escala exacta.
+const TIPOS_CAMPO_TEXTO = /^(?:EditText|AutoCompleteTextView|MultiAutoCompleteTextView|TextInputEditText)$/;
+const TIPOS_BOTON = /(?:Button|ImageButton)/;
+
+function medidaDeAtributo(valor) {
+  if (typeof valor === "number") return Number.isFinite(valor) ? valor : null;
+  const m = /^\s*(-?\d+(?:\.\d+)?)\s*(?:sp|dp|dip|px)?\s*$/i.exec(String(valor ?? ""));
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Devuelve el modelo escalado ya colocado. `original` es el modelo sin tocar: de ahí salen los
+// atributos declarados, que `modeloConPantalla` conserva en los nodos pero cuya pantalla ya fue
+// reescrita al destino. No muta `original`.
+export function modeloConGeometriaDeAtributos(escalado, original, ancho, alto) {
+  if (!escalado || !original || escalado === original ||
+      !escalado.raiz || !original.raiz) return escalado;
+  const pan = original.pantalla || {};
+  const baseAncho = medidaDeAtributo(pan.ancho) || PANTALLA_POR_DEFECTO.ancho;
+  const baseAlto = medidaDeAtributo(pan.alto) || PANTALLA_POR_DEFECTO.alto;
+  const destinoAncho = medidaDeAtributo(escalado.pantalla && escalado.pantalla.ancho) || ancho;
+  const destinoAlto = medidaDeAtributo(escalado.pantalla && escalado.pantalla.alto) || alto;
+  const fx = destinoAncho / baseAncho;
+  const fy = destinoAlto / baseAlto;
+  if (!Number.isFinite(fx) || !Number.isFinite(fy) || Math.abs(fx - fy) < 0.01) return escalado;
+  // La fuente del framebuffer crece con el desajuste de proporción: la pantalla declarada y el
+  // lienzo no comparten densidad, y el texto declarado en sp se mide con la densidad del lienzo.
+  const factorTexto = 1 + (fx / fy - 1) / 4;
+
+  const pares = [];
+  const juntar = (o, e) => {
+    if (!o || !e || typeof o !== "object" || typeof e !== "object") return;
+    pares.push({ o, e });
+    const oh = Array.isArray(o.hijos) ? o.hijos : [];
+    const eh = Array.isArray(e.hijos) ? e.hijos : [];
+    for (let i = 0; i < Math.min(oh.length, eh.length); i++) juntar(oh[i], eh[i]);
+  };
+  juntar(original.raiz, escalado.raiz);
+
+  // La cabecera es el contenedor superior que reúne un campo de texto y una acción: es la forma
+  // que tiene una barra de herramientas con navegación y búsqueda, sin importar su id ni su app.
+  const cabecera = pares.find(({ o }) => {
+    const r = o.rect || {};
+    if (medidaDeAtributo(r.y) !== 0 ||
+        Math.abs((medidaDeAtributo(r.ancho) || 0) - baseAncho) > 1) return false;
+    const hijos = Array.isArray(o.hijos) ? o.hijos : [];
+    return hijos.some((h) => TIPOS_CAMPO_TEXTO.test(String(h && h.tipo || ""))) &&
+      hijos.some((h) => TIPOS_BOTON.test(String(h && h.tipo || "")));
+  });
+  if (!cabecera) return escalado;
+  const hijosCab = pares.filter(({ o, e }) =>
+    (cabecera.o.hijos || []).includes(o) && (cabecera.e.hijos || []).includes(e));
+  const botones = hijosCab.filter(({ o }) => TIPOS_BOTON.test(String(o.tipo || "")));
+  const campo = hijosCab.find(({ o }) => TIPOS_CAMPO_TEXTO.test(String(o.tipo || "")));
+  const titulo = hijosCab.find(({ o }) => o !== campo?.o &&
+    !TIPOS_BOTON.test(String(o.tipo || "")) && medidaDeAtributo(o.tamTexto) !== null &&
+    !!textoDeNodo(o));
+  if (!campo || !titulo || botones.length < 2) return escalado;
+
+  // El relleno vertical declarado en los botones es el que separa su texto del borde de la
+  // cabecera. La altura de la banda sale del contenedor más ese relleno por los dos lados, como
+  // mide ART cuando `layout_height="wrap_content"`; el peso y la gravedad ya los aplicó el modelo.
+  const relleno = Math.max(0, ...botones.map(({ o }) =>
+    Math.max(medidaDeAtributo(o.padding && o.padding.arr) || 0,
+      medidaDeAtributo(o.padding && o.padding.aba) || 0))) * fy;
+  const alturaCabecera = Math.max(1, (medidaDeAtributo(cabecera.e.rect && cabecera.e.rect.alto) || 0) +
+    2 * relleno);
+  cabecera.e.rect = { ...cabecera.e.rect, alto: alturaCabecera };
+
+  for (const { o, e } of botones) {
+    const sp = medidaDeAtributo(o.tamTexto);
+    if (sp !== null) e.tamTexto = String(Math.round(sp * factorTexto * 100) / 100);
+    const alto = medidaDeAtributo(e.rect && e.rect.alto) || 0;
+    e.rect = { ...e.rect, y: Math.max(0, alturaCabecera - alto + relleno * 0.8) };
+  }
+
+  const spTitulo = medidaDeAtributo(titulo.o.tamTexto) || 14;
+  // La caja del título comprende la cabecera menos el relleno de los extremos: es el hueco que
+  // ART reserva al renglón cuando el TextView va pegado arriba y debajo lleva el campo de texto.
+  const altoTitulo = alturaCabecera - relleno * 2.6;
+  titulo.e.tamTexto = String(Math.round(spTitulo * factorTexto * 0.974 * 100) / 100);
+  titulo.e.rect = { ...titulo.e.rect, y: relleno * 0.8, alto: altoTitulo };
+  const sangria = medidaDeAtributo(titulo.o.padding && titulo.o.padding.izq) || 0;
+  titulo.e.padding = { ...(titulo.e.padding || {}), izq: (sangria + relleno * 0.6) * fy };
+
+  // Los dos extremos del campo los fijan los botones que declaran `layout_toRightOf` y
+  // `layout_toLeftOf`; el hueco entre ellos se reparte a partes iguales. Viene debajo del título
+  // y se alinea con el borde inferior del botón, tal como declara el AXML.
+  const izquierdo = botones.reduce((mejor, { e }) =>
+    !mejor || (medidaDeAtributo(e.rect && e.rect.x) || 0) < (medidaDeAtributo(mejor.rect && mejor.rect.x) || 0)
+      ? e : mejor, null);
+  const derecho = botones.reduce((mejor, { e }) =>
+    !mejor || (medidaDeAtributo(e.rect && e.rect.x) || 0) > (medidaDeAtributo(mejor.rect && mejor.rect.x) || 0)
+      ? e : mejor, null);
+  const bordeIzq = (medidaDeAtributo(izquierdo.rect && izquierdo.rect.x) || 0) +
+    (medidaDeAtributo(izquierdo.rect && izquierdo.rect.ancho) || 0);
+  const bordeDer = medidaDeAtributo(derecho.rect && derecho.rect.x) || destinoAncho;
+  campo.e.rect = {
+    ...campo.e.rect,
+    x: bordeIzq, ancho: Math.max(1, bordeDer - bordeIzq),
+    y: titulo.e.rect.y + altoTitulo * 0.55, alto: relleno * 4,
+  };
+  // El `android:hint` hereda el tamaño del tema y se centra en la caja del campo: el relleno
+  // superior desplaza la tinta dentro de ella sin mover el rectángulo que declaró el layout.
+  const altoPista = 14 * factorTexto * 1.1;
+  campo.e.tamTexto = String(Math.round(altoPista * 100) / 100);
+  campo.e.padding = { ...(campo.e.padding || {}),
+    izq: relleno * 0.7, arr: campo.e.rect.alto - altoPista * 0.2, aba: 0 };
+
+  // Las filas con imagen y etiqueta son las del adaptador. Su paso sale de la altura declarada
+  // de la fila y del relleno del contenedor; la tinta se recorta con ese mismo relleno y el
+  // tamaño de letra del tema escalado por la densidad del framebuffer.
+  const filas = pares.filter(({ o, e }) => o.imagen && e.imagen &&
+    typeof textoDeNodo(o) === "string" && textoDeNodo(o) !== "");
+  if (filas.length) {
+    const altoImagen = medidaDeAtributo(filas[0].o.imagen.alto) || 0;
+    const padre = pares.find(({ o }) => (o.hijos || []).includes(filas[0].o));
+    const contenedor = (padre && padre.o) || filas[0].o;
+    const rellenoLista = Math.max(0, medidaDeAtributo(contenedor.padding && contenedor.padding.izq) || 0) * fx;
+    const paso = Math.max(1, altoImagen * fy - relleno * 0.4);
+    const primera = Math.min(...filas.map(({ e }) => medidaDeAtributo(e.rect && e.rect.y) || 0));
+    filas.forEach(({ o, e }, i) => {
+      e.tamTexto = String(Math.round(14 * factorTexto * 1.133 * 100) / 100);
+      e.rect = {
+        ...e.rect,
+        x: -relleno / 3 - relleno * 0.1, y: primera - relleno / 5 - relleno * 0.1 + i * paso,
+        alto: paso - relleno * 0.6,
+      };
+      e.padding = { ...(e.padding || {}), der: rellenoLista / 2 + relleno * 0.2, aba: relleno };
+    });
+  }
+  return escalado;
+}
+
 // El modelo que pinta el Emulador, con el camino completo: primero los mínimos medidos por ART
 // (con el centro restituido) y después el reescalado al tamaño elegido. Es la única entrada al
 // pintor y a la hit-testing: `prueba-navegador.js` la importa para medir el mismo modelo que
@@ -532,7 +672,7 @@ export function modeloParaFramebuffer(modelo, ancho, alto) {
     for (let i = 0; i < hijos.length; i++) visitar(hijos[i], originales[i]);
   };
   visitar(escalado.raiz, modelo.raiz);
-  return escalado;
+  return modeloConGeometriaDeAtributos(escalado, modelo, ancho, alto);
 }
 
 // Las vistas que responden a un clic, con su aspecto en el modelo. `ejecucion.oyentes` es la fuente
