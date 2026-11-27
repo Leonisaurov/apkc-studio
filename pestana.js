@@ -11,6 +11,7 @@ import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreD
 import { modeloDeSalida, pintarVistaPrevia, mensajeVistaPrevia, modeloActual } from "./vista-previa.js";
 import { crearPreviaPanel, claseOyenteDe } from "./previa-panel.js";
 import { crearPanelDeps } from "./deps.js";
+import { crearNucleoGeneral, conectarBotonRedGeneral } from "./red-general.js";
 import { guardarUltimaApk, EVENTO_ULTIMA_APK } from "./ultima-apk.js";
 import { SESION_INSTALADAS } from "./instaladas-sesion.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
@@ -194,7 +195,7 @@ const hospedador = (() => {
     // un trozo del fichero, sin copiarlo entero: el android.jar del autocompletado
     rango: async (ruta, desde, largo) => { await bajarRaiz(); return pedir({ tipo: "rango", ruta, desde, largo }); },
     escribir: async (ruta, datos) => { await bajarRaiz(); return pedir({ tipo: "montar", ruta, datos }); },
-    ejecutar: async (argv) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv }); },
+    ejecutar: async (argv, env) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env }); },
     limpiar: async (ruta) => { await bajarRaiz(); return pedir({ tipo: "limpiar", ruta }); },
     refrescar: async (ruta) => { await bajarRaiz(); return pedir({ tipo: "refrescar", ruta }); },
     renombrar: async (de, a) => { await bajarRaiz(); return pedir({ tipo: "renombrar", de, a }); },
@@ -3851,7 +3852,7 @@ if (typeof document !== "undefined") {
     // La importación local escribe en OPFS; después hay que refrescar el árbol y avisar a las
     // demás ventanas, o la de al lado seguiría con el espejo viejo.
     try {
-      crearPanelDeps({
+      const panelDeps = crearPanelDeps({
         hospedador, conBloqueo,
         alImportar: async (rutas) => {
           for (const ruta of rutas) {
@@ -3861,6 +3862,13 @@ if (typeof document !== "undefined") {
           await refrescarArbol();
         },
       });
+      // El botón de red general comparte el panel de consentimientos de Resolver: el mismo aviso,
+      // la misma clave y ninguna vía pública para saltárselo. El núcleo abre el relay solo después.
+      if (panelDeps && panelDeps.wisp) {
+        conectarBotonRedGeneral({
+          documento, wisp: panelDeps.wisp, nucleo: crearNucleoGeneral(hospedador), hospedador,
+        });
+      }
     } catch (err) {
       mostrarFallo(err);
     }

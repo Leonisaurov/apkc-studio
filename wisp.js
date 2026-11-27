@@ -17,6 +17,9 @@ export const CLAVE_ELECCION = "apkc-studio/wisp";
 // El consentimiento general tiene su propia clave: Maven no autoriza internet y general no autoriza
 // Maven. Ninguna de las dos se escribe sin «recordar».
 export const CLAVE_ELECCION_GENERAL = "apkc-studio/wisp/general";
+// Testigo privado: solo el código de este módulo, con el diálogo abierto, puede fijar la decisión
+// general. No se exporta: una escalada desde otra pieza de la página no puede fabricarlo.
+const TESTIGO_DIALOGO = Symbol("apkc-studio/wisp/testigo-dialogo");
 export const URL_RELAY_GENERAL = "wss://wisp.dolci-vita.link/wisp-general/";
 export const VERSION_RELAYS = 1;
 // Identificador del contrato con el núcleo. Cambiarlo obliga a cambiar el núcleo y esta página a
@@ -161,12 +164,18 @@ export function crearEleccion({ almacen } = {}) {
     activo: guardadaGeneral === "activo",
     origen: guardadaGeneral ? "recordada en este navegador" : "sin decisión",
   };
-  const fijar = (destino, usar, recordar, clave) => {
-    destino.activo = !!usar;
-    destino.decidido = true;
-    destino.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
-    if (recordar) guardarEleccion(almacen, destino.activo ? "activo" : "inactivo", clave);
-    return destino.activo;
+  // Maven se fija desde su propio aviso. El nivel general solo se fija desde el suyo, con el
+  // testigo que este módulo guarda en privado: `fijar` escribe únicamente la clave general y
+  // exige ese testigo, así que ningún llamador de fuera puede saltarse el diálogo.
+  const fijar = (usar, recordar, testigo) => {
+    if (testigo !== TESTIGO_DIALOGO) {
+      throw new Error("el consentimiento general solo lo fija el diálogo: sin escalada de permiso");
+    }
+    estadoGeneral.activo = !!usar;
+    estadoGeneral.decidido = true;
+    estadoGeneral.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
+    if (recordar) guardarEleccion(almacen, estadoGeneral.activo ? "activo" : "inactivo", CLAVE_ELECCION_GENERAL);
+    return estadoGeneral.activo;
   };
   return {
     estado,
@@ -176,10 +185,14 @@ export function crearEleccion({ almacen } = {}) {
     activoGeneral: () => estadoGeneral.activo,
     decididoGeneral: () => estadoGeneral.decidido,
     decidir(usar, { recordar = false } = {}) {
-      return fijar(estado, usar, recordar, CLAVE_ELECCION);
+      estado.activo = !!usar;
+      estado.decidido = true;
+      estado.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
+      if (recordar) guardarEleccion(almacen, estado.activo ? "activo" : "inactivo", CLAVE_ELECCION);
+      return estado.activo;
     },
-    decidirGeneral(usar, { recordar = false } = {}) {
-      return fijar(estadoGeneral, usar, recordar, CLAVE_ELECCION_GENERAL);
+    decidirGeneral(usar, opciones, testigo) {
+      return fijar(usar, !!(opciones && opciones.recordar), testigo);
     },
     // «Desactivar» apaga los dos niveles y borra lo recordado: si la persona lo apagó a mano, la
     // próxima visita vuelve a preguntar en vez de resucitar una elección vieja.
@@ -650,8 +663,13 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
   // El aviso general se cierra sin tocar la lista de relays ni cargarla: aceptar internet no abre
   // ningún socket por sí mismo y no hereda ni cambia la decisión Maven.
   const cerrarAvisoGeneral = (usar) => {
+    // El testigo solo se entrega cuando el diálogo está abierto de verdad: ni un clic tardío ni
+    // una llamada directa pueden fijar el permiso general sin pasar por él.
+    if (!avisoGeneral || avisoGeneral.open !== true) {
+      throw new Error("el consentimiento general solo se cierra desde el diálogo abierto");
+    }
     const persistir = !!(recordarGeneral && recordarGeneral.checked);
-    eleccion.decidirGeneral(usar, { recordar: persistir });
+    eleccion.decidirGeneral(usar, { recordar: persistir }, TESTIGO_DIALOGO);
     if (avisoGeneral && typeof avisoGeneral.close === "function" && avisoGeneral.open) avisoGeneral.close();
     const pendiente = resolverAvisoGeneral;
     resolverAvisoGeneral = null;
@@ -819,7 +837,6 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
     decididoGeneral: () => eleccion.decididoGeneral(),
     desactivar: () => { eleccion.desactivar(); cas = null; pintar(); },
     relays: () => relays,
-    eleccion,
     pintar,
     pintarGeneral,
     // El contrato de CAs: el `File` elegido (o, si no hay, el bundle oficial del propio origen)
@@ -834,13 +851,6 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
       const activo = eleccion.decidir(usar, opciones);
       pintar();
       if (activo) cargar().catch(() => { /* el panel ya lo dice */ });
-      return activo;
-    },
-    // Fija el consentimiento general sin diálogo: lo usan las pruebas y un enganche futuro que ya
-    // haya preguntado por su cuenta. Nunca toca la lista de relays ni abre un socket.
-    decidirGeneral: (usar, opciones) => {
-      const activo = eleccion.decidirGeneral(usar, opciones);
-      pintarGeneral();
       return activo;
     },
   };

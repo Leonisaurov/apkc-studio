@@ -1952,6 +1952,21 @@ if (!/postMessage\(\{ tipo: "wisp-nucleo", activo, contrato: CONTRATO_WISP \}\)/
     !/go\._resolveExitPromise\(\)/.test(fuenteHospedador)) {
   mal("el worker no cierra la sesión en un solo sitio ni ofrece el disparador del contador");
 }
+// Los comandos de un solo disparo no pueden anunciar el núcleo vivo: la condición real del worker
+// se evalúa aquí con los tres argv que importan. Sin esta exclusión, `wisp-general-get` mandaría
+// `wisp-nucleo activo:true` y la página instalaría un puente sobre una instancia ya terminada.
+const lineaAnunciaNucleo = /const anunciaNucleo = ([^;]+);/.exec(fuenteHospedador);
+if (!lineaAnunciaNucleo) {
+  mal("el worker no tiene la condición anunciaNucleo que decide el aviso del núcleo");
+} else {
+  const condicionNucleo = new Function("argv", "return (" + lineaAnunciaNucleo[1] + ");");
+  for (const [argv, esperado] of [["wisp-get", false], ["wisp-general-get", false], ["preview", true]]) {
+    const obtenido = condicionNucleo([argv]);
+    if (obtenido !== esperado) {
+      mal("anunciaNucleo(" + argv + ") dio " + obtenido + ", se esperaba " + esperado);
+    }
+  }
+}
 if (!/export function reiniciarContadorDeSesion/.test(fuenteHospedador) ||
     !/cerrarSesion\(\{ forzar: true \}\)/.test(fuenteHospedador) ||
     !/cerradaAProposito/.test(fuenteHospedador)) {
@@ -5426,13 +5441,19 @@ public final class R {
       mal("«Desactivar» no borra la elección recordada y la deja decidida en la sesión");
     }
 
-    // F3: dos avisos, dos claves y ninguna herencia entre niveles.
+    // F3: dos avisos, dos claves y ninguna herencia entre niveles. La clave general se siembra
+    // aquí solo como setup: `decidirGeneral` exige el testigo privado del diálogo, así que la
+    // aceptación de verdad se conduce más abajo pulsando #wisp-general-activar.
     const dosNiveles = wispMod.crearEleccion({ almacen });
     dosNiveles.decidir(true, { recordar: true });
     if (dosNiveles.decididoGeneral() || dosNiveles.activoGeneral()) {
       mal("aceptar Maven hereda el consentimiento general");
     }
-    dosNiveles.decidirGeneral(true, { recordar: true });
+    almacen.setItem(wispMod.CLAVE_ELECCION_GENERAL, "activo");
+    const dosClaves = wispMod.crearEleccion({ almacen });
+    if (!dosClaves.activo() || !dosClaves.activoGeneral()) {
+      mal("la clave general sembrada no se lee o se heredó del permiso Maven");
+    }
     if (almacen.datos.get(wispMod.CLAVE_ELECCION) !== "activo" ||
         almacen.datos.get(wispMod.CLAVE_ELECCION_GENERAL) !== "activo") {
       mal("los dos consentimientos no se guardan en claves distintas");
@@ -5441,9 +5462,8 @@ public final class R {
       mal("el consentimiento general recordado no se recupera al arrancar");
     }
     const sinHerencia = wispMod.crearEleccion({ almacen });
-    sinHerencia.decidirGeneral(false, { recordar: false });
-    if (!sinHerencia.activo() || sinHerencia.activoGeneral() || almacen.datos.size !== 2) {
-      mal("rechazar general sin recordar tocó Maven o escribió en localStorage");
+    if (!sinHerencia.activo() || !sinHerencia.activoGeneral() || almacen.datos.size !== 2) {
+      mal("la elección general sembrada tocó Maven o escribió de más en localStorage");
     }
     sinHerencia.desactivar();
     if (almacen.datos.size !== 0 || sinHerencia.decidido() !== true ||
@@ -5452,9 +5472,19 @@ public final class R {
     }
     almacen.datos.clear();
     const sinRecordarGeneral = wispMod.crearEleccion({ almacen });
-    sinRecordarGeneral.decidirGeneral(true, { recordar: false });
-    if (almacen.datos.size !== 0 || !sinRecordarGeneral.activoGeneral()) {
-      mal("«activar general para esta sesión» escribe en localStorage o no enciende el nivel");
+    if (sinRecordarGeneral.decididoGeneral() || sinRecordarGeneral.activoGeneral() ||
+        almacen.datos.size !== 0) {
+      mal("sin el diálogo no hay consentimiento general ni escritura en localStorage");
+    }
+
+    // Escalada cerrada: la única forma de fijar el nivel general es el diálogo. Una llamada
+    // directa lanza, no escribe la clave y no deja superficie pública en el panel.
+    let escaladaDirecta = "";
+    try { sinRecordarGeneral.decidirGeneral(true, { recordar: true }); }
+    catch (e) { escaladaDirecta = String(e && e.message ? e.message : e); }
+    if (!/sin escalada de permiso/.test(escaladaDirecta) ||
+        almacen.datos.has(wispMod.CLAVE_ELECCION_GENERAL)) {
+      mal("una escalada directa fijó el consentimiento general: " + escaladaDirecta);
     }
 
     // el contrato con el núcleo: sin él no se abre nada; con él se le pasan relay, coordenada y
@@ -5938,6 +5968,15 @@ public final class R {
       close() { this.open = false; },
       addEventListener(nombre, fn) { escuchasGenerales[nombre] = fn; },
     });
+    // Los botones del aviso también se falsifican: aceptar y rechazar son clics reales sobre el
+    // diálogo, no una llamada a una API que permita saltárselo.
+    const escuchasBotonesGenerales = {};
+    porId["wisp-general-activar"] = nodo({
+      addEventListener(nombre, fn) { escuchasBotonesGenerales.activar = fn; },
+    });
+    porId["wisp-general-cancelar"] = nodo({
+      addEventListener(nombre, fn) { escuchasBotonesGenerales.cancelar = fn; },
+    });
     porId["wisp-relay"].appendChild = function (hijo) { this.children.push(hijo); };
     globalThis.document = {
       getElementById: (id) => porId[id] || null,
@@ -6009,6 +6048,18 @@ public final class R {
         if (!/acceso general a internet desactivado/.test(generalTrasRechazo)) {
           mal("el relay general sigue disponible tras rechazar el aviso: " + generalTrasRechazo);
         }
+        // Escalada desde fuera del diálogo: ni la elección suelta ni el panel exponen una vía
+        // para fijar la clave general, y ninguna de las dos abre un socket.
+        let escaladaPanel = "";
+        try { wispMod.crearEleccion({ almacen }).decidirGeneral(true, { recordar: true }); }
+        catch (e) { escaladaPanel = String(e && e.message ? e.message : e); }
+        if (!/sin escalada de permiso/.test(escaladaPanel) ||
+            almacen.datos.has(wispMod.CLAVE_ELECCION_GENERAL)) {
+          mal("la escalada directa fijó la clave general: " + escaladaPanel);
+        }
+        if (panelWisp.decidirGeneral !== undefined || panelWisp.eleccion !== undefined) {
+          mal("el panel expone decidirGeneral o eleccion: hay escalada pública del permiso general");
+        }
       } finally {
         globalThis.WebSocket = socketOriginal;
       }
@@ -6016,15 +6067,24 @@ public final class R {
         mal("rechazar el aviso general abrió " + socketsGenerales + " socket(s)");
       }
       if (porId["wisp-general-aviso"].open !== false) mal("el aviso general no se cerró al rechazarlo");
-      // Aceptar general devuelve la URL fija y no cambia la decisión Maven.
-      panelWisp.decidirGeneral(true);
+      // Aceptar general pasa por el diálogo: se abre el aviso y se pulsa su botón, sin API
+      // pública que fije la clave. Devuelve la URL fija y no cambia la decisión Maven.
+      porId["wisp-general-recordar"].checked = false;
+      const promesaAceptar = panelWisp.abrirAvisoGeneral();
+      if (porId["wisp-general-aviso"].open !== true) {
+        mal("abrir el aviso general no lo dejó abierto para aceptar");
+      }
+      escuchasBotonesGenerales.activar({ preventDefault() {} });
+      if (await promesaAceptar !== true) mal("aceptar el aviso general no devolvió true");
       if (panelWisp.relayActual("general") !== wispMod.URL_RELAY_GENERAL) {
         mal("con general activo, relayActual(\"general\") no devuelve la URL canónica general");
       }
       if (!panelWisp.activo() || panelWisp.relayActual() !== "wss://wisp.dolci-vita.link/wisp/") {
         mal("aceptar el aviso general cambió el permiso Maven");
       }
-      panelWisp.decidirGeneral(false);
+      if (!/autorizado/.test(String(porId["wisp-general-estado"].textContent))) {
+        mal("el estado general no dice que está autorizado tras aceptar el diálogo");
+      }
 
       porId["wisp-url"].value = "";
       if (porId["wisp-relay"].children.length !== 6) {

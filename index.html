@@ -1063,6 +1063,15 @@
                   <button id="vista-usar-ultima" class="previa-control" type="button"
                           title="Ejecutar el emulador con la última apk guardada, sin compilar"
                           aria-label="Usar la última apk guardada">Usar última APK</button>
+                  <button id="vista-pedir-red" class="previa-control" type="button"
+                          title="Pedir una URL por el túnel general, solo tras aceptar su aviso"
+                          aria-label="Pedir red general">
+                    <span class="texto-boton">Pedir red</span>
+                  </button>
+                  <label class="previa-control-campo">URL
+                    <input id="vista-red-url" type="url" inputmode="url" spellcheck="false"
+                           placeholder="https://dominio/ruta" aria-label="URL a pedir por la red general">
+                  </label>
                   <label class="previa-control-campo">Tamaño
                     <select id="vista-pantalla-tamano" aria-label="Tamaño de pantalla del emulador">
                       <option value="360x640">360 × 640 dp</option>
@@ -1085,6 +1094,7 @@
                     <span class="texto-boton">Salir</span>
                   </button>
                 </div>
+                <p id="vista-red-estado" class="nota" role="status" aria-live="polite"></p>
                 <div class="previa-marco previa-marco-vista" data-modulo="previa">
                   <div class="modulo-tiradores" aria-hidden="true">
                     <span class="modulo-tirador" data-eje="norte"></span>

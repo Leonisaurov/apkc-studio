@@ -406,9 +406,10 @@ async function ejecutar(argv, env, idSesion) {
   instanciasWasm += 1;
   // El binario del fork registra apkcWisp en globalThis de este worker. La página no puede verlo:
   // se lo anuncia por mensaje para que instale el puente, y se lo retira cuando el wasm termina.
-  // `wisp-get` es un disparo único que lee la petición de go.env: no debe anunciarse como núcleo
-  // vivo, así que se conserva `nucleoWispActivo=false` y no se manda el mensaje de activación.
-  const anunciaNucleo = argv[0] !== "wisp-get";
+  // `wisp-get` y `wisp-general-get` son disparos únicos que leen la petición de go.env: no deben
+  // anunciarse como núcleo vivo, así que se conserva `nucleoWispActivo=false` y no se manda el
+  // mensaje de activación. Un anuncio falso instalaría el puente sobre una instancia ya terminada.
+  const anunciaNucleo = argv[0] !== "wisp-get" && argv[0] !== "wisp-general-get";
   if (anunciaNucleo) {
     nucleoWispActivo = true;
     postMessage({ tipo: "wisp-nucleo", activo: true, contrato: CONTRATO_WISP });
