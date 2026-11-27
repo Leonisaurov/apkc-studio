@@ -43,6 +43,24 @@ const p = a.buildProject(estado);
 const entradas = Object.entries(p.files).map(([r, t]) => [estado.package + "/" + r, t]);
 for (const d of p.dirs) entradas.push([estado.package + "/" + d + "/", ""]);
 
+// El nombre de la app es texto del usuario: sin escapar rompe el XML del manifiesto y de
+// strings.xml. La paridad con las plantillas se mantiene para los nombres normales (arriba).
+{
+  const hostil = a.buildProject({ ...estado, name: 'Mi "App" & Co' });
+  const manifiesto = Object.entries(hostil.files).find(([r]) => /AndroidManifest\.xml$/.test(r));
+  const esperado = 'android:label="Mi &quot;App&quot; &amp; Co"';
+  if (!manifiesto || !manifiesto[1].includes(esperado) ||
+      /android:label="Mi "App"/.test(manifiesto[1])) {
+    mal("el nombre de la app no se escapa en el manifiesto: " +
+      (manifiesto ? manifiesto[1].split("\n").find((l) => l.includes("android:label")) : "sin manifiesto"));
+  }
+  for (const [ruta, texto] of Object.entries(hostil.files)) {
+    if (/\.xml$/.test(ruta) && texto.includes('Mi "App" & Co')) {
+      mal("el nombre de la app no se escapa en " + ruta);
+    }
+  }
+}
+
 // 1. lo que se genera es código: un carácter fuera de ascii dentro de una plantilla copia
 //    literal de apkc/template/* rompe el XML y aapt2 lo rechaza en el telefono. Los LEEME
 //    son prosa para quien descomprime, y esos si pueden llevar tildes.
@@ -2094,6 +2112,57 @@ const fuenteGate = fs.readFileSync(path.join(__dirname, "..", ".github/workflows
 if (!fuenteGate.includes('EXIGIR_PESTANA: "1"')) {
   mal("el job pesado de CI no fija EXIGIR_PESTANA=1");
 }
+// La línea base al medir es parte del contrato del pintor: medir en "top" y pintar en "alphabetic"
+// desplazaba el renglón fuera del clip. Este ctx devuelve métricas distintas según la línea base,
+// así que la aserción falla si alguien vuelve a medir con "top".
+{
+  const ctxBase = {
+    textBaseline: "top",
+    font: "",
+    measureText(texto) {
+      return {
+        width: texto.length * 9.116831970214844,
+        fontBoundingBoxAscent: this.textBaseline === "alphabetic" ? 24 : 6.734375,
+        fontBoundingBoxDescent: this.textBaseline === "alphabetic" ? 6 : 23.265625,
+      };
+    },
+  };
+  const medido = vistaPrevia.medirTexto(ctxBase, "ABCDE", 20, 400, "Roboto");
+  if (!medido || medido.sube !== 24 || medido.baja !== 6) {
+    mal("medirTexto no normaliza la línea base a alphabetic: " + JSON.stringify(medido));
+  }
+  if (ctxBase.textBaseline !== "top") {
+    mal("medirTexto no restaura la línea base original: " + ctxBase.textBaseline);
+  }
+}
+
+// C1: un `--escribir` rechazado no puede reinsertarse en el guion; se ejecuta el cuerpo real
+{
+  const fuente = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
+  const marca = "  async function enviarEscritura(idRef, valor) {";
+  const inicio = fuente.indexOf(marca);
+  if (inicio < 0) mal("no se encontró enviarEscritura en previa-panel.js");
+  else {
+    let nivel = 0, fin = -1;
+    for (let i = inicio; i < fuente.length && fin < 0; i++) {
+      if (fuente[i] === "{") nivel++;
+      else if (fuente[i] === "}" && --nivel === 0) fin = i + 1;
+    }
+    const guion = [{ tipo: "pulsar", valor: "a" }];
+    const antesGuion = JSON.stringify(guion);
+    const fabricar = new Function("guion", "textosEscritos", "apagado", "pulsando", "ejecutaGuion",
+      fuente.slice(inicio, fin) + "\nreturn enviarEscritura;");
+    const enviar = fabricar(guion, new Map(), false, false, async (desde) => {
+      guion.length = desde;
+      return false;
+    });
+    await enviar("0x2", "mal");
+    if (JSON.stringify(guion) !== antesGuion) {
+      mal("un --escribir rechazado se reinserta en el guion: " + JSON.stringify(guion));
+    }
+  }
+}
+
 const esperadosTexto = [
   ["preview", "--sesion", "s1", "--pulsar", "id/enviar"],
   ["preview", "--sesion", "s1", "--escribir", "0x7f010001/Ana"],

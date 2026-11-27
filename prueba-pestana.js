@@ -3229,9 +3229,13 @@ async function conductor() {
       const cajaCanvasMain = canvas.getBoundingClientRect();
       const factorMain = cajaCanvasMain.width > 0 && canvas.clientWidth
         ? canvas.clientWidth / cajaCanvasMain.width : 1;
+      const factorYMain = cajaCanvasMain.height > 0 && canvas.clientHeight
+        ? canvas.clientHeight / cajaCanvasMain.height : 1;
       const puntoNodo = (rect) => ({
         x: cajaCanvasMain.left + (cajaMain.x + (rect.x + rect.ancho / 2) * cajaMain.escala) / factorMain,
-        y: cajaCanvasMain.top + (cajaMain.y + (rect.y + rect.alto / 2) * cajaMain.escala) / factorMain,
+        y: cajaCanvasMain.top +
+          (cajaMain.y + (rect.y + rect.alto / 2) *
+            (Number.isFinite(cajaMain.escalaY) ? cajaMain.escalaY : cajaMain.escala)) / factorYMain,
       });
       const pTexto = puntoNodo(nodoTexto.rect);
       canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 21,
@@ -3315,10 +3319,13 @@ async function conductor() {
       const cajaCanvasRaiz = canvas.getBoundingClientRect();
       const factorRaiz = cajaCanvasRaiz.width > 0 && canvas.clientWidth
         ? canvas.clientWidth / cajaCanvasRaiz.width : 1;
+      const factorYRaiz = cajaCanvasRaiz.height > 0 && canvas.clientHeight
+        ? canvas.clientHeight / cajaCanvasRaiz.height : 1;
       const pRaiz = {
         x: cajaCanvasRaiz.left + (cajaRaiz.x + 8 * cajaRaiz.escala) / factorRaiz,
         y: cajaCanvasRaiz.top +
-          (cajaRaiz.y + (modeloRaiz.pantalla.alto - 8) * cajaRaiz.escala) / factorRaiz,
+          (cajaRaiz.y + (modeloRaiz.pantalla.alto - 8) *
+            (Number.isFinite(cajaRaiz.escalaY) ? cajaRaiz.escalaY : cajaRaiz.escala)) / factorYRaiz,
       };
       canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 22,
         clientX: pRaiz.x, clientY: pRaiz.y }));
