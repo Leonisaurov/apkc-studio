@@ -236,12 +236,12 @@ globalThis.apkcWispCargarCAs({ pem, huella }) =>
   Promise<{ ok: true } | { ok: false, error: string }>
 ```
 
-- `pem` es, por defecto, el bundle oficial de los dos repos incrustado en `cas-wisp.js`: tres
-  bloques `CERTIFICATE` del store del sistema (GTS Root R4 self-signed, ISRG Root X1 y X2), 3494
-  bytes y sha256 fijo `c52dbce4…08dade` (`§349`). Viaja **en el propio origen como texto**: sin
+- `pem` es, por defecto, el bundle oficial incrustado en `cas-wisp.js`: los 118 bloques
+  `CERTIFICATE` del `cacert.pem` de curl (Mozilla CA store), 178255 bytes y sha256 fijo
+  `69d60370…350b` (`§349`). Viaja **en el propio origen como texto**: sin
   `fetch`, sin MIME nuevo y sin entrada en `sw.js`. El fichero **local** que la persona elige en
   `#wisp-cas` (`input file`, same-origin, sin red) es **override**: solo `.pem`/`.crt`, hasta
-  **64 KiB**, con uno o más bloques `CERTIFICATE` y cero bytes fuera de bloque. La página valida
+  **256 KiB**, con uno o más bloques `CERTIFICATE` y cero bytes fuera de bloque. La página valida
   los dos con el mismo `prepararCAS()` antes de llamar al núcleo, que vuelve a validarlos con
   `CargarCAsPEM` (`apkc/depswisp.go:257`).
 - `huella` es `sha256(pem)` calculado sobre el PEM **entregado**, no sobre el fichero crudo: un BOM
@@ -310,7 +310,7 @@ prueba y la falsificación; no hay una copia más laxa en cada sitio.
   recordar no escribe nada, con recordar persiste activo e inactivo—; el contrato (sin núcleo dice
   qué falta, con un núcleo de mentira recibe relay, coordenada y destino); **las CAs**: un PEM
   autocertificado de prueba se acepta y produce `{pem, huella}` con el sha256 real, la basura y
-  los bytes fuera de bloque se rechazan, el fichero de más de 64 KiB se rechaza, un nombre con
+  los bytes fuera de bloque se rechazan, el fichero de más de 256 KiB se rechaza, un nombre con
   `https://` se rechaza antes de leerlo, la huella esperada se compara y `apkcWispCargarCAs`
   recibe exactamente `{pem, huella}` **antes** de `obtener`; el texto del aviso —seis ideas,
   incluidas las dos de CAs— comprobado **contra el HTML que se pinta**, no contra una copia; y el

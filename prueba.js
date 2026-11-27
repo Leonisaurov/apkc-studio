@@ -5585,19 +5585,19 @@ public final class R {
     } catch (e) { huellaMala = String(e && e.message ? e.message : e); }
     if (!/no coincide/.test(huellaMala)) mal("prepararCAS acepta un bundle con la huella equivocada: " + huellaMala);
 
-    // el bundle oficial incrustado: huella exacta, tres bloques y preparación con esa huella fija
+    // el bundle oficial incrustado: huella exacta, 118 bloques y preparación con esa huella fija
     if (!/^[0-9a-f]{64}$/.test(CAS_WISP_SHA256)) {
       mal("CAS_WISP_SHA256 no es un sha256 hexadecimal de 64 dígitos: " + CAS_WISP_SHA256);
     }
     const bytesOficiales = new TextEncoder().encode(CAS_WISP_PEM);
     const huellaOficialCalculada = await depsMod.sha256Hex(bytesOficiales);
-    if (bytesOficiales.length !== 3487 || huellaOficialCalculada !== CAS_WISP_SHA256) {
+    if (bytesOficiales.length !== 178255 || huellaOficialCalculada !== CAS_WISP_SHA256) {
       mal("el bundle oficial no es el medido en §349: " + bytesOficiales.length + " bytes, sha256 " +
         huellaOficialCalculada);
     }
     if (wispMod.validarCAsPEM(CAS_WISP_PEM) ||
-        (CAS_WISP_PEM.match(/-----BEGIN CERTIFICATE-----/g) || []).length !== 3) {
-      mal("el bundle oficial no trae tres bloques CERTIFICATE válidos");
+        (CAS_WISP_PEM.match(/-----BEGIN CERTIFICATE-----/g) || []).length !== 118) {
+      mal("el bundle oficial no trae 118 bloques CERTIFICATE válidos");
     }
     const preparadoOficial = await wispMod.prepararCASOficial();
     if (preparadoOficial.pem !== CAS_WISP_PEM || preparadoOficial.huella !== CAS_WISP_SHA256 ||
@@ -5620,9 +5620,9 @@ public final class R {
 
     let casGrande = "";
     try {
-      await wispMod.prepararCAS({ nombre: "ca.pem", bytes: new Uint8Array(64 * 1024 + 1).fill(10) });
+      await wispMod.prepararCAS({ nombre: "ca.pem", bytes: new Uint8Array(256 * 1024 + 1).fill(10) });
     } catch (e) { casGrande = String(e && e.message ? e.message : e); }
-    if (!/64 KiB/.test(casGrande)) mal("prepararCAS no acota el bundle a 64 KiB: " + casGrande);
+    if (!/256 KiB/.test(casGrande)) mal("prepararCAS no acota el bundle a 256 KiB: " + casGrande);
     let casBasura = "";
     try {
       await wispMod.prepararCAS({ nombre: "ca.pem", bytes: new TextEncoder().encode("basura") });

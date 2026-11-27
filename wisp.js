@@ -251,7 +251,7 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
 // inyecta la página. El bundle se lee del disco con un input `file`, nunca se descarga: un bundle
 // que llegara por el relay convertiría al relay en una CA y le dejaría firmar el certificado de
 // cualquier host. El tamaño se acota antes de mirar el contenido.
-export const MAX_CAS_BYTES = 64 * 1024;
+export const MAX_CAS_BYTES = 256 * 1024;
 const EXTENSION_CAS = /\.(pem|crt)$/i;
 const NOMBRE_CON_ESQUEMA = /^[a-z][a-z0-9+.-]*:/i;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -377,7 +377,7 @@ export async function prepararCAS({ nombre, bytes, huellaEsperada } = {}) {
   const datos = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
   if (!datos.length) throw new Error("el fichero de CAs está vacío: " + nombre);
   if (datos.length > MAX_CAS_BYTES) {
-    throw new Error("el fichero de CAs pasa de 64 KiB (" + datos.length + " bytes): el bundle se " +
+    throw new Error("el fichero de CAs pasa de 256 KiB (" + datos.length + " bytes): el bundle se " +
       "lee del dispositivo y no se acepta uno más grande");
   }
   let texto;
