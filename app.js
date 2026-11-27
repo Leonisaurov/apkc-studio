@@ -1730,8 +1730,23 @@ public class SegundaActivity extends Activity {
   },
 };
 
+// Escapa un valor libre antes de meterlo en un atributo XML (o en el texto de un <string>,
+// donde las mismas referencias también son válidas). El nombre de la app viene del formulario
+// y puede traer &, <, >, " o ': sin esto el manifiesto generado no es un XML bien formado.
+// El orden importa: & se escapa primero para no volver a escapar lo que ya escribimos.
+// Es pura, no mira el DOM y se exporta para poder falsificarla en node.
+function escaparAtributoXml(valor) {
+  return String(valor)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
 // ---------------------------------------------------------------- el proyecto
 function buildProject(state) {
+  const nombreXml = escaparAtributoXml(state.name);
   const pkg = state.package;
   const dirs = ["src", "lib/arm64-v8a", "lib/armeabi-v7a", "lib/x86", "lib/x86_64",
                 "res/layout", "res/values"];
@@ -1755,14 +1770,14 @@ function buildProject(state) {
   const files = {
     "AndroidManifest.xml": TEMPLATES.manifest
       .replace(/\{\{pkgname\}\}/g, pkg)
-      .replace(/\{\{appname\}\}/g, state.name)
+      .replace(/\{\{appname\}\}/g, nombreXml)
       .replace(/\{\{minsdk\}\}/g, state.minsdk)
       .replace(/\{\{targetsdk\}\}/g, state.targetsdk)
       .replace(/\{\{extras\}\}/g, state.native ? '\n        android:extractNativeLibs="false"' : "")
       .replace(/\{\{activity\}\}/g, `        <activity
             android:theme="@style/AppTheme"
             android:name=".MainActivity"
-            android:label="${state.name}"
+            android:label="${nombreXml}"
             android:exported="true" >
 
             <intent-filter>
@@ -1805,7 +1820,9 @@ function buildProject(state) {
   if (!state.kotlin && state.template === "traducido") {
     dirs.push("res/values-es");
     files["res/layout/main.xml"] = TEMPLATES.layoutTraducido;
-    const nombre = texto(state.name, "Mi app");
+    // el mismo nombre acaba aquí como texto de <string>; &quot; y &apos; también son legales
+    // en contenido, así que sirve el mismo escapado y el XML sigue siendo válido
+    const nombre = escaparAtributoXml(texto(state.name, "Mi app"));
     files["res/values/strings.xml"] = TEMPLATES.stringsBase.replace(/\{\{appname\}\}/g, nombre);
     files["res/values-es/strings.xml"] = TEMPLATES.stringsEs.replace(/\{\{appname\}\}/g, nombre);
     files["AndroidManifest.xml"] = files["AndroidManifest.xml"]
@@ -1824,7 +1841,8 @@ function buildProject(state) {
     for (const [nombre, contenido] of Object.entries(app.layouts)) {
       files["res/layout/" + nombre] = contenido.replace(/\{\{pkgname\}\}/g, pkg);
     }
-    files["res/values/strings.xml"] = app.strings.replace(/\{\{appname\}\}/g, texto(state.name, "Mi app"));
+    files["res/values/strings.xml"] = app.strings.replace(/\{\{appname\}\}/g,
+      escaparAtributoXml(texto(state.name, "Mi app")));
     files["AndroidManifest.xml"] = files["AndroidManifest.xml"]
       .replace(/android:label="[^"]*"/g, 'android:label="@string/app_name"');
     // El manifiesto base solo conoce MainActivity: la navegación añade la suya propia antes del cierre.
@@ -2116,8 +2134,8 @@ function informe() {
   return md;
 }
 
-export { buildProject, makeZip, analyze, crc32, RULES, loadLog, saveLog, registrar, informe,
-  DESCRIPCIONES };
+export { buildProject, escaparAtributoXml, makeZip, analyze, crc32, RULES, loadLog, saveLog,
+  registrar, informe, DESCRIPCIONES };
 
 // Puente para las pruebas de navegador que ya existen y para la consola de desarrollo.
 // La página importa este módulo; no hay dependencia de estos globales en el código nuevo.
