@@ -29,7 +29,42 @@ function falta(que) {
   process.exit(2);
 }
 if (!fs.existsSync(DRIVER)) falta("GECKODRIVER con el binario de geckodriver");
+if (!JAR) falta("ANDROID_JAR con la ruta al android.jar del SDK");
+if (!fs.existsSync(JAR)) falta("ANDROID_JAR: no existe " + JAR);
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Este arnés jura la compilación completa, así que el jar es requisito y no un aviso que deja
+// la prueba en verde. La comprobación de red cubre lo que en Chromium mira prueba-sitio.js.
+const ORIGEN = new URL(URL_PAGINA);
+const esAjena = (url) => {
+  try {
+    const u = new URL(String(url), URL_PAGINA);
+    return ["http:", "https:", "ws:", "wss:"].includes(u.protocol) && u.host !== ORIGEN.host;
+  } catch (e) { return true; }
+};
+// W3C no ofrece un "script de inicio" como CDP: se inyecta en cuanto el documento definitivo
+// (tras la recarga del service worker) está listo, antes de cualquier acción que toque red.
+// Las peticiones HTTP de la carga inicial se cubren al final con Resource Timing.
+const INSTRUMENTAR_RED = `return (() => {
+  if (window.__redInstrumentada) return true;
+  window.__redInstrumentada = true;
+  window.__redAjena = [];
+  const Nativa = window.WebSocket;
+  window.WebSocket = class extends Nativa {
+    constructor(url, protocolos) {
+      window.__redAjena.push(String(url));
+      super(url, protocolos);
+    }
+  };
+  const fetchNativo = window.fetch;
+  window.fetch = function (entrada, opciones) {
+    const url = (typeof entrada === "string" || entrada instanceof URL) ? String(entrada)
+      : (entrada && entrada.url) || "";
+    if (url) window.__redAjena.push(url);
+    return fetchNativo.call(window, entrada, opciones);
+  };
+  return true;
+})();`;
 
 const sitio = path.resolve(process.env.SITIO_DIR || path.join(__dirname, "..", "sitio"));
 const servidor = spawn(process.execPath, [path.join(__dirname, "servidor-estatico.js"), String(PUERTO)], {
@@ -88,6 +123,7 @@ async function wd(method, ruta, cuerpo) {
   comprueba("Firefox se recargó sola y el SW le dio crossOriginIsolated",
     estado && estado.listo && estado.aislada && estado.controlado && estado.recarga === "1",
     JSON.stringify(estado));
+  comprueba("el arnés instrumenta WebSocket y fetch en Firefox", await js(INSTRUMENTAR_RED) === true);
 
   const opfs = await js(`return (async () => {
     const a = new Uint8Array([7, 8, 9]);
@@ -98,35 +134,41 @@ async function wd(method, ruta, cuerpo) {
   })()`);
   comprueba("el worker escribe y lee OPFS en Firefox", opfs.bytes === 3, JSON.stringify(opfs));
 
-  if (JAR && fs.existsSync(JAR)) {
-    // El servidor de desarrollo sirve el jar en /android-jar del mismo origen; así no hay que
-    // meter 26 MB en base64 por el protocolo de WebDriver, que se ahoga con ese cuerpo.
-    const Jur = await js(`return (async () => {
-      await ponerJarDeUrl("/android-jar");
-      const aviso = document.getElementById("estado-jar");
-      for (let i = 0; i < 120; i++) {
-        if (/android\\.jar listo/.test(aviso.textContent)) break;
-        await new Promise((r) => setTimeout(r, 500));
-      }
-      const bytes = await hospedador.bytes("/sdk/android.jar");
-      return { bytes: bytes ? bytes.length : 0 };
-    })()`);
-    comprueba("el android.jar entra en OPFS en Firefox", Jur.bytes > 1000000, JSON.stringify(Jur));
+  // El servidor de desarrollo sirve el jar en /android-jar del mismo origen; así no hay que
+  // meter 26 MB en base64 por el protocolo de WebDriver, que se ahoga con ese cuerpo.
+  const Jur = await js(`return (async () => {
+    await ponerJarDeUrl("/android-jar");
+    const aviso = document.getElementById("estado-jar");
+    for (let i = 0; i < 120; i++) {
+      if (/android\\.jar listo/.test(aviso.textContent)) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const bytes = await hospedador.bytes("/sdk/android.jar");
+    return { bytes: bytes ? bytes.length : 0 };
+  })()`);
+  comprueba("el android.jar entra en OPFS en Firefox", Jur.bytes > 1000000, JSON.stringify(Jur));
 
-    const compilado = await js(`return (async () => {
-      await hospedador.limpiar("/proyecto");
-      await correr(["create", "/proyecto"]);
-      await compilarDebug();
-      const apk = await hospedador.bytes("/proyecto/build/app.apk");
-      return { bytes: apk ? apk.length : 0,
-        veredicto: document.getElementById("estado-verificacion").textContent };
-    })()`);
-    comprueba("compila y firma entero en Firefox",
-      compilado.bytes > 5000 && /v1 \(JAR signing\): ok/.test(compilado.veredicto),
-      JSON.stringify(compilado).slice(0, 240));
-  } else {
-    console.log("  --- sin ANDROID_JAR: no se prueba la compilación completa en Firefox");
-  }
+  const compilado = await js(`return (async () => {
+    await hospedador.limpiar("/proyecto");
+    await correr(["create", "/proyecto"]);
+    await compilarDebug();
+    const apk = await hospedador.bytes("/proyecto/build/app.apk");
+    return { bytes: apk ? apk.length : 0,
+      veredicto: document.getElementById("estado-verificacion").textContent };
+  })()`);
+  comprueba("compila y firma entero en Firefox",
+    compilado.bytes > 5000 && /v1 \(JAR signing\): ok/.test(compilado.veredicto),
+    JSON.stringify(compilado).slice(0, 240));
+
+  // `__redAjena` ve los sockets y los fetch que hicimos en las acciones anteriores; Resource
+  // Timing cubre las peticiones HTTP de la carga inicial, que ocurrieron antes de inyectar.
+  const red = await js(`return {
+    ajena: window.__redAjena || [],
+    cargas: performance.getEntriesByType("resource").map((e) => e.name)
+  }`);
+  const fuera = [...(red.ajena || []), ...(red.cargas || [])].filter(esAjena);
+  comprueba("Firefox no pide nada fuera del origen", fuera.length === 0,
+    JSON.stringify([...new Set(fuera)].slice(0, 4)));
 
   await wd("DELETE", S);
   console.log(hechos + " comprobaciones bien, " + fallos + " mal");

@@ -32,14 +32,21 @@ try {
   const contexto = await navegador.newContext({ viewport: { width: 1280, height: 800 } });
   const pagina = await contexto.newPage();
   const externas = [];
-  pagina.on("request", (r) => {
-    try { if (new URL(r.url()).origin !== new URL(URL_BASE).origin) externas.push(r.url()); }
-    catch (e) { externas.push(r.url()); }
-  });
+  const origen = new URL(URL_BASE).origin;
+  const esAjena = (url) => {
+    try { return new URL(url).origin !== origen; }
+    catch (e) { return true; }
+  };
+  pagina.on("request", (r) => { if (esAjena(r.url())) externas.push(r.url()); });
+  // En Playwright el handshake de un WebSocket no se emite como `request`: sin este listener un
+  // `wss://` ajeno se escapaba del gate, igual que se le escapaba a prueba-sitio.js antes de
+  // instrumentar `Network.webSocketCreated`.
+  pagina.on("websocket", (ws) => { if (esAjena(ws.url())) externas.push(ws.url()); });
   await pagina.goto(URL_BASE);
   await pagina.waitForFunction(() => crossOriginIsolated && !!navigator.serviceWorker.controller,
     null, { timeout: 30000 });
-  comprueba("WebKit aísla el origen con el service worker", true);
+  const aislado = await pagina.evaluate(() => crossOriginIsolated && !!navigator.serviceWorker.controller);
+  comprueba("WebKit aísla el origen con el service worker", aislado);
   const listo = await pagina.evaluate(() => !!document.getElementById("codigo"));
   comprueba("la página carga en WebKit", listo);
   comprueba("ninguna petición sale del origen", externas.length === 0, JSON.stringify(externas.slice(0, 3)));

@@ -13,7 +13,8 @@
 //
 // Salida: una línea `PASS`/`FAIL` por caso con el motivo y las medidas reales; las capturas y el
 // perfil se guardan bajo ~/.cache/apkc-web/sonda/, nunca en /tmp. Sale 0 solo si todos los casos
-// ejecutados están en PASS; en la línea base algunos deben salir FAIL y eso no se disfraza.
+// ejecutados están en PASS y ninguna petición ni websocket sale del origen; en la línea base
+// algunos casos deben salir FAIL y eso no se disfraza.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -171,6 +172,7 @@ async function conductor() {
   });
   let correlativo = 0;
   const pendientes = new Map();
+  const socketsCreados = new Set();
   conexion.addEventListener("message", (evento) => {
     const mensaje = JSON.parse(evento.data);
     if (mensaje.id && pendientes.has(mensaje.id)) {
@@ -179,6 +181,20 @@ async function conductor() {
     }
     if (mensaje.method === "Network.requestWillBeSent") {
       peticiones.push(mensaje.params && mensaje.params.request ? mensaje.params.request.url : "");
+    }
+    // Un `wss://` no aparece en requestWillBeSent: antes el veredicto [origen] daba PASS con un
+    // socket ajeno abierto. El handshake se suma solo si no vimos su `Created`, para no contar
+    // dos veces el mismo socket (misma regla que prueba-sitio.js:104-115).
+    if (mensaje.method === "Network.webSocketCreated") {
+      const idSocket = mensaje.params && mensaje.params.requestId;
+      const url = mensaje.params && mensaje.params.url;
+      if (idSocket) socketsCreados.add(idSocket);
+      if (url != null) peticiones.push(String(url));
+    }
+    if (mensaje.method === "Network.webSocketWillSendHandshakeRequest") {
+      const idSocket = mensaje.params && mensaje.params.requestId;
+      const url = mensaje.params && mensaje.params.request && mensaje.params.request.url;
+      if (url != null && !(idSocket && socketsCreados.has(idSocket))) peticiones.push(String(url));
     }
   });
   const exec = (method, params) => new Promise((resuelve) => {
@@ -678,12 +694,13 @@ for (const nombre of CASOS_A_CORRER) {
 }
 
 const ajenas = peticiones.filter((u) => u && !u.startsWith(ORIGEN));
-console.log("[origen] " + (ajenas.length ? "FAIL" : "PASS") + " — " +
-  (ajenas.length ? "peticiones fuera del origen: " + JSON.stringify(ajenas.slice(0, 4)) :
-    "ninguna petición fuera del propio origen (" + peticiones.length + " observadas)"));
+const origenLimpio = ajenas.length === 0;
+console.log("[origen] " + (origenLimpio ? "PASS" : "FAIL") + " — " +
+  (origenLimpio ? "ninguna petición ni websocket fuera del propio origen (" + peticiones.length + " observadas)" :
+    "peticiones o websockets fuera del origen: " + JSON.stringify([...new Set(ajenas)].slice(0, 4))));
 console.log("[sonda] " + ejecutadas.filter((r) => r.pasa).length + "/" + ejecutadas.length +
   " casos en PASS; capturas en " + CACHE);
-process.exitCode = ejecutadas.every((r) => r.pasa) ? 0 : 1;
+process.exitCode = ejecutadas.every((r) => r.pasa) && origenLimpio ? 0 : 1;
 // Sin cerrar el WebSocket y el servidor, node se queda vivo con el debugger abierto aunque ya
 // haya impreso el veredicto: el Done parecía colgado cuando el caso había terminado.
 cerrar();
