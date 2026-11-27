@@ -3866,7 +3866,7 @@ if (typeof document !== "undefined") {
       // la misma clave y ninguna vía pública para saltárselo. El núcleo abre el relay solo después.
       if (panelDeps && panelDeps.wisp) {
         conectarBotonRedGeneral({
-          documento, wisp: panelDeps.wisp, nucleo: crearNucleoGeneral(hospedador), hospedador,
+          document, wisp: panelDeps.wisp, nucleo: crearNucleoGeneral(hospedador), hospedador,
         });
       }
     } catch (err) {
