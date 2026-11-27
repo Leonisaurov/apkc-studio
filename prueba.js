@@ -1495,6 +1495,40 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
   if (!pulsar) mal("el texto del botón no se pinta en mayúsculas como en textAllCaps");
 }
 
+// 6b-quater. el tema de la pantalla sale del modelo (no de otra app) y un nodo con texto pero
+// `alto=0` no se pierde: los dos botones del cajón de Termux llegan así y antes no pintaban nada.
+// Una vista con `visible:false` no debe taparlos con su fondo: `apkc preview` publica ese campo.
+{
+  const modelo = {
+    pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 3,
+    raiz: { tipo: "FrameLayout", fondo: "#000000",
+      rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+        { tipo: "Button", id: "id/teclado", texto: "Keyboard",
+          rect: { x: 3, y: 0, ancho: 120, alto: 0 } },
+        { tipo: "View", id: "id/oculto", visible: false, fondo: "#000000",
+          rect: { x: 0, y: 0, ancho: 360, alto: 40 } },
+      ] },
+  };
+  const tema = vistaPrevia.temaDelModelo(modelo);
+  const respaldo = vistaPrevia.temaDelModelo({ raiz: { tipo: "FrameLayout" } });
+  if (tema.fondo !== "#000000" || tema.texto !== "#ffffff" || respaldo.fondo !== "#ffffff") {
+    mal("el tema no se deriva del fondo del modelo: " +
+      JSON.stringify({ tema, respaldo }));
+  }
+  if (vistaPrevia.rectsEscalados(modelo, 197, 353).some((r) => r.id === "id/oculto")) {
+    mal("una vista con visible:false sigue entrando en el lienzo");
+  }
+  const { canvas, llamadas } = lienzoFalso(197, 353);
+  const pintado = vistaPrevia.pintarModelo(canvas, modelo, { ancho: 197, alto: 353 });
+  const tecla = llamadas.find((c) => c.nombre === "fillText" && c.args[0] === "KEYBOARD");
+  if (!tecla || estiloAntes(llamadas, llamadas.indexOf(tecla), "fillStyle") !== "#ffffff") {
+    mal("el texto de un nodo con alto=0 no se pinta con la tinta derivada del modelo");
+  }
+  if (!pintado || pintado.texto.nodos !== 1 || pintado.nodos !== 2) {
+    mal("el resumen no cuenta el texto del nodo sin altura: " + JSON.stringify(pintado && pintado.texto));
+  }
+}
+
 // 6b-ter-bis. las plantillas `chatbt` y `tareas` también declaran `android:hint` sobre un EditText
 // sin fondo: cada una ha de pintar UN subrayado, no dos, y su pista no puede confundirse con texto.
 for (const [nombre, id, pista] of [

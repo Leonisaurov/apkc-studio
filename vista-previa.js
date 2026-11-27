@@ -249,6 +249,27 @@ export function aparienciaDe(nodo) {
   return { boton, tamanoDp, peso, mayusculas: boton, relleno, fondo, colorTexto };
 }
 
+// El tema de la PANTALLA se deriva del propio modelo: `apkc preview` publica el fondo de la vista
+// raíz cuando el layout lo declara (`#000000` en `activity_termux.xml`) y ese es el color que ART
+// deja ver detrás de los glifos, no el blanco medido en otra app. La tinta se elige por contraste
+// con ese fondo, sin fijar un paquete ni inventar un nombre de app. Un modelo sin fondo declarado
+// conserva el tema medido del aparato, así que nada cambia para los layouts que no lo expresan.
+function temaDerivado(modelo) {
+  const fondoRaiz = modelo && modelo.raiz && typeof modelo.raiz.fondo === "string"
+    ? modelo.raiz.fondo.trim() : "";
+  const fondo = /^#[0-9a-fA-F]{6}$/.test(fondoRaiz)
+    ? fondoRaiz.toLowerCase() : TEMA_APARATO.fondo;
+  const rojo = parseInt(fondo.slice(1, 3), 16);
+  const verde = parseInt(fondo.slice(3, 5), 16);
+  const azul = parseInt(fondo.slice(5, 7), 16);
+  const luminancia = (0.2126 * rojo + 0.7152 * verde + 0.0722 * azul) / 255;
+  return { fondo, texto: luminancia < 0.5 ? "#ffffff" : TEMA_APARATO.texto };
+}
+
+// Una sola definición: el pintor la usa con su nombre interno y las pruebas la importan con el
+// nombre público que declara el contrato del modelo.
+export { temaDerivado as temaDelModelo };
+
 // Encaja la pantalla del modelo en una caja (el canvas en píxeles CSS) sin deformarla: una sola
 // escala para los dos ejes y centrada. La traslación resta el origen de `pantalla` y centra el
 // rectángulo de la pantalla dentro de la caja.
@@ -496,7 +517,7 @@ export function rectsEscalados(modelo, ancho, alto) {
   const marcar = (nodo) => {
     if (!nodo || typeof nodo !== "object" || ocultos.has(nodo)) return;
     const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
-    if (nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
+    if (nodo.visible === false || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
       const pila = [nodo];
       while (pila.length) {
         const actual = pila.pop();
@@ -512,7 +533,9 @@ export function rectsEscalados(modelo, ancho, alto) {
     const r = nodo.rect;
     if (!r || typeof r !== "object") continue;
     // una vista que la app puso gone o invisible no se pinta ni responde al clic: el nodo sigue en
-    // el árbol (su id y su sitio los necesita la colocación), pero no sale en el lienzo
+    // el árbol (su id y su sitio los necesita la colocación), pero no sale en el lienzo. `apkc
+    // preview` publica el estado como `visible: false` y el editor como `visibilidad`; los dos
+    // ocultan también a los descendientes, que el marcado de arriba ya incluyó.
     if (ocultos.has(nodo)) continue;
     // las cuatro medidas se leen con la misma regla que la pantalla: `null` o una cadena vacía
     // no valen cero, valen «este nodo no se puede situar»
@@ -968,6 +991,8 @@ export function pintarModelo(canvas, modelo, medir) {
   const bordeFuerte = colorDe("--borde2", "#3c3c3c");
   const acento = colorDe("--acento", "#007acc");
   const tinta = colorDe("--texto-fuerte", "#e7e7e7");
+  // El lienzo representa la pantalla del aparato: si el modelo declaró fondo en su raíz, ese manda.
+  const tema = temaDerivado(modelo);
 
   // el fondo del panel y el rectángulo de la pantalla, que es el límite de lo que se pinta
   ctx.fillStyle = fondo;
@@ -977,14 +1002,15 @@ export function pintarModelo(canvas, modelo, medir) {
     // un modelo sin pantalla medible deja el fondo y lo dice el estado; no se inventan rectángulos
     return { ancho, alto, nodos: 0, escala: 0, valida: false, modelo };
   }
-  // La pantalla del teléfono lleva el fondo de su tema, no el del editor. Si la raíz declara
-  // fondo se respeta; si no, se toma el color opaco dominante del icono que el propio JSON trae
-  // en `icono.imagen` (sin rutas fijas ni colores escritos por app). Solo cuando no hay ni fondo
-  // ni icono legible se mantiene el blanco medido en el tema de referencia.
-  const fondoRaiz = modelo.raiz && typeof modelo.raiz.fondo === "string" &&
-    modelo.raiz.fondo.trim() ? modelo.raiz.fondo : "";
+  // La pantalla del teléfono lleva el fondo de su tema, no el del editor. Si la raíz declara un
+  // color opaco se respeta; si no, se toma el color dominante del icono que el propio JSON trae en
+  // `icono.imagen` (sin rutas fijas ni colores escritos por app). Solo cuando no hay ni fondo ni
+  // icono legible se mantiene el blanco medido en el tema de referencia. La tinta de los glifos
+  // sale del mismo tema derivado del modelo, con contraste calculado sobre ese fondo.
+  const fondoRaiz = colorOpacoDe(modelo.raiz && modelo.raiz.fondo) ||
+    colorOpacoDe(modelo.raiz && modelo.raiz.color);
   const colorIcono = colorDominante(modelo.icono && modelo.icono.imagen);
-  ctx.fillStyle = fondoRaiz || colorIcono || TEMA_APARATO.fondo;
+  ctx.fillStyle = fondoRaiz || colorIcono || tema.fondo || TEMA_APARATO.fondo;
   ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
   // La franja superior se calcula aquí y se pinta al terminar los nodos: los colores de apkc son
   // #aarrggbb y el canvas los lee como #rrggbbaa, así que el fondo semitransparente de la raíz
@@ -1055,9 +1081,35 @@ export function pintarModelo(canvas, modelo, medir) {
     // ART no pone ningún borde alrededor de las vistas que tienen oyente: antes se dibujaba aquí
     // un píxel de acento que en el aparato no existe. La lista de vistas que responden sigue en el
     // panel de Pulsar y en `r.oyente`; el canvas solo pinta lo que pinta la app.
+    // El texto se mide antes del recorte: una vista con `alto=0` en el modelo (los dos botones del
+    // cajón de Termux lo declaran así) no tiene caja donde quepa la tinta, pero sí un texto real y
+    // un ancho. Su renglón mide lo que mide la fuente —la misma métrica de siempre— y ese es el
+    // hueco que se recorta. Ningún texto se inventa ni se fija por paquete.
+    const visibleTexto = r.texto || r.pista;
+    const escalaTexto = marcoRect.escala;
+    const sinAltura = !!visibleTexto && r.alto < 8 && r.ancho >= 8;
+    let medida = null;
+    let altoTexto = r.alto;
+    let visible = "";
+    let xTexto = 0;
+    if (visibleTexto && (r.alto >= 8 || sinAltura)) {
+      visible = r.mayusculas ? visibleTexto.toUpperCase() : visibleTexto;
+      const hueco = Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
+      xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
+      medida = ajustarTexto(ctx, visible, r.tamanoDp * escalaTexto, hueco,
+        r.peso, FUENTE_APP, dpr);
+      if (sinAltura) {
+        const sube = medida.sube !== null ? medida.sube : medida.px;
+        const baja = medida.baja !== null ? medida.baja : 0;
+        altoTexto = Math.max(1, sube + baja);
+      }
+    }
     ctx.save();
     ctx.beginPath();
-    ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, r.alto - 2));
+    // La caja del renglón no es una vista con borde: no le corresponde el margen de un píxel que
+    // se aplica a los rectángulos reales, o el ascenso del glifo queda cortado en la primera fila.
+    if (sinAltura) ctx.rect(r.x, r.y, r.ancho, altoTexto);
+    else ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, altoTexto - 2));
     ctx.clip();
     // Una vista con `android:src` pinta su drawable. El modelo publica los píxeles del recurso
     // dentro del JSON (`r.imagen` con `pixeles` en `#rrggbbaa`); `imagenDePixeles` los convierte
@@ -1103,25 +1155,19 @@ export function pintarModelo(canvas, modelo, medir) {
     // como ART muestra el hint de un EditText vacío. No se convierte en `texto`: el modelo y
     // `textoDeNodo` siguen distinguiendo lo que declaró el layout de lo que escribió la app.
     // El `save`/`restore` de este nodo deja el alfa limpio para los demás.
-    const visibleTexto = r.texto || r.pista;
-    if (visibleTexto && r.alto >= 8) {
-      // El sp del APK (o el 14sp del tema, o el estilo Large de 22sp) se lleva al lienzo con una
-      // sola escala. La densidad del aparato no cambia ese tamaño: solo fija el mínimo legible.
-      const escalaTexto = marcoRect.escala;
+    if (medida) {
       if (!r.texto && r.pista) ctx.globalAlpha = 0.5;
-      // TextAppearance.Material.Button pone textAllCaps: en el aparato «Pulsar» se lee PULSAR.
-      const visible = r.mayusculas ? visibleTexto.toUpperCase() : visibleTexto;
-      const hueco = Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
-      const xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
-      const medida = ajustarTexto(ctx, visible, r.tamanoDp * escalaTexto, hueco,
-        r.peso, FUENTE_APP, dpr);
+      // El sp del APK (o el 14sp del tema, o el estilo Large de 22sp) llega al lienzo con la misma
+      // escala y la misma métrica de fuente de siempre; aquí solo cambia la caja donde se centra.
       ctx.font = r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
-      ctx.fillStyle = r.colorTexto || TEMA_APARATO.texto;
+      // Lo que el nodo declaró gana siempre; el respaldo sale del tema derivado del JSON.
+      ctx.fillStyle = r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
+        ? r.colorTexto : tema.texto;
       ctx.textAlign = r.boton ? "center" : "left";
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
       // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.
-      const centro = r.y + r.alto / 2;
+      const centro = r.y + (sinAltura ? altoTexto / 2 : r.alto / 2);
       if (medida.medido && medida.sube !== null && medida.baja !== null) {
         ctx.textBaseline = "alphabetic";
         ctx.fillText(visible, xTexto, centro + (medida.sube - medida.baja) / 2);
