@@ -6,6 +6,7 @@
 // uso: sh -c 'APKC_WASM=$PREFIX/tmp/apkc-wasm.wasm node servidor.js [puerto]'
 //   APKC_WASM   el binario wasm, construido con GOOS=js GOARCH=wasm (obligatorio)
 //   GOROOT      de donde se saca wasm_exec.js (por defecto `go env GOROOT`)
+//   STUDIO_HOST dirección de enlace (por defecto 127.0.0.1; 0.0.0.0 abre a la LAN)
 //
 // lo que sirve y por qué:
 //   /                 studio/ (esta carpeta)
@@ -349,9 +350,10 @@ const servidor = http.createServer((req, res) => {
   res.end(req.method === "HEAD" ? undefined : cuerpo);
 });
 
-servidor.listen(PUERTO, "127.0.0.1", () => {
+const HOST = process.env.STUDIO_HOST || "127.0.0.1";
+servidor.listen(PUERTO, HOST, () => {
   const jar = jarDelSdk();
-  console.log(`apkc-studio en http://127.0.0.1:${PUERTO}/ (wasm: ${WASM})`);
+  console.log(`apkc-studio en http://${HOST}:${PUERTO}/ (wasm: ${WASM})`);
   console.log(jar
     ? `android.jar del SDK local: ${jar} (${fs.statSync(jar).size} bytes)`
     : "sin android.jar local: usa el selector de fichero o tools/entorno.sh jar");
