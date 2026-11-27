@@ -11,6 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as gates from "./wisp-gates.js";
+import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHROME = process.env.CHROME_BIN || "chromium-browser";
@@ -88,11 +90,29 @@ async function conductor() {
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("websocket falló")); });
   let id = 0;
   const colas = new Map();
-  const peticiones = [];
+  // La misma regla que la pestaña: `requestWillBeSent` y `webSocketCreated` van al registro del
+  // gate, sin filtrar por sesión (un socket abierto en un worker también es tráfico del sitio).
+  // Un `wss://` no aparece en las peticiones HTTP, así que antes se escapaba de este gate.
+  const registro = { peticiones: [], webSockets: [] };
+  const peticiones = registro.peticiones;
+  const webSockets = registro.webSockets;
+  const socketsCreados = new Set();
   ws.addEventListener("message", (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && colas.has(m.id)) { colas.get(m.id)(m); colas.delete(m.id); }
-    if (m.method === "Network.requestWillBeSent") peticiones.push(m.params.request.url);
+    if (gates.acumularRed(registro, m)) {
+      if (m.method === "Network.webSocketCreated" && m.params && m.params.requestId) {
+        socketsCreados.add(m.params.requestId);
+      }
+      return;
+    }
+    // El handshake llega cuando el socket ya se creó: solo lo suma si no vimos su `Created`,
+    // para no contar dos veces el mismo socket cuando CDP emite los dos eventos.
+    if (m.method === "Network.webSocketWillSendHandshakeRequest") {
+      const idSocket = m.params && m.params.requestId;
+      const url = m.params && m.params.request && m.params.request.url;
+      if (url != null && !(idSocket && socketsCreados.has(idSocket))) webSockets.push(String(url));
+    }
   });
   const exec = (method, params) => new Promise((res) => {
     const n = ++id;
@@ -116,11 +136,11 @@ async function conductor() {
     catch (e) { /* aún carga */ }
     await esperar(300);
   }
-  return { exec, evaluar, peticiones };
+  return { exec, evaluar, peticiones, webSockets };
 }
 
 (async () => {
-  const { exec, evaluar, peticiones } = await conductor();
+  const { exec, evaluar, peticiones, webSockets } = await conductor();
 
   // En un host remoto la primera carga, el registro del SW y la recarga pueden tardar varios
   // segundos: esperar al aislamiento antes de tocar el DOM, o la recarga destruye el contexto
@@ -286,9 +306,20 @@ async function conductor() {
     /v2 scheme \(APK Signature Scheme v2\): true/.test(salida),
     salida.split("\n").filter((l) => /scheme \(/.test(l)).join(" | ").slice(0, 180));
 
-  const fuera = peticiones.filter((u) => { try { return new URL(u).origin !== ORIGEN; } catch (e) { return true; } });
-  comprueba("el sitio no pide nada fuera de su origen", fuera.length === 0,
-    peticiones.length + " peticiones, " + fuera.length + " fuera");
+  // El host del propio origen siempre cuenta como local; el relay propio solo se añade con
+  // consentimiento declarado. El gate mira peticiones y aperturas de WebSocket con la misma regla
+  // que `prueba-pestana.js`, así un `wss://` ajeno ya no se le escapa.
+  const permitidos = hostsPermitidos({
+    hosts: [new URL(ORIGEN).host],
+    urlPropia: process.env.APKC_WISP_URL_PROPIA || "",
+    consentimiento: consentimientoDelEscenario(),
+  });
+  const { ajenas } = gates.clasificarUrls(peticiones.concat(webSockets),
+    { puerto: PUERTO, hostsPermitidos: permitidos });
+  comprueba("el sitio no pide nada fuera de su origen", ajenas.length === 0,
+    peticiones.length + " peticiones" + (webSockets.length ? ", " + webSockets.length + " websockets" : "") +
+      ", " + ajenas.length + " fuera" +
+      (ajenas.length ? ": " + [...new Set(ajenas)].slice(0, 4).join(", ") : ""));
 
   console.log(hechos + " comprobaciones bien, " + fallos + " mal");
   console.log("apk: " + SALIDA + " (" + fs.statSync(SALIDA).size + " bytes)");

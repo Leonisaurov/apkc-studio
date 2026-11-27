@@ -11,6 +11,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as gates from "./wisp-gates.js";
+import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHROME = process.env.CHROME_BIN || "chromium-browser";
@@ -6844,6 +6845,14 @@ async function conductor() {
       hostsExternos = gates.hostsDeRelays(gates.revisarRelays(datos).relays);
     } catch (e) { hostsExternos = []; }
   }
+  // El relay propio entra en la lista solo si el escenario declara consentimiento. Fijar
+  // `APKC_WISP_URL_PROPIA` sin `APKC_WISP_CONSENTIMIENTO=1` deja la lista como estaba: es la línea
+  // base con el aviso rechazado, donde un `wss://wisp.dolci-vita.link/wisp/` cuenta como ajeno.
+  hostsExternos = hostsPermitidos({
+    hosts: hostsExternos,
+    urlPropia: process.env.APKC_WISP_URL_PROPIA || "",
+    consentimiento: consentimientoDelEscenario(),
+  });
   const observadas = peticiones.concat(webSockets);
   const { ajenas } = gates.clasificarUrls(observadas, { puerto: PUERTO, hostsPermitidos: hostsExternos });
   comprueba("la pestaña no pide nada fuera de su origen (" + peticiones.length + " peticiones, " +

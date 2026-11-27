@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as gates from "./wisp-gates.js";
+import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 import { resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO } from "./wisp.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
 
@@ -110,6 +111,54 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     " | regla actual -> " +
     (gates.clasificarUrls(["blob:https://relay-ajeno.example/uuid"], { puerto: PUERTO }).ajenas.length
       ? "ajena (bien)" : "local (mal)"));
+}
+
+// --- el relay propio: fijar la URL no abre el gate sin consentimiento ---------------------------
+// Se falsifica el entorno de cada escenario sin tocar `process.env` y sin abrir socket: la URL se
+// clasifica con la misma regla que usan `prueba-pestana.js` y `prueba-sitio.js`.
+{
+  const URL_PROPIA = "wss://wisp.dolci-vita.link/wisp/";
+  const listaPara = (entorno) => hostsPermitidos({
+    hosts: [],
+    urlPropia: entorno.APKC_WISP_URL_PROPIA || "",
+    consentimiento: consentimientoDelEscenario(entorno),
+  });
+  const clasifica = (entorno, url = URL_PROPIA) => gates.clasificarUrls([url],
+    { puerto: PUERTO, hostsPermitidos: listaPara(entorno) });
+
+  const sinVariable = clasifica({});
+  comprueba("relay propio: sin APKC_WISP_URL_PROPIA, wss://wisp.dolci-vita.link/wisp/ es ajeno",
+    sinVariable.ajenas.length === 1 && sinVariable.ajenas[0] === URL_PROPIA,
+    "ajenas: " + sinVariable.ajenas.join(", "));
+
+  const sinConsent = clasifica({ APKC_WISP_URL_PROPIA: URL_PROPIA });
+  comprueba("relay propio: con la URL pero sin consentimiento sigue siendo ajeno",
+    sinConsent.ajenas.length === 1 && sinConsent.ajenas[0] === URL_PROPIA,
+    "ajenas: " + sinConsent.ajenas.join(", "));
+
+  const conConsent = clasifica({ APKC_WISP_URL_PROPIA: URL_PROPIA, APKC_WISP_CONSENTIMIENTO: "1" });
+  comprueba("relay propio: con URL y consentimiento se clasifica como permitido",
+    conConsent.locales.length === 1 && conConsent.ajenas.length === 0,
+    "locales: " + conConsent.locales.join(", "));
+
+  // Un host parecido y una URL http:// no se cuelan en la lista del host declarado.
+  const parecido = clasifica({ APKC_WISP_URL_PROPIA: URL_PROPIA, APKC_WISP_CONSENTIMIENTO: "1" },
+    "wss://wisp.dolci-vita.link.ejemplo.invalid/wisp/");
+  const http = clasifica({ APKC_WISP_URL_PROPIA: "http://wisp.dolci-vita.link/wisp/",
+    APKC_WISP_CONSENTIMIENTO: "1" });
+  comprueba("relay propio: un host parecido y una URL http:// siguen siendo ajenos",
+    parecido.ajenas.length === 1 && http.ajenas.length === 1,
+    [...parecido.ajenas, ...http.ajenas].join(", "));
+
+  // El evento que antes escapaba: `webSocketCreated` entra en el registro y se clasifica igual.
+  const registro = { peticiones: [], webSockets: [] };
+  const contado = gates.acumularRed(registro,
+    { method: "Network.webSocketCreated", params: { url: URL_PROPIA, requestId: "sock-1" } });
+  const { ajenas: delSocket } = gates.clasificarUrls(registro.webSockets,
+    { puerto: PUERTO, hostsPermitidos: listaPara({ APKC_WISP_URL_PROPIA: URL_PROPIA }) });
+  comprueba("relay propio: el webSocketCreated se cuenta y sin consentimiento sigue siendo ajeno",
+    contado === true && registro.webSockets.length === 1 && delSocket.length === 1,
+    registro.webSockets.join(", "));
 }
 
 // --- gate de red: toda sesión cuenta ------------------------------------------------------------
