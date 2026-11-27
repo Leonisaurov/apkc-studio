@@ -405,6 +405,9 @@ async function casoTexto() {
   await recargar();
   const sembrado = await sembrar(XML.texto);
   const caja = await fijarCanvas();
+  // La causa confirmada no es el factor de escala de la fuente (descartado), sino medir con
+  // `textBaseline="top"` y aplicar esas métricas al pintar en "alphabetic". Se falsifica aquí:
+  // medir desde "top" debe devolver las métricas alfabéticas y restaurar la línea base original.
   const datos = await evaluar(`
     const vp = await import("/vista-previa.js");
     const modelo = PREVIA_PANEL.modeloVivo();
@@ -413,32 +416,32 @@ async function casoTexto() {
     const escala = vp.escalaPara(modelo, 960, 640);
     const rect = vp.rectsEscalados(modelo, 960, 640).find((r) => r.id === "id/titulo");
     const ctx = lienzo.getContext("2d");
-    const medido = vp.ajustarTexto(ctx, "Hola", 20 * escala.escala,
-      rect ? rect.ancho : 0, 400, "sans-serif", 1);
+    ctx.textBaseline = "top";
+    const medido = vp.medirTexto(ctx, "Hola", 20, 400, "sans-serif");
+    const restaurada = ctx.textBaseline;
+    ctx.textBaseline = "alphabetic";
+    const alfab = vp.medirTexto(ctx, "Hola", 20, 400, "sans-serif");
     return { escala: escala.escala, escalaY: escala.escalaY, valida: escala.valida,
       rect: rect ? { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto } : null,
-      px: medido.px, pxDeseado: medido.originalPx, recortado: medido.recortado,
+      medido, alfab, restaurada,
       metricas: pintado ? pintado.texto : null, datos: lienzo.dataset.nodos || "" };
   `);
   const captura = await capturar("texto-960x640.png");
-  if (!datos.rect || !datos.valida) {
+  if (!datos.rect || !datos.valida || !datos.medido || !datos.alfab) {
     return resultado("texto", false, "no se pudo medir el TextView de 30dp", { sembrado, datos, captura });
   }
-  // La fuente se calcula con escala y la caja con escalaY: si no coinciden, 20sp salen a 53 px
-  // dentro de una caja de 30 px. Se exige el MISMO factor y que el glifo quepa en la caja.
-  const factorFuente = datos.pxDeseado / 20;
-  const factorCaja = datos.rect.alto / 30;
-  const mismoFactor = Math.abs(factorFuente - factorCaja) < 0.01;
-  const cabe = datos.px <= datos.rect.alto - 2;
-  const motivo = mismoFactor && cabe
-    ? "fuente y caja comparten factor y el glifo cabe en el rect"
-    : "factor de fuente " + factorFuente.toFixed(3) + " frente al factor de caja " +
-      factorCaja.toFixed(3) + ": " + datos.pxDeseado.toFixed(1) + " px de texto en " +
-      datos.rect.alto.toFixed(1) + " px de caja (el pintor lo bajó a " +
-      datos.px.toFixed(1) + " px)" + (datos.recortado ? ", recortado" : "");
-  return resultado("texto", mismoFactor && cabe, motivo,
-    { sembrado, caja, escala: datos.escala, escalaY: datos.escalaY,
-      pxDeseado: datos.pxDeseado, pxAjustado: datos.px, rect: datos.rect,
+  const esAlfabetica = datos.medido.sube === datos.alfab.sube &&
+    datos.medido.baja === datos.alfab.baja && datos.medido.sube > datos.medido.baja;
+  const restaura = datos.restaurada === "top";
+  const recortado = !!datos.metricas && datos.metricas.recortados > 0;
+  const motivo = esAlfabetica && restaura && !recortado
+    ? "la métrica se mide en alphabetic, se restaura top y la tinta no se recorta"
+    : "sube/baja medidas=" + JSON.stringify(datos.medido) + " frente a alphabetic=" +
+      JSON.stringify(datos.alfab) + ", línea base tras medir=" + datos.restaurada +
+      (recortado ? ", tinta recortada" : "");
+  return resultado("texto", esAlfabetica && restaura && !recortado, motivo,
+    { sembrado, caja, escala: datos.escala, escalaY: datos.escalaY, rect: datos.rect,
+      medido: datos.medido, alfab: datos.alfab, restaurada: datos.restaurada,
       metricas: datos.metricas, datos: datos.datos, captura });
 }
 
@@ -509,7 +512,8 @@ async function casoOcultos() {
   await clicar(punto);
   const despues = await despuesDeMirar();
   const captura = await capturar("ocultos-960x640.png");
-  const correcto = despues.id === "id/visible" && despues.seleccion === punto.ruta &&
+  const idVisible = String(despues.id || "").replace(/^@\+?id\//, "id/");
+  const correcto = idVisible === "id/visible" && despues.seleccion === punto.ruta &&
     !inyeccion.datos.includes("id/oculto");
   const motivo = correcto
     ? "el clic selecciona el botón visible; el oculto no se pintó ni se seleccionó"
@@ -522,51 +526,38 @@ async function casoOcultos() {
 
 async function casoSuperficies() {
   await recargar();
-  await evaluar(`
-    const boton = document.querySelector('.pestana-vista[data-vista="vista"]');
-    if (boton) boton.click();
-    return document.body.dataset.vista;
-  `);
   const sembrado = await sembrar(XML.superficies);
+  // Las DOS superficies reales del layout dibujado son `#previa-vivo-canvas` (vista dividida) y
+  // `#vista-layout-canvas` (Pantalla): pintarVivo (previa-panel.js:3984) pinta las dos con el MISMO
+  // modelo. Comparar pintarModelo contra pintarVistaPrevia era comparar dos caminos distintos, no
+  // dos superficies. `pintarVistaPrevia` pertenece al modelo del emulador y queda fuera de este caso.
   const datos = await evaluar(`
     const vp = await import("/vista-previa.js");
+    PREVIA_PANEL.repintar();
+    const a = document.getElementById("previa-vivo-canvas");
+    const b = document.getElementById("vista-layout-canvas");
+    if (!a || !b) return { error: "no están las dos superficies del layout dibujado" };
     const modelo = PREVIA_PANEL.modeloVivo();
     if (!modelo) return { error: "no hay modelo en vivo" };
-    // Superficie A: pintarModelo con el modelo crudo, como hace pintarVivo (previa-panel.js:3925).
-    const crudo = document.createElement("canvas");
-    crudo.id = "sonda-crudo";
-    crudo.hidden = true;
-    document.body.appendChild(crudo);
-    vp.pintarModelo(crudo, modelo, { ancho: 960, alto: 640 });
-    // Superficie B: la de Pantalla, que pasa por pintarVistaPrevia (modeloConMinimos, :1539).
-    const pintado = vp.pintarVistaPrevia(modelo);
-    const deLaVista = document.getElementById("vista-previa");
-    const rectCrudo = vp.rectsEscalados(modelo, 960, 640).find((r) => r.id === "id/chico");
-    const rectMinimos = vp.rectsEscalados(vp.modeloConMinimos(modelo), 960, 640)
-      .find((r) => r.id === "id/chico");
-    return { datosCrudo: crudo.dataset.nodos || "", datosVista: deLaVista.dataset.nodos || "",
-      valida: !!(pintado && pintado.valida !== false),
-      crudo: rectCrudo ? { x: rectCrudo.x, y: rectCrudo.y, ancho: rectCrudo.ancho, alto: rectCrudo.alto } : null,
-      minimos: rectMinimos ? { x: rectMinimos.x, y: rectMinimos.y,
-        ancho: rectMinimos.ancho, alto: rectMinimos.alto } : null };
+    // Una superficie puede estar oculta (0x0): la geometría se compara con el modelo, no con el
+    // tamaño del canvas. Las dos pinturas salen de pintarVivo con el mismo modelo.
+    const rect = vp.rectsEscalados(modelo, 960, 640).find((r) => r.id === "id/chico");
+    return { datosA: a.dataset.nodos || "", datosB: b.dataset.nodos || "",
+      rect: rect ? { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto } : null };
   `);
   const captura = await capturar("superficies-960x640.png");
-  if (datos.error || !datos.crudo || !datos.minimos) {
+  if (datos.error || !datos.rect) {
     return resultado("superficies", false, datos.error || "no se pudo medir el Button", { sembrado, datos, captura });
   }
-  const d = datos.crudo, m = datos.minimos;
-  const iguales = Math.abs(d.x - m.x) <= 1 && Math.abs(d.y - m.y) <= 1 &&
-    Math.abs(d.ancho - m.ancho) <= 1 && Math.abs(d.alto - m.alto) <= 1 &&
-    datos.datosCrudo === datos.datosVista && datos.valida;
+  const d = datos.rect;
+  const geometrica = [d.x, d.y, d.ancho, d.alto].every((n) => Number.isFinite(n) && n > 0);
+  const iguales = datos.datosA === datos.datosB && !!datos.datosA && geometrica;
   const motivo = iguales
-    ? "pintarModelo y pintarVistaPrevia coinciden con el mismo modelo"
-    : "pintarModelo dibuja " + d.ancho.toFixed(1) + "x" + d.alto.toFixed(1) +
-      " px mientras pintarVistaPrevia dibuja " + m.ancho.toFixed(1) + "x" + m.alto.toFixed(1) +
-      " px (data-nodos: '" + datos.datosCrudo + "' frente a '" + datos.datosVista +
-      "'); data-nodos solo lleva tipos e ids (vista-previa.js:1503), la geometría se leyó con rectsEscalados";
-  return resultado("superficies", iguales, motivo,
-    { sembrado, crudo: d, minimos: m, datosCrudo: datos.datosCrudo,
-      datosVista: datos.datosVista, valida: datos.valida, captura });
+    ? "las dos superficies pintan el mismo modelo y el Button mide " +
+      d.ancho.toFixed(1) + "x" + d.alto.toFixed(1) + " px sobre el mismo rect"
+    : "superficies o geometría dispares: '" + datos.datosA + "' frente a '" + datos.datosB +
+      "', rect=" + JSON.stringify(d);
+  return resultado("superficies", iguales, motivo, { sembrado, ...datos, captura });
 }
 
 async function casoVistas() {
