@@ -242,11 +242,55 @@ export function destinoDeCoordenada(coordenada) {
   return "/deps/" + partes[0].replaceAll(".", "/") + "/" + partes[1] + "/" + partes[2] + "/";
 }
 
+// --- la autorización de relays del resolver -----------------------------------------------------
+
+// `deps.js` pregunta por el aviso antes de llamar al núcleo, pero `resolverPorWisp` es una
+// superficie pública: sin esta puerta cualquier código de la página podría entregarle un relay
+// ajeno y abrir un socket sin que nadie hubiera visto el aviso. Un relay solo se recuerda cuando
+// el panel lo devuelve con el módulo Maven activo; el nivel general no entra aquí, porque su túnel
+// lo abre `red-general.js` con su propia clave y no con la de Maven.
+const RELAYS_CONSENTIDOS = new Set();
+
+function recordarRelayConsentido(relay) {
+  RELAYS_CONSENTIDOS.add(String(relay).trim());
+}
+
+// Sin panel, solo se autorizan los relays locales (loopback o `.local`, que no alcanzan internet
+// público; son los de las sondas y un WISP levantado en la propia máquina) y los que el panel ya
+// devolvió tras consentir. Todo lo demás exige pasar por el aviso.
+function relayAutorizadoSinPanel(relay) {
+  const texto = String(relay == null ? "" : relay).trim();
+  if (RELAYS_CONSENTIDOS.has(texto)) return true;
+  let host = "";
+  try { host = new URL(texto).hostname; }
+  catch (e) { return false; }
+  host = host.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local");
+}
+
 // La llamada al núcleo. Sin él, el error dice exactamente qué falta y no se abre ningún socket:
 // esta página no trae cliente WISP ni cliente TLS en JavaScript (ver DEPS.md).
-export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, global = globalThis } = {}) {
+export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, wisp, global = globalThis } = {}) {
   const problema = urlRelayValida(relay);
   if (problema) throw new Error(problema);
+  // La puerta vive también en esta ruta, no solo en `deps.js`: se ejecuta antes de cargar CAs,
+  // de escribir en OPFS y de tocar el núcleo, así que un rechazo no abre ningún socket. Con panel
+  // se pide la decisión Maven y se exige que el relay sea exactamente el que el panel autoriza.
+  if (wisp) {
+    if (typeof wisp.asegurarDecision !== "function" || typeof wisp.relayActual !== "function") {
+      throw new Error("el panel WISP entregado a resolverPorWisp no puede pedir consentimiento");
+    }
+    const usar = await wisp.asegurarDecision("maven");
+    if (!usar) throw new Error("consentimiento Maven rechazado: resolverPorWisp no abre ningún relay");
+    const permitido = wisp.relayActual("maven");
+    if (String(relay).trim() !== permitido) {
+      throw new Error("relay WISP no autorizado por el panel: " + JSON.stringify(String(relay).trim()) +
+        "; el panel autoriza " + JSON.stringify(permitido));
+    }
+  } else if (!relayAutorizadoSinPanel(relay)) {
+    throw new Error("relay WISP no autorizado sin consentimiento: " + JSON.stringify(String(relay).trim()) +
+      "; hay que pasar por el aviso del panel antes de abrir un relay");
+  }
   const coord = String(coordenada == null ? "" : coordenada).trim();
   if (!coord) throw new Error("escribe una coordenada Maven: grupo:artefacto:versión");
   if (!COORDENADA.test(coord)) throw new Error("la coordenada no tiene la forma grupo:artefacto:versión: " + JSON.stringify(coord));
@@ -722,12 +766,14 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
     if (propia) {
       const problema = urlRelayValida(propia);
       if (problema) throw new Error(problema);
+      recordarRelayConsentido(propia);
       return propia;
     }
     const elegida = lista && typeof lista.value === "string" ? lista.value.trim() : "";
     if (!elegida) throw new Error("elige un relay de la lista o escribe la URL de tu WISP");
     const problema = urlRelayValida(elegida);
     if (problema) throw new Error(problema);
+    recordarRelayConsentido(elegida);
     return elegida;
   };
 

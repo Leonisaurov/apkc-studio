@@ -14,11 +14,15 @@ import { RUTA_ULTIMA_APK } from "./ultima-apk.js";
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const MARCA_WISP_GET = "APKC_WISP_GET:";
 
-// Una IP literal no se pide: ni IPv4 ni IPv6, ni localhost. El relay general solo autoriza hosts
-// públicos por TLS en el puerto 443, y esta comprobación se hace antes de cualquier consentimiento.
+// Ni una IP literal ni un nombre de loopback se piden: ni IPv4, ni IPv6, ni `localhost`, ni
+// cualquier subdominio de `localhost` (que el resolvedor del relay también resuelve a 127.0.0.1).
+// El punto final y las mayúsculas se normalizan igual que `normalizarHost` de Go, para que
+// `127.0.0.1.` y `Foo.LOCALHOST.` no cuelen por una forma escrita de otra manera. El relay general
+// solo autoriza hosts públicos por TLS en el puerto 443, y esto se comprueba antes del consentimiento.
 export function esIpLiteral(hostname) {
-  const host = String(hostname == null ? "" : hostname).trim().replace(/^\[|\]$/g, "");
-  if (!host || host.toLowerCase() === "localhost") return true;
+  const host = String(hostname == null ? "" : hostname)
+    .trim().replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".localhost")) return true;
   if (IPV4.test(host)) return host.split(".").every((parte) => Number(parte) >= 0 && Number(parte) <= 255);
   return host.includes(":");
 }
@@ -113,6 +117,28 @@ export async function pedirRedGeneral({ url, wisp, nucleo } = {}) {
   return normalizarRespuesta(crudo, destino);
 }
 
+// `obtenerGeneral` es una superficie pública: cualquiera podría construir el objeto a mano y
+// pedirle un nivel ajeno, un relay ajeno o una IP literal. El núcleo de Go vuelve a comprobarlo,
+// pero el puente no debe escribir el bundle ni ejecutar el comando con esos datos. Las dos claves
+// de consentimiento viven en `wisp.js` (`apkc-studio/wisp` para Maven y `apkc-studio/wisp/general`
+// para internet) y no se mezclan: exigir el nivel literal «general» es lo que impide que el
+// permiso Maven autorice este túnel. Devuelve "" si la petición es pedible, o el motivo.
+export function validarPeticionGeneral(peticion) {
+  if (!peticion || typeof peticion !== "object" || Array.isArray(peticion)) {
+    return "la petición general no es un registro";
+  }
+  if (peticion.version !== CONTRATO_NUCLEO) {
+    return "contrato WISP desconocido en la petición general: " + JSON.stringify(peticion.version);
+  }
+  if (peticion.nivel !== "general") {
+    return "el nivel de la petición general tiene que ser «general»: " + JSON.stringify(peticion.nivel);
+  }
+  if (peticion.relay !== URL_RELAY_GENERAL) {
+    return "el relay general tiene que ser el declarado " + URL_RELAY_GENERAL + ": " + JSON.stringify(peticion.relay);
+  }
+  return urlGeneralValida(peticion.url);
+}
+
 // Puente con el comando de un solo disparo: `wisp-general-get` lee APKC_WISP_REQ del entorno de
 // esa instancia y escribe una línea con la respuesta. El PEM no cabe en ese entorno (el tope de
 // go.env es de 8 KiB y el bundle ocupa 178255 bytes): se prepara con su huella fija, se escribe en
@@ -121,6 +147,10 @@ export async function pedirRedGeneral({ url, wisp, nucleo } = {}) {
 export function crearNucleoGeneral(hospedador) {
   return {
     async obtenerGeneral(peticion) {
+      // La validación va antes de escribir en OPFS y antes de ejecutar: una petición ajena no
+      // deja ni el bundle escrito ni un `wisp-general-get` lanzado.
+      const problema = validarPeticionGeneral(peticion);
+      if (problema) throw new Error(problema);
       if (!hospedador || typeof hospedador.ejecutar !== "function") {
         throw new Error("no hay hospedador donde ejecutar wisp-general-get");
       }
