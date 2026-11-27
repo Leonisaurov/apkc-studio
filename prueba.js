@@ -5814,6 +5814,17 @@ public final class R {
         mal("el aviso de WISP no dice: «" + frase + "»");
       }
     }
+    // Fase I: la red del teléfono emulado usa esta misma puerta fail-closed, no una segunda. El aviso
+    // nombra el relay propio y autoalojado, quién ve el tráfico y que rechazar no tiene consecuencias.
+    const fraseRed = wispMod.AVISO.find((frase) => frase.includes("wss://wisp.dolci-vita.link/wisp/"));
+    if (!fraseRed) mal("AVISO no nombra el relay propio de la red del emulador");
+    if (!textoAviso.includes(fraseRed.replace(/\s+/g, " ").trim())) {
+      mal("el aviso no dice: «" + fraseRed + "»");
+    }
+    for (const parte of ["túnel TCP", "teléfono emulado", "autoalojado", "servicio externo",
+      "operador del relay", "extremos de la red", "sin consecuencias"]) {
+      if (!fraseRed.includes(parte)) mal("el aviso de la red del emulador no dice «" + parte + "»");
+    }
     // el sentido nuevo se dice explícitamente y el viejo no queda duplicado
     if (!/repo1\.maven\.org/.test(textoAviso)) mal("el aviso no nombra el host repo1.maven.org");
     if (/se lee de tu dispositivo|nunca del relay/.test(textoAviso)) {

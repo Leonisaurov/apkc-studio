@@ -465,6 +465,10 @@ export const AVISO = [
   "Puedes aportar tu propio PEM local como override; el relay no aporta CAs.",
   "Si el núcleo TLS propio no está en esta compilación, el contenido viaja en claro por el relay y cualquiera en su camino puede leerlo o sustituirlo.",
   "Los relays de la lista son de terceros y no están auditados.",
+  "Si más adelante pides internet para el teléfono emulado, esta misma decisión abre el túnel TCP a " +
+    "wss://wisp.dolci-vita.link/wisp/, un relay WISP propio y autoalojado: es un servicio externo, " +
+    "el tráfico lo ve el operador del relay y los extremos de la red, no el sitio; puedes rechazarlo " +
+    "sin consecuencias y el emulador sigue funcionando sin red.",
 ];
 
 // --- el panel ---------------------------------------------------------------------------------
