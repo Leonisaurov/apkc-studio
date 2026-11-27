@@ -83,9 +83,22 @@ export function validarEntrada(entrada) {
   if (!ficheroDelOrigenSeguro(entrada.fichero)) return "fichero fuera de deps/: " + JSON.stringify(entrada.fichero);
   if (!Number.isInteger(entrada.bytes) || entrada.bytes <= 0) return "bytes no válidos: " + entrada.bytes;
   if (typeof entrada.sha256 !== "string" || !SHA256.test(entrada.sha256)) return "sha256 no válido";
-  // `licencia` y `fecha` son opcionales: un índice viejo sin ellas sigue sirviendo. Si vienen, se
-  // exige que sean texto, porque el panel las pinta tal cual y no se completa un dato a ojo.
+  // Coherencia interna: cada campo suelto puede estar bien y la entrada seguir mintiendo. La
+  // coordenada ha de nombrar exactamente las tres partes con las que se construye la ruta en
+  // OPFS, y la extensión ha de ser la del fichero que se va a descargar; si no, la ficha del
+  // panel y lo escrito no describirían el mismo artefacto.
+  if (entrada.coordenada !== entrada.grupo + ":" + entrada.artefacto + ":" + entrada.version) {
+    return "coordenada no cuadra con grupo:artefacto:versión: " + JSON.stringify(entrada.coordenada);
+  }
+  if (!nombreDeFichero(entrada.fichero).toLowerCase().endsWith("." + entrada.extension)) {
+    return "extensión no cuadra con el fichero: " + JSON.stringify(entrada.extension) + " / " +
+      JSON.stringify(entrada.fichero);
+  }
+  // `licencia`, `licencia_url` y `fecha` son opcionales: un índice viejo sin ellas sigue
+  // sirviendo. Si vienen, se exige que sean texto, porque no se completa un dato a ojo. La URL
+  // se conserva en el descriptor; no se coteja con el artefacto (no hay con qué hacerlo aquí).
   if (entrada.licencia != null && typeof entrada.licencia !== "string") return "licencia no válida";
+  if (entrada.licencia_url != null && typeof entrada.licencia_url !== "string") return "licencia_url no válida";
   if (entrada.fecha != null && typeof entrada.fecha !== "string") return "fecha no válida";
   return "";
 }
@@ -110,9 +123,14 @@ export async function leerIndice({ fetchImpl, ruta } = {}) {
     throw new Error("deps-index.json no tiene version " + VERSION_INDICE + " y una lista de artefactos");
   }
   const artefactos = [];
+  const vistas = new Set();
   for (const entrada of datos.artefactos) {
     const problema = validarEntrada(entrada);
     if (problema) throw new Error("deps-index.json no válido: " + problema);
+    if (vistas.has(entrada.coordenada)) {
+      throw new Error("deps-index.json no válido: coordenada repetida: " + entrada.coordenada);
+    }
+    vistas.add(entrada.coordenada);
     artefactos.push(entrada);
   }
   return { version: datos.version, generado: String(datos.generado || ""), artefactos };
@@ -159,6 +177,7 @@ export async function resolverDependencia({ coord, hospedador, fetchImpl, rutaIn
   const descriptor = {
     coordenada: entrada.coordenada, fichero: entrada.fichero, bytes: bytes.length,
     sha256: hash, tipo, licencia: entrada.licencia || null,
+    licencia_url: entrada.licencia_url || null,
     indice: indice.generado || "sin fecha en el índice",
     fecha: new Date().toISOString(),
   };
@@ -180,7 +199,8 @@ export async function resolverDependencia({ coord, hospedador, fetchImpl, rutaIn
   return {
     coordenada: entrada.coordenada, nombre, bytes: bytes.length, textoBytes: textoDeBytes(bytes.length),
     hash, ruta, fichero: entrada.fichero, indice: indice.generado || "",
-    licencia: entrada.licencia || "", fecha: entrada.fecha || "", descriptor,
+    licencia: entrada.licencia || "", licenciaUrl: entrada.licencia_url || "",
+    fecha: entrada.fecha || "", descriptor,
   };
 }
 
@@ -366,9 +386,34 @@ export function mensajeDeImportacion(e) {
   return base;
 }
 
+// Deshacer una importación que falló a mitad, con el mismo criterio que `reemplazarProyecto`:
+// primero se devuelven los bytes anteriores de cada ruta y después se borran las que no existían.
+// Solo se tocan las rutas donde se intentó escribir —una escritura rechazada puede haber dejado
+// bytes a medias—, y en orden inverso para que el descriptor se restaure antes que los artefactos.
+// `conocidas` distingue «no había nada» de «no se pudo leer»: en el segundo caso borrar sería
+// peor que dejar el fichero, así que se informa de que la restauración no fue completa.
+async function deshacerImportacion(hospedador, escritas, previas, conocidas) {
+  let completo = true;
+  for (const ruta of [...escritas].reverse()) {
+    const anterior = previas.get(ruta);
+    try {
+      let resultado = null;
+      if (anterior) resultado = await hospedador.escribir(ruta, anterior);
+      else if (conocidas.has(ruta) && typeof hospedador.limpiar === "function") {
+        // `limpiar` quita una entrada concreta, no el subárbol: no se tocan los vecinos de `/proyecto`.
+        resultado = await hospedador.limpiar(ruta);
+      }
+      if (!resultado || resultado.tipo === "error" || resultado.ok === false) completo = false;
+    } catch (e) { completo = false; }
+  }
+  return completo;
+}
+
 // Escribe el plan en OPFS bajo `/proyecto/`. Los bytes ya están validados: aquí solo se comprueba
 // si se pisan ficheros existentes (se pregunta), se calcula el sha256 de cada uno y se deja el
-// registro en `deps.importado.json`. Todo dentro de `conBloqueo`, como el resto de escrituras.
+// registro en `deps.importado.json`. Todo dentro de `conBloqueo`, como el resto de escrituras: si
+// falla una escritura, se restaura lo anterior antes de soltar el bloqueo, para que otra ventana
+// no vea nunca la mezcla. Sin restauración completa se dice, no se devuelve éxito.
 export async function importarDependencias({ plan, hospedador, conBloqueo, alProgreso, confirmar } = {}) {
   if (!hospedador || typeof hospedador.escribir !== "function") {
     throw new Error("no hay OPFS donde guardar las dependencias");
@@ -376,11 +421,23 @@ export async function importarDependencias({ plan, hospedador, conBloqueo, alPro
   const ficheros = Array.isArray(plan) ? plan : (plan && plan.ficheros);
   if (!Array.isArray(ficheros) || !ficheros.length) throw new Error("no hay nada que importar");
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
+  const destinos = ficheros.map((f) => DESTINO_IMPORTADO + f.ruta);
+  // La copia se lee antes de tocar nada, igual que en `reemplazarProyecto`. El descriptor entra
+  // también en la copia: se escribe el último y puede fallar después de los artefactos.
+  const previas = new Map();
+  const conocidas = new Set();
   const existentes = [];
   if (typeof hospedador.leer === "function") {
-    for (const f of ficheros) {
-      const leido = await hospedador.leer(DESTINO_IMPORTADO + f.ruta);
-      if (leido && leido.bytes) existentes.push(DESTINO_IMPORTADO + f.ruta);
+    for (const ruta of [...destinos, RUTA_IMPORTADO]) {
+      try {
+        const leido = await hospedador.leer(ruta);
+        if (leido && leido.tipo === "error") continue;
+        conocidas.add(ruta);
+        if (leido && leido.bytes) {
+          previas.set(ruta, leido.bytes instanceof Uint8Array ? leido.bytes : new Uint8Array(leido.bytes));
+          if (ruta !== RUTA_IMPORTADO) existentes.push(ruta);
+        }
+      } catch (e) { /* estado desconocido: al deshacer no se borrará esa ruta */ }
     }
   }
   if (existentes.length && typeof confirmar === "function" && !(await confirmar(existentes))) {
@@ -388,31 +445,50 @@ export async function importarDependencias({ plan, hospedador, conBloqueo, alPro
   }
   const avisar = typeof alProgreso === "function" ? alProgreso : () => {};
   const rutas = [];
+  const escritas = [];
   const registro = [];
   let bytesTotales = 0;
-  await bloquear(async () => {
-    avisar({ hechos: 0, total: ficheros.length, ruta: "" });
-    for (let i = 0; i < ficheros.length; i++) {
-      const f = ficheros[i];
-      const escrito = await hospedador.escribir(DESTINO_IMPORTADO + f.ruta, f.bytes);
-      if (!escrito || escrito.tipo === "error") {
-        throw new Error("no se pudo escribir " + f.ruta + ": " + ((escrito && escrito.error) || "sin detalle"));
+  const resultado = await bloquear(async () => {
+    try {
+      avisar({ hechos: 0, total: ficheros.length, ruta: "" });
+      for (let i = 0; i < ficheros.length; i++) {
+        const f = ficheros[i];
+        const ruta = DESTINO_IMPORTADO + f.ruta;
+        // se apunta antes de escribir: un rechazo por cuota puede dejar el fichero a medias
+        escritas.push(ruta);
+        const escrito = await hospedador.escribir(ruta, f.bytes);
+        if (!escrito || escrito.tipo === "error" || escrito.ok === false) {
+          throw new Error("no se pudo escribir " + f.ruta + ": " +
+            ((escrito && (escrito.error || escrito.mensaje)) || "sin detalle"));
+        }
+        const sha256 = await sha256Hex(f.bytes);
+        registro.push({ ruta: f.ruta, bytes: f.bytes.length, sha256, origen: f.origen || "" });
+        rutas.push(ruta);
+        bytesTotales += f.bytes.length;
+        avisar({ hechos: i + 1, total: ficheros.length, ruta: f.ruta });
       }
-      const sha256 = await sha256Hex(f.bytes);
-      registro.push({ ruta: f.ruta, bytes: f.bytes.length, sha256, origen: f.origen || "" });
-      rutas.push(DESTINO_IMPORTADO + f.ruta);
-      bytesTotales += f.bytes.length;
-      avisar({ hechos: i + 1, total: ficheros.length, ruta: f.ruta });
-    }
-    const descriptor = new TextEncoder().encode(JSON.stringify({
-      version: 1, generado: new Date().toISOString(), origen: "importación local, sin red",
-      artefactos: registro,
-    }, null, 2));
-    const escrito = await hospedador.escribir(RUTA_IMPORTADO, descriptor);
-    if (!escrito || escrito.tipo === "error") {
-      throw new Error("no se pudo escribir " + RUTA_IMPORTADO + ": " + ((escrito && escrito.error) || "sin detalle"));
+      const descriptor = new TextEncoder().encode(JSON.stringify({
+        version: 1, generado: new Date().toISOString(), origen: "importación local, sin red",
+        artefactos: registro,
+      }, null, 2));
+      escritas.push(RUTA_IMPORTADO);
+      const escrito = await hospedador.escribir(RUTA_IMPORTADO, descriptor);
+      if (!escrito || escrito.tipo === "error" || escrito.ok === false) {
+        throw new Error("no se pudo escribir " + RUTA_IMPORTADO + ": " +
+          ((escrito && (escrito.error || escrito.mensaje)) || "sin detalle"));
+      }
+      return { ok: true, motivo: "", restaurado: false };
+    } catch (e) {
+      const motivo = String((e && e.message) || e || "fallo sin detalle");
+      return { ok: false, motivo, restaurado: await deshacerImportacion(hospedador, escritas, previas, conocidas) };
     }
   });
+  if (!resultado.ok) {
+    throw new Error(resultado.restaurado
+      ? "importación revertida: " + resultado.motivo
+      : "importación fallida (" + resultado.motivo + ") y no se pudo restaurar el estado " +
+        "anterior: revisa " + escritas.join(", "));
+  }
   return {
     rutas, bytes: bytesTotales, textoBytes: textoDeBytes(bytesTotales), ficheros: ficheros.length,
     descriptor: RUTA_IMPORTADO, existentes,
