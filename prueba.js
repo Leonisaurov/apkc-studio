@@ -4383,6 +4383,58 @@ async function zipBomba(megas, ruta, declarado) {
   if (rutaSegura("../fuera.txt") || rutaSegura("/abs.txt") || rutaSegura("a\\b.txt") || !rutaSegura("a/b.txt")) {
     mal("rutaSegura no filtra las rutas que salen del proyecto");
   }
+
+  // El EOCD de 16 bits no puede truncar un proyecto grande, y un comentario con la firma del
+  // EOCD no puede convertir un zip válido en uno vacío.
+  {
+    const MAN_REPARO = '<manifest package="x.a"/>';
+    const muchas = [["AndroidManifest.xml", MAN_REPARO]];
+    for (let i = 0; i < 65536; i++) muchas.push(["src/C" + i + ".java", "class C" + i + "{}"]);
+    let rechazoMuchas = "";
+    try { zipDelArbol(muchas); } catch (e) { rechazoMuchas = String(e && e.message ? e.message : e); }
+    if (!/formato clásico no pasa de 65534/.test(rechazoMuchas)) {
+      mal("zipDelArbol trunca el EOCD en vez de rechazar 65537 entradas: " + rechazoMuchas);
+    }
+    const zTruncado = Buffer.from(zipDelArbol([["AndroidManifest.xml", MAN_REPARO]]));
+    zTruncado.writeUInt16LE(0, zTruncado.length - 22 + 10);
+    let rechazoTruncado = "";
+    try { await leerZip(new Uint8Array(zTruncado)); }
+    catch (e) { rechazoTruncado = String(e && e.message ? e.message : e); }
+    if (!/recuento del EOCD no cuadra/.test(rechazoTruncado)) {
+      mal("leerZip importa solo un prefijo cuando el EOCD miente: " + rechazoTruncado);
+    }
+    const escritasDir = [], borradasDir = [];
+    const vueltaDir = await pestanaMod.reemplazarProyecto({
+      entradas: [
+        { ruta: "AndroidManifest.xml", dir: false, datos: new TextEncoder().encode(MAN_REPARO) },
+        { ruta: "res/vacio/", dir: true, datos: null },
+      ],
+      previo: [], prefijo: "/proyecto",
+      limpiar: async (r) => { borradasDir.push(r); return { nodos: 1, borradoDelDisco: true, existia: true }; },
+      escribir: async (r) => { escritasDir.push(r); return { tipo: "montado" }; },
+      refrescar: async () => {},
+    });
+    if (!vueltaDir.ok || JSON.stringify(escritasDir) !==
+        JSON.stringify(["/proyecto/AndroidManifest.xml", "/proyecto/res/vacio/.keep"]) ||
+        JSON.stringify(borradasDir) !==
+        JSON.stringify(["/proyecto", "/proyecto/res/vacio/.keep"])) {
+      mal("el directorio vacío del zip no se recrea: " + JSON.stringify({ escritasDir, borradasDir }));
+    }
+    if (rutaSegura("C:/Users/x") !== false || rutaSegura("d:/x") !== false ||
+        rutaSegura("C:x.txt") !== false || rutaSegura("a/b.txt") !== true) {
+      mal("rutaSegura acepta una unidad de Windows o rechaza una ruta relativa");
+    }
+    const zComentario = Buffer.from(zipDelArbol([["AndroidManifest.xml", MAN_REPARO]]));
+    const falsoEocd = Buffer.alloc(22);
+    falsoEocd.writeUInt32LE(0x06054b50, 0);
+    const eocdReal = zComentario.length - 22;
+    zComentario.writeUInt16LE(falsoEocd.length, eocdReal + 20);
+    const conFirmaFalsa = await leerZip(new Uint8Array(Buffer.concat([zComentario, falsoEocd])));
+    if (conFirmaFalsa.length !== 1 ||
+        new TextDecoder().decode(conFirmaFalsa[0].datos) !== MAN_REPARO) {
+      mal("un comentario con PK\\x05\\x06 se lee como zip vacío");
+    }
+  }
   if (paqueteDelManifiesto('<manifest package="com.x.y">') !== "com.x.y") mal("no lee el paquete del manifiesto");
   if (nombreDeZip("com.x.y") !== "com.x.y.zip" || nombreDeZip("") !== "proyecto.zip") mal("nombreDeZip no nombra el zip");
 
