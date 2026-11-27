@@ -201,7 +201,6 @@ function fallarOrdenes(motivo) {
 async function usarSesion(id, argv) {
   const i = argv.indexOf("--sesion");
   const orden = { id: ++siguienteOrden, argv: argv.slice(i + 2) };
-  ordenes.push(orden);
   if (!sesion || sesion.id !== id) {
     const mismoId = !!sesion && sesion.id === id;
     if (sesion) await cerrarSesion();
@@ -257,7 +256,15 @@ async function usarSesion(id, argv) {
       },
     );
   }
-  return new Promise((resuelve) => { finOrdenes.set(orden.id, { resuelve }); });
+  // La promesa y la orden se registran JUNTAS y sin ningún await entre medias. Antes la orden se
+  // encolaba al principio y `cerrarSesion()` la borraba (junto con las órdenes de la sesión vieja)
+  // mientras la promesa se registraba después: al cambiar de apk la orden nunca llegaba al bucle Go
+  // y quedaba colgada hasta el vigilante de 20 s (B1). Aquí el cierre ya terminó antes de encolar,
+  // y no hay punto de espera entre publicar la orden y registrar quién la espera.
+  return new Promise((resuelve) => {
+    finOrdenes.set(orden.id, { resuelve });
+    ordenes.push(orden);
+  });
 }
 
 // Cierre explícito: es el ÚNICO sitio que resuelve `_exitPromise` de la sesión. Devuelve si había
@@ -482,12 +489,13 @@ self.onmessage = async (evento) => {
       return void postMessage({ id: m.id, tipo: "arbol", nodos: sistema.lista(), aislada: crossOriginIsolated });
     }
     // El bucle Go publica `apkc:fin-orden` por postMessage; la página lo reenvía aquí. NO pasa por
-    // la cola: solo despierta la promesa de la orden que ya estaba esperando su modelo.
+    // la cola: solo despierta la promesa de la orden que ya estaba esperando su modelo. Un id que
+    // no corresponda a ninguna orden viva (duplicado, mensaje tardío) se IGNORA: antes se tomaba
+    // la orden más antigua y se le entregaba el código ajeno (B2).
     if (m.tipo === "fin-orden") {
-      const clave = finOrdenes.has(m.id) ? m.id : finOrdenes.keys().next().value;
-      const pendiente = clave === undefined ? null : finOrdenes.get(clave);
+      const pendiente = finOrdenes.get(m.id);
       if (pendiente) {
-        finOrdenes.delete(clave);
+        finOrdenes.delete(m.id);
         pendiente.resuelve({
           ok: true,
           codigo: Number.isFinite(Number(m.codigo)) ? Number(m.codigo) : 0,

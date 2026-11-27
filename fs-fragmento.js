@@ -115,24 +115,28 @@ export function crearFs(carpeta) {
     // read, write, getSize, flush). Guardar la promesa sin aguardarla dejaba el acceso
     // inservible: las escrituras se tragaban en el try/catch y el fichero nunca se espejaba
     try { n.acceso = await fh.createSyncAccessHandle(); } catch (e) { n.acceso = null; }
+    // Solo un nodo DESCUBIERTO en OPFS necesita traer los bytes del disco: su `data` está vacía.
+    // La memoria manda para cualquiera que ya tenga contenido en esta ventana, aunque el handle
+    // exclusivo haya fallado antes y se haya conseguido después (B5: al cerrar se sobrescribía lo
+    // escrito aquí con la copia vieja del disco y la pérdida era silenciosa). `sinCargar` sigue
+    // significando «nació en esta ventana» y nunca se rellena desde el disco.
+    if (n.sinCargar === true || n.descubierto !== true) return;
     if (!n.acceso) {
       // el acceso exclusivo puede estar en otra pestaña; la lectura no tiene por qué perderse
-      if (n.sinCargar !== true) {
-        try {
-          const copia = await fh.getFile();
-          n.data = new Uint8Array(await copia.arrayBuffer());
-        } catch (e) { /* se queda en memoria lo que hubiera */ }
-      }
+      try {
+        const copia = await fh.getFile();
+        n.data = new Uint8Array(await copia.arrayBuffer());
+        n.descubierto = false;
+      } catch (e) { /* se queda descubierto: se reintentará al volver a abrir */ }
       return;
     }
-    if (n.sinCargar !== true) {
-      const largo = n.acceso.getSize();
-      if (largo > 0) {
-        const buf = new Uint8Array(largo);
-        n.acceso.read(buf, { at: 0 });
-        n.data = buf;
-      }
+    const largo = n.acceso.getSize();
+    if (largo > 0) {
+      const buf = new Uint8Array(largo);
+      n.acceso.read(buf, { at: 0 });
+      n.data = buf;
     }
+    n.descubierto = false;
   }
 
   function escribirEspejo(n, trozo, desde) {
@@ -158,7 +162,9 @@ export function crearFs(carpeta) {
       // entra en pánico dentro de os.MkdirAll, que parece un fallo de apkc y es del hospedador
       dev: 1, ino: [...raiz.keys()].indexOf(calle) + 2, mode: n.mode, nlink: n.dir ? 2 : 1,
       uid: n.uid, gid: n.gid, rdev: 0,
-      size: n.dir ? 4096 : n.data.length, blksize: 4096, blocks: 8,
+      // `tamano` lo usa el nodo sintético del `stat` de un fichero descubierto pero aún no abierto:
+      // su `data` está vacía porque los bytes no se han traído del disco (B4).
+      size: n.dir ? 4096 : (Number.isFinite(n.tamano) ? n.tamano : n.data.length), blksize: 4096, blocks: 8,
       atimeMs: n.atimeMs, mtimeMs: n.mtimeMs, ctimeMs: n.ctimeMs,
       isDirectory: () => n.dir, isFile: () => !n.dir, isSymbolicLink: () => false,
     };
@@ -203,6 +209,8 @@ export function crearFs(carpeta) {
             try { fh = await dh.getFileHandle(tramosDe(a).pop()); } catch (e) { /* no está */ }
             if (!fh) return void r(err("ENOENT", a));
             n = nuevoNodo(a, false, await fechaDeDisco(fh));
+            // lo descubrimos ahora: los bytes siguen en el disco y `asegurarAcceso` los trae
+            n.descubierto = true;
           } else {
             n = nuevoNodo(a, false);
             n.sinCargar = true;
@@ -294,15 +302,35 @@ export function crearFs(carpeta) {
     async stat(calle, cb) {
       const a = absoluta(String(calle));
       const n = raiz.get(a);
-      if (n) return void llamar(cb)(null, statDe(n, a));
+      if (n) {
+        // El barrido descubre el fichero SIN traer sus bytes (B4): `data` está vacía y `stat`
+        // mentiría con size=0. El File da el tamaño del disco sin pedir el handle exclusivo;
+        // el mtime ya está bien porque `sincronizar` lo tomó del mismo File y no se toca.
+        if (n.dir || n.descubierto !== true) return void llamar(cb)(null, statDe(n, a));
+        try {
+          const fh = await ficheroOPFS(a, false);
+          const copia = fh ? await fh.getFile() : null;
+          const tamano = copia && Number.isFinite(copia.size) ? copia.size : n.data.length;
+          return void llamar(cb)(null, statDe({ ...n, tamano }, a));
+        } catch (e) { return void llamar(cb)(null, statDe(n, a)); }
+      }
       // sin nodo en memoria: si está en OPFS existe, y los tests de apkc lo piden
       try {
         const tramos = tramosDe(a);
         const fh = await ficheroOPFS(a, false);
         if (fh) {
-          // la fecha es la del fichero del disco, no la de esta llamada: stat no puede inventarla
-          const fecha = await fechaDeDisco(fh);
-          return void llamar(cb)(null, statDe({ dir: false, data: new Uint8Array(0), mode: MODO_FICHERO, mtimeMs: fecha ?? Date.now(), atimeMs: fecha ?? Date.now(), ctimeMs: fecha ?? Date.now(), uid: 1000, gid: 1000 }, a));
+          // El File da la fecha y el tamaño del disco sin pedir el handle exclusivo, que puede
+          // estar en otra ventana. Antes el nodo sintético nacía con `data` vacío y el `stat`
+          // decía size=0 aunque el fichero tuviera bytes (B4). La fecha sigue siendo la del File.
+          let fecha = Date.now(), tamano = 0;
+          try {
+            const copia = await fh.getFile();
+            if (typeof copia.lastModified === "number" && Number.isFinite(copia.lastModified)) fecha = copia.lastModified;
+            if (Number.isFinite(copia.size)) tamano = copia.size;
+          } catch (e) { /* sin File legible: fecha de la sesión y tamaño desconocido */ }
+          return void llamar(cb)(null, statDe({ dir: false, data: new Uint8Array(0), tamano,
+            mode: MODO_FICHERO, mtimeMs: fecha, atimeMs: fecha, ctimeMs: fecha,
+            uid: 1000, gid: 1000 }, a));
         }
         await directorio(tramos, false);
         return void llamar(cb)(null, statDe({ dir: true, mode: MODO_DIR, mtimeMs: Date.now(), atimeMs: Date.now(), ctimeMs: Date.now(), uid: 1000, gid: 1000 }, a));
@@ -500,9 +528,21 @@ export function crearFs(carpeta) {
       n.sinCargar = true;
       n.data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const fh = await ficheroOPFS(a, true);
-      const sh = await fh.createSyncAccessHandle();
-      sh.write(n.data, { at: 0 }); sh.truncate(n.data.length); sh.flush(); sh.close();
-      return n.data.length;
+      // Otra ventana puede sostener el handle exclusivo: createSyncAccessHandle() lanza
+      // InvalidStateError sin aviso (B6). Los bytes ya están en el nodo de ESTE worker, así que
+      // el comando actual puede seguir; lo que no se pudo hacer fue el espejo en OPFS. Se devuelve
+      // un fallo explícito en vez de dejar escapar la excepción, y se cierra el handle si se abrió.
+      let sh = null;
+      try {
+        sh = await fh.createSyncAccessHandle();
+        sh.write(n.data, { at: 0 }); sh.truncate(n.data.length); sh.flush();
+        return n.data.length;
+      } catch (e) {
+        return { ok: false, error: "no se pudo espejar en OPFS " + a + ": " +
+          String((e && e.message) || e) };
+      } finally {
+        if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
+      }
     },
     // Leer un trozo de un fichero sin copiarlo entero. Lo usa el autocompletado para mirar el
     // directorio central del android.jar (50 MB que ya están en OPFS): `extraer` devolvería los
