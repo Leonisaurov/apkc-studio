@@ -434,15 +434,31 @@ async function casoTexto() {
     datos.medido.baja === datos.alfab.baja && datos.medido.sube > datos.medido.baja;
   const restaura = datos.restaurada === "top";
   const recortado = !!datos.metricas && datos.metricas.recortados > 0;
-  const motivo = esAlfabetica && restaura && !recortado
-    ? "la métrica se mide en alphabetic, se restaura top y la tinta no se recorta"
+  const reparto = await evaluar(`
+    const vp = await import("/vista-previa.js");
+    const medidor = { font: "", measureText(t) {
+      const px = Number(/(\\d+(?:\\.\\d+)?)px/.exec(this.font)[1]);
+      return { width: t.length * px * 0.6, fontBoundingBoxAscent: px * 0.8,
+        fontBoundingBoxDescent: px * 0.2 };
+    } };
+    const natural = vp.partirTextoEnLineas(medidor, "PULSAR", 18, 48, 400, "Roboto", {});
+    const elipsis = vp.partirTextoEnLineas(medidor, "PULSAR", 18, 48, 400, "Roboto",
+      { singleLine: true });
+    return { natural: natural.lineas.map(l => l.texto), partido: natural.partido,
+      elipsis: elipsis.lineas.map(l => l.texto), elipsizado: elipsis.elipsizado };
+  `);
+  const parteComoArt = JSON.stringify(reparto.natural) === JSON.stringify(["PULS", "AR"]) &&
+    reparto.partido && reparto.elipsis.length === 1 &&
+    /[.]{3}$/.test(reparto.elipsis[0]) && reparto.elipsizado;
+  const motivo = esAlfabetica && restaura && !recortado && parteComoArt
+    ? "la métrica se mide en alphabetic, se restaura top, la tinta no se recorta y ART parte PULSAR en PULS/AR"
     : "sube/baja medidas=" + JSON.stringify(datos.medido) + " frente a alphabetic=" +
       JSON.stringify(datos.alfab) + ", línea base tras medir=" + datos.restaurada +
-      (recortado ? ", tinta recortada" : "");
-  return resultado("texto", esAlfabetica && restaura && !recortado, motivo,
+      (recortado ? ", tinta recortada" : "") + ", reparto=" + JSON.stringify(reparto);
+  return resultado("texto", esAlfabetica && restaura && !recortado && parteComoArt, motivo,
     { sembrado, caja, escala: datos.escala, escalaY: datos.escalaY, rect: datos.rect,
       medido: datos.medido, alfab: datos.alfab, restaurada: datos.restaurada,
-      metricas: datos.metricas, datos: datos.datos, captura });
+      metricas: datos.metricas, reparto, datos: datos.datos, captura });
 }
 
 async function casoSeleccion() {

@@ -1553,6 +1553,43 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
   }
 }
 
+// ART parte en líneas al sp declarado; la elipsis solo se aplica si el modelo la publica.
+{
+  const medidor = { font: "", measureText(texto) {
+    const px = Number(/(\d+(?:\.\d+)?)px/.exec(this.font)[1]);
+    return { width: texto.length * px * 0.6, fontBoundingBoxAscent: px * 0.8,
+      fontBoundingBoxDescent: px * 0.2 };
+  } };
+  const lineas = vistaPrevia.partirTextoEnLineas(medidor, "PULSAR", 18, 48, 400, "Roboto", {});
+  if (JSON.stringify(lineas.lineas.map((l) => l.texto)) !== JSON.stringify(["PULS", "AR"]) ||
+      lineas.px !== 18 || !lineas.partido || lineas.recortado || lineas.elipsizado) {
+    mal("el texto no se parte en líneas al sp declarado: " + JSON.stringify(lineas));
+  }
+  const una = vistaPrevia.partirTextoEnLineas(medidor, "PULSAR", 18, 48, 400, "Roboto",
+    { singleLine: true });
+  if (una.lineas.length !== 1 || !/[.]{3}$/.test(una.lineas[0].texto) ||
+      !una.elipsizado || !una.recortado) {
+    mal("singleLine no elipsiza cuando el modelo lo publica: " + JSON.stringify(una));
+  }
+  const seco = vistaPrevia.partirTextoEnLineas(medidor, "PULSAR", 18, 48, 400, "Roboto",
+    { maxLines: 1 });
+  if (seco.lineas.length !== 1 || seco.lineas[0].texto === "PULSAR" ||
+      seco.elipsizado || !seco.recortado) {
+    mal("maxLines=1 sin elipsis no recorta: " + JSON.stringify(seco));
+  }
+  const modeloPartido = {
+    pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 2,
+    raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "TextView", texto: "PULSAR", alto: "wrap_content", singleLine: "true",
+        tamTexto: "18sp", rect: { x: 0, y: 0, ancho: 48, alto: 27 } },
+    ] },
+  };
+  const escalado = vistaPrevia.rectsEscalados(modeloPartido, 360, 640)[1];
+  if (!escalado.creceAlto || escalado.opcionesTexto.singleLine !== true) {
+    mal("rectsEscalados no reenvía lo que el modelo publica: " + JSON.stringify(escalado));
+  }
+}
+
 // 6b-ter. el pintor usa los colores y la letra del tema del aparato, no los del editor: la
 // pantalla se rellena de blanco, el botón de gris y el estilo Large se pinta a 22px.
 {
@@ -4168,6 +4205,26 @@ const choque = fusionar(baseFusion, "uno\nMIO\ntres\n", "uno\nSUYO\ntres\n");
 if (choque.estado !== "conflicto") mal("la fusión no detecta el cambio en la misma línea");
 if (fusionar(baseFusion, baseFusion, "uno\ndos\nTRES\n").estado !== "suyo") mal("la fusión no toma el remoto si el local no cambió");
 if (fusionar(baseFusion, "uno\nDOS\ntres\n", baseFusion).estado !== "nuestro") mal("la fusión no conserva el local si el remoto no cambió");
+
+// Un cambio compartido con distinta forma de LCS no se aplica dos veces ni declara conflicto.
+{
+  const a = fusionar("a\nb\n", "A\nb\nx\n", "a\nB\nx\n");
+  if (a.estado !== "auto" || a.texto !== "A\nB\nx\n") mal("la fusión duplicó la inserción compartida");
+  const b = fusionar("a\nb", "A\nb\n", "a\nB\n");
+  if (b.estado !== "auto" || b.texto !== "A\nB\n") mal("la fusión duplicó el salto final compartido");
+  const c = fusionar("a\nb\nc\n", "A\nb\nZ\n", "a\nB\nZ\n");
+  if (c.estado !== "auto" || c.texto !== "A\nB\nZ\n") mal("la fusión declaró conflicto por un cambio compartido");
+  const d = fusionar("a\nb\n", "A\nb", "a\nB");
+  if (d.estado !== "auto" || d.texto !== "A\nB") mal("la fusión declaró conflicto al quitar el salto en ambas ramas");
+  const muchas = Array.from({ length: 2000 }, (_, i) => "L" + i).join("\n") + "\n";
+  const e = fusionar(muchas, muchas.replace("L0", "MIO"), muchas.replace("L1", "SUYO"));
+  if (e.estado !== "auto" || e.texto !== muchas.replace("L0", "MIO").replace("L1", "SUYO")) {
+    mal("la fusión rechazó 2000 líneas con salto final");
+  }
+  const muchasMas = muchas + "L2000\n";
+  const f = fusionar(muchasMas, muchasMas.replace("L0", "MIO"), muchasMas.replace("L1", "SUYO"));
+  if (f.estado !== "conflicto") mal("la fusión aceptó 2001 líneas");
+}
 
 // 9. el paquete oficial de la plataforma es un zip con android-34/android.jar: el editor tiene
 // que sacarlo sin depender de un unzip externo. Se prueba con el mismo makeZip de la página.
