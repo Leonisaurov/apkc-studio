@@ -32,20 +32,21 @@ const desplazamientos = new Map();
 let vistaActual = "crear";
 let superficieActual = "crear";
 
-// El modo teléfono de `previa-panel.js` guarda su propio estado (barra de salida, fullscreen);
-// aplicar solo la clase sin ese estado dejaría al usuario sin navegación. Por eso la clase se
-// recompone aquí cada vez que el otro módulo la retira, y la barra `.actividad` sigue visible.
+// `modo-telefono` y `data-tel-superficie` son del emulador explícito: los pone y retira
+// `previa-panel.js` junto a su estado interno. La navegación móvil usa su propia clase y su
+// propio atributo, así que salir del emulador no tiene que recomponer nada y no deja la
+// interfaz a media pantalla. La barra `.actividad` sigue visible en los dos estados.
 export function aplicarSuperficieMovil(nombre) {
   if (typeof document === "undefined" || !document.documentElement) return;
   const raiz = document.documentElement;
   superficieActual = SUPERFICIES_MOVIL.includes(nombre) ? nombre : "crear";
   if (!CONSULTA_MOVIL || !CONSULTA_MOVIL.matches) {
-    raiz.classList.remove("pantallas-movil", "modo-telefono");
-    if (raiz.dataset.telSuperficie) delete raiz.dataset.telSuperficie;
+    raiz.classList.remove("pantallas-movil");
+    if (raiz.dataset.movilSuperficie) delete raiz.dataset.movilSuperficie;
     return;
   }
-  raiz.classList.add("pantallas-movil", "modo-telefono");
-  raiz.dataset.telSuperficie = superficieActual;
+  raiz.classList.add("pantallas-movil");
+  raiz.dataset.movilSuperficie = superficieActual;
   for (const boton of document.querySelectorAll("[data-vista], [data-movil]")) {
     const destino = boton.dataset.movil || boton.dataset.vista;
     const activo = destino === superficieActual;
@@ -156,20 +157,18 @@ export function mostrar(vista) {
       CONSULTA_MOVIL.addListener(alCambiar);
     }
   }
-  // `#modo-telefono` sale del modo por Esc; en móvil la alternancia es la navegación normal,
-  // así que se vuelve a poner la clase en cuanto el otro módulo la quita. Nunca se fuerza una
-  // superficie distinta: si el usuario entró en el emulador explícito, se respeta mientras dura.
+  // Solo se vigila el estado propio de la navegación. `previa-panel.js` es dueño de
+  // `modo-telefono` y `data-tel-superficie`: si los retira al salir del emulador, aquí no se
+  // vuelven a poner. El observador no escucha esos atributos para no reabrir una sesión cerrada.
   if (typeof MutationObserver === "function" && document.documentElement) {
     new MutationObserver(() => {
       if (!CONSULTA_MOVIL || !CONSULTA_MOVIL.matches) return;
       const raiz = document.documentElement;
-      if (!raiz.classList.contains("pantallas-movil") ||
-          !raiz.classList.contains("modo-telefono") ||
-          !raiz.dataset.telSuperficie) {
+      if (!raiz.classList.contains("pantallas-movil") || !raiz.dataset.movilSuperficie) {
         aplicarSuperficieMovil(superficieActual);
       }
     }).observe(document.documentElement, {
-      attributes: true, attributeFilter: ["class", "data-tel-superficie"],
+      attributes: true, attributeFilter: ["class", "data-movil-superficie"],
     });
   }
 
