@@ -3,7 +3,7 @@
 // servidor, no usa red, no escribe en disco y no necesita navegador ni wasm.
 //   node prueba-instaladas.js
 import { hashSha256 } from "./ultima-apk.js";
-import { registrar, listar, borrarFicha, borrarTodas, borrarVerificado,
+import { registrar, listar, borrarFicha, borrarTodas, borrarVerificado, EVENTO_INSTALADAS,
   rutaDentroDe, rutaApk, rutaManifiesto, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
 
 let fallos = 0;
@@ -180,6 +180,90 @@ function textoDe(ficheros, ruta) {
   comprueba(todas.cambio === "borradas" && vacio.apps.length === 0 &&
     !h.ficheros.has(dos.ficha.ruta) && !lecturaBorrada.bytes,
   "borrar todas no dejó apps=[] y los bytes fuera de OPFS");
+
+  // 8. auditoría inducida: OPFS lleno al reescribir el manifiesto de `borrarFicha`. El borrado
+  // ya ocurrió, así que la única salida correcta es reponer los bytes, dejar el manifiesto
+  // original y NO publicar `EVENTO_INSTALADAS`. Map en memoria, sin OPFS real.
+  const sFallo = "fallo-manifiesto";
+  const bytesFallo = apk(31, 32, 33);
+  const sumaFallo = await hashSha256(bytesFallo);
+  const registradaFallo = await registrar({ hospedador: h, sesion: sFallo, bytes: bytesFallo,
+    sha256: sumaFallo,
+    modelo: { paquete: "com.fallo", actividad: ".MainActivity", nombre: "Fallo" },
+    archivo: "fallo.apk", conBloqueo });
+  const rutaFallo = registradaFallo.ficha.ruta;
+  const manifiestoFalloAntes = textoDe(h.ficheros, rutaManifiesto(sFallo));
+  const hFallaManifiesto = {
+    ...h,
+    escribir: async (ruta, datos) => ruta === rutaManifiesto(sFallo)
+      ? { tipo: "error", error: "cuota llena" }
+      : h.escribir(ruta, datos),
+  };
+  const eventos = [];
+  globalThis.document = {
+    dispatchEvent(e) { if (e && e.type === EVENTO_INSTALADAS) eventos.push(e.type); },
+  };
+  let mensajeFallo = "";
+  try {
+    await borrarFicha({ hospedador: hFallaManifiesto, sesion: sFallo,
+      paquete: "com.fallo", sha256: sumaFallo, conBloqueoInstaladas: conBloqueo });
+  } catch (e) { mensajeFallo = String((e && e.message) || e); }
+  delete globalThis.document;
+  const leidoTrasFallo = await h.leer(rutaFallo);
+  const repuestos = !!(leidoTrasFallo.bytes &&
+    await hashSha256(leidoTrasFallo.bytes instanceof Uint8Array
+      ? leidoTrasFallo.bytes : new Uint8Array(leidoTrasFallo.bytes)) === sumaFallo);
+  const listadoTrasFallo = await listar({ hospedador: h, sesion: sFallo, conBloqueo });
+  comprueba(repuestos && textoDe(h.ficheros, rutaManifiesto(sFallo)) === manifiestoFalloAntes &&
+    listadoTrasFallo.apps.length === 1 && listadoTrasFallo.noDisponibles.length === 0 &&
+    eventos.length === 0 && /cuota llena/.test(mensajeFallo),
+  "fallo de manifiesto: bytes repuestos, ficha viva, sin evento y mensaje literal");
+
+  // 9. el mismo fallo en `borrarTodas`, donde `limpiar` sí se lleva por delante el manifiesto:
+  // se repone el manifiesto viejo y TODAS las apks, y tampoco se publica éxito.
+  const sTodasFallo = "todas-fallo";
+  const falloA = apk(41, 42, 43);
+  const falloB = apk(51, 52, 53);
+  const sumaFalloA = await hashSha256(falloA);
+  const sumaFalloB = await hashSha256(falloB);
+  const fA = await registrar({ hospedador: h, sesion: sTodasFallo, bytes: falloA,
+    sha256: sumaFalloA, modelo: { paquete: "com.a", actividad: ".MainActivity", nombre: "A" },
+    archivo: "a.apk", conBloqueo });
+  const fB = await registrar({ hospedador: h, sesion: sTodasFallo, bytes: falloB,
+    sha256: sumaFalloB, modelo: { paquete: "com.b", actividad: ".MainActivity", nombre: "B" },
+    archivo: "b.apk", conBloqueo });
+  const manifiestoTodasAntes = textoDe(h.ficheros, rutaManifiesto(sTodasFallo));
+  const hFallaTodas = {
+    ...h,
+    escribir: async (ruta, datos) => {
+      // Falla SOLO el manifiesto vacío que intenta escribir `borrarTodas`; reponer el viejo
+      // (con dos apps) tiene que funcionar, o no habría salida posible.
+      if (ruta === rutaManifiesto(sTodasFallo)) {
+        const crudo = JSON.parse(new TextDecoder().decode(
+          datos instanceof Uint8Array ? datos : new Uint8Array(datos)));
+        if (Array.isArray(crudo.apps) && crudo.apps.length === 0) {
+          return { tipo: "error", error: "cuota llena" };
+        }
+      }
+      return h.escribir(ruta, datos);
+    },
+  };
+  const eventosTodas = [];
+  globalThis.document = {
+    dispatchEvent(e) { if (e && e.type === EVENTO_INSTALADAS) eventosTodas.push(e.type); },
+  };
+  let mensajeTodas = "";
+  try {
+    await borrarTodas({ hospedador: hFallaTodas, sesion: sTodasFallo,
+      conBloqueoInstaladas: conBloqueo });
+  } catch (e) { mensajeTodas = String((e && e.message) || e); }
+  delete globalThis.document;
+  const trasTodas = await listar({ hospedador: h, sesion: sTodasFallo, conBloqueo });
+  comprueba(textoDe(h.ficheros, rutaManifiesto(sTodasFallo)) === manifiestoTodasAntes &&
+    trasTodas.apps.length === 2 && trasTodas.noDisponibles.length === 0 &&
+    h.ficheros.has(fA.ficha.ruta) && h.ficheros.has(fB.ficha.ruta) &&
+    eventosTodas.length === 0 && /cuota llena/.test(mensajeTodas),
+  "borrar todas con fallo: manifiesto y dos apks repuestos, sin ficha muerta ni evento");
 
   if (idaVuelta && huérfanaRechazada) {
     console.log("manifiesto 1 app, sha256 coincide, huérfana rechazada");

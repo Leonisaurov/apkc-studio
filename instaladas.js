@@ -288,6 +288,68 @@ function escribirManifiesto(hospedador, id, actualizado, apps) {
     })));
 }
 
+// Borrar los bytes ANTES de reescribir el manifiesto deja una ventana inconsistente si la
+// escritura falla (OPFS lleno, otra pestaña con el handle abierto): la ficha seguiría apuntando a
+// una apk que ya no está y `listar` la sacaría en `noDisponibles` sin que la UI pueda limpiarla.
+// Por eso se copia TODO lo que se va a borrar —apk y manifiesto— y se puede reponer.
+async function copiaDe(hospedador, ruta) {
+  const respuesta = await hospedador.leer(ruta);
+  if (!respuesta || respuesta.tipo === "error") return null;
+  const bytes = respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
+  if (!bytes || !bytes.length) return null;
+  return { ruta, bytes: bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes) };
+}
+
+async function respaldar(hospedador, rutas) {
+  const copias = [];
+  for (const ruta of rutas) {
+    const copia = await copiaDe(hospedador, ruta);
+    if (!copia) throw new Error("no hay bytes que respaldar en " + ruta);
+    copias.push(copia);
+  }
+  return copias;
+}
+
+async function restaurar(hospedador, copias) {
+  const problemas = [];
+  for (const copia of copias) {
+    if (!copia) continue;
+    // Si la ruta sigue con los bytes originales (el manifiesto en borrarFicha no se tocó), no
+    // se vuelve a escribir: bajo cuota llena un reintento innecesario añadiría ruido al aviso.
+    const actual = await copiaDe(hospedador, copia.ruta);
+    if (actual && actual.bytes.length === copia.bytes.length &&
+        actual.bytes.every((b, i) => b === copia.bytes[i])) continue;
+    try {
+      const respuesta = await hospedador.escribir(copia.ruta, copia.bytes);
+      if (respuesta && respuesta.tipo === "error") {
+        problemas.push((respuesta.error || "no se pudo reponer " + copia.ruta));
+      }
+    } catch (e) {
+      problemas.push(String((e && e.message) || e));
+    }
+  }
+  return problemas;
+}
+
+function mensajeDe(error) {
+  return String((error && error.message) || error);
+}
+
+// Un solo fallo de escritura no debe dejar la ficha muerta: se reintenta una vez y, si tampoco,
+// se repone lo borrado. El mensaje del fallo viaja literalmente al que llamó, sin disfrazarlo.
+async function escribirManifiestoConReintento(hospedador, id, actualizado, apps) {
+  try {
+    await escribirManifiesto(hospedador, id, actualizado, apps);
+  } catch (primero) {
+    try {
+      await escribirManifiesto(hospedador, id, actualizado, apps);
+    } catch (segundo) {
+      throw new Error("no se pudo reescribir el manifiesto: " + mensajeDe(primero) +
+        "; reintento: " + mensajeDe(segundo));
+    }
+  }
+}
+
 // Borra una ficha por identidad (paquete + sha256), no por índice: entre pintar la lista y pulsar
 // otra ventana puede haber reemplazado la apk. El manifiesto solo se reescribe si el disco confirmó
 // que los bytes desaparecieron; si algo falla, la ficha sigue exactamente como estaba.
@@ -308,15 +370,29 @@ export async function borrarFicha({
       texto(a.sha256).toLowerCase() === suma;
     const objetivo = manifiesto.apps.find(esObjetivo);
     if (!objetivo) return { cambio: "sin-cambios", manifiesto };
-    await borrarVerificado(hospedador, rutaDentroDe(id, objetivo.ruta));
-    if (typeof hospedador.refrescar === "function") {
-      await hospedador.refrescar(RAIZ_INSTALADAS);
+    const ruta = rutaDentroDe(id, objetivo.ruta);
+    // El respaldo se toma ANTES de tocar el disco; si algo falla después, la ficha original
+    // vuelve a tener sus bytes y su manifiesto exacto, y no se publica ningún evento de éxito.
+    const copias = await respaldar(hospedador, [ruta, rutaManifiesto(id)]);
+    let final = null;
+    try {
+      await borrarVerificado(hospedador, ruta);
+      if (typeof hospedador.refrescar === "function") {
+        await hospedador.refrescar(RAIZ_INSTALADAS);
+      }
+      const actual = await leerManifiesto(hospedador, id);
+      const apps = actual.apps.filter((a) => !esObjetivo(a));
+      const actualizado = new Date().toISOString();
+      final = { version: 1, sesion: id, actualizado, apps };
+      await escribirManifiestoConReintento(hospedador, id, actualizado, apps);
+    } catch (e) {
+      const problemas = await restaurar(hospedador, copias);
+      if (typeof hospedador.refrescar === "function") {
+        await hospedador.refrescar(RAIZ_INSTALADAS).catch(() => {});
+      }
+      throw new Error("no se pudo borrar " + paq + ": " + mensajeDe(e) +
+        (problemas.length ? "; al reponer: " + problemas.join("; ") : ""));
     }
-    const actual = await leerManifiesto(hospedador, id);
-    const apps = actual.apps.filter((a) => !esObjetivo(a));
-    const actualizado = new Date().toISOString();
-    const final = { version: 1, sesion: id, actualizado, apps };
-    await escribirManifiesto(hospedador, id, actualizado, apps);
     avisar();
     return { cambio: "borrada", ficha: objetivo, manifiesto: final };
   });
@@ -335,13 +411,34 @@ export async function borrarTodas({
   const id = idDe(sesion);
   return bloqueoDeInstaladas(conBloqueoInstaladas, conBloqueo)(async () => {
     const anterior = await leerManifiesto(hospedador, id);
-    await borrarVerificado(hospedador, RAIZ_INSTALADAS + "/" + id);
-    if (typeof hospedador.refrescar === "function") {
-      await hospedador.refrescar(RAIZ_INSTALADAS);
+    // `limpiar` se lleva la carpeta entera, manifiesto incluido: hay que poder reponer también
+    // las apks y el manifiesto originales si la reescritura del manifiesto vacío falla.
+    const copias = [];
+    for (const ficha of anterior.apps) {
+      if (!ficha || typeof ficha.ruta !== "string") continue;
+      let copia = null;
+      try {
+        copia = await copiaDe(hospedador, rutaDentroDe(id, ficha.ruta));
+      } catch (e) { /* una ficha con ruta fuera de la raíz no se repone */ }
+      if (copia) copias.push(copia);
     }
-    const actualizado = new Date().toISOString();
-    const manifiesto = { version: 1, sesion: id, actualizado, apps: [] };
-    await escribirManifiesto(hospedador, id, actualizado, []);
+    const copiaManifiesto = await copiaDe(hospedador, rutaManifiesto(id));
+    if (copiaManifiesto) copias.push(copiaManifiesto);
+    const manifiesto = { version: 1, sesion: id, actualizado: new Date().toISOString(), apps: [] };
+    try {
+      await borrarVerificado(hospedador, RAIZ_INSTALADAS + "/" + id);
+      if (typeof hospedador.refrescar === "function") {
+        await hospedador.refrescar(RAIZ_INSTALADAS);
+      }
+      await escribirManifiestoConReintento(hospedador, id, manifiesto.actualizado, []);
+    } catch (e) {
+      const problemas = await restaurar(hospedador, copias);
+      if (typeof hospedador.refrescar === "function") {
+        await hospedador.refrescar(RAIZ_INSTALADAS).catch(() => {});
+      }
+      throw new Error("no se pudieron borrar las apps de " + id + ": " + mensajeDe(e) +
+        (problemas.length ? "; al reponer: " + problemas.join("; ") : ""));
+    }
     avisar();
     return { cambio: anterior.apps.length ? "borradas" : "sin-cambios", manifiesto };
   });
