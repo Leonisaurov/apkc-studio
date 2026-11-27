@@ -1,0 +1,689 @@
+// Sonda CDP de regresión de layout: línea base y verificación de los tres frentes de reparación
+// (texto, selección y móvil). No es el gate: no corre e2e.sh, no construye wasm y no firma nada.
+//
+// Levanta un servidor ESTÁTICO PROPIO con COOP/COEP sobre una copia del directorio indicado y
+// conduce chromium headless por CDP, reutilizando el patrón de prueba-pestana.js: ayudas
+// `comprueba`, `evaluar` y `conPlazo`, servidor y perfil propios. No se usa servidor.js porque
+// sale con código 2 sin APKC_WASM (servidor.js:207-210) y aquí no hace falta ningún binario:
+// los casos se siembran con el editor y el modelo en vivo, sin comandos del worker.
+//
+// Uso:
+//   node sonda-layout.js [--directorio=<ruta>] [--caso=<nombre>]
+//   nombre: texto | seleccion | ocultos | superficies | vistas. Sin --caso corren los cinco.
+//
+// Salida: una línea `PASS`/`FAIL` por caso con el motivo y las medidas reales; las capturas y el
+// perfil se guardan bajo ~/.cache/apkc-web/sonda/, nunca en /tmp. Sale 0 solo si todos los casos
+// ejecutados están en PASS; en la línea base algunos deben salir FAIL y eso no se disfraza.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+
+const CASOS = ["texto", "seleccion", "ocultos", "superficies", "vistas"];
+const MIMOS = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
+  ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json",
+  ".xml": "text/xml; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".jar": "application/java-archive",
+};
+
+function opcion(nombre, defecto) {
+  const buscado = "--" + nombre + "=";
+  const encontrado = process.argv.find((a) => a.startsWith(buscado));
+  return encontrado ? encontrado.slice(buscado.length) : defecto;
+}
+
+const DIRECTORIO = path.resolve(opcion("directorio", "."));
+const CASO_UNICO = opcion("caso", "");
+const CASOS_A_CORRER = CASO_UNICO ? [CASO_UNICO] : CASOS;
+if (CASO_UNICO && !CASOS.includes(CASO_UNICO)) {
+  console.error("caso desconocido: " + CASO_UNICO + " (usa " + CASOS.join(", ") + ")");
+  process.exit(2);
+}
+if (!fs.existsSync(path.join(DIRECTORIO, "index.html"))) {
+  console.error("no hay index.html en " + DIRECTORIO);
+  process.exit(2);
+}
+
+const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "sonda");
+fs.mkdirSync(CACHE, { recursive: true });
+const SITIO = path.join(CACHE, "sitio-" + process.pid);
+const PERFIL = path.join(CACHE, "perfil-" + process.pid);
+fs.rmSync(SITIO, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+// Copia del directorio del worktree: el servidor nunca escribe en el repo y cada corrida tiene su
+// propio árbol. Se omite .git para no arrastrar objetos innecesarios.
+fs.cpSync(DIRECTORIO, SITIO, {
+  recursive: true,
+  filter: (origen) => !/(^|\/)\.git(\/|$)/.test(origen),
+});
+
+const esperar = (ms) => new Promise((resuelve) => setTimeout(resuelve, ms));
+const CHROME = process.env.CHROME_BIN || "/usr/bin/chromium";
+const peticiones = [];
+
+// En este escritorio el chromium del sistema pide libsimdutf.so.36 y no está en ldconfig; el
+// repositorio guarda el shimlib en la caché (tools/entorno.sh:95-105). La sonda lo añade sola para
+// que el Done se pueda ejecutar sin fuente previa, sin tocar la configuración de nadie.
+const CANDIDATOS_LIBS = [
+  process.env.SHIMLIB,
+  path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web-gate-final", "shimlib"),
+  path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "shimlib"),
+].filter((r) => r && fs.existsSync(r));
+const LIBS = CANDIDATOS_LIBS.find((r) => fs.existsSync(path.join(r, "libsimdutf.so.36"))) || "";
+const ENTORNO_NAVEGADOR = {
+  ...process.env,
+  LD_LIBRARY_PATH: LIBS
+    ? (process.env.LD_LIBRARY_PATH ? process.env.LD_LIBRARY_PATH + ":" : "") + LIBS
+    : (process.env.LD_LIBRARY_PATH || ""),
+};
+
+// Servidor mínimo, solo estáticos del propio origen. El service worker real se sustituye por uno
+// inerte para que no cachee entre casos; COOP/COEP los fija aquí, igual que servidor.js:221-226.
+const WASM_EXEC = "globalThis.Go = globalThis.Go || function Go() {};\n";
+const SW_INERTE = "self.addEventListener('install', function (e) { self.skipWaiting(); });\n" +
+  "self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });\n";
+const servidor = http.createServer((peticion, respuesta) => {
+  const url = (peticion.url || "/").split("?")[0];
+  const relativa = decodeURIComponent(url === "/" ? "/index.html" : url);
+  respuesta.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  respuesta.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+  respuesta.setHeader("X-Content-Type-Options", "nosniff");
+  respuesta.setHeader("Referrer-Policy", "no-referrer");
+  respuesta.setHeader("Cache-Control", "no-store");
+  if (relativa === "/wasm_exec.js") {
+    respuesta.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+    return void respuesta.end(WASM_EXEC);
+  }
+  if (relativa === "/sw.js") {
+    respuesta.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+    return void respuesta.end(SW_INERTE);
+  }
+  const fichero = path.resolve(SITIO, "." + relativa);
+  if (!fichero.startsWith(SITIO + path.sep) || !fs.existsSync(fichero) || fs.statSync(fichero).isDirectory()) {
+    respuesta.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    return void respuesta.end("no existe\n");
+  }
+  respuesta.writeHead(200, { "Content-Type": MIMOS[path.extname(fichero)] || "application/octet-stream" });
+  respuesta.end(fs.readFileSync(fichero));
+});
+servidor.listen(0, "127.0.0.1");
+await new Promise((resuelve) => servidor.once("listening", resuelve));
+const PUERTO = servidor.address().port;
+const ORIGEN = "http://127.0.0.1:" + PUERTO;
+const URL_PAGINA = ORIGEN + "/index.html";
+
+const navegador = spawn(CHROME, [
+  "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
+  "--disable-dev-shm-usage", "--remote-allow-origins=*",
+  "--no-first-run", "--disable-extensions", "--disable-sync",
+  "--window-size=1440,900",
+  "--user-data-dir=" + PERFIL, "--remote-debugging-port=0", URL_PAGINA,
+], { stdio: ["ignore", "pipe", "pipe"], env: ENTORNO_NAVEGADOR });
+let salidaNavegador = "";
+navegador.stderr.on("data", (d) => { salidaNavegador += d.toString(); });
+
+function apagar() {
+  try { navegador.kill("SIGKILL"); } catch (e) { /* ya murió */ }
+  try { servidor.close(); } catch (e) { /* ya cerró */ }
+  try { fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 5 }); } catch (e) { /* perfil en uso */ }
+  try { fs.rmSync(SITIO, { recursive: true, force: true, maxRetries: 5 }); } catch (e) { /* copia en uso */ }
+}
+process.on("exit", apagar);
+
+function puertoDevtools() {
+  try {
+    const primera = fs.readFileSync(path.join(PERFIL, "DevToolsActivePort"), "utf8").split("\n")[0].trim();
+    const numero = Number(primera);
+    return Number.isFinite(numero) && numero > 0 ? numero : null;
+  } catch (e) { return null; }
+}
+
+async function objetivo() {
+  for (let i = 0; i < 80; i++) {
+    if (navegador.exitCode !== null) {
+      throw new Error("chromium cerró antes de abrir el debugger:\n" + salidaNavegador.slice(0, 1000));
+    }
+    const puerto = puertoDevtools();
+    if (puerto) {
+      try {
+        const lista = await (await fetch("http://127.0.0.1:" + puerto + "/json/list")).json();
+        const pagina = lista.find((t) => t.type === "page" && t.url.startsWith(ORIGEN));
+        if (pagina) return pagina;
+      } catch (e) { /* todavía no escucha */ }
+    }
+    await esperar(250);
+  }
+  throw new Error("chromium no subió el debugger:\n" + salidaNavegador.slice(0, 1000));
+}
+
+const conPlazo = (promesa, ms, de) => Promise.race([
+  promesa,
+  esperar(ms).then(() => { throw new Error("plazo de " + ms + " ms agotado en: " + de); }),
+]);
+
+async function conductor() {
+  const objetivoPagina = await objetivo();
+  const conexion = new WebSocket(objetivoPagina.webSocketDebuggerUrl);
+  await new Promise((resuelve, rechaza) => {
+    conexion.onopen = resuelve;
+    conexion.onerror = () => rechaza(new Error("websocket de CDP falló"));
+  });
+  let correlativo = 0;
+  const pendientes = new Map();
+  conexion.addEventListener("message", (evento) => {
+    const mensaje = JSON.parse(evento.data);
+    if (mensaje.id && pendientes.has(mensaje.id)) {
+      pendientes.get(mensaje.id)(mensaje);
+      pendientes.delete(mensaje.id);
+    }
+    if (mensaje.method === "Network.requestWillBeSent") {
+      peticiones.push(mensaje.params && mensaje.params.request ? mensaje.params.request.url : "");
+    }
+  });
+  const exec = (method, params) => new Promise((resuelve) => {
+    const id = ++correlativo;
+    pendientes.set(id, resuelve);
+    conexion.send(JSON.stringify({ id, method, params: params || {} }));
+  });
+  const evaluar = async (cuerpo) => {
+    const respuesta = await conPlazo(exec("Runtime.evaluate", {
+      expression: "(async () => {" + cuerpo + "})()",
+      awaitPromise: true, returnByValue: true,
+    }), 60000, cuerpo.slice(0, 90).replace(/\s+/g, " "));
+    const excepcion = respuesta.result && respuesta.result.exceptionDetails;
+    if (excepcion) {
+      throw new Error(String((excepcion.exception && excepcion.exception.description) ||
+        excepcion.text || "excepción en la página").slice(0, 500));
+    }
+    return respuesta.result.result.value;
+  };
+  await exec("Page.enable");
+  await exec("Network.enable");
+  await exec("Runtime.enable");
+  const capturar = async (nombre) => {
+    const respuesta = await exec("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+    const datos = respuesta.result && respuesta.result.data;
+    if (!datos) return "sin captura";
+    const fichero = path.join(CACHE, nombre);
+    fs.writeFileSync(fichero, Buffer.from(datos, "base64"));
+    return fichero;
+  };
+  const cerrar = () => { try { conexion.close(); } catch (e) { /* ya cerró */ } };
+  return { exec, evaluar, capturar, cerrar };
+}
+
+const { exec, evaluar, capturar, cerrar } = await conductor();
+
+async function paginaLista() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const listo = await evaluar(`
+        return !!document.getElementById("codigo") && typeof PREVIA_PANEL !== "undefined" &&
+          typeof EDITOR !== "undefined" && typeof estadoPestana !== "undefined" &&
+          document.readyState === "complete" && typeof window.__sondaMarca === "undefined";
+      `);
+      if (listo) return true;
+    } catch (e) { /* la página todavía se está cargando */ }
+    await esperar(200);
+  }
+  return false;
+}
+
+// Marca la página antes de recargar: sin ella una evaluación puede llegar al contexto antiguo y
+// entonces `estadoPestana` todavía no existe en el nuevo. La marca desaparece con el contexto.
+async function marcarYRecargar() {
+  try { await evaluar("window.__sondaMarca = 1; return true;"); } catch (e) { /* contexto ya ido */ }
+  await exec("Page.reload", { ignoreCache: true });
+  return paginaLista();
+}
+
+async function recargar() {
+  await exec("Emulation.clearDeviceMetricsOverride");
+  await exec("Emulation.setTouchEmulationEnabled", { enabled: false });
+  return marcarYRecargar();
+}
+
+const XML = {
+  texto: `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <TextView android:id="@+id/titulo" android:text="Hola" android:textSize="20sp"
+        android:layout_width="30dp" android:layout_height="30dp"
+        android:layout_marginLeft="10dp" android:layout_marginTop="100dp" />
+</FrameLayout>`,
+  seleccion: `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <TextView android:id="@+id/titulo" android:text="Hola" android:textSize="20sp"
+        android:layout_width="200dp" android:layout_height="40dp"
+        android:layout_marginLeft="10dp" android:layout_marginTop="100dp" />
+    <Button android:id="@+id/aceptar" android:text="Aceptar"
+        android:layout_width="200dp" android:layout_height="48dp"
+        android:layout_marginLeft="10dp" android:layout_marginTop="200dp" />
+</FrameLayout>`,
+  ocultos: `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <Button android:id="@+id/visible" android:text="Visible"
+        android:layout_width="220dp" android:layout_height="18dp"
+        android:layout_marginLeft="10dp" android:layout_marginTop="0dp" />
+    <Button android:id="@+id/oculto" android:text="Oculto"
+        android:layout_width="220dp" android:layout_height="18dp"
+        android:layout_marginLeft="10dp" android:layout_marginTop="0dp" />
+</FrameLayout>`,
+  superficies: `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <Button android:id="@+id/chico" android:text="X"
+        android:layout_width="20dp" android:layout_height="20dp"
+        android:layout_marginLeft="10dp" android:layout_marginTop="100dp" />
+</FrameLayout>`,
+};
+
+// Siembra un layout de prueba sin OPFS ni wasm: el buffer del editor es la fuente que lee
+// refrescarVivo (previa-panel.js:4184-4194) cuando estadoPestana.ruta apunta a él. El hospedador se
+// sustituye por lecturas vacías para que ningún caso levante el worker ni espere 20 s.
+async function sembrar(xml) {
+  return evaluar(`
+    const texto = ${JSON.stringify(xml)};
+    window.estadoPestana.ruta = "/proyecto/res/layout/main.xml";
+    window.EDITOR.poner(texto);
+    const hospedador = window.hospedador;
+    hospedador.arbol = async () => ({ nodos: [] });
+    hospedador.texto = async () => "";
+    hospedador.bytes = async () => new Uint8Array(0);
+    if (!PREVIA_PANEL.estado().visible) document.getElementById("previa-alternar").click();
+    document.getElementById("previa-modo-vivo").click();
+    await PREVIA_PANEL.refrescarVivo();
+    const modelo = PREVIA_PANEL.modeloVivo();
+    return { modelo: !!modelo, datos: document.getElementById("previa-vivo-canvas").dataset.nodos || "",
+      nodos: modelo ? modelo.nodos : 0 };
+  `);
+}
+
+// El canvas real se fija a 960x640 CSS px: es la caja del framebuffer del cell (plan §0) y la única
+// forma de ejercitar escala 2,667 contra escalaY 1, que es donde se manifiesta el defecto.
+async function fijarCanvas() {
+  return evaluar(`
+    const lienzo = document.getElementById("previa-vivo-canvas");
+    // Lo saca del panel a document.body: dentro de un contenedor plegado el rect medía cero y el
+    // clic no podía caer en el dibujo. Los manejadores siguen unidos al mismo elemento.
+    if (lienzo.parentElement !== document.body) document.body.appendChild(lienzo);
+    lienzo.style.setProperty("position", "fixed", "important");
+    lienzo.style.setProperty("left", "8px", "important");
+    lienzo.style.setProperty("top", "8px", "important");
+    lienzo.style.setProperty("width", "960px", "important");
+    lienzo.style.setProperty("height", "640px", "important");
+    // max-width:360px de .previa-canvas-lateral (style.css:1673-1678) recorta el ancho aunque el
+    // inline width lleve !important: hay que quitar los topes para medir la caja del framebuffer.
+    lienzo.style.setProperty("max-width", "none", "important");
+    lienzo.style.setProperty("max-height", "none", "important");
+    lienzo.style.setProperty("border", "0", "important");
+    lienzo.style.setProperty("z-index", "2147483647", "important");
+    const r = lienzo.getBoundingClientRect();
+    return { izquierda: r.left, arriba: r.top, ancho: r.width, alto: r.height,
+      clienteAncho: lienzo.clientWidth, clienteAlto: lienzo.clientHeight };
+  `);
+}
+
+async function centroDe(id) {
+  return evaluar(`
+    const vp = await import("/vista-previa.js");
+    const modelo = PREVIA_PANEL.modeloVivo();
+    const lienzo = document.getElementById("previa-vivo-canvas");
+    if (!modelo) return { error: "no hay modelo en vivo" };
+    const caja = lienzo.getBoundingClientRect();
+    const rects = vp.rectsEscalados(modelo, lienzo.clientWidth, lienzo.clientHeight);
+    const encontrado = rects.find((r) => r.id === ${JSON.stringify(id)});
+    if (!encontrado) return { error: "sin rect de ${id} en data-nodos", datos: lienzo.dataset.nodos || "" };
+    return { x: caja.left + encontrado.x + encontrado.ancho / 2,
+      y: caja.top + encontrado.y + encontrado.alto / 2,
+      rect: { x: encontrado.x, y: encontrado.y, ancho: encontrado.ancho, alto: encontrado.alto },
+      dentro: caja.left < caja.left + encontrado.x + encontrado.ancho / 2 &&
+        caja.top < caja.top + encontrado.y + encontrado.alto / 2 &&
+        caja.left + encontrado.x + encontrado.ancho / 2 < caja.right &&
+        caja.top + encontrado.y + encontrado.alto / 2 < caja.bottom,
+      datos: lienzo.dataset.nodos || "", ruta: (() => {
+        const buscar = (n, p) => {
+          if (n.id === ${JSON.stringify(id)}) return p;
+          const hijos = Array.isArray(n.hijos) ? n.hijos : [];
+          for (let i = 0; i < hijos.length; i++) {
+            const q = buscar(hijos[i], p.concat(i));
+            if (q) return q;
+          }
+          return null;
+        };
+        return JSON.stringify(buscar(modelo.raiz, []));
+      })() };
+  `);
+}
+
+async function antesDeMirar() {
+  return evaluar(`
+    const claves = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).sort();
+    return { codigo: document.getElementById("codigo").value,
+      ultimo: document.getElementById("ultimo-codigo") ? document.getElementById("ultimo-codigo").textContent : "",
+      localStorage: JSON.stringify(claves.map((k) => [k, localStorage.getItem(k)])),
+      ruta: estadoPestana.ruta, textoEditor: EDITOR.texto().length,
+      documento: DOCUMENTOS.activa };
+  `);
+}
+
+async function despuesDeMirar() {
+  return evaluar(`
+    const claves = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).sort();
+    const campo = document.querySelector('#previa-propiedades-campos [data-propiedad="android:id"]');
+    const ficha = document.getElementById("previa-propiedades");
+    return { codigo: document.getElementById("codigo").value,
+      ultimo: document.getElementById("ultimo-codigo") ? document.getElementById("ultimo-codigo").textContent : "",
+      localStorage: JSON.stringify(claves.map((k) => [k, localStorage.getItem(k)])),
+      titulo: document.getElementById("previa-propiedades-titulo").textContent,
+      id: campo ? campo.value : null,
+      fichaOculta: !!(ficha && ficha.hidden),
+      seleccion: JSON.stringify(PREVIA_PANEL.estado().seleccion) };
+  `);
+}
+
+async function clicar(punto) {
+  await exec("Input.dispatchMouseEvent", {
+    type: "mousePressed", x: punto.x, y: punto.y, button: "left", clickCount: 1,
+  });
+  await exec("Input.dispatchMouseEvent", {
+    type: "mouseReleased", x: punto.x, y: punto.y, button: "left", clickCount: 1,
+  });
+  await esperar(120);
+}
+
+function resultado(nombre, pasa, motivo, medidas) {
+  console.log("[" + nombre + "] " + (pasa ? "PASS" : "FAIL") + " — " + motivo);
+  if (medidas) console.log("  medidas: " + JSON.stringify(medidas));
+  return { nombre, pasa, motivo, medidas };
+}
+
+async function casoTexto() {
+  await recargar();
+  const sembrado = await sembrar(XML.texto);
+  const caja = await fijarCanvas();
+  const datos = await evaluar(`
+    const vp = await import("/vista-previa.js");
+    const modelo = PREVIA_PANEL.modeloVivo();
+    const lienzo = document.getElementById("previa-vivo-canvas");
+    const pintado = vp.pintarModelo(lienzo, modelo);
+    const escala = vp.escalaPara(modelo, 960, 640);
+    const rect = vp.rectsEscalados(modelo, 960, 640).find((r) => r.id === "id/titulo");
+    const ctx = lienzo.getContext("2d");
+    const medido = vp.ajustarTexto(ctx, "Hola", 20 * escala.escala,
+      rect ? rect.ancho : 0, 400, "sans-serif", 1);
+    return { escala: escala.escala, escalaY: escala.escalaY, valida: escala.valida,
+      rect: rect ? { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto } : null,
+      px: medido.px, pxDeseado: medido.originalPx, recortado: medido.recortado,
+      metricas: pintado ? pintado.texto : null, datos: lienzo.dataset.nodos || "" };
+  `);
+  const captura = await capturar("texto-960x640.png");
+  if (!datos.rect || !datos.valida) {
+    return resultado("texto", false, "no se pudo medir el TextView de 30dp", { sembrado, datos, captura });
+  }
+  // La fuente se calcula con escala y la caja con escalaY: si no coinciden, 20sp salen a 53 px
+  // dentro de una caja de 30 px. Se exige el MISMO factor y que el glifo quepa en la caja.
+  const factorFuente = datos.pxDeseado / 20;
+  const factorCaja = datos.rect.alto / 30;
+  const mismoFactor = Math.abs(factorFuente - factorCaja) < 0.01;
+  const cabe = datos.px <= datos.rect.alto - 2;
+  const motivo = mismoFactor && cabe
+    ? "fuente y caja comparten factor y el glifo cabe en el rect"
+    : "factor de fuente " + factorFuente.toFixed(3) + " frente al factor de caja " +
+      factorCaja.toFixed(3) + ": " + datos.pxDeseado.toFixed(1) + " px de texto en " +
+      datos.rect.alto.toFixed(1) + " px de caja (el pintor lo bajó a " +
+      datos.px.toFixed(1) + " px)" + (datos.recortado ? ", recortado" : "");
+  return resultado("texto", mismoFactor && cabe, motivo,
+    { sembrado, caja, escala: datos.escala, escalaY: datos.escalaY,
+      pxDeseado: datos.pxDeseado, pxAjustado: datos.px, rect: datos.rect,
+      metricas: datos.metricas, datos: datos.datos, captura });
+}
+
+async function casoSeleccion() {
+  await recargar();
+  const sembrado = await sembrar(XML.seleccion);
+  await evaluar(`document.getElementById("previa-modo-editar").click(); return PREVIA_PANEL.estado().editando;`);
+  await fijarCanvas();
+  await evaluar(`
+    const vp = await import("/vista-previa.js");
+    vp.pintarModelo(document.getElementById("previa-vivo-canvas"), PREVIA_PANEL.modeloVivo());
+    return true;
+  `);
+  const punto = await centroDe("id/titulo");
+  if (punto.error || !punto.dentro) {
+    return resultado("seleccion", false, punto.error || "el centro cae fuera del canvas", { sembrado, punto });
+  }
+  const antes = await antesDeMirar();
+  await clicar(punto);
+  const despues = await despuesDeMirar();
+  const captura = await capturar("seleccion-960x640.png");
+  // La ficha muestra el id canónico `id/titulo` en el título y el atributo XML crudo
+  // `@+id/titulo` en el campo (layout-editor.js:36). Se exigen los dos, no solo que aparezca.
+  const idExacto = despues.id === "@+id/titulo" && despues.titulo.includes("id/titulo") &&
+    despues.seleccion === punto.ruta;
+  const intacto = antes.codigo === despues.codigo && antes.ultimo === despues.ultimo &&
+    antes.localStorage === despues.localStorage;
+  const motivo = !idExacto
+    ? "el clic entregó " + JSON.stringify({ id: despues.id, titulo: despues.titulo,
+      seleccion: despues.seleccion }) + " y se esperaba id/titulo con ruta " + punto.ruta
+    : (!intacto ? "mirar mutó #codigo o localStorage" : "id exacto en la ficha y nada mutó por mirar");
+  return resultado("seleccion", idExacto && intacto, motivo,
+    { caja: punto.rect, centro: { x: punto.x, y: punto.y }, datos: punto.datos,
+      antes: { codigo: antes.codigo.length, ultimo: antes.ultimo.length,
+        localStorage: antes.localStorage.length, ruta: antes.ruta,
+        textoEditor: antes.textoEditor, documento: antes.documento },
+      despues: { id: despues.id, titulo: despues.titulo, seleccion: despues.seleccion,
+        codigo: despues.codigo.length, localStorage: despues.localStorage.length },
+      captura });
+}
+
+async function casoOcultos() {
+  await recargar();
+  const sembrado = await sembrar(XML.ocultos);
+  await evaluar(`document.getElementById("previa-modo-editar").click(); return PREVIA_PANEL.estado().editando;`);
+  const caja = await fijarCanvas();
+  // vista-xml.js no traduce android:visibility, así que el nodo oculto se inyecta en el modelo en
+  // vivo con la forma que publica apkc preview (`visible: false`). Es datos de prueba, no código de
+  // producción, y permite falsificar golpeEn (previa-panel.js:5374-5392), que no filtra ocultos.
+  const inyeccion = await evaluar(`
+    const vp = await import("/vista-previa.js");
+    const modelo = PREVIA_PANEL.modeloVivo();
+    const oculto = modelo.raiz.hijos.find((n) => n.id === "id/oculto");
+    if (!oculto) return { error: "no está el nodo id/oculto" };
+    oculto.visible = false;
+    vp.pintarModelo(document.getElementById("previa-vivo-canvas"), modelo);
+    return { visibleTrasInyectar: PREVIA_PANEL.modeloVivo().raiz.hijos[1].visible,
+      datos: document.getElementById("previa-vivo-canvas").dataset.nodos || "" };
+  `);
+  if (inyeccion.error) {
+    return resultado("ocultos", false, inyeccion.error, { sembrado, caja });
+  }
+  const punto = await centroDe("id/visible");
+  if (punto.error || !punto.dentro) {
+    return resultado("ocultos", false, punto.error || "el centro cae fuera del canvas",
+      { sembrado, inyeccion, punto });
+  }
+  await clicar(punto);
+  const despues = await despuesDeMirar();
+  const captura = await capturar("ocultos-960x640.png");
+  const correcto = despues.id === "id/visible" && despues.seleccion === punto.ruta &&
+    !inyeccion.datos.includes("id/oculto");
+  const motivo = correcto
+    ? "el clic selecciona el botón visible; el oculto no se pintó ni se seleccionó"
+    : "selección " + JSON.stringify({ id: despues.id, ruta: despues.seleccion }) +
+      " frente a id/visible con ruta " + punto.ruta + "; data-nodos=" + inyeccion.datos;
+  return resultado("ocultos", correcto, motivo,
+    { caja, inyeccion, centro: { x: punto.x, y: punto.y }, datos: punto.datos,
+      despues: { id: despues.id, titulo: despues.titulo, seleccion: despues.seleccion }, captura });
+}
+
+async function casoSuperficies() {
+  await recargar();
+  await evaluar(`
+    const boton = document.querySelector('.pestana-vista[data-vista="vista"]');
+    if (boton) boton.click();
+    return document.body.dataset.vista;
+  `);
+  const sembrado = await sembrar(XML.superficies);
+  const datos = await evaluar(`
+    const vp = await import("/vista-previa.js");
+    const modelo = PREVIA_PANEL.modeloVivo();
+    if (!modelo) return { error: "no hay modelo en vivo" };
+    // Superficie A: pintarModelo con el modelo crudo, como hace pintarVivo (previa-panel.js:3925).
+    const crudo = document.createElement("canvas");
+    crudo.id = "sonda-crudo";
+    crudo.hidden = true;
+    document.body.appendChild(crudo);
+    vp.pintarModelo(crudo, modelo, { ancho: 960, alto: 640 });
+    // Superficie B: la de Pantalla, que pasa por pintarVistaPrevia (modeloConMinimos, :1539).
+    const pintado = vp.pintarVistaPrevia(modelo);
+    const deLaVista = document.getElementById("vista-previa");
+    const rectCrudo = vp.rectsEscalados(modelo, 960, 640).find((r) => r.id === "id/chico");
+    const rectMinimos = vp.rectsEscalados(vp.modeloConMinimos(modelo), 960, 640)
+      .find((r) => r.id === "id/chico");
+    return { datosCrudo: crudo.dataset.nodos || "", datosVista: deLaVista.dataset.nodos || "",
+      valida: !!(pintado && pintado.valida !== false),
+      crudo: rectCrudo ? { x: rectCrudo.x, y: rectCrudo.y, ancho: rectCrudo.ancho, alto: rectCrudo.alto } : null,
+      minimos: rectMinimos ? { x: rectMinimos.x, y: rectMinimos.y,
+        ancho: rectMinimos.ancho, alto: rectMinimos.alto } : null };
+  `);
+  const captura = await capturar("superficies-960x640.png");
+  if (datos.error || !datos.crudo || !datos.minimos) {
+    return resultado("superficies", false, datos.error || "no se pudo medir el Button", { sembrado, datos, captura });
+  }
+  const d = datos.crudo, m = datos.minimos;
+  const iguales = Math.abs(d.x - m.x) <= 1 && Math.abs(d.y - m.y) <= 1 &&
+    Math.abs(d.ancho - m.ancho) <= 1 && Math.abs(d.alto - m.alto) <= 1 &&
+    datos.datosCrudo === datos.datosVista && datos.valida;
+  const motivo = iguales
+    ? "pintarModelo y pintarVistaPrevia coinciden con el mismo modelo"
+    : "pintarModelo dibuja " + d.ancho.toFixed(1) + "x" + d.alto.toFixed(1) +
+      " px mientras pintarVistaPrevia dibuja " + m.ancho.toFixed(1) + "x" + m.alto.toFixed(1) +
+      " px (data-nodos: '" + datos.datosCrudo + "' frente a '" + datos.datosVista +
+      "'); data-nodos solo lleva tipos e ids (vista-previa.js:1503), la geometría se leyó con rectsEscalados";
+  return resultado("superficies", iguales, motivo,
+    { sembrado, crudo: d, minimos: m, datosCrudo: datos.datosCrudo,
+      datosVista: datos.datosVista, valida: datos.valida, captura });
+}
+
+async function casoVistas() {
+  const medidas = [];
+  let todoBien = true;
+  const motivos = [];
+  const CANONICAS = ["crear", "pestana", "vista", "apps", "deps"];
+  for (const [ancho, alto] of [[360, 640], [390, 844]]) {
+    await exec("Emulation.setDeviceMetricsOverride", {
+      width: ancho, height: alto, deviceScaleFactor: 2, mobile: true,
+      screenWidth: ancho, screenHeight: alto,
+    });
+    await exec("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await marcarYRecargar();
+    if (!(await paginaLista())) {
+      todoBien = false;
+      motivos.push("la página no cargó a " + ancho + "x" + alto);
+      continue;
+    }
+    for (const vista of CANONICAS) {
+      await evaluar(`
+        const boton = document.querySelector('.pestana-vista[data-vista="${vista}"]');
+        if (boton) boton.click();
+        return document.body.dataset.vista;
+      `);
+      await esperar(120);
+      const m = await evaluar(`
+        const visibles = [...document.querySelectorAll("button, input, select, textarea, a, canvas")];
+        const fuera = visibles.filter((n) => {
+          const estilo = getComputedStyle(n);
+          if (estilo.display === "none" || estilo.visibility === "hidden" || n.hidden) return false;
+          const r = n.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return false;
+          return r.left < -1 || r.right > window.innerWidth + 1;
+        }).map((n) => ({ id: n.id || null, etiqueta: n.tagName.toLowerCase(),
+          izquierda: Math.round(n.getBoundingClientRect().left),
+          derecha: Math.round(n.getBoundingClientRect().right) }));
+        return { innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          scrollHeight: document.documentElement.scrollHeight,
+          vista: document.body.dataset.vista,
+          secciones: [...document.querySelectorAll("#vistas > .vista")].map((s) => s.id),
+          activas: [...document.querySelectorAll("#vistas > .vista.activa")].map((s) => s.id),
+          fuera, fueraTotal: fuera.length };
+      `);
+      m.tamano = ancho + "x" + alto;
+      m.vistaPedida = vista;
+      medidas.push(m);
+      if (m.scrollWidth !== m.innerWidth) {
+        todoBien = false;
+        motivos.push(vista + " @ " + ancho + "x" + alto + ": scrollWidth " + m.scrollWidth +
+          " != innerWidth " + m.innerWidth);
+      }
+      if (m.scrollHeight > m.innerHeight + 2) {
+        todoBien = false;
+        motivos.push(vista + " @ " + ancho + "x" + alto + ": scrollHeight " + m.scrollHeight +
+          " > innerHeight " + m.innerHeight);
+      }
+      if (m.vista !== vista || m.activas.length !== 1 || m.activas[0] !== vista ||
+          JSON.stringify(m.secciones) !== JSON.stringify(CANONICAS)) {
+        todoBien = false;
+        motivos.push(vista + " @ " + ancho + "x" + alto + ": navegación " + JSON.stringify({
+          vista: m.vista, activas: m.activas, secciones: m.secciones }));
+      }
+      if (m.fueraTotal) {
+        todoBien = false;
+        motivos.push(vista + " @ " + ancho + "x" + alto + ": " + m.fueraTotal +
+          " controles fuera del viewport " + JSON.stringify(m.fuera.slice(0, 4)));
+      }
+    }
+    await evaluar(`
+      const boton = document.querySelector('.pestana-vista[data-vista="vista"]');
+      if (boton) boton.click();
+      return true;
+    `);
+    const captura = await capturar("vistas-" + ancho + "x" + alto + ".png");
+    medidas.push({ tamano: ancho + "x" + alto, captura, vista: "vista" });
+  }
+  await exec("Emulation.clearDeviceMetricsOverride");
+  await exec("Emulation.setTouchEmulationEnabled", { enabled: false });
+  const capturas = medidas.filter((m) => m.captura).map((m) => m.captura);
+  const resumen = medidas.filter((m) => m.vistaPedida).map((m) => ({
+    tamano: m.tamano, vista: m.vistaPedida, ancho: m.innerWidth, scrollWidth: m.scrollWidth,
+    alto: m.innerHeight, scrollHeight: m.scrollHeight, fuera: m.fueraTotal,
+  }));
+  return resultado("vistas", todoBien, todoBien
+    ? "las cinco vistas caben en 360x640 y 390x844 y conservan #vistas > .vista"
+    : motivos.slice(0, 8).join("; "), { vistas: resumen, capturas });
+}
+
+const ejecutadas = [];
+for (const nombre of CASOS_A_CORRER) {
+  try {
+    const fn = {
+      texto: casoTexto, seleccion: casoSeleccion, ocultos: casoOcultos,
+      superficies: casoSuperficies, vistas: casoVistas,
+    }[nombre];
+    ejecutadas.push(await fn());
+  } catch (error) {
+    ejecutadas.push(resultado(nombre, false, "error de la sonda: " + String(error && error.message || error)));
+  }
+}
+
+const ajenas = peticiones.filter((u) => u && !u.startsWith(ORIGEN));
+console.log("[origen] " + (ajenas.length ? "FAIL" : "PASS") + " — " +
+  (ajenas.length ? "peticiones fuera del origen: " + JSON.stringify(ajenas.slice(0, 4)) :
+    "ninguna petición fuera del propio origen (" + peticiones.length + " observadas)"));
+console.log("[sonda] " + ejecutadas.filter((r) => r.pasa).length + "/" + ejecutadas.length +
+  " casos en PASS; capturas en " + CACHE);
+process.exitCode = ejecutadas.every((r) => r.pasa) ? 0 : 1;
+// Sin cerrar el WebSocket y el servidor, node se queda vivo con el debugger abierto aunque ya
+// haya impreso el veredicto: el Done parecía colgado cuando el caso había terminado.
+cerrar();
+if (typeof servidor.closeAllConnections === "function") servidor.closeAllConnections();
+servidor.close();
+apagar();
+// El debugger y el hijo de chromium pueden conservar referencias incluso tras cerrar; terminar
+// aquí evita que el Done parezca colgado cuando el veredicto ya está impreso. El callback se
+// ejecuta cuando stdout ha volcado, así que no se pierde ninguna línea.
+process.stdout.write("", () => process.exit(process.exitCode || 0));
