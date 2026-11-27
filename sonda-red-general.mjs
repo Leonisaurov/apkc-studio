@@ -4,7 +4,8 @@
 // Contadores esperados, en orden: rechazo / aceptado / IP y puerto 80 / escalada.
 
 import { crearEleccion, crearPanelWisp, CLAVE_ELECCION_GENERAL, URL_RELAY_GENERAL } from "./wisp.js";
-import { pedirRedGeneral, urlGeneralValida } from "./red-general.js";
+import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
+import { crearNucleoGeneral, pedirRedGeneral, urlGeneralValida } from "./red-general.js";
 
 const URL_PEDIDA = "https://ejemplo.org/recurso";
 const CUERPO = "apkc-red-general: cuerpo real de la fixture\n";
@@ -63,6 +64,10 @@ function nucleoFalso(sockets, { abrirSocket = true } = {}) {
       if (!abrirSocket) throw new Error("el núcleo no abrió el relay");
       if (peticion.nivel !== "general" || peticion.relay !== URL_RELAY_GENERAL) {
         throw new Error("petición general con relay equivocado: " + JSON.stringify(peticion.relay));
+      }
+      const claves = Object.keys(peticion).sort().join(",");
+      if (claves !== "nivel,relay,url,version") {
+        throw new Error("petición general con forma inesperada (¿PEM en el objeto?): " + claves);
       }
       sockets.push(peticion.relay);
       return {
@@ -150,6 +155,58 @@ async function main() {
     }
     const socketsTrasEscalada = sockets.length - antesEscalada;
     if (socketsTrasEscalada !== 0) mal("la escalada abrió " + socketsTrasEscalada + " socket(s)");
+
+    // 5. el puente de un solo disparo escribe el bundle en OPFS y manda solo su ruta en el env.
+    const escritos = [];
+    const ejecutados = [];
+    const hospedadorFalso = {
+      escribir: async (ruta, datos) => { escritos.push({ ruta, datos }); return { tipo: "montado" }; },
+      ejecutar: async (argv, env) => {
+        ejecutados.push({ argv, env });
+        const salida = JSON.stringify({
+          url: URL_PEDIDA, estado: "OK", codigo: 200, cabeceras: CABECERAS, cuerpo: CUERPO,
+        });
+        return { tipo: "salida", codigo: 0, consola: "APKC_WISP_GET:" + salida + "\n" };
+      },
+    };
+    const puente = crearNucleoGeneral(hospedadorFalso);
+    const puesta = await puente.obtenerGeneral({
+      version: "apkc-wisp/1", nivel: "general", relay: URL_RELAY_GENERAL, url: URL_PEDIDA,
+    });
+    let salidaPuente = null;
+    try {
+      const texto = String(puesta || "").trim();
+      const plano = texto.startsWith("APKC_WISP_GET:") ? texto.slice("APKC_WISP_GET:".length) : texto;
+      salidaPuente = JSON.parse(plano);
+    } catch (e) { mal("el puente no devolvió una línea JSON con marca: " + e.message); }
+    if (!salidaPuente || salidaPuente.codigo !== 200 || salidaPuente.cuerpo !== CUERPO) {
+      mal("el puente no devolvió la respuesta de la fixture: " + JSON.stringify(puesta));
+    }
+    if (escritos.length !== 1 || escritos[0].ruta !== "/sdk/cas-wisp.pem") {
+      mal("el bundle no se escribió una sola vez en /sdk/cas-wisp.pem: " +
+        JSON.stringify(escritos.map((e) => e.ruta)));
+    } else if (Buffer.from(escritos[0].datos).toString("utf8") !== CAS_WISP_PEM) {
+      mal("los bytes escritos en OPFS no son el bundle oficial");
+    }
+    const env = ejecutados[0] && ejecutados[0].env;
+    const bytesEnv = env ? Buffer.byteLength(JSON.stringify(env), "utf8") : 0;
+    let payload = null;
+    try { payload = JSON.parse(env.APKC_WISP_REQ); } catch (e) { mal("APKC_WISP_REQ no es JSON: " + e.message); }
+    if (!payload) { /* ya se contó el fallo */ }
+    else {
+      const claves = Object.keys(payload).sort().join(",");
+      if (claves !== "huella,nivel,relay,ruta_cas,url,version") {
+        mal("el payload de go.env no tiene el contrato nuevo: " + claves);
+      }
+      if (payload.ruta_cas !== "/sdk/cas-wisp.pem" || payload.huella !== CAS_WISP_SHA256) {
+        mal("el payload no lleva la ruta OPFS y la huella oficial: " + JSON.stringify(payload));
+      }
+      if (JSON.stringify(payload).includes("BEGIN CERTIFICATE")) {
+        mal("el payload lleva el PEM por go.env");
+      }
+      if (bytesEnv >= 4096) mal("el env ocupa " + bytesEnv + " bytes (tope 4096)");
+    }
+    console.log(`env ${bytesEnv} bytes, OPFS ${escritos.length} escritura(s)`);
 
     console.log(`contadores ${socketsTrasRechazo}/${socketsTrasAceptar}/${socketsTrasLocales}/${socketsTrasEscalada}`);
     console.log(fallos === 0 ? "sonda: todo en orden" : `sonda: ${fallos} fallo(s)`);

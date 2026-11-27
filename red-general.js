@@ -2,14 +2,13 @@
 // solo después de que la persona acepte su propio aviso: este módulo no guarda respuestas, no
 // consulta localStorage para leerlas y no habla WISP ni TLS (el framing vive en el núcleo de Go).
 //
-// Contrato del núcleo: `nucleo.obtenerGeneral({nivel, relay, url, version})` devuelve —o lanza— una
+// Contrato del núcleo: `nucleo.obtenerGeneral({version, nivel, relay, url})` devuelve —o lanza— una
 // respuesta con la forma de `respuestaRedWisp` del intérprete. El núcleo es quien abre el WebSocket
-// al relay (`ConectarWISP` en Go); aquí solo se decide cuándo se le permite hacerlo.
-// Pendiente de confirmar contra el frente que integra `wisp-general-get`: el nombre exacto del
-// método del puente. La URL se reescribe aquí siempre con la que se pidió, venga o no en la salida.
+// al relay (`ConectarWISP` en Go); aquí solo se decide cuándo se le permite hacerlo. El bundle de CAs
+// NO viaja en ese objeto: se escribe en OPFS y `wisp-general-get` lo lee de ahí. La URL se reescribe
+// aquí siempre con la que se pidió, venga o no en la salida.
 
-import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
-import { CONTRATO_NUCLEO, URL_RELAY_GENERAL } from "./wisp.js";
+import { CONTRATO_NUCLEO, URL_RELAY_GENERAL, prepararCASOficial } from "./wisp.js";
 import { RUTA_ULTIMA_APK } from "./ultima-apk.js";
 
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -107,7 +106,6 @@ export async function pedirRedGeneral({ url, wisp, nucleo } = {}) {
   try {
     crudo = await nucleo.obtenerGeneral({
       version: CONTRATO_NUCLEO, nivel: "general", relay, url: destino,
-      pem: CAS_WISP_PEM, huella: CAS_WISP_SHA256,
     });
   } catch (e) {
     return sinRespuesta(destino, String(e && e.message ? e.message : e));
@@ -116,15 +114,35 @@ export async function pedirRedGeneral({ url, wisp, nucleo } = {}) {
 }
 
 // Puente con el comando de un solo disparo: `wisp-general-get` lee APKC_WISP_REQ del entorno de
-// esa instancia y escribe una línea con la respuesta. No se toca el `go.env` de una instancia viva:
-// cada ejecución recibe su propio objeto de entorno en el hospedador.
+// esa instancia y escribe una línea con la respuesta. El PEM no cabe en ese entorno (el tope de
+// go.env es de 8 KiB y el bundle ocupa 178255 bytes): se prepara con su huella fija, se escribe en
+// OPFS y solo la ruta viaja en el payload. No se toca el `go.env` de una instancia viva: cada
+// ejecución recibe su propio objeto de entorno en el hospedador.
 export function crearNucleoGeneral(hospedador) {
   return {
     async obtenerGeneral(peticion) {
       if (!hospedador || typeof hospedador.ejecutar !== "function") {
         throw new Error("no hay hospedador donde ejecutar wisp-general-get");
       }
-      const env = { APKC_WISP_REQ: JSON.stringify(peticion) };
+      if (!hospedador || typeof hospedador.escribir !== "function") {
+        throw new Error("no hay OPFS donde escribir el bundle de CAs para wisp-general-get");
+      }
+      const bundle = await prepararCASOficial();
+      const rutaCAS = "/sdk/cas-wisp.pem";
+      const escrito = await hospedador.escribir(rutaCAS, new TextEncoder().encode(bundle.pem));
+      if (escrito && escrito.tipo === "error") {
+        throw new Error(escrito.error || "no se pudo escribir el bundle de CAs en OPFS");
+      }
+      const env = {
+        APKC_WISP_REQ: JSON.stringify({
+          version: peticion.version,
+          nivel: peticion.nivel,
+          relay: peticion.relay,
+          url: peticion.url,
+          ruta_cas: rutaCAS,
+          huella: bundle.huella,
+        }),
+      };
       const r = await hospedador.ejecutar(["wisp-general-get"], env);
       if (!r || r.tipo === "error") throw new Error((r && r.error) || "wisp-general-get no corrió");
       if (Number(r.codigo) !== 0) {
