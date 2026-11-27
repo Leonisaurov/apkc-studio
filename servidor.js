@@ -155,6 +155,31 @@ const SOLO_RED = [
   /^\/apkc-test\.wasm$/, /^\/deps-index\.json$/, /^\/deps\//,
 ];
 
+// Copia de compararVersiones de sw.js (sw.js:41-58). El worker se genera aquí como un único
+// literal String.raw y se sirve directamente, sin módulos ni un fichero nuevo que importar,
+// así que no puede compartir la función del SW real: se duplica con el mismo criterio —los
+// números se comparan como números y, si empatan, como texto— para que el respaldo conservado
+// sea el penúltimo por versión y no el penúltimo léxico (999 pasa antes que 1000). Si cambia
+// el comparador de sw.js, cambiar también aquí.
+function compararVersiones(a, b) {
+  const trozos = (v) => String(v).match(/\d+|\D+/g) || [];
+  const A = trozos(a), B = trozos(b);
+  for (let i = 0; i < Math.max(A.length, B.length); i++) {
+    const x = A[i], y = B[i];
+    if (x === y) continue;
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d < 0 ? -1 : 1;
+      continue;
+    }
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
 self.addEventListener("install", (evento) => {
   evento.waitUntil((async () => {
     const cache = await caches.open(CACHE);
@@ -165,9 +190,10 @@ self.addEventListener("install", (evento) => {
 
 self.addEventListener("activate", (evento) => {
   evento.waitUntil(caches.keys().then((claves) => {
-    // Se conserva la caché actual y la anterior: caches.match busca en todas, así que la vieja
-    // sirve de respaldo si la instalación nueva se queda a medias o no hay red.
-    const versiones = claves.filter((k) => k.indexOf("apkc-studio-") === 0).sort();
+    // Se conserva la caché actual y la anterior, ordenadas por versión con el mismo comparador
+    // que sw.js (no léxicamente): así la vieja es un respaldo real si la instalación nueva se
+    // queda a medias o no hay red, también cuando el tamaño del wasm cambia de dígitos.
+    const versiones = claves.filter((k) => k.indexOf("apkc-studio-") === 0).sort(compararVersiones);
     const conservar = new Set([CACHE]);
     if (versiones.length > 1) conservar.add(versiones[versiones.length - 2]);
     return Promise.all(claves.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
