@@ -4726,9 +4726,11 @@ export function crearPreviaPanel({
     // el canvas puede tener borde: su caja de cliente empieza en `clientLeft/clientTop`
     const ox = canvas.offsetLeft + canvas.clientLeft;
     const oy = canvas.offsetTop + canvas.clientTop;
+    // el indicador sigue la misma caja del pintor que el hit-test y el contorno: X con `escala` e Y
+    // con `escalaY`, que no coinciden cuando el lienzo no guarda la proporción de la pantalla
     const aPx = (mx, my) => ({
       x: ox + caja.x + mx * caja.escala,
-      y: oy + caja.y + my * caja.escala,
+      y: oy + caja.y + my * escalaYDe(caja),
     });
     const tamano = tamanoDeTipo(tipo) || { ancho: 48, alto: 24 };
     if (destino.forma === "linea") {
@@ -4781,7 +4783,8 @@ export function crearPreviaPanel({
     const anchoMax = Math.max(8, ox + canvas.clientWidth - p.x);
     const altoMax = Math.max(8, oy + canvas.clientHeight - p.y);
     const ancho = Math.max(8, Math.min(Math.round(tamano.ancho * caja.escala), Math.round(anchoMax)));
-    const alto = Math.max(8, Math.min(Math.round(tamano.alto * caja.escala), Math.round(altoMax)));
+    const alto = Math.max(8,
+      Math.min(Math.round(tamano.alto * escalaYDe(caja)), Math.round(altoMax)));
     hueco.style.left = Math.round(p.x) + "px";
     hueco.style.top = Math.round(p.y) + "px";
     hueco.style.width = ancho + "px";
