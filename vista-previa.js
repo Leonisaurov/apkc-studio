@@ -44,6 +44,14 @@ const TEXTO_POR_ESTILO = {
   "1030044": 18, // @android:style/TextAppearance.Medium
   "1030046": 14, // @android:style/TextAppearance.Small
 };
+// Las dos familias que el canvas ya usaba. Medir con la familia que se va a pintar es la única
+// forma de no inventar un ancho por carácter: la métrica la da el navegador, no la app.
+const FUENTE_APP = "Roboto, 'Noto Sans', system-ui, sans-serif";
+const FUENTE_DIBUJO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+// Criterio de legibilidad de la sonda, no una medición de la app real: un glifo por debajo de
+// este número de píxeles físicos no se puede leer. Se baja a píxeles CSS con la densidad del
+// dispositivo, así que el mismo sp mide lo mismo en mdpi que en una pantalla de alta densidad.
+const PX_APARATO_LEGIBLES = 12;
 
 // El mensaje del panel vacío. Vive aquí y lo importa `previa-panel.js` para que el estado vacío
 // de las dos superficies (la vista dividida y Pantalla) diga exactamente lo mismo: el canvas de
@@ -126,6 +134,65 @@ function dpDeValor(valor) {
   if (!m) return null;
   const n = Number(m[1]);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// Densidad del lienzo en píxeles físicos por píxel CSS. Es la misma cuenta que hace `pintarModelo`
+// para el tampón del canvas, con el mismo techo: una densidad enorme no puede inflar el lienzo.
+export function densidadLienzo() {
+  if (typeof window === "undefined" || !window.devicePixelRatio) return 1;
+  return Math.min(2, Math.max(1, window.devicePixelRatio));
+}
+
+// Mide una cadena con la fuente que el canvas va a usar. Devuelve null cuando el contexto no sabe
+// medir: los ctx falsos de las pruebas de node y cualquier navegador sin `measureText` caen al
+// respaldo, sin dejar de pintar. `fontBoundingBox*` es la métrica de la familia; si el navegador
+// solo da la de la tinta, esa sirve para centrar el renglón.
+export function medirTexto(ctx, texto, px, peso, familia) {
+  if (!ctx || typeof ctx.measureText !== "function") return null;
+  try {
+    ctx.font = peso + " " + px + "px " + familia;
+    const m = ctx.measureText(texto);
+    if (!m || !Number.isFinite(m.width)) return null;
+    const sube = Number.isFinite(m.fontBoundingBoxAscent) ? m.fontBoundingBoxAscent
+      : (Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : null);
+    const baja = Number.isFinite(m.fontBoundingBoxDescent) ? m.fontBoundingBoxDescent
+      : (Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : null);
+    return { ancho: m.width, sube, baja };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Tamaño que cabe en `hueco` según la métrica real, sin estirar los glifos. Antes el pintor pasaba
+// `hueco` como cuarto argumento de `fillText`, que comprime la letra en horizontal y la hace
+// ilegible en las cajas estrechas: aquí se reduce el tamaño y se deja que el rect recorte si el
+// mínimo legible no cabe. El mínimo sale de la densidad del aparato; todo lo demás, del sp del APK
+// y de la escala de la pantalla. No hay ninguna medida por app.
+export function ajustarTexto(ctx, texto, px, hueco, peso, familia, densidad) {
+  const dpr = Number.isFinite(densidad) && densidad > 0 ? densidad : densidadLienzo();
+  const minPx = PX_APARATO_LEGIBLES / dpr;
+  const deseado = Math.max(minPx, Number.isFinite(px) && px > 0 ? px : minPx);
+  const inicial = medirTexto(ctx, texto, deseado, peso, familia);
+  const salida = {
+    px: deseado, originalPx: px, ancho: inicial ? inicial.ancho : null,
+    sube: inicial ? inicial.sube : null, baja: inicial ? inicial.baja : null,
+    medido: !!inicial, recortado: false,
+  };
+  if (!inicial || !(hueco > 0) || inicial.ancho <= hueco) return salida;
+  // El ancho crece con el tamaño: una división da la primera aproximación y una segunda corrige
+  // el redondeo del navegador. Dos pasadas bastan y no dejan la letra más pequeña que el mínimo.
+  let candidato = Math.max(minPx, deseado * hueco / inicial.ancho);
+  let medido = medirTexto(ctx, texto, candidato, peso, familia);
+  if (medido && medido.ancho > hueco && candidato > minPx) {
+    candidato = Math.max(minPx, candidato * hueco / medido.ancho);
+    medido = medirTexto(ctx, texto, candidato, peso, familia);
+  }
+  salida.px = candidato;
+  salida.ancho = medido ? medido.ancho : inicial.ancho * candidato / deseado;
+  salida.sube = medido ? medido.sube : inicial.sube;
+  salida.baja = medido ? medido.baja : inicial.baja;
+  salida.recortado = medido ? medido.ancho > hueco : false;
+  return salida;
 }
 
 // La apariencia por defecto de una vista sin atributos, tal como la pinta ART con el tema medido.
@@ -525,7 +592,7 @@ function pintarOperaciones(ctx, r, escala, tinta) {
         const publicado = aNumeroOFinito(op.tamano);
         const base = publicado !== null && publicado > 0 ? publicado : TEXTO_DIBUJO;
         const px = Math.max(1, base * escala);
-        ctx.font = px + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.font = px + "px " + FUENTE_DIBUJO;
         ctx.textBaseline = "alphabetic";
         ctx.fillStyle = color;
         ctx.fillText(texto, alLienzo(x1), altoLienzo(y1));
@@ -652,6 +719,7 @@ export function pintarModelo(canvas, modelo, medir) {
   ctx.rect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
   ctx.clip();
   let operacionesPintadas = 0;
+  const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, minPx: null, maxPx: null };
   for (const r of rects) {
     // el nodo raíz es el contenedor de toda la pantalla: se marca con el acento, no se rellena,
     // salvo que el layout le haya dado un fondo
@@ -739,24 +807,38 @@ export function pintarModelo(canvas, modelo, medir) {
     // El `save`/`restore` de este nodo deja el alfa limpio para los demás.
     const visibleTexto = r.texto || r.pista;
     if (visibleTexto && r.alto >= 8) {
-      // `tamTexto`/`estilo` del modelo (sp≈dp) escalados con la pantalla: un TextView sin
-      // estilo usa los 14sp del tema; el de la plantilla Contador trae Large (22sp).
+      // El sp del APK (o el 14sp del tema, o el estilo Large de 22sp) se lleva al lienzo con una
+      // sola escala. La densidad del aparato no cambia ese tamaño: solo fija el mínimo legible.
       const escalaTexto = marcoRect.escala;
-      const tamano = Math.max(6, Math.min(96, r.tamanoDp * escalaTexto));
-      ctx.font = r.peso + " " + Math.round(tamano * 100) / 100 +
-        "px Roboto, 'Noto Sans', system-ui, sans-serif";
-      ctx.fillStyle = r.colorTexto || TEMA_APARATO.texto;
-      ctx.textBaseline = "middle";
-      ctx.textAlign = r.boton ? "center" : "left";
       if (!r.texto && r.pista) ctx.globalAlpha = 0.5;
       // TextAppearance.Material.Button pone textAllCaps: en el aparato «Pulsar» se lee PULSAR.
       const visible = r.mayusculas ? visibleTexto.toUpperCase() : visibleTexto;
       const hueco = Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       const xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
-      ctx.fillText(visible, xTexto, r.y + r.alto / 2, hueco);
+      const medida = ajustarTexto(ctx, visible, r.tamanoDp * escalaTexto, hueco,
+        r.peso, FUENTE_APP, dpr);
+      ctx.font = r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
+      ctx.fillStyle = r.colorTexto || TEMA_APARATO.texto;
+      ctx.textAlign = r.boton ? "center" : "left";
+      // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
+      // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
+      // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.
+      const centro = r.y + r.alto / 2;
+      if (medida.medido && medida.sube !== null && medida.baja !== null) {
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(visible, xTexto, centro + (medida.sube - medida.baja) / 2);
+      } else {
+        ctx.textBaseline = "middle";
+        ctx.fillText(visible, xTexto, centro);
+      }
       ctx.globalAlpha = 1;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
+      metricasTexto.nodos++;
+      if (medida.medido) metricasTexto.medidos++;
+      if (medida.recortado) metricasTexto.recortados++;
+      metricasTexto.minPx = metricasTexto.minPx === null ? medida.px : Math.min(metricasTexto.minPx, medida.px);
+      metricasTexto.maxPx = metricasTexto.maxPx === null ? medida.px : Math.max(metricasTexto.maxPx, medida.px);
     }
     ctx.restore();
   }
@@ -769,7 +851,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    operaciones: operacionesPintadas };
+    operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr };
 }
 
 // La línea de estado del Emulador, pura y compartida: la escriben la vista Pantalla (aquí) y el

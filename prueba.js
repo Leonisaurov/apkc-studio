@@ -1348,6 +1348,71 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
   mal("una operación sin tamano dejó de usar el respaldo de 12px: " + fuenteAntigua);
 }
 
+// 6b-ter-bis. El texto se mide con la fuente real: el tamaño se reduce para caber, no se comprime
+// con el cuarto argumento de `fillText`, y el mínimo sale de la densidad del aparato.
+{
+  const medidor = {
+    font: "",
+    measureText(texto) {
+      const px = Number(/(\d+(?:\.\d+)?)px/.exec(this.font)[1]);
+      return { width: texto.length * px * 0.6, fontBoundingBoxAscent: px * 0.8,
+        fontBoundingBoxDescent: px * 0.2 };
+    },
+  };
+  const ancho = vistaPrevia.ajustarTexto(medidor, "ABCDE", 20, 60, 400, "Roboto", 1);
+  if (!ancho.medido || ancho.px !== 20 || ancho.ancho !== 60 || ancho.recortado) {
+    mal("el texto que cabe no mantiene su tamaño medido: " + JSON.stringify(ancho));
+  }
+  const estrecho = vistaPrevia.ajustarTexto(medidor, "ABCDE", 20, 48, 400, "Roboto", 1);
+  if (estrecho.px !== 16 || estrecho.recortado) {
+    mal("el texto no se reduce según la métrica: " + JSON.stringify(estrecho));
+  }
+  const piso = vistaPrevia.ajustarTexto(medidor, "ABCDE", 4, 1000, 400, "Roboto", 2);
+  if (piso.px !== 6) {
+    mal("el mínimo legible no sale de la densidad: " + JSON.stringify(piso));
+  }
+  const sinMedir = vistaPrevia.ajustarTexto({}, "ABCDE", 14, 10, 400, "Roboto", 1);
+  if (sinMedir.medido || sinMedir.px !== 14) {
+    mal("un contexto sin measureText dejó de pintar: " + JSON.stringify(sinMedir));
+  }
+  if (vistaPrevia.densidadLienzo() !== 1) mal("node no tiene densidad de aparato");
+  const modeloTexto = {
+    pantalla: { x: 0, y: 0, ancho: 100, alto: 100 }, aproximado: true, nodos: 2,
+    raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 100, alto: 100 }, hijos: [
+      { tipo: "TextView", id: "id/medido", texto: "ABCDE", tamTexto: "20sp",
+        rect: { x: 0, y: 0, ancho: 100, alto: 24 } },
+    ] },
+  };
+  const llamadasMedidas = [];
+  const ctxMedidor = new Proxy(medidor, {
+    get(destino, propiedad) {
+      if (propiedad === "measureText") {
+        return (texto) => {
+          llamadasMedidas.push({ nombre: "measureText", args: [texto] });
+          return destino.measureText(texto);
+        };
+      }
+      if (propiedad in destino) return destino[propiedad];
+      return (...args) => { llamadasMedidas.push({ nombre: String(propiedad), args }); };
+    },
+    set(destino, propiedad, valor) {
+      destino[propiedad] = valor;
+      llamadasMedidas.push({ tipo: "propiedad", nombre: String(propiedad), valor });
+      return true;
+    },
+  });
+  const lienzo = lienzoFalso(100, 100);
+  lienzo.canvas.getContext = () => ctxMedidor;
+  const pintado = vistaPrevia.pintarModelo(lienzo.canvas, modeloTexto);
+  const letras = llamadasMedidas.find((c) => c.nombre === "fillText" && c.args[0] === "ABCDE");
+  if (!pintado || !pintado.texto || pintado.texto.medidos !== 1 || !letras ||
+      letras.args.length !== 3 || typeof letras.args[2] !== "number" ||
+      !Number.isFinite(letras.args[2])) {
+    mal("el pintor no usa la métrica real o vuelve a comprimir el texto: " +
+      JSON.stringify({ texto: pintado && pintado.texto, letras }));
+  }
+}
+
 // 6b-ter. el pintor usa los colores y la letra del tema del aparato, no los del editor: la
 // pantalla se rellena de blanco, el botón de gris y el estilo Large se pinta a 22px.
 {
