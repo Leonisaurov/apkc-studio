@@ -29,21 +29,59 @@ const launcher = crearLauncher({
 });
 launcher.iniciar();
 
+// La misma vista del registro, pegada al teléfono en Pantalla. Es una segunda instancia con sus
+// propios ids (`lado-apps-*`): comparte hospedador, cerradura, panel y sesión del origen, pero no
+// comparte estado de pintura, así que borrar en una se ve en la otra por `EVENTO_INSTALADAS`.
+// El prefijo lleva `lado-apps` para que `id("lista")` resuelva `#lado-apps-lista`.
+const launcherLado = crearLauncher({
+  hospedador,
+  sesion: SESION_INSTALADAS,
+  conBloqueo: conBloqueoInstaladas,
+  abrirFicha: (ficha) => PREVIA_PANEL.abrirFicha(ficha),
+  conmutar: mostrar,
+  aplicarModo: (modo) => PREVIA_PANEL.aplicarModo(modo, true),
+  eventoVista: EVENTO_VISTA,
+  prefijo: "lado-apps",
+});
+launcherLado.iniciar();
+
+// El `<details>` nace plegado en pantalla estrecha (`matchMedia`): en móvil ocuparía el ancho
+// completo y taparía el teléfono. La clase `apps-abiertas` del `<html>` dice al CSS si el panel
+// está desplegado para que, en modo teléfono, el canvas se desplace en vez de quedar cubierto.
+if (typeof document !== "undefined") {
+  const panelLado = document.getElementById("lado-apps");
+  if (panelLado) {
+    if (typeof window !== "undefined" && window.matchMedia &&
+        window.matchMedia("(max-width: 760px)").matches) panelLado.open = false;
+    const sincronizarAbierto = () => {
+      document.documentElement.classList.toggle("apps-abiertas", panelLado.open);
+    };
+    panelLado.addEventListener("toggle", sincronizarAbierto);
+    sincronizarAbierto();
+  }
+}
+
 // Migración al cargar: mueve el registro de la ventana al origen y solo escribe la clave cuando
 // los bytes y la carpeta vieja están verificados. Si falla, se sigue con `VENTANA` en esta pestaña,
 // se avisa y se reintenta en el próximo cargue (la clave sigue sin estar).
 migrar({ hospedador, sesionAnterior: VENTANA, conBloqueoInstaladas })
-  .then(() => launcher.actualizar())
+  .then(() => { launcher.actualizar(); launcherLado.actualizar(); })
   .catch((e) => {
-    const aviso = typeof document === "undefined" ? null : document.getElementById("apps-estado");
-    if (aviso) {
-      aviso.textContent = "las apps siguen en esta ventana: no se pudo migrar el registro (" +
-        String((e && e.message) || e) + ")";
-      aviso.hidden = false;
+    const texto = "las apps siguen en esta ventana: no se pudo migrar el registro (" +
+      String((e && e.message) || e) + ")";
+    for (const avisoId of ["apps-estado", "lado-apps-estado"]) {
+      const aviso = typeof document === "undefined" ? null : document.getElementById(avisoId);
+      if (aviso) {
+        aviso.textContent = texto;
+        aviso.hidden = false;
+      }
     }
   });
 // puente solo para las pruebas CDP; el código de la página usa los imports de arriba
-if (typeof window !== "undefined") window.LAUNCHER = launcher;
+if (typeof window !== "undefined") {
+  window.LAUNCHER = launcher;
+  window.LAUNCHER_LADO = launcherLado;
+}
 
 // El proxy de reposo usa la misma cola del hospedador que el núcleo vivo. Se instala en el punto
 // de entrada de la página —no en las pruebas de node que importan los módulos sueltos— para que

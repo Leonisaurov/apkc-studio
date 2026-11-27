@@ -16,8 +16,9 @@ export const EVENTO_VISTA_POR_DEFECTO = "apkc:vista";
 
 export function crearLauncher({
   hospedador, sesion, conBloqueo, abrirFicha, conmutar, aplicarModo,
-  eventoVista = EVENTO_VISTA_POR_DEFECTO,
+  eventoVista = EVENTO_VISTA_POR_DEFECTO, prefijo = "apps",
 } = {}) {
+  const id = (s) => prefijo + "-" + s;
   let fichas = [];
   let turno = 0;
   // La sesión puede llegar como función (`SESION_INSTALADAS`) para resolverla tarde, tras la
@@ -29,7 +30,7 @@ export function crearLauncher({
   }
 
   function decir(texto) {
-    const aviso = el("apps-estado");
+    const aviso = el(id("estado"));
     if (!aviso) return;
     aviso.textContent = texto;
     aviso.hidden = !texto;
@@ -40,9 +41,9 @@ export function crearLauncher({
   }
 
   function pintar(dato) {
-    const lista = el("apps-lista");
-    const vacias = el("apps-vacias");
-    const sesionVista = el("apps-sesion");
+    const lista = el(id("lista"));
+    const vacias = el(id("vacias"));
+    const sesionVista = el(id("sesion"));
     if (!lista) return;
     fichas = Array.isArray(dato.apps) ? dato.apps.slice() : [];
     lista.replaceChildren();
@@ -53,7 +54,7 @@ export function crearLauncher({
       const boton = document.createElement("button");
       boton.type = "button";
       boton.className = "apps-abrir";
-      boton.id = "apps-abrir-" + indice;
+      boton.id = id("abrir-" + indice);
       boton.dataset.indice = String(indice);
       boton.dataset.paquete = String(ficha.paquete || "");
       boton.dataset.sha = String(ficha.sha256 || "").toLowerCase();
@@ -71,7 +72,7 @@ export function crearLauncher({
       const borrarBoton = document.createElement("button");
       borrarBoton.type = "button";
       borrarBoton.className = "apps-borrar";
-      borrarBoton.id = "apps-borrar-" + indice;
+      borrarBoton.id = id("borrar-" + indice);
       borrarBoton.dataset.borrar = String(indice);
       borrarBoton.title = "Borrar esta app del registro y del disco";
       borrarBoton.textContent = "Borrar";
@@ -91,13 +92,12 @@ export function crearLauncher({
       lista.append(fila);
     }
     if (vacias) vacias.hidden = fichas.length > 0 || lista.children.length > 0;
-    const todas = el("apps-borrar-todas");
+    const todas = el(id("borrar-todas"));
     if (todas) todas.disabled = fichas.length === 0;
     if (sesionVista) {
-      const id = String(idSesion() || "");
-      sesionVista.textContent = id === "compartido"
-        ? "Registro compartido del origen, sesión compartido (localStorage y OPFS)."
-        : "Registro de la sesión " + id + " (solo esta ventana, sessionStorage).";
+      const idSesionTexto = String(idSesion() || "");
+      sesionVista.textContent = "Registro de la sesión " + idSesionTexto +
+        " · registro compartido de este origen: compartido (OPFS y localStorage).";
     }
   }
 
@@ -121,7 +121,7 @@ export function crearLauncher({
   async function abrir(indice) {
     const ficha = fichas[indice];
     if (!ficha) return;
-    const boton = el("apps-abrir-" + indice);
+    const boton = el(id("abrir-" + indice));
     if (boton) boton.disabled = true;
     decir("Abriendo " + rotulo(ficha) + "…");
     try {
@@ -178,7 +178,7 @@ export function crearLauncher({
 
   function iniciar() {
     if (typeof document === "undefined") return;
-    const lista = el("apps-lista");
+    const lista = el(id("lista"));
     if (lista) {
       lista.addEventListener("click", (e) => {
         const borrar = e.target && typeof e.target.closest === "function"
@@ -195,16 +195,18 @@ export function crearLauncher({
         if (Number.isInteger(indice)) abrir(indice);
       });
     }
-    const todas = el("apps-borrar-todas");
+    const todas = el(id("borrar-todas"));
     if (todas) todas.addEventListener("click", () => { borrarTodo().catch(() => {}); });
     document.addEventListener(EVENTO_INSTALADAS, () => { actualizar(); });
     if (eventoVista) {
       document.addEventListener(eventoVista, (e) => {
-        if (e && e.detail && e.detail.vista === "apps") actualizar();
+        const vista = e && e.detail && e.detail.vista;
+        if (vista === "apps" || vista === "vista") actualizar();
       });
     }
-    // si la página se abrió con #apps, `mostrar()` ya pasó antes de que este módulo se montara
-    if (document.body && document.body.dataset.vista === "apps") actualizar();
+    // si la página se abrió con #apps o #vista, `mostrar()` ya pasó antes de que este módulo se montara
+    if (document.body && (document.body.dataset.vista === "apps" ||
+        document.body.dataset.vista === "vista")) actualizar();
   }
 
   return { iniciar, actualizar, borrarUno, borrarTodo };

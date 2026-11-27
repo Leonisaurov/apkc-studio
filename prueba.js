@@ -852,7 +852,7 @@ for (const m of pestana.matchAll(/getElementById\("([^"]+)"\)/g))
   if (!ids.has(m[1])) mal(`pestana.js pide #${m[1]} y index.html no lo tiene`);
 for (const fichero of ["diagnostico.js", "temas.js", "historial.js", "vista-previa.js",
   "previa-panel.js", "autocompletado.js", "diagnostico-vivo.js", "layout-editor.js", "deps.js",
-  "wisp.js"]) {
+  "launcher.js", "wisp.js"]) {
   const fuente = fs.readFileSync(path.join(__dirname, fichero), "utf8");
   for (const m of fuente.matchAll(/getElementById\("([^"]+)"\)/g))
     if (!ids.has(m[1])) mal(`${fichero} pide #${m[1]} y index.html no lo tiene`);

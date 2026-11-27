@@ -1120,6 +1120,18 @@
               </div>
             </div>
 
+            <details id="lado-apps" class="lado-apps">
+              <summary>Apps instaladas</summary>
+              <p id="lado-apps-sesion" class="apps-vacio-lado"></p>
+              <p id="lado-apps-estado" class="apps-vacio-lado" role="status" aria-live="polite" hidden></p>
+              <p id="lado-apps-vacias" class="apps-vacio-lado" role="status" hidden>No hay aplicaciones
+                registradas en este origen. Abre un <code>.apk</code> en el emulador para añadir la
+                primera.</p>
+              <button id="lado-apps-borrar-todas" class="lado-apps-borrar-todas" type="button"
+                      title="Borrar todas las apps registradas y sus bytes">Borrar todas</button>
+              <ul id="lado-apps-lista" class="apps-lista"></ul>
+            </details>
+
             <div id="marco-vista-lado" class="marco-previa marco-vista-lado">
               <div id="vista-tirador-oeste" class="tirador-previa tirador-oeste" data-eje="oeste"
                    role="separator" tabindex="0" aria-orientation="vertical"

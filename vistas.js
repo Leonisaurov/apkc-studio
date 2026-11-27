@@ -17,8 +17,9 @@ export const NOMBRES = {
   crear: "Inicio", pestana: "Editor", vista: "Pantalla", deps: "Dependencias",
   apps: "Aplicaciones",
 };
-// Aviso para el launcher: solo se publica al entrar en Aplicaciones, que es cuando tiene que leer
-// el registro de OPFS. No es una petición ni un estado nuevo; es el mismo cambio de vista.
+// Aviso para los launchers: se publica en cada cambio de vista, no solo al entrar en Aplicaciones,
+// porque el panel junto al teléfono vive en Pantalla y también tiene que leer el registro de OPFS.
+// No es una petición ni un estado nuevo; es el mismo cambio de vista.
 export const EVENTO_VISTA = "apkc:vista";
 
 export function mostrar(vista) {
@@ -50,8 +51,7 @@ export function mostrar(vista) {
     vistas.classList.toggle("modo-editor", vista === "pestana");
     vistas.scrollTop = 0;
   }
-  if (vista === "apps" && typeof document.dispatchEvent === "function" &&
-      typeof CustomEvent === "function") {
+  if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
     document.dispatchEvent(new CustomEvent(EVENTO_VISTA, { detail: { vista } }));
   }
 }

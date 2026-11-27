@@ -477,6 +477,47 @@ kbd {
   min-width: 0;
   min-height: 0;
 }
+
+/* El panel de apps instaladas es un hermano del teléfono en `#vista-cuerpo`: participa del
+   reparto, así que nunca se superpone al canvas. Plegado ocupa solo el sumario (44 px); abierto
+   cede 220 px de ancho a la lista, que es la única que se desplaza. */
+#lado-apps {
+  flex: 0 0 44px;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--borde2);
+  border-radius: 6px;
+  background: var(--superficie2);
+}
+#lado-apps[open] { flex-basis: 220px; }
+#lado-apps > summary {
+  flex: 0 0 auto;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 34px;
+}
+#lado-apps .apps-lista {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+  max-width: none;
+}
+#lado-apps .apps-fila > button { padding: 6px 8px; font-size: 11px; }
+#lado-apps .apps-detalle { font-size: 10px; overflow-wrap: anywhere; }
+#lado-apps .apps-vacio-lado {
+  margin: 4px 0;
+  font-size: 11px;
+  color: var(--texto-medio);
+}
+#lado-apps .lado-apps-borrar-todas { flex: 0 0 auto; align-self: flex-start; font-size: 11px; }
 .previa-modo-vista {
   position: relative;
   flex: 1 1 auto;
@@ -919,6 +960,21 @@ html.modo-telefono #vista-cuerpo .previa-marco-vista[data-modulo="previa"] {
   border: 0;
   border-radius: 0;
   background: var(--fondo);
+}
+/* En modo teléfono el panel de apps se saca del reparto: es una capa fija en la esquina, con el
+   canvas intacto debajo. Al abrirlo, el marco del teléfono cede el ancho por la izquierda para que
+   el dibujo se desplace y se encoja, nunca quede tapado. */
+html.modo-telefono #lado-apps {
+  position: fixed;
+  z-index: 90;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  width: min(260px, 42dvw);
+  max-height: 45dvh;
+  display: block;
+}
+html.modo-telefono.apps-abiertas #vista-cuerpo .previa-marco-vista[data-modulo="previa"] {
+  padding-left: min(280px, 42dvw);
 }
 html.modo-telefono #vista-cuerpo .previa-canvas-vista,
 html.modo-telefono #previa-render.pantalla-completa .previa-canvas-lateral {
@@ -2876,6 +2932,13 @@ pre {
   .previa-paleta { width: 128px; }
   .previa-propiedades { width: min(216px, calc(100% - 8px)); }
   .previa-cuerpo-vista { flex-direction: column; height: auto; }
+  /* En pantalla estrecha el panel pasa debajo del teléfono, a todo el ancho y con tope de alto.
+     `matchMedia` de `main.js` lo deja plegado al cargar; el usuario lo abre cuando lo necesita. */
+  #lado-apps {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 320px;
+  }
   .marco-vista-lado,
   .marco-vista-lado[data-alto="propio"] {
     flex: 0 0 auto;
