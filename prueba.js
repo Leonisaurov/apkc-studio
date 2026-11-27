@@ -545,8 +545,14 @@ if (process.env.APKC_PREVIEW && process.env.APK_CHATBT) {
       if (ejecucion.error) mal(nombre + " de chatbt: error=" + ejecucion.error);
       // Límite medido, no éxito limpio: el intérprete no tiene checkSelfPermission y devuelve
       // cero, así que la app entra por la rama de permiso concedido sin consultar Bluetooth.
+      // Con la entrega de permisos por callback se añade además el rastro de la petición: solo
+      // aparece cuando la ROM no concede, y es información, no un error.
+      const conocidos = [
+        /checkSelfPermission\(Ljava\/lang\/String;\)I no está en el dex ni en los stubs/,
+        /^permisos-peticion:/,
+      ];
       const nuevos = (ejecucion.avisos || []).filter(
-        (aviso) => !/checkSelfPermission\(Ljava\/lang\/String;\)I no está en el dex ni en los stubs/.test(aviso));
+        (aviso) => !conocidos.some((patron) => patron.test(aviso)));
       if (nuevos.length) mal(nombre + " de chatbt: avisos nuevos=" + JSON.stringify(nuevos));
     }
     for (const id of ["id/estado", "id/entrada", "id/enviar", "id/buscar", "id/limpiar", "id/mensajes"]) {
