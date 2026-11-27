@@ -121,6 +121,9 @@
       <button data-vista="vista" type="button" title="Pantalla" aria-label="Pantalla">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>
       </button>
+      <button data-vista="apps" type="button" title="Aplicaciones" aria-label="Aplicaciones">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>
+      </button>
       <button data-vista="deps" type="button" title="Dependencias" aria-label="Dependencias">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
       </button>
@@ -172,6 +175,7 @@
         <button class="pestana-vista activa" data-vista="crear" type="button">Inicio</button>
         <button class="pestana-vista" data-vista="pestana" type="button">Editor</button>
         <button class="pestana-vista" data-vista="vista" type="button">Pantalla</button>
+        <button class="pestana-vista" data-vista="apps" type="button">Aplicaciones</button>
         <button class="pestana-vista" data-vista="deps" type="button">Dependencias</button>
         <span class="pestanas-der"><span id="estado-pestana-cab" class="tenue"></span></span>
       </div>
@@ -1229,6 +1233,23 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <section id="apps" class="vista vista-apps">
+          <div class="bienvenida">
+            <h1>Aplicaciones instaladas</h1>
+            <p class="sub">Las apk que abras aquí quedan en el almacenamiento de esta pestaña. El
+              launcher guarda solo el nombre y la ruta: ni dibuja ni conserva modelos. Al abrir una,
+              se vuelve a ejecutar <code>apkc preview</code> sobre los bytes guardados y se comprueba
+              su SHA-256 antes de enseñar nada.</p>
+            <p class="nota" id="apps-sesion">Registro de la sesión actual.</p>
+          </div>
+
+          <p class="nota" id="apps-estado" role="status" hidden></p>
+          <p class="apps-vacio" id="apps-vacias" role="status" hidden>No hay aplicaciones
+            registradas en esta sesión. Abre un <code>.apk</code> en el emulador para añadir la
+            primera.</p>
+          <ul class="apps-lista" id="apps-lista"></ul>
         </section>
 
         <section id="deps" class="vista vista-deps">

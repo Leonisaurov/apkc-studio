@@ -1,5 +1,5 @@
-// El marco de la página: cuatro vistas (crear, editor, pantalla y dependencias), y el botón que
-// escribe el proyecto generado en OPFS y abre sus ficheros. La lógica de apkc.wasm y del editor
+// El marco de la página: cinco vistas (crear, editor, pantalla, dependencias y aplicaciones), y el
+// botón que escribe el proyecto generado en OPFS y abre sus ficheros. La lógica de apkc.wasm y del editor
 // sigue en pestana.js; aquí solo se decide qué se ve y se siembra el árbol con buildProject.
 
 import { buildProject, DESCRIPCIONES } from "./app.js";
@@ -9,42 +9,54 @@ import {
   conBloqueo, publicar, PREVIA_PANEL,
 } from "./pestana.js";
 
-(() => {
-  // cuatro vistas: Inicio, Editor, Pantalla (la vista previa a página completa) y Dependencias.
-  // `mostrar()` conmuta por id, así que basta con registrar el nombre y poner la sección hermana.
-  const NOMBRES = { crear: "Inicio", pestana: "Editor", vista: "Pantalla", deps: "Dependencias" };
+// Cinco vistas: Inicio, Editor, Pantalla (la vista previa a página completa), Dependencias y
+// Aplicaciones (el launcher de la fase II). `mostrar()` conmuta por id, así que basta con registrar
+// el nombre y poner la sección hermana. Se exporta para que el launcher conmute a Pantalla al abrir
+// una app instalada sin duplicar la lógica de las pestañas ni del `body[data-vista]`.
+export const NOMBRES = {
+  crear: "Inicio", pestana: "Editor", vista: "Pantalla", deps: "Dependencias",
+  apps: "Aplicaciones",
+};
+// Aviso para el launcher: solo se publica al entrar en Aplicaciones, que es cuando tiene que leer
+// el registro de OPFS. No es una petición ni un estado nuevo; es el mismo cambio de vista.
+export const EVENTO_VISTA = "apkc:vista";
 
-  function mostrar(vista) {
-    // Un gesto de un módulo (asa, tirador o acople) no es un cambio de vista: `data-vista` solo lo
-    // ponen los botones de navegación, así que un objeto sin id reconocido no conmuta nada (§344).
-    if (typeof vista !== "string") return;
-    if (!document.getElementById(vista)) vista = "crear";
-    for (const seccion of document.querySelectorAll("#vistas > .vista")) {
-      seccion.classList.toggle("activa", seccion.id === vista);
-    }
-    for (const boton of document.querySelectorAll("[data-vista]")) {
-      const activo = boton.dataset.vista === vista;
-      if (boton.classList.contains("pestana-vista")) boton.classList.toggle("activa", activo);
-      else boton.classList.toggle("activo", activo);
-    }
-    document.body.dataset.vista = vista;
-    // al entrar en Pantalla se repinta con el último modelo: compilar puede ocurrir con esta
-    // pestaña oculta y entonces el canvas mide cero. El panel es el ÚNICO dueño de `#vista-previa`
-    // en este momento: antes lo pintaban también `vista-previa.js` y él, con modelos distintos
-    // (el crudo y el reescalado), y a media pantalla ganaba el crudo. `vista-previa.js` sigue
-    // publicando el modelo; su pintado inicial se corrige siempre con el evento del panel.
-    if (vista === "vista" && PREVIA_PANEL && typeof PREVIA_PANEL.repintar === "function") {
-      PREVIA_PANEL.repintar();
-    }
-    const estado = document.getElementById("estado-general");
-    if (estado) estado.textContent = NOMBRES[vista] || vista;
-    const vistas = document.getElementById("vistas");
-    if (vistas) {
-      vistas.classList.toggle("modo-editor", vista === "pestana");
-      vistas.scrollTop = 0;
-    }
+export function mostrar(vista) {
+  // Un gesto de un módulo (asa, tirador o acople) no es un cambio de vista: `data-vista` solo lo
+  // ponen los botones de navegación, así que un objeto sin id reconocido no conmuta nada (§344).
+  if (typeof vista !== "string") return;
+  if (!document.getElementById(vista)) vista = "crear";
+  for (const seccion of document.querySelectorAll("#vistas > .vista")) {
+    seccion.classList.toggle("activa", seccion.id === vista);
   }
+  for (const boton of document.querySelectorAll("[data-vista]")) {
+    const activo = boton.dataset.vista === vista;
+    if (boton.classList.contains("pestana-vista")) boton.classList.toggle("activa", activo);
+    else boton.classList.toggle("activo", activo);
+  }
+  document.body.dataset.vista = vista;
+  // al entrar en Pantalla se repinta con el último modelo: compilar puede ocurrir con esta
+  // pestaña oculta y entonces el canvas mide cero. El panel es el ÚNICO dueño de `#vista-previa`
+  // en este momento: antes lo pintaban también `vista-previa.js` y él, con modelos distintos
+  // (el crudo y el reescalado), y a media pantalla ganaba el crudo. `vista-previa.js` sigue
+  // publicando el modelo; su pintado inicial se corrige siempre con el evento del panel.
+  if (vista === "vista" && PREVIA_PANEL && typeof PREVIA_PANEL.repintar === "function") {
+    PREVIA_PANEL.repintar();
+  }
+  const estado = document.getElementById("estado-general");
+  if (estado) estado.textContent = NOMBRES[vista] || vista;
+  const vistas = document.getElementById("vistas");
+  if (vistas) {
+    vistas.classList.toggle("modo-editor", vista === "pestana");
+    vistas.scrollTop = 0;
+  }
+  if (vista === "apps" && typeof document.dispatchEvent === "function" &&
+      typeof CustomEvent === "function") {
+    document.dispatchEvent(new CustomEvent(EVENTO_VISTA, { detail: { vista } }));
+  }
+}
 
+(() => {
   // La descripción de la plantilla sale de una sola fuente (app.js): el title del selector es
   // solo una pista corta y el texto completo vive aquí y en el LEEME.txt del proyecto generado.
   const selectorPlantilla = document.getElementById("plantilla");

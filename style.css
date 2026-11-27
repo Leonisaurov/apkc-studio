@@ -422,6 +422,20 @@ kbd {
 .vista { display: none; }
 .vista.activa { display: block; }
 .vista:not(.vista-editor) { padding: 22px 30px 52px; max-width: 1080px; }
+#apps-sesion { margin: 4px 0 12px; }
+.apps-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 76ch; }
+.apps-fila { border: 1px solid var(--borde2); border-radius: 4px; background: var(--superficie); }
+.apps-fila > button {
+  width: 100%; display: grid; gap: 2px; text-align: left; padding: 10px 12px;
+  border: 0; background: transparent; color: var(--texto-fuerte); cursor: pointer;
+}
+.apps-fila > button:hover:not(:disabled) { background: var(--boton-hover); }
+.apps-fila > button:disabled { opacity: .55; cursor: wait; }
+.apps-nombre { font-weight: 600; }
+.apps-detalle { font-size: 12px; color: var(--texto-medio); font-family: var(--mono); }
+.apps-fila.no-disponible { padding: 10px 12px; color: var(--tenue); opacity: .7; }
+.apps-motivo { color: var(--peligro); font-size: 12px; }
+#apps-estado:not([hidden]) { color: var(--peligro); }
 .vista-editor.activa {
   display: flex;
   flex-direction: column;

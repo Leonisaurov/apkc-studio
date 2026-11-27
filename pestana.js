@@ -512,6 +512,7 @@ const EDITOR = {
 // estado del editor ni del modelo de la vista previa.
 const PREVIA_PANEL = crearPreviaPanel({
   hospedador, proyecto: PROYECTO, estadoPestana, editor: EDITOR, conBloqueo,
+  sesion: VENTANA,
 });
 
 // Ln/Col del cursor, en la barra de estado. Se cuenta sobre el valor real, no sobre el HTML

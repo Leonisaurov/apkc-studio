@@ -44,7 +44,11 @@ import {
   leerPropiedades, escribirPropiedad, tiposRaizDisponibles, cambiarTipoRaiz,
   iconosSistema, tamanoDeTipo,
 } from "./layout-editor.js";
-import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK } from "./ultima-apk.js";
+import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
+  hashSha256 } from "./ultima-apk.js";
+// El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
+// alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
+import { registrar, EVENTO_INSTALADAS } from "./instaladas.js";
 // Geometría y constantes compartidas con los módulos flotantes (§340). Se importan, no se
 // redefinen: `paneles.js` es puro y no importa de aquí, así que no hay ciclo ESM.
 import {
@@ -796,11 +800,16 @@ export function textoDeIntercambio(cambio) {
     " · existía: " + (cambio.existia === true ? "sí" : "no");
 }
 
-export function crearPreviaPanel({ hospedador, proyecto, estadoPestana, editor, conBloqueo } = {}) {
+export function crearPreviaPanel({
+  hospedador, proyecto, estadoPestana, editor, conBloqueo, sesion,
+} = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
   // igual, como el resto del módulo.
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
+  // La sesión del registro es la de la ventana (sessionStorage), la misma que usa el editor para
+  // su undo tree. No es persistencia entre ventanas: el launcher lo dice en su vista.
+  const sesionInstaladas = sesion;
   // la caja efectiva y la que se guarda: la efectiva se recorta contra la fila, la guardada no
   const caja = { ancho: ANCHO_POR_DEFECTO, alto: null, arriba: 0 };
   const querida = { ancho: ANCHO_POR_DEFECTO, alto: null, arriba: 0 };
@@ -2657,33 +2666,29 @@ export function crearPreviaPanel({ hospedador, proyecto, estadoPestana, editor, 
     return ejecutarPreviewDe(apkActual);
   }
 
-  // Abre un `.apk` que el usuario soltó sobre el canvas del emulador. El fichero se guarda en la
-  // zona aislada de OPFS y se le pasa a `apkc preview` tal cual: el mismo comando que lee
-  // `build/app.apk`, sin descomprimir a mano ni ejecutar nada del sistema. Un apk válido pero de una
-  // app que construye sus vistas en código (sin `res/layout`) se publica como frontera con el
-  // motivo que da `preview`; no se finge una pantalla vacía. Todo el camino —carga, rechazo y
-  // error— deja su rastro en el marco del teléfono, en la línea de estado y en el registro.
-  async function abrirApkSoltada(archivo) {
-    if (!archivo) return null;
-    const nombre = String(archivo.name || "el apk");
+  // La barra de carga y el cierre de una apertura, compartidos por el arrastre y por el launcher.
+  // El resultado se apunta siempre después de pintar, porque `pintarLog` repinta la lista.
+  function prepararApertura(nombre) {
     const token = empezarProgresoApk("Abriendo " + nombre + "…");
     mensajeEmulador("Abriendo " + nombre + "…");
     registrarSoltada("Abriendo " + nombre + "…", "aviso");
-    // cierra una carga con su mensaje en los tres sitios: el marco del teléfono, la línea de estado
-    // y el registro. `pintarLog` repinta la lista cuando llega un modelo, así que el resultado se
-    // apunta siempre después de pintar.
     const fallar = async (texto) => {
       mensajeEmulador(texto);
       registrarSoltada(texto, "peligro");
       await terminarProgresoApk(token, texto, "error");
       return null;
     };
-    let bytes;
-    try {
-      bytes = new Uint8Array(await archivo.arrayBuffer());
-    } catch (e) {
-      return fallar("no se pudo leer " + nombre + ": " + (e && e.message ? e.message : e));
-    }
+    return { token, fallar };
+  }
+
+  // Abre bytes de una apk en la zona aislada y ejecuta `apkc preview` sobre ellos, tal cual: sin
+  // descomprimir a mano ni ejecutar nada del sistema. `registrarFicha` es solo del arrastre: el
+  // launcher abre una copia ya registrada y no debe volver a escribir el manifiesto.
+  // Una apk válida sin `res/layout` se publica como frontera con el motivo de `preview`; no se
+  // finge una pantalla vacía. Todo el camino deja rastro en el teléfono, el estado y el registro.
+  async function abrirBytesApk(bytes, nombre, { registrarFicha = false, etiqueta = "APK soltado",
+    token, fallar } = {}) {
+    if (!fallar) ({ token, fallar } = prepararApertura(nombre));
     const rechazo = mensajeApkRechazado(nombre, bytes);
     if (rechazo) return fallar(rechazo);
     let escrito;
@@ -2717,9 +2722,24 @@ export function crearPreviaPanel({ hospedador, proyecto, estadoPestana, editor, 
         return fallar("no se pudo abrir " + nombre + ": " + porque);
       }
       const pintado = pintarVistaPrevia(modelo);
+      if (registrarFicha) {
+        // El hash se mide AQUÍ, en la página: dentro del worker `crypto` es de solo lectura. Un
+        // fallo del registro no invalida una preview correcta, pero sí se dice en el registro.
+        try {
+          const sha256 = await hashSha256(bytes);
+          await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256, modelo,
+            archivo: nombre, conBloqueo: bloquear, fecha: new Date().toISOString() });
+          if (typeof document !== "undefined" && typeof CustomEvent === "function") {
+            document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
+          }
+        } catch (e) {
+          registrarSoltada("no se pudo registrar " + nombre + " en instaladas: " +
+            String((e && e.message) || e), "aviso");
+        }
+      }
       const ejecucion = modelo.ejecucion;
       const frontera = ejecucion && ejecucion.error ? " · código no ejecutado: " + ejecucion.error : "";
-      const resultado = "APK soltado " + nombre + ": " + textoDelModelo(modelo) + frontera;
+      const resultado = etiqueta + " " + nombre + ": " + textoDelModelo(modelo) + frontera;
       mensajeVistaPreviaRender(resultado);
       registrarSoltada(resultado, "aviso");
       await terminarProgresoApk(token, resultado, "listo");
@@ -2729,6 +2749,56 @@ export function crearPreviaPanel({ hospedador, proyecto, estadoPestana, editor, 
     } finally {
       origenPrevia = "build";
     }
+  }
+
+  async function abrirApkSoltada(archivo) {
+    if (!archivo) return null;
+    const nombre = String(archivo.name || "el apk");
+    const { token, fallar } = prepararApertura(nombre);
+    let bytes;
+    try {
+      bytes = new Uint8Array(await archivo.arrayBuffer());
+    } catch (e) {
+      return fallar("no se pudo leer " + nombre + ": " + (e && e.message ? e.message : e));
+    }
+    return abrirBytesApk(bytes, nombre,
+      { registrarFicha: true, etiqueta: "APK soltado", token, fallar });
+  }
+
+  // Abre una ficha del launcher: lee la copia de OPFS y vuelve a medir el SHA-256 en la página
+  // antes de tocar la zona de prueba. Un cambio en los bytes bloquea la apertura sin reescribir
+  // el manifiesto ni pintar una pantalla falsa. El fallo se dice también en el marco del teléfono.
+  async function abrirFicha(ficha) {
+    const nombre = String((ficha && (ficha.nombre || ficha.paquete)) || "app instalada");
+    if (!ficha || typeof ficha.ruta !== "string") {
+      fallarPreview("ficha de app sin ruta en el registro");
+      return null;
+    }
+    const preparado = prepararApertura(nombre);
+    const fallar = async (texto) => {
+      fallarPreview(texto);
+      return preparado.fallar(texto);
+    };
+    let respuesta;
+    try {
+      respuesta = await hospedador.leer(ficha.ruta);
+    } catch (e) {
+      return fallar("no se pudo leer la apk registrada: " + String((e && e.message) || e));
+    }
+    if (respuesta && respuesta.tipo === "error") {
+      return fallar("no se pudo leer la apk registrada: " + respuesta.error);
+    }
+    const leidos = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
+    if (!leidos || !leidos.length) return fallar("la ruta registrada no tiene APK");
+    const bytes = leidos instanceof Uint8Array ? leidos : new Uint8Array(leidos);
+    const esperado = String(ficha.sha256 || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(esperado)) return fallar("sin hash verificable en la ficha");
+    const medido = await hashSha256(bytes);
+    if (medido !== esperado) {
+      return fallar("hash distinto: la apk registrada cambió y no se reescribe nada");
+    }
+    return abrirBytesApk(bytes, nombre,
+      { registrarFicha: false, etiqueta: "APK de instaladas", token: preparado.token, fallar });
   }
 
   // Enciende desde la copia estable. Si no hay copia no compila por su cuenta: lo dice y se queda
@@ -5511,6 +5581,11 @@ export function crearPreviaPanel({ hospedador, proyecto, estadoPestana, editor, 
     repintar,
     // el mismo modelo escalado que pinta el canvas, para inspeccionarlo desde las pruebas CDP
     modeloParaEmulador,
+    // el modelo CRUDO de `apkc preview`, sin reescalar: es lo que compara el launcher contra la
+    // apertura directa. `modeloParaEmulador` cambia medidas y no sirve para esa comparación.
+    modeloCrudo: () => modeloActual(),
+    // abre una ficha del registro de instaladas; la usa el launcher desde la vista Aplicaciones
+    abrirFicha,
     // un clic desde fuera (la prueba de chromium): la misma orden que el puntero del canvas
     pulsar,
     // avanzar el reloj a mano sobre la sesión viva, sin tocar el guion de clics
