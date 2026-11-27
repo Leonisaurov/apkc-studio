@@ -734,6 +734,78 @@ export function nodoEnPunto(modelo, ancho, alto, x, y) {
   return elegido;
 }
 
+// La caja del pintor lleva dos escalas: `escala` manda en X y `escalaY` en Y. Solo coinciden cuando
+// el lienzo guarda la proporción de la pantalla; usar una sola para los dos ejes desplaza el
+// hit-test, el contorno y el arrastre respecto a lo que está pintado. Una caja antigua sin `escalaY`
+// cae a `escala`, igual que hace `rectsEscalados`.
+export function escalaYDe(caja) {
+  return caja && Number.isFinite(caja.escalaY) && caja.escalaY > 0 ? caja.escalaY : caja.escala;
+}
+
+// Punto del lienzo, ya en píxeles CSS corregidos del borde, pasado a dp con la caja del pintor.
+export function puntoModeloEnCaja(caja, p) {
+  if (!caja || !caja.valida || !p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+  return { x: (p.x - caja.x) / caja.escala, y: (p.y - caja.y) / escalaYDe(caja) };
+}
+
+// Coordenada del evento a píxeles CSS del lienzo. `getBoundingClientRect` incluye el borde de 1 px
+// que `clientWidth` y `clientHeight` no cuentan, así que el factor se calcula en cada eje.
+export function puntoDePunteroEn(rect, anchoCss, altoCss, clientX, clientY) {
+  const factorX = rect && rect.width > 0 && anchoCss ? anchoCss / rect.width : 1;
+  const factorY = rect && rect.height > 0 && altoCss ? altoCss / rect.height : 1;
+  return {
+    x: (clientX - (rect ? rect.left : 0)) * factorX,
+    y: (clientY - (rect ? rect.top : 0)) * factorY,
+  };
+}
+
+// Los nodos que el pintor no dibuja: `visible: false` o `visibilidad` gone/invisible ocultan también
+// a los descendientes. El hit-test aplica la misma regla para que un menú cerrado no robe la selección
+// al nodo visible que hay debajo.
+export function nodosOcultos(modelo) {
+  const ocultos = new Set();
+  const marcar = (nodo) => {
+    if (!nodo || typeof nodo !== "object" || ocultos.has(nodo)) return;
+    if (nodo.visible === false || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
+      const pila = [nodo];
+      while (pila.length) {
+        const actual = pila.pop();
+        ocultos.add(actual);
+        for (const hijo of Array.isArray(actual.hijos) ? actual.hijos : []) pila.push(hijo);
+      }
+      return;
+    }
+    for (const hijo of Array.isArray(nodo.hijos) ? nodo.hijos : []) marcar(hijo);
+  };
+  marcar(modelo && modelo.raiz);
+  return ocultos;
+}
+
+// El nodo más profundo cuyo `rect` contiene el punto. Si no hay ningún hijo bajo el punto pero el
+// punto cae dentro de la raíz, se selecciona la raíz (`[]`): su tipo, orientación, padding y fondo
+// también se editan. La raíz no se borra ni se mueve.
+export function golpeEn(modelo, x, y) {
+  const ocultos = nodosOcultos(modelo);
+  let mejor = null;
+  const dentro = (r) => r && Number.isFinite(r.ancho) && Number.isFinite(r.alto) &&
+    x >= r.x && x <= r.x + r.ancho && y >= r.y && y <= r.y + r.alto;
+  const recorrer = (nodo, ruta, profundidad) => {
+    if (ocultos.has(nodo)) return;
+    const r = nodo && nodo.rect;
+    if (profundidad > 0 && dentro(r)) {
+      if (!mejor || profundidad >= mejor.profundidad) mejor = { ruta, profundidad, nodo };
+    }
+    const hijos = nodo && Array.isArray(nodo.hijos) ? nodo.hijos : [];
+    hijos.forEach((hijo, i) => recorrer(hijo, ruta.concat(i), profundidad + 1));
+  };
+  if (modelo && modelo.raiz) recorrer(modelo.raiz, [], 0);
+  if (mejor) return mejor;
+  if (modelo && modelo.raiz && !ocultos.has(modelo.raiz) && dentro(modelo.raiz.rect)) {
+    return { ruta: [], profundidad: 0, nodo: modelo.raiz };
+  }
+  return null;
+}
+
 // La vista que ATIENDE un clic en ese punto: la más profunda que además registró el listener. Un
 // toque sobre el hijo de un contenedor con `OnClickListener` sube hasta el contenedor, como el
 // reparto de eventos del framework; si ninguna de las que contienen el punto escucha, no hay clic.
@@ -3739,11 +3811,13 @@ export function crearPreviaPanel({
   // la escritura por delante del clic, y dos EditText distintos conservan cada uno su texto.
   async function enviarEscritura(idRef, valor) {
     if (apagado || pulsando || typeof idRef !== "string" || !idRef) return null;
+    // La copia se toma ANTES de tocar el guion: si el intérprete rechaza el paso, `ejecutaGuion`
+    // lo vacía y hay que devolver los pasos anteriores sin el paso rechazado.
+    const copia = guion.map((p) => ({ ...p }));
     textosEscritos.set(idRef, valor);
     const ultimo = guion[guion.length - 1];
     if (ultimo && ultimo.tipo === "escribir" && ultimo.idRef === idRef) ultimo.valor = valor;
     else guion.push({ tipo: "escribir", idRef, valor });
-    const copia = guion.map((p) => ({ ...p }));
     const pintado = await ejecutaGuion(0, "Escribiendo en " + idRef + "…");
     if (!pintado) {
       // `ejecutaGuion` descarta el guion desde cero al fallar; aquí solo falló la escritura, así
@@ -5356,39 +5430,15 @@ export function crearPreviaPanel({
 
   function puntoDePuntero(canvas, evento) {
     const r = canvas.getBoundingClientRect();
-    // el canvas tiene borde de 1 px: `clientWidth` no lo cuenta y `rect.width` sí
-    const factor = r.width > 0 && canvas.clientWidth ? canvas.clientWidth / r.width : 1;
-    return { x: (evento.clientX - r.left) * factor, y: (evento.clientY - r.top) * factor };
+    // el canvas tiene borde de 1 px: `clientWidth`/`clientHeight` no lo cuentan y `rect` sí
+    return puntoDePunteroEn(r, canvas.clientWidth, canvas.clientHeight, evento.clientX, evento.clientY);
   }
 
   function puntoModelo(canvas, modelo, evento) {
     const caja = cajaDeCanvas(canvas, modelo);
     if (!caja.valida) return null;
-    const p = puntoDePuntero(canvas, evento);
-    return { x: (p.x - caja.x) / caja.escala, y: (p.y - caja.y) / caja.escala, caja };
-  }
-
-  // El nodo más profundo cuyo `rect` contiene el punto. Si no hay ningún hijo bajo el punto pero el
-  // punto cae dentro de la raíz, se selecciona la raíz (`[]`): su tipo, orientación, padding y fondo
-  // también se editan. La raíz no se borra ni se mueve.
-  function golpeEn(modelo, x, y) {
-    let mejor = null;
-    const dentro = (r) => r && Number.isFinite(r.ancho) && Number.isFinite(r.alto) &&
-      x >= r.x && x <= r.x + r.ancho && y >= r.y && y <= r.y + r.alto;
-    const recorrer = (nodo, ruta, profundidad) => {
-      const r = nodo && nodo.rect;
-      if (profundidad > 0 && dentro(r)) {
-        if (!mejor || profundidad >= mejor.profundidad) mejor = { ruta, profundidad, nodo };
-      }
-      const hijos = nodo && Array.isArray(nodo.hijos) ? nodo.hijos : [];
-      hijos.forEach((hijo, i) => recorrer(hijo, ruta.concat(i), profundidad + 1));
-    };
-    if (modelo && modelo.raiz) recorrer(modelo.raiz, [], 0);
-    if (mejor) return mejor;
-    if (modelo && modelo.raiz && dentro(modelo.raiz.rect)) {
-      return { ruta: [], profundidad: 0, nodo: modelo.raiz };
-    }
-    return null;
+    const dp = puntoModeloEnCaja(caja, puntoDePuntero(canvas, evento));
+    return dp ? { ...dp, caja } : null;
   }
 
   function dibujarContorno(canvas, caja, rect, guiones) {
@@ -5402,9 +5452,9 @@ export function crearPreviaPanel({
     ctx.lineWidth = 2;
     ctx.setLineDash(guiones ? [4, 3] : []);
     const x = caja.x + rect.x * caja.escala;
-    const y = caja.y + rect.y * caja.escala;
+    const y = caja.y + rect.y * escalaYDe(caja);
     const ancho = Math.max(1, rect.ancho * caja.escala);
-    const alto = Math.max(1, rect.alto * caja.escala);
+    const alto = Math.max(1, rect.alto * escalaYDe(caja));
     ctx.strokeRect(x + 1, y + 1, Math.max(1, ancho - 2), Math.max(1, alto - 2));
     ctx.restore();
   }
@@ -5484,7 +5534,7 @@ export function crearPreviaPanel({
     const r = canvas.getBoundingClientRect();
     const factor = r.width > 0 && canvas.clientWidth ? canvas.clientWidth / r.width : 1;
     moverNodo(a.ruta, ((e.clientX - a.x0) * factor) / caja.escala,
-      ((e.clientY - a.y0) * factor) / caja.escala);
+      ((e.clientY - a.y0) * factor) / escalaYDe(caja));
   }
 
   function conectarCanvasEditable() {
@@ -5517,7 +5567,7 @@ export function crearPreviaPanel({
       if (!caja.valida) return;
       const r = canvas.getBoundingClientRect();
       const factor = r.width > 0 && canvas.clientWidth ? canvas.clientWidth / r.width : 1;
-      dibujarFantasma((dx * factor) / caja.escala, (dy * factor) / caja.escala);
+      dibujarFantasma((dx * factor) / caja.escala, (dy * factor) / escalaYDe(caja));
       e.preventDefault();
     });
     document.addEventListener("pointerup", soltarCanvas);
