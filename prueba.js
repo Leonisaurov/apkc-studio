@@ -1194,6 +1194,37 @@ const hijosVisibles = rectosOcultos.filter((r) => r.id.startsWith("id/")).map((r
 if (hijosVisibles.length !== 1 || hijosVisibles[0] !== "id/visible") {
   mal("rectsEscalados no filtra las vistas ocultas: " + JSON.stringify(hijosVisibles));
 }
+
+// 6b-quater. la franja superior se deriva del árbol del modelo, sin medidas por app: gana el nodo
+// toolbar, respeta su rect escalado y cae al tema cuando el fondo es transparente (#aarrggbb).
+{
+  const caja = vistaPrevia.escalaPara({ pantalla: { ancho: 360, alto: 640 } }, 360, 640);
+  const modeloBarra = { pantalla: { ancho: 360, alto: 640 }, raiz: { tipo: "X",
+    rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "androidx.appcompat.widget.Toolbar", id: "id/toolbar", texto: "Titulo",
+        rect: { x: 0, y: 0, ancho: 360, alto: 48 }, fondo: "#112233" },
+    ] } };
+  const barra = vistaPrevia.cabeceraDeModelo(modeloBarra, caja);
+  if (!barra || barra.alto !== 48 || barra.color !== "#112233" || barra.texto !== "Titulo") {
+    mal("cabeceraDeModelo no deriva altura, color y texto del nodo toolbar: " + JSON.stringify(barra));
+  }
+  const modeloIgual = { pantalla: { ancho: 360, alto: 640 }, raiz: { tipo: "X", fondo: "#112233",
+    rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "Toolbar", id: "id/toolbar", rect: { x: 0, y: 0, ancho: 360, alto: 48 }, fondo: "#112233" },
+    ] } };
+  if (vistaPrevia.cabeceraDeModelo(modeloIgual, caja) !== null) {
+    mal("cabeceraDeModelo pinta una franja del mismo color que el fondo de la raiz");
+  }
+  const modeloTransparente = { pantalla: { ancho: 360, alto: 640 }, raiz: { tipo: "X", fondo: "#00333333",
+    rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 64 }, fondo: "#00333333" },
+    ] } };
+  const clara = vistaPrevia.cabeceraDeModelo(modeloTransparente, caja);
+  if (!clara || clara.color !== "#ffffff" || clara.alto !== 64) {
+    mal("cabeceraDeModelo no cae al tema con un fondo transparente: " + JSON.stringify(clara));
+  }
+}
+
 for (const roto of [null, Infinity, NaN, "no", {}]) {
   const r = vistaPrevia.rectsEscalados(
     { pantalla: { ancho: 10, alto: 10 }, raiz: { tipo: "X", rect: { x: roto, y: 0, ancho: 1, alto: 1 } } }, 10, 10);

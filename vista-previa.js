@@ -24,6 +24,13 @@ const NODOS_MAXIMOS = 512;
 // `Widget.Material.Button` sale #d6d7d7. Son del tema de la APP, no del editor: el lienzo
 // representa la pantalla del teléfono aunque quien lo mire esté en tema oscuro.
 const TEMA_APARATO = { fondo: "#ffffff", texto: "#30323a", boton: "#d6d7d7" };
+// La franja superior de una APK (barra de herramientas, cabecera o banda del sistema) rara vez
+// llega como un nodo pintado en el modelo aproximado: `apkc preview` no ejecuta al sistema. Se
+// deriva del propio árbol —un nodo identificado como toolbar/header cerca de y=0, o, si no lo
+// hay, el contenedor ancho de la banda alta— y se pinta encima del contenido, como pinta el
+// sistema su barra. Ni la altura, ni el color, ni el texto se fijan por app: salen del `rect`, del
+// `fondo`/`color` del nodo y del tema medido del aparato cuando el nodo no declara un color opaco.
+const ID_BARRA = /(?:^|\/)(?:toolbar|actionbar|appbar|header|statusbar|navigation|barra|cabecera)/i;
 // Los tipos que admiten teclado: los mismos de `admiteTecleo` en apkc preview y de
 // `TIPOS_CON_TECLADO` en previa-panel.js. Se repiten aquí para no crear un import circular (ese
 // módulo ya importa este); solo sirven para dar al EditText su fondo y su subrayado.
@@ -272,6 +279,68 @@ export function escalaPara(modelo, ancho, alto) {
   };
   if (![caja.escala, caja.x, caja.y, caja.ancho, caja.alto].every(Number.isFinite)) return cajaNula();
   return caja;
+}
+
+// Un color del modelo que el canvas puede rellenar. Los ocho dígitos de apkc son #aarrggbb: con
+// alfa distinto a opaco la vista no pinta nada por sí misma, así que se devuelve null para que el
+// llamante caiga al tema. `#00333333` (transparente) no puede presentarse como si fuera gris.
+function colorOpacoDe(valor) {
+  const texto = typeof valor === "string" ? valor.trim() : "";
+  if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(texto)) return null;
+  let digitos = texto.slice(1);
+  if (digitos.length === 3 || digitos.length === 4) {
+    digitos = [...digitos].map((c) => c + c).join("");
+  }
+  if (digitos.length === 8) {
+    if (digitos.slice(0, 2).toLowerCase() !== "ff") return null;
+    digitos = digitos.slice(2);
+  }
+  return digitos.length === 6 ? "#" + digitos.toLowerCase() : null;
+}
+
+// La banda superior deducida del modelo. Es pura: no lee `document` y se prueba en node. Solo
+// entra un nodo pegado al borde superior (y <= 8dp del modelo), con altura entre 8dp y la mitad
+// de la pantalla; el que lleva toolbar/header en el id o el tipo gana, y, si no hay ninguno, el
+// contenedor ancho menos profundo. El resultado lleva la altura ya escalada al lienzo, el color y
+// el texto del nodo, para que el resumen del pintor diga de dónde salió la franja.
+export function cabeceraDeModelo(modelo, caja) {
+  if (!modelo || !modelo.raiz || typeof modelo.raiz !== "object" || !caja || !caja.valida) return null;
+  const pantalla = (modelo && modelo.pantalla) || PANTALLA_POR_DEFECTO;
+  const anchoPantalla = aNumeroOFinito(pantalla.ancho) || PANTALLA_POR_DEFECTO.ancho;
+  const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
+  if (!(anchoPantalla > 0) || !(altoPantalla > 0)) return null;
+  const candidatos = [];
+  for (const { nodo, profundidad } of nodosAplanados(modelo)) {
+    if (!nodo || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") continue;
+    const r = nodo.rect;
+    if (!r || typeof r !== "object") continue;
+    const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y);
+    const ancho = aNumeroOFinito(r.ancho), alto = aNumeroOFinito(r.alto);
+    if ([x, y, ancho, alto].some((v) => v === null)) continue;
+    if (y > 8 || alto < 8 || alto > altoPantalla / 2) continue;
+    const porId = ID_BARRA.test(String(nodo.id || "")) || ID_BARRA.test(String(nodo.tipo || ""));
+    if (!porId && (profundidad === 0 || ancho < anchoPantalla * 0.7)) continue;
+    candidatos.push({ nodo, profundidad, y, alto, porId,
+      fondo: colorOpacoDe(nodo.fondo) || colorOpacoDe(nodo.color) });
+  }
+  if (!candidatos.length) return null;
+  candidatos.sort((a, b) => (Number(b.porId) - Number(a.porId)) ||
+    (a.profundidad - b.profundidad) || (b.alto - a.alto));
+  const elegido = candidatos[0];
+  const fondoRaiz = colorOpacoDe(modelo.raiz.fondo) || colorOpacoDe(modelo.raiz.color);
+  // Si la barra y el fondo de la raíz son el mismo color opaco, no hay franja que dibujar: un
+  // relleno extra solo taparía el borde del marco sin acercarse a lo que pinta el aparato.
+  if (elegido.fondo && fondoRaiz && elegido.fondo === fondoRaiz) return null;
+  const color = elegido.fondo || fondoRaiz || TEMA_APARATO.fondo;
+  const altoDp = Math.min(elegido.y + elegido.alto, altoPantalla / 2);
+  return {
+    altoDp,
+    alto: Math.max(1, altoDp * caja.escala),
+    color,
+    texto: textoDeNodo(elegido.nodo),
+    id: String(elegido.nodo.id || ""),
+    tipo: String(elegido.nodo.tipo || ""),
+  };
 }
 
 // Aplica los mínimos medidos del botón al MODELO, antes de cualquier reescalado. Es una copia:
@@ -917,6 +986,10 @@ export function pintarModelo(canvas, modelo, medir) {
   const colorIcono = colorDominante(modelo.icono && modelo.icono.imagen);
   ctx.fillStyle = fondoRaiz || colorIcono || TEMA_APARATO.fondo;
   ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
+  // La franja superior se calcula aquí y se pinta al terminar los nodos: los colores de apkc son
+  // #aarrggbb y el canvas los lee como #rrggbbaa, así que el fondo semitransparente de la raíz
+  // taparía una banda dibujada antes del bucle.
+  const cabecera = cabeceraDeModelo(modelo, marcoRect);
   ctx.strokeStyle = borde;
   ctx.lineWidth = 1;
   ctx.strokeRect(marcoRect.x + 0.5, marcoRect.y + 0.5, marcoRect.ancho - 1, marcoRect.alto - 1);
@@ -1075,12 +1148,20 @@ export function pintarModelo(canvas, modelo, medir) {
   if (regionesCompuestas.length) {
     const paleta = paletaDeComposicion();
     filasCompuestas = pintarFilasCompuestas(ctx, regionesCompuestas, marcoRect, paleta, dpr);
-    const cabecera = cabeceraDeLista(modelo);
-    if (cabecera) {
-      cabecerasCompuestas = pintarCabeceraCompuesta(ctx, cabecera, marcoRect, paleta, dpr);
+    const cabeceraLista = cabeceraDeLista(modelo);
+    if (cabeceraLista) {
+      cabecerasCompuestas = pintarCabeceraCompuesta(ctx, cabeceraLista, marcoRect, paleta, dpr);
     }
   }
   ctx.restore();
+  // El sistema dibuja su franja por encima del contenido de la actividad: el `y=0` del modelo es
+  // el borde de la barra, no el del área de contenido. Por eso se pinta al final y con la escala
+  // del marco; el clip ya se cerró, pero el rect de la franja no sale del marco.
+  if (cabecera) {
+    ctx.fillStyle = cabecera.color;
+    ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho,
+      Math.min(cabecera.alto, marcoRect.alto));
+  }
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.
   const resumen = rects.slice(0, 40).filter((r) => r.tipo).map((r) => (r.id ? r.tipo + " · " + r.id : r.tipo)).join(", ");
@@ -1089,7 +1170,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    cabecera, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
 }
 
