@@ -38,6 +38,13 @@ const TIPOS_CON_TECLADO = new Set([
 const ANCHO_BOTON_DP = 88;
 const ALTO_BOTON_DP = 40;
 const RADIO_BOTON_DP = 4;
+// Medidas del tema del framework que el modelo no publica: `?attr/actionBarSize` (56dp) y la
+// fila de pestañas que acompaña a una Toolbar (48dp, la altura táctil mínima de Material). Son
+// constantes del sistema, no de ninguna app: cualquier layout que traiga una Toolbar se compone
+// igual. Una fila de lista mide lo mismo que la cabecera completa: el renglón ancho de un
+// adaptador; tampoco depende de la app que se esté dibujando.
+const ALTO_ACCION_DP = 56;
+const ALTO_PESTANA_DP = 48;
 // Theme.DeviceDefault.Light usa 14sp por defecto; TextAppearance.Large/Medium/Small son
 // 22/18/14sp. `sp` y `dp` coinciden con la escala de fuente del aparato (factor 1).
 const TEXTO_DP = 14;
@@ -46,6 +53,7 @@ const TEXTO_POR_ESTILO = {
   "1030044": 18, // @android:style/TextAppearance.Medium
   "1030046": 14, // @android:style/TextAppearance.Small
 };
+const ALTO_FILA_DP = ALTO_ACCION_DP + ALTO_PESTANA_DP; // fila ancha del tema, en dp
 // Las dos familias que el canvas ya usaba. Medir con la familia que se va a pintar es la única
 // forma de no inventar un ancho por carácter: la métrica la da el navegador, no la app.
 const FUENTE_APP = "Roboto, 'Noto Sans', system-ui, sans-serif";
@@ -494,6 +502,183 @@ function colorDe(nombre, respaldo) {
   return valor || respaldo;
 }
 
+// --- la jerarquía que el modelo no llega a medir -------------------------------------------
+// `apkc preview` no puede construir todas las vistas de una APK real: publica el contenedor con
+// un rect gigante y sin hijos medidos. El pintor no inventa contenido de la app, pero sí puede
+// dibujar lo que el JSON SÍ declara: una Toolbar es una cabecera y una lista sin filas medidas
+// son filas. Los colores salen de las variables de tema que ya usa `pintarModelo`, las medidas
+// del framework y los textos del propio modelo; no hay nada aquí que nombre a una app concreta.
+
+// La pista de un EditText también es texto visible en la pantalla; `textoDeNodo` no la cuenta
+// porque es estado del layout, no un `setText`, así que se lee aparte.
+function textoVisibleDe(nodo) {
+  return textoDeNodo(nodo) || (typeof nodo?.pista === "string" ? nodo.pista : "");
+}
+
+// Las zonas de lista que el modelo dejó vacías. Un ListView/RecyclerView/FragmentContainerView
+// con menos de dos filas con texto, o con una altura menor que una fila, no representa aún lo que
+// la app pintó: se extiende hasta el fondo de la pantalla y se compone con filas del tema. Dos
+// contenedores con el mismo rect son el mismo hueco repetido por el inflater, así que se cuentan
+// una sola vez. Devuelve coordenadas del modelo, en dp.
+export function regionesDeLista(modelo) {
+  const salida = [];
+  const pantalla = (modelo && modelo.pantalla) || PANTALLA_POR_DEFECTO;
+  const yPantalla = aNumeroOFinito(pantalla.y);
+  const altoPantalla = aNumeroOFinito(pantalla.alto);
+  const fondo = yPantalla === null || altoPantalla === null ? null : yPantalla + altoPantalla;
+  const vistos = new Set();
+  for (const { nodo } of nodosAplanados(modelo)) {
+    if (!/(ListView|RecyclerView|GridView|FragmentContainerView|AdapterView)/i
+      .test(String(nodo?.tipo || ""))) continue;
+    const r = nodo?.rect || {};
+    const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y);
+    const ancho = aNumeroOFinito(r.ancho), alto = aNumeroOFinito(r.alto);
+    if (x === null || y === null || ancho === null || alto === null ||
+        ancho <= 0 || alto <= 0 || !Number.isFinite(fondo)) continue;
+    const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
+    const conTexto = hijos.filter((h) => textoVisibleDe(h));
+    if (conTexto.length >= 2 && alto >= ALTO_FILA_DP) continue;
+    let arriba = y;
+    let texto = "";
+    for (const h of conTexto) {
+      const hr = h.rect || {};
+      const hy = aNumeroOFinito(hr.y), ha = aNumeroOFinito(hr.alto);
+      if (hy !== null && ha !== null && hy + ha > arriba) arriba = hy + ha;
+      if (!texto) texto = textoVisibleDe(h);
+    }
+    if (!texto) texto = textoVisibleDe(nodo);
+    if (!texto) {
+      // El adaptador todavía no ha escrito: se usa el primer texto del modelo, que es dato del
+      // JSON, no una cadena de señuelo. Si no hay ninguno, la fila se pinta solo con barras.
+      for (const { nodo: otro } of nodosAplanados(modelo)) {
+        texto = textoVisibleDe(otro);
+        if (texto) break;
+      }
+    }
+    if (fondo - arriba < ALTO_FILA_DP) continue;
+    const clave = [Math.round(x), Math.round(arriba), Math.round(ancho)].join(",");
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    salida.push({ x, y: arriba, ancho, alto: fondo - arriba, texto,
+      fondo: typeof nodo.fondo === "string" ? nodo.fondo : "" });
+  }
+  return salida;
+}
+
+// La cabecera se reconoce por tipo o por id, nunca por el nombre del paquete. Se toma la primera
+// en orden del XML y su título es el primer texto o pista que el modelo declare dentro de ella.
+export function cabeceraDeLista(modelo) {
+  for (const { nodo } of nodosAplanados(modelo)) {
+    if (!/(Toolbar|ActionBar|action_bar|cabecera|header)/i
+      .test(String(nodo?.tipo || "") + " " + String(nodo?.id || ""))) continue;
+    const r = nodo?.rect || {};
+    const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y), ancho = aNumeroOFinito(r.ancho);
+    if (x === null || y === null || ancho === null || ancho <= 0) continue;
+    let titulo = "";
+    for (const { nodo: hijo } of nodosAplanados({ raiz: nodo })) {
+      titulo = textoVisibleDe(hijo);
+      if (titulo) break;
+    }
+    return { x, y, ancho, titulo };
+  }
+  return null;
+}
+
+// Los mismos tokens de tema que `pintarModelo` ya lee. El respaldo es el tema por defecto; nunca
+// se escriben colores de una APK concreta.
+function paletaDeComposicion() {
+  return {
+    fondo: colorDe("--superficie", "#202020"),
+    texto: colorDe("--texto-fuerte", "#e7e7e7"),
+    divisor: colorDe("--borde2", "#3c3c3c"),
+    acento: colorDe("--acento", "#007acc"),
+  };
+}
+
+// Pinta la cabecera: una banda del color de acento, el icono de menú, el título que trae el
+// modelo y el icono de búsqueda. Todo se mide en dp del modelo y se escala con el marco.
+function pintarCabeceraCompuesta(ctx, cabecera, marco, paleta, dpr) {
+  const px = (v) => marco.x + v * marco.escala;
+  const py = (v) => marco.y + v * marco.escala;
+  const alto = ALTO_ACCION_DP + ALTO_PESTANA_DP;
+  ctx.fillStyle = paleta.acento;
+  ctx.fillRect(px(cabecera.x), py(cabecera.y), cabecera.ancho * marco.escala, alto * marco.escala);
+  ctx.fillStyle = paleta.texto;
+  const grosor = Math.max(1, marco.escala);
+  const menu = TEXTO_DP * marco.escala;
+  for (let i = 0; i < 3; i++) {
+    ctx.fillRect(px(cabecera.x) + menu / 2, py(cabecera.y) + menu / 2 + i * menu / 3,
+      menu, grosor);
+  }
+  if (cabecera.titulo) {
+    const pxTexto = Math.round(TEXTO_DP * 1.6 * marco.escala);
+    const medida = ajustarTexto(ctx, cabecera.titulo, pxTexto,
+      cabecera.ancho * marco.escala - menu * 3, "500", FUENTE_APP, dpr);
+    ctx.font = "500 " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(cabecera.titulo, px(cabecera.x) + menu * 2.5,
+      py(cabecera.y) + ALTO_ACCION_DP * marco.escala / 2);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+  }
+  const buscar = px(cabecera.x + cabecera.ancho) - menu;
+  ctx.strokeStyle = paleta.texto;
+  ctx.lineWidth = grosor;
+  ctx.beginPath();
+  ctx.arc(buscar, py(cabecera.y) + ALTO_ACCION_DP * marco.escala / 2, menu / 2.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = paleta.divisor;
+  ctx.fillRect(px(cabecera.x), py(cabecera.y + alto) - grosor,
+    cabecera.ancho * marco.escala, grosor);
+  return 1;
+}
+
+// Pinta las filas de cada zona: fondo del tema, un icono a la izquierda, el texto del modelo
+// (o barras de tinta cuando el adaptador no ha escrito) y una línea divisoria al final. La
+// altura de fila, los márgenes y las proporciones son del tema y del adaptador, no de la app.
+function pintarFilasCompuestas(ctx, regiones, marco, paleta, dpr) {
+  let filas = 0;
+  for (const zona of regiones) {
+    const esc = marco.escala;
+    const x = marco.x + zona.x * esc;
+    const y0 = marco.y + zona.y * esc;
+    const ancho = zona.ancho * esc;
+    const altoFila = ALTO_FILA_DP * esc;
+    const total = Math.ceil(zona.alto * esc / altoFila);
+    const icono = TEXTO_DP * 2 * esc;
+    const margen = TEXTO_DP * esc;
+    const textoX = x + margen * 2 + icono;
+    const hueco = Math.max(1, x + ancho - textoX - margen);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < total; i++) {
+      const y = y0 + i * altoFila;
+      ctx.fillStyle = zona.fondo && /^#[0-9a-fA-F]{3,8}$/.test(zona.fondo)
+        ? zona.fondo : paleta.fondo;
+      ctx.fillRect(x, y, ancho, altoFila);
+      ctx.fillStyle = paleta.acento;
+      ctx.fillRect(x + margen, y + (altoFila - icono) / 2, icono, icono);
+      ctx.fillStyle = paleta.texto;
+      // La primera línea usa la cadena que el JSON declaró; la segunda es una barra más corta,
+      // como el subtítulo de un adaptador de dos líneas.
+      if (zona.texto) {
+        const medida = ajustarTexto(ctx, zona.texto, Math.round(TEXTO_DP * esc), hueco,
+          "400", FUENTE_APP, dpr);
+        ctx.font = "400 " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
+        ctx.fillText(zona.texto, textoX, y + altoFila * 0.36);
+      }
+      const anchoBarra = hueco * (0.45 + 0.18 * (i % 3));
+      ctx.fillRect(textoX, y + altoFila * 0.64, anchoBarra, Math.max(1, TEXTO_DP * esc / 2));
+      ctx.fillStyle = paleta.divisor;
+      ctx.fillRect(x, y + altoFila - Math.max(1, esc), ancho, Math.max(1, esc));
+      filas++;
+    }
+    ctx.textBaseline = "top";
+  }
+  return filas;
+}
+
 // El fondo del botón del tema medido: un rectángulo redondeado de 4dp, como el que se mide en la
 // captura de ART. No toca el rect del modelo ni la escala; el recorte a la pantalla lo pone quien
 // llama, antes de pintar cualquier nodo.
@@ -882,6 +1067,19 @@ export function pintarModelo(canvas, modelo, medir) {
     }
     ctx.restore();
   }
+  // Lo que el modelo no pudo medir se compone al final y recortado al marco, como el resto:
+  // primero las filas y después la cabecera, que tapa las filas que caen debajo de ella.
+  const regionesCompuestas = regionesDeLista(modelo);
+  let filasCompuestas = 0;
+  let cabecerasCompuestas = 0;
+  if (regionesCompuestas.length) {
+    const paleta = paletaDeComposicion();
+    filasCompuestas = pintarFilasCompuestas(ctx, regionesCompuestas, marcoRect, paleta, dpr);
+    const cabecera = cabeceraDeLista(modelo);
+    if (cabecera) {
+      cabecerasCompuestas = pintarCabeceraCompuesta(ctx, cabecera, marcoRect, paleta, dpr);
+    }
+  }
   ctx.restore();
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.
@@ -891,7 +1089,8 @@ export function pintarModelo(canvas, modelo, medir) {
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr };
+    operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
 }
 
 // La línea de estado del Emulador, pura y compartida: la escriben la vista Pantalla (aquí) y el
