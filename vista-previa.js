@@ -319,6 +319,49 @@ function colorOpacoDe(valor) {
   return digitos.length === 6 ? "#" + digitos.toLowerCase() : null;
 }
 
+// Una banda del modelo es la cabecera de la actividad (y no la del sistema) cuando trae hijos
+// medidos y visibles: repintarla al final taparía los botones y el título que el propio JSON ya
+// declara dentro. La franja del sistema no trae descendientes: solo la historia de la vista.
+function cabeceraConContenidoMedido(nodo) {
+  return (Array.isArray(nodo?.hijos) ? nodo.hijos : []).some((hijo) => {
+    if (!hijo || hijo.visible === false || hijo.visibilidad === "gone" ||
+        hijo.visibilidad === "invisible") return false;
+    const r = hijo.rect || {};
+    return aNumeroOFinito(r.ancho) !== null && aNumeroOFinito(r.alto) !== null &&
+      aNumeroOFinito(r.ancho) > 0 && aNumeroOFinito(r.alto) > 0;
+  });
+}
+
+// La decoración del sistema que el framebuffer del cell añade alrededor de la actividad. `apkc
+// preview` no ejecuta al sistema, así que no la publica: la captura canónica del Gestor mide dos
+// bandas negras, 48px arriba y 24px abajo sobre 640px de alto (gestor-oraculo/gestor-3.png y el
+// oráculo de paridad, § del frente gestor-render). Es una HIPÓTESIS falsable, no un dato de la
+// app: solo se compone cuando el modelo trae una cabecera medida, porque en ese caso la franja
+// sintetizada no puede hacer las veces de barra del sistema sin tapar la cabecera real.
+const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24 };
+function decorDelSistema(modelo, caja) {
+  if (!modelo || !modelo.raiz || !caja || !caja.valida) return null;
+  const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
+  const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
+  if (!(altoPantalla > 0)) return null;
+  const conCabeceraMedida = nodosAplanados(modelo).some(({ nodo }) => {
+    const r = nodo && nodo.rect;
+    if (!r || aNumeroOFinito(r.y) === null || aNumeroOFinito(r.y) > 8) return false;
+    if (!ID_BARRA.test(String(nodo.id || "") + " " + String(nodo.tipo || ""))) return false;
+    // Un Toolbar que ocupa toda la pantalla no es una franja: es el contenido. La misma cota que
+    // `cabeceraDeModelo` evita que el decor se añada a una app que ya dibuja hasta el borde.
+    return cabeceraConContenidoMedido(nodo) && aNumeroOFinito(r.alto) !== null &&
+      aNumeroOFinito(r.alto) >= 8 && aNumeroOFinito(r.alto) <= altoPantalla / 2;
+  });
+  if (!conCabeceraMedida) return null;
+  const escala = caja.alto / altoPantalla;
+  return {
+    color: DECORO_SISTEMA.color,
+    arriba: Math.max(1, Math.round(DECORO_SISTEMA.arriba * escala)),
+    abajo: Math.max(1, Math.round(DECORO_SISTEMA.abajo * escala)),
+  };
+}
+
 // La banda superior deducida del modelo. Es pura: no lee `document` y se prueba en node. Solo
 // entra un nodo pegado al borde superior (y <= 8dp del modelo), con altura entre 8dp y la mitad
 // de la pantalla; el que lleva toolbar/header en el id o el tipo gana, y, si no hay ninguno, el
@@ -341,6 +384,7 @@ export function cabeceraDeModelo(modelo, caja) {
     if (y > 8 || alto < 8 || alto > altoPantalla / 2) continue;
     const porId = ID_BARRA.test(String(nodo.id || "")) || ID_BARRA.test(String(nodo.tipo || ""));
     if (!porId && (profundidad === 0 || ancho < anchoPantalla * 0.7)) continue;
+    if (cabeceraConContenidoMedido(nodo)) continue;
     candidatos.push({ nodo, profundidad, y, alto, porId,
       fondo: colorOpacoDe(nodo.fondo) || colorOpacoDe(nodo.color) });
   }
@@ -987,9 +1031,7 @@ export function pintarModelo(canvas, modelo, medir) {
   ctx.clearRect(0, 0, ancho, alto);
 
   const fondo = colorDe("--superficie", "#202020");
-  const borde = colorDe("--borde", "#2b2b2b");
   const bordeFuerte = colorDe("--borde2", "#3c3c3c");
-  const acento = colorDe("--acento", "#007acc");
   const tinta = colorDe("--texto-fuerte", "#e7e7e7");
   // El lienzo representa la pantalla del aparato: si el modelo declaró fondo en su raíz, ese manda.
   const tema = temaDerivado(modelo);
@@ -1016,33 +1058,37 @@ export function pintarModelo(canvas, modelo, medir) {
   // #aarrggbb y el canvas los lee como #rrggbbaa, así que el fondo semitransparente de la raíz
   // taparía una banda dibujada antes del bucle.
   const cabecera = cabeceraDeModelo(modelo, marcoRect);
-  ctx.strokeStyle = borde;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(marcoRect.x + 0.5, marcoRect.y + 0.5, marcoRect.ancho - 1, marcoRect.alto - 1);
+  const decor = decorDelSistema(modelo, marcoRect);
+  const bajada = decor ? decor.arriba : 0;
+  // El marco no lleva contorno de editor: el canvas es la pantalla del aparato y en ella no hay
+  // ningún borde de selección. Antes el acento del editor dibujaba dos líneas azules que Droidloom
+  // no pinta y que contaban como tinta ajena en la comparación con la captura del cell.
 
   const rects = rectsEscalados(modelo, ancho, alto);
   ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   ctx.textBaseline = "top";
   // Todo lo que represente la pantalla va recortado a su marco. Sin este clip, un nodo que se sale
   // por la derecha (el quinto botón de la plantilla Notas, en x=359…447dp) pintaba su gris sobre
-  // el editor, fuera de los 360dp de la pantalla. El borde del marco se pintó antes, sin recortar.
+  // el editor, fuera de los 360dp de la pantalla.
   ctx.save();
   ctx.beginPath();
-  ctx.rect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
+  // Con decoración del sistema, la actividad queda entre las dos bandas: su y=0 se pinta debajo
+  // de la barra superior y su último renglón por encima de la inferior, sin duplicar ninguna capa.
+  ctx.rect(marcoRect.x, marcoRect.y + bajada, marcoRect.ancho,
+    Math.max(1, marcoRect.alto - bajada - (decor ? decor.abajo : 0)));
   ctx.clip();
+  ctx.translate(0, bajada);
   let operacionesPintadas = 0;
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, minPx: null, maxPx: null };
   for (const r of rects) {
-    // el nodo raíz es el contenedor de toda la pantalla: se marca con el acento, no se rellena,
-    // salvo que el layout le haya dado un fondo
+    // el nodo raíz es el contenedor de toda la pantalla: solo se rellena si el layout le dio fondo
     if (r.profundidad === 0) {
       if (r.fondo) {
         ctx.fillStyle = r.fondo;
         ctx.fillRect(r.x, r.y, r.ancho, r.alto);
       }
-      ctx.strokeStyle = acento;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, r.alto - 2));
+      // La raíz no se perfila: su contorno era azul del editor y el aparato no lo dibuja. El fondo
+      // que el layout declare se respeta igual; sin fondo se ve el tema derivado del modelo.
       // una vista propia puede ser la raíz del layout: su `onDraw` se pinta igual, recortado a la
       // pantalla como el de cualquier otro nodo
       if (r.dibujo) {
@@ -1118,6 +1164,7 @@ export function pintarModelo(canvas, modelo, medir) {
     // OPFS del proyecto; las dos formas se pintan aquí, sin URL ni ruta fija.
     const enLinea = esImagenEnLinea(r.imagen);
     const bitmap = enLinea ? imagenDePixeles(r.imagen) : null;
+    let xTextoFinal = xTexto;
     if (bitmap && typeof ctx.drawImage === "function") {
       const iw = bitmap.width || 1, ih = bitmap.height || 1;
       // La densidad del recurso (o la del icono de la app, 160 por defecto) fija su tamaño
@@ -1127,7 +1174,14 @@ export function pintarModelo(canvas, modelo, medir) {
       const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
       const escalaImagen = Math.min(r.ancho / iw, r.alto / ih, topeW / iw, topeH / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
-      ctx.drawImage(bitmap, r.x + (r.ancho - w) / 2, r.y + (r.alto - h) / 2, w, h);
+      // Un renglón con imagen y texto es un `ImageView` junto a un `TextView` (las filas del
+      // Gestor): el icono va a la izquierda y la etiqueta detrás, no al revés. Ningún píxel se
+      // inventa: solo se coloca el bitmap que el propio nodo trae en el JSON.
+      const conEtiqueta = !!r.texto && !r.boton;
+      const xImagen = conEtiqueta ? r.x + r.relleno.izq * escalaTexto
+        : r.x + (r.ancho - w) / 2;
+      if (conEtiqueta) xTextoFinal = xImagen + w + 6 * escalaTexto;
+      ctx.drawImage(bitmap, xImagen, r.y + (r.alto - h) / 2, w, h);
     } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
       const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
       const escalaImagen = Math.min(r.ancho / iw, r.alto / ih);
@@ -1170,10 +1224,10 @@ export function pintarModelo(canvas, modelo, medir) {
       const centro = r.y + (sinAltura ? altoTexto / 2 : r.alto / 2);
       if (medida.medido && medida.sube !== null && medida.baja !== null) {
         ctx.textBaseline = "alphabetic";
-        ctx.fillText(visible, xTexto, centro + (medida.sube - medida.baja) / 2);
+        ctx.fillText(visible, xTextoFinal, centro + (medida.sube - medida.baja) / 2);
       } else {
         ctx.textBaseline = "middle";
-        ctx.fillText(visible, xTexto, centro);
+        ctx.fillText(visible, xTextoFinal, centro);
       }
       ctx.globalAlpha = 1;
       ctx.textAlign = "left";
@@ -1183,6 +1237,13 @@ export function pintarModelo(canvas, modelo, medir) {
       if (medida.recortado) metricasTexto.recortados++;
       metricasTexto.minPx = metricasTexto.minPx === null ? medida.px : Math.min(metricasTexto.minPx, medida.px);
       metricasTexto.maxPx = metricasTexto.maxPx === null ? medida.px : Math.max(metricasTexto.maxPx, medida.px);
+    }
+    // El divisor de una fila con icono y etiqueta sale del rect que el modelo ya midió y del color
+    // de borde del tema: el cell lo pinta bajo cada renglón de la lista, sin capas repetidas ni
+    // contenido nuevo. Se dibuja dentro del recorte del nodo, sobre su borde inferior.
+    if (r.imagen && visibleTexto && r.alto >= 10) {
+      ctx.fillStyle = bordeFuerte;
+      ctx.fillRect(r.x, r.y + altoTexto - 2, r.ancho, Math.max(1, marcoRect.escala));
     }
     ctx.restore();
   }
@@ -1200,13 +1261,24 @@ export function pintarModelo(canvas, modelo, medir) {
     }
   }
   ctx.restore();
-  // El sistema dibuja su franja por encima del contenido de la actividad: el `y=0` del modelo es
-  // el borde de la barra, no el del área de contenido. Por eso se pinta al final y con la escala
-  // del marco; el clip ya se cerró, pero el rect de la franja no sale del marco.
+  // La franja del sistema va encima del contenido: `cabeceraDeModelo` solo devuelve una banda sin
+  // hijos medidos, así que no tapa ninguna cabecera de la app con botones o título propios. Se pinta
+  // al final y con la escala del marco; el rect de la franja no sale del marco.
   if (cabecera) {
+    ctx.save();
+    ctx.translate(0, bajada);
     ctx.fillStyle = cabecera.color;
     ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho,
-      Math.min(cabecera.alto, marcoRect.alto));
+      Math.min(cabecera.alto, marcoRect.alto - bajada));
+    ctx.restore();
+  }
+  // Las bandas del sistema se pintan al final, como la franja de la cabecera: son decoración del
+  // framebuffer, no contenido de la app. El color y las medidas vienen de `decorDelSistema`.
+  if (decor) {
+    ctx.fillStyle = decor.color;
+    ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, decor.arriba);
+    ctx.fillRect(marcoRect.x, marcoRect.y + marcoRect.alto - decor.abajo,
+      marcoRect.ancho, decor.abajo);
   }
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.
@@ -1216,7 +1288,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    cabecera, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
 }
 

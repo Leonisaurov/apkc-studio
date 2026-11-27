@@ -32,9 +32,22 @@ export function esImagenEnLinea(imagen) {
 // `document` (pruebas de node) o con medidas que no se pueden usar, devuelve null.
 export function imagenDePixeles(imagen) {
   if (!esImagenEnLinea(imagen) || typeof document === "undefined") return null;
-  const ancho = Number(imagen.ancho), alto = Number(imagen.alto);
+  let ancho = Number(imagen.ancho), alto = Number(imagen.alto);
+  const longitud = imagen.pixeles.length;
+  // `apkc preview` publica el ancho y el alto ya escalados a la densidad de la APK, pero el array
+  // de píxeles llega en la rejilla original del drawable (el `drawable/folder` del Gestor declara
+  // 128x128 y trae 4096 píxeles, que es una rejilla de 64x64). Exigir que coincidan descartaba el
+  // recurso entero y dejaba en su sitio el marcador punteado de «recurso sin decodificar». Cuando
+  // el número de píxeles es cuadrado perfecto, esa raíz es la rejilla real que el modelo entregó:
+  // se usa para construir el bitmap y la densidad declarada sigue fijando su tamaño en dp.
+  if (longitud !== ancho * alto) {
+    const lado = Math.round(Math.sqrt(longitud));
+    if (!Number.isInteger(ancho) || !Number.isInteger(alto) || lado * lado !== longitud) return null;
+    ancho = lado;
+    alto = lado;
+  }
   if (!Number.isInteger(ancho) || !Number.isInteger(alto) || ancho <= 0 || alto <= 0 ||
-      ancho * alto > PIXELES_MAXIMOS || imagen.pixeles.length !== ancho * alto) return null;
+      ancho * alto > PIXELES_MAXIMOS) return null;
   const lienzo = document.createElement("canvas");
   lienzo.width = ancho;
   lienzo.height = alto;
