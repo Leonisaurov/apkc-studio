@@ -5239,8 +5239,10 @@ public final class R {
         mal("la sección #deps no contiene #" + id);
       }
     }
-    if (bloqueDeps.includes('id="wisp-aviso"')) {
-      mal("el diálogo #wisp-aviso tiene que quedar fuera de la sección #deps");
+    for (const id of ["wisp-aviso", "wisp-general-aviso"]) {
+      if (bloqueDeps.includes('id="' + id + '"')) {
+        mal("el diálogo #" + id + " tiene que quedar fuera de la sección #deps");
+      }
     }
     // deps.js viaja en el shell del service worker o la recarga sin red se queda sin módulo
     if (!fs.readFileSync(path.join(__dirname, "sw.js"), "utf8").includes('"./deps.js"')) {
@@ -5422,6 +5424,37 @@ public final class R {
     recordada.desactivar();
     if (almacen.datos.size !== 0 || recordada.decidido() !== true) {
       mal("«Desactivar» no borra la elección recordada y la deja decidida en la sesión");
+    }
+
+    // F3: dos avisos, dos claves y ninguna herencia entre niveles.
+    const dosNiveles = wispMod.crearEleccion({ almacen });
+    dosNiveles.decidir(true, { recordar: true });
+    if (dosNiveles.decididoGeneral() || dosNiveles.activoGeneral()) {
+      mal("aceptar Maven hereda el consentimiento general");
+    }
+    dosNiveles.decidirGeneral(true, { recordar: true });
+    if (almacen.datos.get(wispMod.CLAVE_ELECCION) !== "activo" ||
+        almacen.datos.get(wispMod.CLAVE_ELECCION_GENERAL) !== "activo") {
+      mal("los dos consentimientos no se guardan en claves distintas");
+    }
+    if (!wispMod.crearEleccion({ almacen }).activoGeneral()) {
+      mal("el consentimiento general recordado no se recupera al arrancar");
+    }
+    const sinHerencia = wispMod.crearEleccion({ almacen });
+    sinHerencia.decidirGeneral(false, { recordar: false });
+    if (!sinHerencia.activo() || sinHerencia.activoGeneral() || almacen.datos.size !== 2) {
+      mal("rechazar general sin recordar tocó Maven o escribió en localStorage");
+    }
+    sinHerencia.desactivar();
+    if (almacen.datos.size !== 0 || sinHerencia.decidido() !== true ||
+        sinHerencia.decididoGeneral() !== true || sinHerencia.activoGeneral()) {
+      mal("«Desactivar» no borra las dos claves ni deja ambos niveles decididos y apagados");
+    }
+    almacen.datos.clear();
+    const sinRecordarGeneral = wispMod.crearEleccion({ almacen });
+    sinRecordarGeneral.decidirGeneral(true, { recordar: false });
+    if (almacen.datos.size !== 0 || !sinRecordarGeneral.activoGeneral()) {
+      mal("«activar general para esta sesión» escribe en localStorage o no enciende el nivel");
     }
 
     // el contrato con el núcleo: sin él no se abre nada; con él se le pasan relay, coordenada y
@@ -5814,16 +5847,24 @@ public final class R {
         mal("el aviso de WISP no dice: «" + frase + "»");
       }
     }
-    // Fase I: la red del teléfono emulado usa esta misma puerta fail-closed, no una segunda. El aviso
-    // nombra el relay propio y autoalojado, quién ve el tráfico y que rechazar no tiene consecuencias.
-    const fraseRed = wispMod.AVISO.find((frase) => frase.includes("wss://wisp.dolci-vita.link/wisp/"));
-    if (!fraseRed) mal("AVISO no nombra el relay propio de la red del emulador");
-    if (!textoAviso.includes(fraseRed.replace(/\s+/g, " ").trim())) {
-      mal("el aviso no dice: «" + fraseRed + "»");
+    // F3: el aviso Maven ya no promete internet general; ese permiso tiene su propio aviso.
+    if (/teléfono emulado|autoalojado|wss:\/\/wisp\.dolci-vita\.link\/wisp\//.test(textoAviso)) {
+      mal("el aviso Maven sigue prometiendo internet general");
     }
-    for (const parte of ["túnel TCP", "teléfono emulado", "autoalojado", "servicio externo",
-      "operador del relay", "extremos de la red", "sin consecuencias"]) {
-      if (!fraseRed.includes(parte)) mal("el aviso de la red del emulador no dice «" + parte + "»");
+    for (const parte of ["repo1.maven.org:443", "repo.maven.apache.org:443",
+      "El acceso general a internet queda cerrado y necesita su propio aviso",
+      "Rechazar deja Resolver leyendo deps-index.json del propio origen"]) {
+      if (!textoAviso.includes(parte)) mal("el aviso Maven no dice «" + parte + "»");
+    }
+    const desdeGeneral = html.indexOf('id="wisp-general-aviso"');
+    const hastaGeneral = desdeGeneral < 0 ? -1 : html.indexOf("</dialog>", desdeGeneral);
+    const textoGeneral = (desdeGeneral >= 0 && hastaGeneral > desdeGeneral)
+      ? html.slice(desdeGeneral, hastaGeneral).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() : "";
+    if (!textoGeneral) mal("index.html no tiene el diálogo #wisp-general-aviso");
+    for (const frase of wispMod.AVISO_GENERAL) {
+      if (!textoGeneral.includes(frase.replace(/\s+/g, " ").trim())) {
+        mal("el aviso general no dice: «" + frase + "»");
+      }
     }
     // el sentido nuevo se dice explícitamente y el viejo no queda duplicado
     if (!/repo1\.maven\.org/.test(textoAviso)) mal("el aviso no nombra el host repo1.maven.org");
@@ -5837,8 +5878,9 @@ public final class R {
       mal("#wisp-cas-estado no dice que las CAs oficiales vienen del sitio");
     }
     for (const id of ["wisp-aviso", "wisp-aviso-activar", "wisp-aviso-cancelar", "wisp-recordar",
-      "wisp-estado", "wisp-activar", "wisp-desactivar", "wisp-selector", "wisp-relay", "wisp-url",
-      "wisp-url-estado", "wisp-cas", "wisp-cas-huella", "wisp-cas-estado"]) {
+      "wisp-general-aviso", "wisp-general-activar", "wisp-general-cancelar", "wisp-general-recordar",
+      "wisp-general-estado", "wisp-estado", "wisp-activar", "wisp-desactivar", "wisp-selector",
+      "wisp-relay", "wisp-url", "wisp-url-estado", "wisp-cas", "wisp-cas-huella", "wisp-cas-estado"]) {
       if (!ids.has(id)) mal("index.html no tiene el id del módulo WISP #" + id);
     }
     // el selector nace plegado: sin opt-in no hay nada que elegir
@@ -5879,13 +5921,23 @@ public final class R {
     }
     for (const id of ["wisp-estado", "wisp-activar", "wisp-desactivar", "wisp-selector",
       "wisp-relay", "wisp-url", "wisp-url-estado", "wisp-aviso", "wisp-recordar",
-      "wisp-cas", "wisp-cas-huella", "wisp-cas-estado"]) {
+      "wisp-cas", "wisp-cas-huella", "wisp-cas-estado", "wisp-general-activar",
+      "wisp-general-cancelar", "wisp-general-recordar", "wisp-general-estado"]) {
       porId[id] = nodo();
     }
     // el velo de carga vive en el shell, pero `conCarga` lo enciende desde el panel de deps
     porId["cargando"] = nodo();
     porId["cargando-texto"] = nodo();
     porId["wisp-aviso"].open = false;
+    // El segundo diálogo se falsifica con `showModal` y con sus oyentes capturados: así la prueba
+    // puede cerrarlo por «Cancelar» exactamente como lo cerraría un clic en la página.
+    const escuchasGenerales = {};
+    porId["wisp-general-aviso"] = nodo({
+      open: false,
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+      addEventListener(nombre, fn) { escuchasGenerales[nombre] = fn; },
+    });
     porId["wisp-relay"].appendChild = function (hijo) { this.children.push(hijo); };
     globalThis.document = {
       getElementById: (id) => porId[id] || null,
@@ -5921,6 +5973,59 @@ public final class R {
       if (panelWisp.relayActual() !== "wss://wisp.dolci-vita.link/wisp/") {
         mal("con el módulo activo, relayActual no devuelve la URL precargada");
       }
+
+      // F3: Maven aceptado no hereda el permiso general; la URL general no sale del selector.
+      if (panelWisp.decididoGeneral() || panelWisp.activoGeneral()) {
+        mal("el panel hereda el consentimiento general del permiso Maven");
+      }
+      let relayGeneralCerrado = "";
+      try { relayGeneralCerrado = panelWisp.relayActual("general"); }
+      catch (e) { relayGeneralCerrado = String(e && e.message ? e.message : e); }
+      if (!/acceso general a internet desactivado/.test(relayGeneralCerrado)) {
+        mal("relayActual(\"general\") entregó una URL sin consentimiento: " + relayGeneralCerrado);
+      }
+      if (!/cerrado/.test(String(porId["wisp-general-estado"].textContent))) {
+        mal("#wisp-general-estado no dice que el acceso general está cerrado");
+      }
+      // Cero sockets falsificados: abrir y rechazar el aviso general no conecta al relay.
+      const socketOriginal = globalThis.WebSocket;
+      let socketsGenerales = 0;
+      globalThis.WebSocket = class {
+        constructor(url) { socketsGenerales++; throw new Error("socket inesperado: " + url); }
+      };
+      try {
+        const promesaGeneral = panelWisp.asegurarDecision("general");
+        if (porId["wisp-general-aviso"].open !== true) {
+          mal("asegurarDecision(\"general\") no abrió #wisp-general-aviso");
+        }
+        escuchasGenerales.cancel({ preventDefault() {} });
+        if (await promesaGeneral !== false) mal("rechazar el aviso general no devolvió false");
+        if (panelWisp.decididoGeneral() !== true || panelWisp.activoGeneral() !== false) {
+          mal("rechazar el aviso general no quedó registrado como decisión cerrada");
+        }
+        let generalTrasRechazo = "";
+        try { generalTrasRechazo = panelWisp.relayActual("general"); }
+        catch (e) { generalTrasRechazo = String(e && e.message ? e.message : e); }
+        if (!/acceso general a internet desactivado/.test(generalTrasRechazo)) {
+          mal("el relay general sigue disponible tras rechazar el aviso: " + generalTrasRechazo);
+        }
+      } finally {
+        globalThis.WebSocket = socketOriginal;
+      }
+      if (socketsGenerales !== 0) {
+        mal("rechazar el aviso general abrió " + socketsGenerales + " socket(s)");
+      }
+      if (porId["wisp-general-aviso"].open !== false) mal("el aviso general no se cerró al rechazarlo");
+      // Aceptar general devuelve la URL fija y no cambia la decisión Maven.
+      panelWisp.decidirGeneral(true);
+      if (panelWisp.relayActual("general") !== wispMod.URL_RELAY_GENERAL) {
+        mal("con general activo, relayActual(\"general\") no devuelve la URL canónica general");
+      }
+      if (!panelWisp.activo() || panelWisp.relayActual() !== "wss://wisp.dolci-vita.link/wisp/") {
+        mal("aceptar el aviso general cambió el permiso Maven");
+      }
+      panelWisp.decidirGeneral(false);
+
       porId["wisp-url"].value = "";
       if (porId["wisp-relay"].children.length !== 6) {
         mal("el selector de relays no lista los 6 conocidos: " + porId["wisp-relay"].children.length);

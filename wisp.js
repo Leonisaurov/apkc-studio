@@ -14,6 +14,10 @@ import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
 
 export const RUTA_RELAYS = "./wisp-relays.json";
 export const CLAVE_ELECCION = "apkc-studio/wisp";
+// El consentimiento general tiene su propia clave: Maven no autoriza internet y general no autoriza
+// Maven. Ninguna de las dos se escribe sin «recordar».
+export const CLAVE_ELECCION_GENERAL = "apkc-studio/wisp/general";
+export const URL_RELAY_GENERAL = "wss://wisp.dolci-vita.link/wisp-general/";
 export const VERSION_RELAYS = 1;
 // Identificador del contrato con el núcleo. Cambiarlo obliga a cambiar el núcleo y esta página a
 // la vez: no se negocia una forma a medias.
@@ -118,64 +122,90 @@ export async function cargarRelays({ fetchImpl, ruta } = {}) {
 
 // --- la elección de la persona ----------------------------------------------------------------
 
-// Solo hay dos valores guardados, y solo si la persona marcó «recordar»: por defecto no se escribe
-// nada en localStorage.
-export function leerEleccion(almacen) {
+// Solo hay dos valores guardados por nivel, y solo si la persona marcó «recordar»: por defecto no se
+// escribe nada en localStorage. Las dos claves se leen por separado: una decisión dice solo de su
+// nivel y no se hereda de la otra.
+export function leerEleccion(almacen, clave = CLAVE_ELECCION) {
   if (!almacen || typeof almacen.getItem !== "function") return "";
   try {
-    const valor = almacen.getItem(CLAVE_ELECCION);
+    const valor = almacen.getItem(clave);
     return valor === "activo" || valor === "inactivo" ? valor : "";
   } catch (e) { return ""; }
 }
 
-function guardarEleccion(almacen, valor) {
+function guardarEleccion(almacen, valor, clave = CLAVE_ELECCION) {
   if (!almacen || typeof almacen.setItem !== "function") return false;
-  try { almacen.setItem(CLAVE_ELECCION, valor); return true; }
+  try { almacen.setItem(clave, valor); return true; }
   catch (e) { return false; }
 }
 
-function borrarEleccion(almacen) {
+function borrarEleccion(almacen, clave = CLAVE_ELECCION) {
   if (!almacen || typeof almacen.removeItem !== "function") return false;
-  try { almacen.removeItem(CLAVE_ELECCION); return true; }
+  try { almacen.removeItem(clave); return true; }
   catch (e) { return false; }
 }
 
-// El estado del módulo en esta pestaña. `decidir` fija la elección de la sesión y, solo si
-// `recordar`, la deja escrita para la próxima visita.
+// El estado de los dos niveles en esta pestaña. `decidir`/`decidirGeneral` fijan la elección de la
+// sesión y, solo si `recordar`, la dejan escrita para la próxima visita. El estado general vive en
+// el mismo objeto de elección: no hay una segunda instancia que escriba nada al arrancar.
 export function crearEleccion({ almacen } = {}) {
   const guardada = leerEleccion(almacen);
+  const guardadaGeneral = leerEleccion(almacen, CLAVE_ELECCION_GENERAL);
   const estado = {
     decidido: !!guardada,
     activo: guardada === "activo",
     origen: guardada ? "recordada en este navegador" : "sin decisión",
   };
+  const estadoGeneral = {
+    decidido: !!guardadaGeneral,
+    activo: guardadaGeneral === "activo",
+    origen: guardadaGeneral ? "recordada en este navegador" : "sin decisión",
+  };
+  const fijar = (destino, usar, recordar, clave) => {
+    destino.activo = !!usar;
+    destino.decidido = true;
+    destino.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
+    if (recordar) guardarEleccion(almacen, destino.activo ? "activo" : "inactivo", clave);
+    return destino.activo;
+  };
   return {
     estado,
+    estadoGeneral,
     activo: () => estado.activo,
     decidido: () => estado.decidido,
+    activoGeneral: () => estadoGeneral.activo,
+    decididoGeneral: () => estadoGeneral.decidido,
     decidir(usar, { recordar = false } = {}) {
-      estado.activo = !!usar;
-      estado.decidido = true;
-      estado.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
-      if (recordar) guardarEleccion(almacen, estado.activo ? "activo" : "inactivo");
-      return estado.activo;
+      return fijar(estado, usar, recordar, CLAVE_ELECCION);
     },
-    // «Desactivar» apaga el módulo y borra lo recordado: si la persona lo apagó a mano, la próxima
-    // visita vuelve a preguntar en vez de resucitar la elección vieja.
+    decidirGeneral(usar, { recordar = false } = {}) {
+      return fijar(estadoGeneral, usar, recordar, CLAVE_ELECCION_GENERAL);
+    },
+    // «Desactivar» apaga los dos niveles y borra lo recordado: si la persona lo apagó a mano, la
+    // próxima visita vuelve a preguntar en vez de resucitar una elección vieja.
     desactivar() {
       estado.activo = false;
       estado.decidido = true;
       estado.origen = "solo esta sesión";
+      estadoGeneral.activo = false;
+      estadoGeneral.decidido = true;
+      estadoGeneral.origen = "solo esta sesión";
       borrarEleccion(almacen);
+      borrarEleccion(almacen, CLAVE_ELECCION_GENERAL);
       return false;
     },
     olvidar() {
       borrarEleccion(almacen);
+      borrarEleccion(almacen, CLAVE_ELECCION_GENERAL);
       estado.decidido = false;
       estado.activo = false;
       estado.origen = "sin decisión";
+      estadoGeneral.decidido = false;
+      estadoGeneral.activo = false;
+      estadoGeneral.origen = "sin decisión";
     },
     guardada: () => leerEleccion(almacen),
+    guardadaGeneral: () => leerEleccion(almacen, CLAVE_ELECCION_GENERAL),
   };
 }
 
@@ -465,10 +495,20 @@ export const AVISO = [
   "Puedes aportar tu propio PEM local como override; el relay no aporta CAs.",
   "Si el núcleo TLS propio no está en esta compilación, el contenido viaja en claro por el relay y cualquiera en su camino puede leerlo o sustituirlo.",
   "Los relays de la lista son de terceros y no están auditados.",
-  "Si más adelante pides internet para el teléfono emulado, esta misma decisión abre el túnel TCP a " +
-    "wss://wisp.dolci-vita.link/wisp/, un relay WISP propio y autoalojado: es un servicio externo, " +
-    "el tráfico lo ve el operador del relay y los extremos de la red, no el sitio; puedes rechazarlo " +
-    "sin consecuencias y el emulador sigue funcionando sin red.",
+  "Este aviso autoriza solo repo1.maven.org:443 y repo.maven.apache.org:443. " +
+    "El acceso general a internet queda cerrado y necesita su propio aviso. " +
+    "Rechazar deja Resolver leyendo deps-index.json del propio origen.",
+];
+
+// El segundo aviso, para internet general. No deriva del de Maven: cada uno abre su propia puerta
+// y se guarda en su propia clave. El destino es fijo y no se lee del selector de relays de Maven.
+export const AVISO_GENERAL = [
+  "Este aviso es independiente del de Maven: no deriva del permiso Maven y puede rechazarse sin consecuencias.",
+  "El destino es wss://wisp.dolci-vita.link/wisp-general/, un túnel TCP sobre WebSocket.",
+  "El túnel permite cualquier host público por TLS en el puerto 443.",
+  "Se rechazan IP literales, loopback, rangos privados, link-local y otros puertos.",
+  "El relay ve a qué host te conectas y los extremos ven el tráfico.",
+  "Rechazar no tiene consecuencias: Resolver sigue leyendo deps-index.json del propio origen.",
 ];
 
 // --- el panel ---------------------------------------------------------------------------------
@@ -491,6 +531,9 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
   const urlEstado = porId("wisp-url-estado");
   const aviso = porId("wisp-aviso");
   const recordar = porId("wisp-recordar");
+  const avisoGeneral = porId("wisp-general-aviso");
+  const recordarGeneral = porId("wisp-general-recordar");
+  const estadoGeneral = porId("wisp-general-estado");
   const casEntrada = porId("wisp-cas");
   const casHuella = porId("wisp-cas-huella");
   const casEstado = porId("wisp-cas-estado");
@@ -499,6 +542,7 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
   let cargando = null;
   let cargaError = "";
   let resolverAviso = null;
+  let resolverAvisoGeneral = null;
   // El `File` de CAs ya validado (`{ pem, huella, nombre, bytes }`) o null. Se lee del disco al
   // elegirlo; si no hay, `resolverPorWisp` usa el bundle oficial incrustado. El payload que recibe
   // el núcleo es uno u otro.
@@ -511,7 +555,16 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
     estadoTexto.classList.toggle("bien", clase === "bien");
   };
 
+  // El estado general se pinta aparte: el permiso Maven nunca lo enciende ni lo apaga.
+  const pintarGeneral = () => {
+    if (!estadoGeneral) return;
+    estadoGeneral.textContent = eleccion.activoGeneral()
+      ? "acceso general a internet autorizado por su propio aviso: el túnel usa " + URL_RELAY_GENERAL
+      : "acceso general a internet cerrado: necesita su propio aviso, no deriva del permiso Maven";
+  };
+
   const pintar = () => {
+    pintarGeneral();
     const activo = eleccion.activo();
     if (selector) selector.hidden = !activo;
     if (botonDesactivar) botonDesactivar.hidden = !activo;
@@ -594,12 +647,56 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
     });
   };
 
-  const asegurarDecision = async () => {
-    if (eleccion.decidido()) return eleccion.activo();
-    return abrirAviso();
+  // El aviso general se cierra sin tocar la lista de relays ni cargarla: aceptar internet no abre
+  // ningún socket por sí mismo y no hereda ni cambia la decisión Maven.
+  const cerrarAvisoGeneral = (usar) => {
+    const persistir = !!(recordarGeneral && recordarGeneral.checked);
+    eleccion.decidirGeneral(usar, { recordar: persistir });
+    if (avisoGeneral && typeof avisoGeneral.close === "function" && avisoGeneral.open) avisoGeneral.close();
+    const pendiente = resolverAvisoGeneral;
+    resolverAvisoGeneral = null;
+    pintarGeneral();
+    if (typeof pendiente === "function") pendiente(usar);
+    return usar;
   };
 
-  const relayActual = () => {
+  const abrirAvisoGeneral = () => {
+    if (!avisoGeneral || typeof avisoGeneral.showModal !== "function") {
+      return Promise.resolve(false);
+    }
+    if (recordarGeneral) recordarGeneral.checked = false;
+    return new Promise((resolver) => {
+      resolverAvisoGeneral = resolver;
+      try { avisoGeneral.showModal(); }
+      catch (e) { resolverAvisoGeneral = null; resolver(false); }
+    });
+  };
+
+  // Sin argumento sigue siendo Maven, que es lo que llaman `deps.js` y las pruebas existentes. El
+  // nivel «general» tiene su propia puerta: Maven aceptado nunca la abre.
+  const asegurarDecision = async (nivel = "maven") => {
+    if (nivel === "maven") {
+      if (eleccion.decidido()) return eleccion.activo();
+      return abrirAviso();
+    }
+    if (nivel === "general") {
+      if (eleccion.decididoGeneral()) return eleccion.activoGeneral();
+      return abrirAvisoGeneral();
+    }
+    throw new Error("nivel de consentimiento WISP desconocido: " + JSON.stringify(nivel));
+  };
+
+  const relayActual = (nivel = "maven") => {
+    if (nivel === "general") {
+      // La URL general es fija y no sale del selector de relays: el permiso Maven no la autoriza.
+      if (!eleccion.activoGeneral()) {
+        throw new Error("acceso general a internet desactivado: hay que pasar por asegurarDecision(\"general\") antes de leer el relay");
+      }
+      return URL_RELAY_GENERAL;
+    }
+    if (nivel !== "maven") {
+      throw new Error("nivel de consentimiento WISP desconocido: " + JSON.stringify(nivel));
+    }
     // Garantía del contrato, no del llamador: el campo puede estar precargado con el relay
     // propio, pero mientras el módulo esté apagado no se devuelve ninguna URL.
     if (!eleccion.activo()) throw new Error("módulo WISP desactivado: hay que pasar por asegurarDecision() antes de leer el relay");
@@ -694,6 +791,20 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
   if (botonAceptar) botonAceptar.addEventListener("click", (evento) => { if (evento) evento.preventDefault(); cerrarAviso(true); });
   if (botonCancelar) botonCancelar.addEventListener("click", (evento) => { if (evento) evento.preventDefault(); cerrarAviso(false); });
   if (aviso) aviso.addEventListener("cancel", (evento) => { evento.preventDefault(); cerrarAviso(false); });
+  const botonGeneralAceptar = porId("wisp-general-activar");
+  const botonGeneralCancelar = porId("wisp-general-cancelar");
+  if (botonGeneralAceptar) botonGeneralAceptar.addEventListener("click", (evento) => {
+    if (evento) evento.preventDefault();
+    cerrarAvisoGeneral(true);
+  });
+  if (botonGeneralCancelar) botonGeneralCancelar.addEventListener("click", (evento) => {
+    if (evento) evento.preventDefault();
+    cerrarAvisoGeneral(false);
+  });
+  if (avisoGeneral) avisoGeneral.addEventListener("cancel", (evento) => {
+    evento.preventDefault();
+    cerrarAvisoGeneral(false);
+  });
 
   // Antes de pintar, la lista puede venir de «recordar elección»: se carga ya, y sigue siendo una
   // petición del propio origen (el módulo está activo por decisión previa de la persona).
@@ -701,13 +812,16 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
   if (eleccion.activo()) cargar().catch(() => { /* el aviso ya lo dice */ });
 
   return {
-    asegurarDecision, abrirAviso, relayActual, cargar,
+    asegurarDecision, abrirAviso, abrirAvisoGeneral, relayActual, cargar,
     activo: () => eleccion.activo(),
     decidido: () => eleccion.decidido(),
+    activoGeneral: () => eleccion.activoGeneral(),
+    decididoGeneral: () => eleccion.decididoGeneral(),
     desactivar: () => { eleccion.desactivar(); cas = null; pintar(); },
     relays: () => relays,
     eleccion,
     pintar,
+    pintarGeneral,
     // El contrato de CAs: el `File` elegido (o, si no hay, el bundle oficial del propio origen)
     // se pasa al núcleo como `{pem, huella}`.
     casActual: () => cas,
@@ -720,6 +834,13 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
       const activo = eleccion.decidir(usar, opciones);
       pintar();
       if (activo) cargar().catch(() => { /* el panel ya lo dice */ });
+      return activo;
+    },
+    // Fija el consentimiento general sin diálogo: lo usan las pruebas y un enganche futuro que ya
+    // haya preguntado por su cuenta. Nunca toca la lista de relays ni abre un socket.
+    decidirGeneral: (usar, opciones) => {
+      const activo = eleccion.decidirGeneral(usar, opciones);
+      pintarGeneral();
       return activo;
     },
   };

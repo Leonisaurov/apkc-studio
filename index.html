@@ -1287,6 +1287,8 @@
               <p class="nota" id="wisp-estado" role="status" aria-live="polite">módulo desactivado:
                 Resolver solo lee <code>deps-index.json</code> del propio origen y no hace ninguna
                 petición fuera de él.</p>
+              <p class="nota" id="wisp-general-estado" role="status" aria-live="polite">acceso general
+                a internet cerrado: necesita su propio aviso, no deriva del permiso Maven.</p>
               <div class="acciones">
                 <button id="wisp-activar" type="button">Activar el módulo WISP…</button>
                 <button id="wisp-desactivar" type="button" hidden>Desactivar</button>
@@ -1500,10 +1502,9 @@
     <p>Si el núcleo TLS propio no está en esta compilación, el contenido viaja en claro por el relay
       y cualquiera en su camino puede leerlo o sustituirlo.</p>
     <p>Los relays de la lista son de terceros y no están auditados.</p>
-    <p>Si más adelante pides internet para el teléfono emulado, esta misma decisión abre el túnel TCP a
-      wss://wisp.dolci-vita.link/wisp/, un relay WISP propio y autoalojado: es un servicio externo,
-      el tráfico lo ve el operador del relay y los extremos de la red, no el sitio; puedes rechazarlo
-      sin consecuencias y el emulador sigue funcionando sin red.</p>
+    <p>Este aviso autoriza solo <code>repo1.maven.org:443</code> y
+      <code>repo.maven.apache.org:443</code>. El acceso general a internet queda cerrado y necesita
+      su propio aviso. Rechazar deja Resolver leyendo <code>deps-index.json</code> del propio origen.</p>
   </div>
   <label class="dialogo-check">
     <input type="checkbox" id="wisp-recordar">
@@ -1515,6 +1516,28 @@
   </div>
   <p class="nota">Cancelar deja el módulo apagado y Resolver sigue leyendo solo
     <code>deps-index.json</code> del propio origen.</p>
+</dialog>
+
+<dialog id="wisp-general-aviso" class="dialogo-sdk" aria-labelledby="wisp-general-titulo"
+        aria-describedby="wisp-general-cuerpo">
+  <h2 id="wisp-general-titulo">Antes de dar acceso general a internet</h2>
+  <div id="wisp-general-cuerpo">
+    <p>Este aviso es independiente del de Maven: no deriva del permiso Maven y puede rechazarse sin consecuencias.</p>
+    <p>El destino es <code>wss://wisp.dolci-vita.link/wisp-general/</code>, un túnel TCP sobre WebSocket.</p>
+    <p>El túnel permite cualquier host público por TLS en el puerto 443.</p>
+    <p>Se rechazan IP literales, loopback, rangos privados, link-local y otros puertos.</p>
+    <p>El relay ve a qué host te conectas y los extremos ven el tráfico.</p>
+    <p>Rechazar no tiene consecuencias: Resolver sigue leyendo <code>deps-index.json</code> del propio origen.</p>
+  </div>
+  <label class="dialogo-check">
+    <input type="checkbox" id="wisp-general-recordar">
+    Recordar elección: sin marcar, la decisión vale solo para esta sesión y no se guarda nada.
+  </label>
+  <div class="acciones">
+    <button id="wisp-general-activar" class="primario" type="button">Activar para esta sesión</button>
+    <button id="wisp-general-cancelar" type="button">Cancelar</button>
+  </div>
+  <p class="nota">Rechazar deja cerrado el acceso general; el permiso Maven sigue limitado a sus dos hosts.</p>
 </dialog>
 
 <div id="paleta" class="paleta" hidden role="dialog" aria-modal="true" aria-label="Paleta de comandos">
