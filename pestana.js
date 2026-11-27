@@ -107,7 +107,12 @@ const hospedador = (() => {
     worker.onmessage = (e) => {
       senalDeVida();
       if (e.data && e.data.tipo === "salida") {
-        if (alSalir) alSalir(String(e.data.texto || ""));
+        if (alSalir) {
+          // Un fallo al pintar el trozo (Trusted Types, consola rota) no puede cortar el
+          // manejador de mensajes ni quedar como error sin capturar: se deja constancia y sigue.
+          try { alSalir(String(e.data.texto || "")); }
+          catch (error) { falloSilencioso("salida", error); }
+        }
         return;
       }
       if (e.data && e.data.tipo === "aviso") {
@@ -2637,8 +2642,10 @@ async function correr(argv, opciones = {}) {
   // la salida llega trozo a trozo: se pinta ya y la última línea hace de fase en la barra, sin
   // inventar porcentajes que apkc no imprime
   hospedador.escucharSalida((texto) => {
-    recibido += texto.length;
+    // Se cuenta lo que se ha podido escribir, no lo que llegó: si escribir lanza, `recibido` no
+    // crece y el `slice` final vuelve a incluir el trozo, así que no se pierde salida.
     CONSOLA.escribir(texto);
+    recibido += texto.length;
     const lineas = texto.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split("\n").filter((l) => l.trim());
     const ultima = lineas[lineas.length - 1];
     if (ocupado && ultima) ocupado.textContent = "apkc: " + ultima.trim().slice(0, 70);
@@ -3580,9 +3587,17 @@ async function compilarCon(k, tipo, opciones = {}) {
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
     const r = await correr(argv, { build: tipo });
     // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
-    // resultado, que es lo que la persona mira cuando vuelve a la pestaña
-    if (!r || r.codigo !== 0) nota("la compilación falló; el motivo está en la consola");
-    else nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
+    // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
+    // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
+    // dejar el código del build anterior en la barra.
+    if (!r || r.tipo !== "terminado" || r.codigo === undefined) {
+      noCompile(r && r.error ? r.error : "la orden no terminó");
+      nota("la compilación falló; el motivo está en la consola");
+    } else if (r.codigo !== 0) {
+      nota("la compilación falló; el motivo está en la consola");
+    } else {
+      nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
+    }
     if (r && r.codigo === 0) {
       await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
       await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
