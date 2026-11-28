@@ -2207,6 +2207,34 @@ if (!fuenteGate.includes('EXIGIR_PESTANA: "1"')) {
   }
 }
 
+// Un build que no arranca debe decir «no compilé»; las preferencias sembradas con claves
+// heredadas o arrays falsos deben caer al respaldo seguro.
+{
+  const fuentePestana = fs.readFileSync(path.join(__dirname, "pestana.js"), "utf8");
+  const inicioCompilar = fuentePestana.indexOf("const r = await correr(argv, { build: tipo });");
+  const bloqueCompilar = fuentePestana.slice(
+    inicioCompilar,
+    fuentePestana.indexOf("if (r && r.codigo === 0)", inicioCompilar));
+  if (!/r\.tipo !== "terminado"/.test(bloqueCompilar) || !/noCompile\(/.test(bloqueCompilar)) {
+    mal("compilarCon no marca «no compilé» cuando la orden no terminó");
+  }
+  if (!/CONSOLA\.escribir\(texto\);\s*\n\s*recibido \+= texto\.length;/.test(fuentePestana)) {
+    mal("`recibido` se cuenta antes de escribir");
+  }
+  if (!/try \{ alSalir\(String\(e\.data\.texto/.test(fuentePestana)) mal("alSalir sin try/catch");
+  if (!/Array\.isArray\(dato\.tabs\)/.test(fuentePestana) ||
+      !/Array\.isArray\(dato\.abiertos\)/.test(fuentePestana)) {
+    mal("leerPersistencia no valida las arrays antes de restaurar");
+  }
+  if (!/Object\.hasOwn\(API_NOMBRES, pref\)/.test(fuentePestana)) {
+    mal("la preferencia de API acepta claves heredadas");
+  }
+  const fuenteTemas = fs.readFileSync(path.join(__dirname, "temas.js"), "utf8");
+  if (!/Object\.hasOwn\(permitidos, valor\)/.test(fuenteTemas)) {
+    mal("temas.js acepta claves heredadas como tema o fuente");
+  }
+}
+
 const esperadosTexto = [
   ["preview", "--sesion", "s1", "--pulsar", "id/enviar"],
   ["preview", "--sesion", "s1", "--escribir", "0x7f010001/Ana"],
