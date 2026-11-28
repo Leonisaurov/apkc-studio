@@ -1248,10 +1248,17 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const tituloConPadre = ID_TITULO.test(String(nodo.id || "")) &&
       /match_parent/i.test(String(nodo.ancho || ""));
     const disponibleDp = tituloConPadre ? anchosLibres.get(nodo) : null;
+    // La misma geometría de marca que reserva el pintor se descuenta al medir: sin esto la
+    // etiqueta se reparte con todo el ancho del rect y, al desplazarla para dejar sitio a la
+    // casilla o al círculo, su cola queda cortada por el recorte. `marcado` no altera el hueco.
+    const marca = geometriaMarca({ tipo: nodo.tipo, marcado: nodo.marcado, relleno,
+      x: x * unidad, y: y * unidad, ancho: anchoDp * unidad, alto: altoDp * unidad }, unidad);
+    const huecoMarca = marca && marca.hueco ? marca.hueco : 0;
     // Con `wrap_content` o `match_parent` el ancho lo dicta el padre y el propio texto, no la
     // estimación del rect. Con un ancho fijo sí se parte al sp medido.
-    const hueco = creceAncho || (disponibleDp !== undefined && disponibleDp !== null) ? Infinity
+    const huecoBase = creceAncho || (disponibleDp !== undefined && disponibleDp !== null) ? Infinity
       : Math.max(0, anchoDp * unidad - (relleno.izq + relleno.der) * unidad);
+    const hueco = Number.isFinite(huecoBase) ? Math.max(0, huecoBase - huecoMarca) : huecoBase;
     const medida = partirTextoEnLineas(medidor, visibleTexto,
       apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
       { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo), densidad: dpr,
@@ -2204,9 +2211,12 @@ export function pintarModelo(canvas, modelo, medir) {
       visible = r.mayusculas ? visibleTexto.toUpperCase() : visibleTexto;
       simbolos = r.boton ? simbolosDeBoton(visible) : null;
       // El mismo criterio que en `modeloConLineas`: sin ancho impuesto el texto manda (el rect ya
-      // se ensanchó al preparar el modelo); con una medida fija, el hueco escalado limita el reparto.
-      const hueco = r.creceAncho ? Infinity
+      // se ensanchó al preparar el modelo); con una medida fija, el hueco escalado limita el
+      // reparto. La marca ya desplazó la tinta, así que su hueco tampoco cuenta aquí.
+      const huecoBase = r.creceAncho ? Infinity
         : Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
+      const hueco = Number.isFinite(huecoBase)
+        ? Math.max(0, huecoBase - (marca && marca.hueco ? marca.hueco : 0)) : huecoBase;
       xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
       if (marca && marca.hueco) xTexto += r.boton ? marca.hueco / 2 : marca.hueco;
       if (!medida || simbolos) {
