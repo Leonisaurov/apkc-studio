@@ -445,7 +445,8 @@ const fallido = await evaluar(`
   const resultado = {
     decision: permisos.leerDecision(id),
     concedidos: PREVIA_PANEL.permisosConcedidos(),
-    argv: window.__dialogoArgv[window.__dialogoArgv.length - 1] || [],
+    // Con --rom puede haber más de un lanzamiento: se devuelven todos los de este vuelo.
+    argv: window.__dialogoArgv.slice(argvAntes),
     lineas: window.__lineasVistas,
     abierto: dlg.open,
   };
@@ -453,7 +454,8 @@ const fallido = await evaluar(`
   return resultado;
 `);
 comprueba("F1: la relanzada fallida sí entrega el permiso en el argv",
-  !!fallido && banderasDe(fallido.argv).includes("android.permission.BLUETOOTH_CONNECT"),
+  !!fallido && Array.isArray(fallido.argv) &&
+  fallido.argv.some((a) => banderasDe(a).includes("android.permission.BLUETOOTH_CONNECT")),
   JSON.stringify(fallido && fallido.argv));
 comprueba("F1: la decisión anterior NO se sobrescribe cuando falla",
   !!fallido && !!fallido.decision &&
@@ -544,6 +546,7 @@ const carrera = await evaluar(`
   const idNuevo = PREVIA_PANEL.identidadPermisos();
   for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
   const abierto = dlg.open;
+  const argvAntes = window.__dialogoArgv.length;
   document.getElementById("permiso-peticion-permitir").click();
   let decision = null;
   for (let i = 0; i < 100; i++) {
@@ -551,7 +554,8 @@ const carrera = await evaluar(`
     if (decision) break;
     await new Promise((r) => setTimeout(r, 25));
   }
-  const argv = window.__dialogoArgv[window.__dialogoArgv.length - 1] || [];
+  // El --rom del frente de instaladas puede provocar otro lanzamiento después del de permisos.
+  const argv = window.__dialogoArgv.slice(argvAntes);
   window.hospedador.bytes = bytesReal;
   return { idViejo, idNuevo, durante, abierto, decision, argv,
     decisionVieja: permisos.leerDecision(idViejo) };
@@ -566,7 +570,8 @@ comprueba("F2: el diálogo se abre con el hash NUEVO, no con el del build anteri
 comprueba("F2: la decisión se guarda bajo el id NUEVO y la petición no se descarta",
   !!carrera && !!carrera.decision &&
   carrera.decision.concedidos.includes("android.permission.BLUETOOTH_CONNECT") &&
-  banderasDe(carrera.argv).includes("android.permission.BLUETOOTH_CONNECT"),
+  Array.isArray(carrera.argv) &&
+  carrera.argv.some((a) => banderasDe(a).includes("android.permission.BLUETOOTH_CONNECT")),
   JSON.stringify(carrera && [carrera.decision, carrera.argv]));
 comprueba("F2: la decisión del build anterior queda intacta",
   !!carrera && !!carrera.decisionVieja &&

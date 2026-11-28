@@ -280,16 +280,23 @@ export function solicitudesDeModelo(modelo) {
   const crudo = Array.isArray(campo) ? campo
     : campo && typeof campo === "object" && Array.isArray(campo.permisos) ? campo.permisos : null;
   if (!crudo) return null;
-  const permisos = unicos(crudo.map((uno) => {
-    if (typeof uno === "string") return uno;
-    if (!uno || typeof uno !== "object") return "";
-    return uno.permiso || uno.nombre || uno.name || "";
+  // El emulador publica cada petición como objeto con `permisos` (plural, arreglo), `resultados`
+  // y `entregada`; el antiguo `permiso` suelto solo era del arnés. Aplanar las dos formas evita
+  // que el diálogo se quede sin disparador con la salida REAL de `apkc preview`.
+  const permisos = unicos(crudo.flatMap((uno) => {
+    if (typeof uno === "string") return [uno];
+    if (!uno || typeof uno !== "object") return [];
+    if (Array.isArray(uno.permisos)) return uno.permisos.filter((p) => typeof p === "string" && p);
+    return [uno.permiso || uno.nombre || uno.name || ""].filter(Boolean);
   }));
   if (!permisos.length) return null;
   // `helper:true` marca una petición generada por el emulador de desarrollo (la ROM denegó
   // `canRead` y no entregó la petición). No es un permiso de Android: se trata distinto en el
-  // diálogo (se explica), en el dedupe (no hay) y en la persistencia (no se escribe).
-  const helper = crudo.some((uno) => uno && typeof uno === "object" && uno.helper === true);
+  // diálogo (se explica), en el dedupe (no hay) y en la persistencia (no se escribe). Solo se
+  // considera helper una lista formada íntegramente por entradas helper: en una lista mixta
+  // gana la petición real para no perder su dedupe y su persistencia.
+  const helper = crudo.length > 0 && crudo.every((uno) =>
+    uno && typeof uno === "object" && uno.helper === true);
   const app = (campo && typeof campo === "object" &&
     (campo.app || campo.paquete || campo.actividad)) ||
     (modelo && (modelo.paquete || modelo.actividad)) || "";
