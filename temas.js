@@ -28,7 +28,9 @@
   function leer(clave, permitidos, porDefecto) {
     try {
       const valor = localStorage.getItem(clave);
-      return valor && permitidos[valor] ? valor : porDefecto;
+      // `permitidos[valor]` aceptaba claves heredadas (`constructor`, `__proto__`, `toString`):
+      // una preferencia corrupta dejaba `data-tema` sin bloque CSS o una fuente inválida.
+      return valor && Object.hasOwn(permitidos, valor) ? valor : porDefecto;
     } catch (e) {
       return porDefecto;
     }

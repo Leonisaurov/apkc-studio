@@ -845,7 +845,12 @@ function leerPersistencia() {
       }
     }
     const dato = JSON.parse(propio || "{}");
-    return dato && typeof dato === "object" ? dato : {};
+    if (!dato || typeof dato !== "object" || Array.isArray(dato)) return {};
+    // Un estado corrupto (por ejemplo `tabs` como texto) reventaba el `.filter` del arranque y
+    // el `catch` se lo tragaba: la página arrancaba sin pestañas ni árbol y sin aviso. Ante
+    // cualquier forma inesperada se descarta y se empieza limpio.
+    if (!Array.isArray(dato.tabs) || !Array.isArray(dato.abiertos)) return {};
+    return dato;
   } catch (e) { return {}; }
 }
 
@@ -3714,10 +3719,12 @@ async function iniciarPestana() {
 
     // restaurar árbol y pestañas antes de pintar; las pestañas se crean vacías y solo la activa
     // se lee de OPFS
-    for (const ruta of guardado.abiertos || []) {
+    const abiertos = Array.isArray(guardado.abiertos) ? guardado.abiertos : [];
+    for (const ruta of abiertos) {
       if (nodos.some((n) => n.dir && n.ruta === ruta)) ARBOL.abiertos.add(ruta);
     }
-    const rutas = [...new Set((guardado.tabs || []).filter((ruta) =>
+    const tabs = Array.isArray(guardado.tabs) ? guardado.tabs : [];
+    const rutas = [...new Set(tabs.filter((ruta) =>
       nodos.some((n) => !n.dir && n.ruta === ruta)))];
     DOCUMENTOS.lista = rutas.map((ruta) => ({ ruta, texto: null, sucio: false, cursor: null, scroll: null }));
     DOCUMENTOS.activa = null;
@@ -3817,7 +3824,7 @@ if (typeof document !== "undefined") {
     if (selectorApi) {
       try {
         const pref = localStorage.getItem(API_PREF);
-        if (pref && API_NOMBRES[pref]) selectorApi.value = pref;
+        if (pref && Object.hasOwn(API_NOMBRES, pref)) selectorApi.value = pref;
       } catch (e) { /* sin preferencia */ }
       selectorApi.addEventListener("change", () => sincronizarApi(true));
       sincronizarApi(false);
