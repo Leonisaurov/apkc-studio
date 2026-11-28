@@ -8,6 +8,7 @@
 // salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/dialogo-page/ y veredicto
 // `[origen] PASS` cuando ninguna petición ni websocket sale del origen propio.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -517,6 +518,137 @@ comprueba("F1b: al restaurar las casillas la misma petición se decide",
   !!sinCajas && !!sinCajas.decision && sinCajas.abierto === false &&
   sinCajas.decision.concedidos.includes("android.permission.BLUETOOTH_CONNECT"),
   JSON.stringify(sinCajas && sinCajas.decision));
+
+// F2: carrera de identidad en el build. Se publica un modelo con petición mientras el SHA del
+// artefacto nuevo sigue sin resolverse. El id del build anterior no puede descartar la petición ni
+// ligarla a su clave: el panel publica la medición en su puente y el módulo la espera en el evento.
+const shaNuevo = createHash("sha256").update("apk-build-nuevo").digest("hex");
+const carrera = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  await new Promise((r) => setTimeout(r, 200));
+  const idViejo = PREVIA_PANEL.identidadPermisos();
+  permisos.guardarDecision(idViejo, ["android.permission.INTERNET"]);
+  // La medición del SHA queda suspendida a propósito: el evento llega ANTES de que exista el id.
+  const bytesNuevos = new TextEncoder().encode("apk-build-nuevo");
+  const bytesReal = window.hospedador.bytes;
+  let resolverBytes;
+  window.hospedador.bytes = () => new Promise((res) => { resolverBytes = res; });
+  vp.pintarVistaPrevia(window.__dialogoModelo(false));
+  await new Promise((r) => setTimeout(r, 80));
+  const durante = { id: PREVIA_PANEL.identidadPermisos(), abierto: dlg.open };
+  resolverBytes(bytesNuevos);
+  await new Promise((r) => setTimeout(r, 200));
+  window.hospedador.bytes = async () => bytesNuevos;
+  const idNuevo = PREVIA_PANEL.identidadPermisos();
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const abierto = dlg.open;
+  document.getElementById("permiso-peticion-permitir").click();
+  let decision = null;
+  for (let i = 0; i < 100; i++) {
+    decision = permisos.leerDecision(idNuevo);
+    if (decision) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const argv = window.__dialogoArgv[window.__dialogoArgv.length - 1] || [];
+  window.hospedador.bytes = bytesReal;
+  return { idViejo, idNuevo, durante, abierto, decision, argv,
+    decisionVieja: permisos.leerDecision(idViejo) };
+`);
+comprueba("F2: con el SHA en vuelo el diálogo no se abre ligado al id viejo",
+  !!carrera && carrera.durante.id === carrera.idViejo && carrera.durante.abierto === false,
+  JSON.stringify(carrera && [carrera.idViejo, carrera.durante]));
+comprueba("F2: el diálogo se abre con el hash NUEVO, no con el del build anterior",
+  !!carrera && carrera.abierto === true && carrera.idNuevo === "com.hola.chatbt|" + shaNuevo &&
+  carrera.idNuevo !== carrera.idViejo,
+  JSON.stringify(carrera && [carrera.idViejo, carrera.idNuevo, carrera.abierto]));
+comprueba("F2: la decisión se guarda bajo el id NUEVO y la petición no se descarta",
+  !!carrera && !!carrera.decision &&
+  carrera.decision.concedidos.includes("android.permission.BLUETOOTH_CONNECT") &&
+  banderasDe(carrera.argv).includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(carrera && [carrera.decision, carrera.argv]));
+comprueba("F2: la decisión del build anterior queda intacta",
+  !!carrera && !!carrera.decisionVieja &&
+  carrera.decisionVieja.concedidos.join(",") === "android.permission.INTERNET",
+  JSON.stringify(carrera && carrera.decisionVieja));
+
+// F3: dos `change` de casilla concurrentes. El segundo lanzamiento devuelve null. Con el cerrojo
+// solo hay dos órdenes (la segunda con la ÚLTIMA propuesta) y, al fallar, se restaura lo que la
+// primera acabó de escribir: las casillas y la decisión persistida deben coincidir.
+const concurrente = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const id = PREVIA_PANEL.identidadPermisos();
+  permisos.guardarDecision(id, ["android.permission.INTERNET"]);
+  // El vuelo de la decisión anterior debe haber cerrado antes de sustituir el ejecutador: si no,
+  // su última orden caería en el espejo de F3 y el recuento de dos lanzamientos sería engañoso.
+  await new Promise((r) => setTimeout(r, 400));
+  const boton = document.getElementById("vista-permisos");
+  boton.click();
+  const dlg = document.getElementById("vista-permisos-dialogo");
+  const cajaDe = (nombre) => [...dlg.querySelectorAll(".previa-permisos-caja")].find((c) => {
+    const codigo = c.parentElement.querySelector("code");
+    return codigo && codigo.textContent === nombre;
+  });
+  // Las casillas ya existían de la ronda anterior: esperar solo a que haya casillas no basta. Se
+  // espera a que el diálogo abierto repinte INTERNET marcado y BLUETOOTH sin marcar, que es cuando
+  // la manejadora asíncrona ya hidrató el conjunto de concedidos desde la decisión sembrada.
+  for (let i = 0; i < 100; i++) {
+    const btListo = cajaDe("android.permission.BLUETOOTH_CONNECT");
+    const inLista = cajaDe("android.permission.INTERNET");
+    if (dlg.open && btListo && inLista && inLista.checked && !btListo.checked) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const antesDeCambiar = PREVIA_PANEL.permisosConcedidos();
+  const bt = cajaDe("android.permission.BLUETOOTH_CONNECT");
+  const inEt = cajaDe("android.permission.INTERNET");
+  const ejecutarReal = window.hospedador.ejecutar;
+  const ordenes = [];
+  window.hospedador.ejecutar = async (argv) => {
+    ordenes.push(argv.slice());
+    if (ordenes.length === 1) {
+      return { tipo: "terminado", codigo: 0,
+        consola: JSON.stringify(window.__dialogoModelo(true)) + "\\n[apkc] finished" };
+    }
+    return { tipo: "terminado", codigo: 1, consola: "[apkc] preview roto\\n" };
+  };
+  bt.checked = true;
+  bt.dispatchEvent(new Event("change", { bubbles: true }));
+  inEt.checked = false;
+  inEt.dispatchEvent(new Event("change", { bubbles: true }));
+  for (let i = 0; i < 100 && ordenes.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  await new Promise((r) => setTimeout(r, 150));
+  window.hospedador.ejecutar = ejecutarReal;
+  const decision = permisos.leerDecision(id);
+  const casillas = [...dlg.querySelectorAll(".previa-permisos-caja")]
+    .filter((c) => c.checked)
+    .map((c) => c.parentElement.querySelector("code").textContent).sort();
+  const banderas = (argv) => {
+    const salida = [];
+    for (let i = 1; i < argv.length; i++) if (argv[i - 1] === "--permiso") salida.push(argv[i]);
+    return salida;
+  };
+  return { id, decision, casillas, antesDeCambiar,
+    ordenes: ordenes.length, argv: ordenes[ordenes.length - 1] || [],
+    lanzamientos: ordenes.map(banderas) };
+`);
+comprueba("F3: los cambios parten de la decisión sembrada, no del conjunto anterior",
+  !!concurrente && concurrente.antesDeCambiar.join(",") === "android.permission.INTERNET",
+  JSON.stringify(concurrente && concurrente.antesDeCambiar));
+comprueba("F3: dos cambios concurrentes se serializan en dos lanzamientos",
+  !!concurrente && concurrente.ordenes === 2 && concurrente.argv[0] === "preview",
+  JSON.stringify(concurrente && [concurrente.ordenes, concurrente.lanzamientos]));
+comprueba("F3: la decisión guardada es la de la primera escritura verificada",
+  !!concurrente && !!concurrente.decision &&
+  concurrente.decision.concedidos.join(",") ===
+    "android.permission.BLUETOOTH_CONNECT,android.permission.INTERNET",
+  JSON.stringify(concurrente && concurrente.decision));
+comprueba("F3: las casillas coinciden con la decisión persistida tras el fallo",
+  !!concurrente && !!concurrente.decision &&
+  concurrente.casillas.join(",") === concurrente.decision.concedidos.join(","),
+  JSON.stringify(concurrente && [concurrente.casillas, concurrente.decision]));
 
 console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado].join(", "));
 const origenLimpio = detector.informar();

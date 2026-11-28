@@ -477,6 +477,50 @@ comprueba("E: la decisión del arrastre se lee al abrir la ficha, sin clave viej
   !arrastre.claves.some((c) => c.includes("sin-paquete")),
   JSON.stringify(arrastre && [arrastre.decisionFicha, arrastre.claves]));
 
+// G: doble soltado con una decisión canónica intermedia. Entre el primer arrastre (que migra y
+// borra la clave genérica) y el segundo se toma una decisión NUEVA desde la ficha. Se vuelve a
+// sembrar la clave vieja con fecha antigua para reproducir la colisión: ambas claves conviven al
+// soltar otra vez y la canónica, más reciente, tiene que ganar sin que se borre la otra a ciegas.
+const dobleSoltado = await evaluar(`
+  localStorage.clear();
+  const pan = window.__idPanel;
+  const permisos = await import("/permisos.js");
+  const sha = "${shaA}";
+  const archivo = { name: "mismo.apk", arrayBuffer: async () =>
+    new Uint8Array(${JSON.stringify([...apkA])}).buffer };
+  permisos.guardarDecision("sin-paquete|" + sha, ["android.permission.CAMERA"]);
+  await PREVIA_PANEL.abrirApkSoltada(archivo);
+  const idPrimero = PREVIA_PANEL.identidadPermisos();
+  // Decisión intermedia tomada desde la ficha: distinta y con fecha posterior a la migración.
+  permisos.guardarDecision("com.ejemplo|" + sha, ["android.permission.INTERNET"]);
+  localStorage.setItem(permisos.clavePermisos("sin-paquete|" + sha),
+    JSON.stringify({ concedidos: ["android.permission.CAMERA", "android.permission.VIBRATE"],
+      fecha: "2000-01-01T00:00:00.000Z" }));
+  await PREVIA_PANEL.abrirApkSoltada(archivo);
+  return {
+    idPrimero, idSegundo: PREVIA_PANEL.identidadPermisos(),
+    canonica: permisos.leerDecision("com.ejemplo|" + sha),
+    antigua: permisos.leerDecision("sin-paquete|" + sha),
+    argv: pan.argv[pan.argv.length - 1] || [],
+    claves: Object.keys(localStorage).filter((c) => c.includes("permisos")),
+  };
+`);
+comprueba("G: la primera soltada migra a la clave canónica",
+  !!dobleSoltado && dobleSoltado.idPrimero === "com.ejemplo|" + shaA &&
+  !!(dobleSoltado.canonica),
+  JSON.stringify(dobleSoltado && [dobleSoltado.idPrimero, dobleSoltado.canonica]));
+comprueba("G: la segunda soltada NO vierte la decisión vieja sobre la canónica",
+  !!dobleSoltado && dobleSoltado.idSegundo === "com.ejemplo|" + shaA &&
+  !!dobleSoltado.canonica &&
+  dobleSoltado.canonica.concedidos.join(",") === "android.permission.INTERNET",
+  JSON.stringify(dobleSoltado && [dobleSoltado.idSegundo, dobleSoltado.canonica]));
+comprueba("G: la clave antigua no se borra si no se verificó su escritura canónica",
+  !!dobleSoltado && !!dobleSoltado.antigua &&
+  dobleSoltado.antigua.concedidos.join(",") ===
+    "android.permission.CAMERA,android.permission.VIBRATE" &&
+  dobleSoltado.claves.length === 2,
+  JSON.stringify(dobleSoltado && [dobleSoltado.antigua, dobleSoltado.claves]));
+
 // F: las vías de build no traen hash en el modelo. Se mide el SHA de build/app.apk; sin bytes no se
 // fija identidad ni se escribe clave, y dos builds de contenido distinto no comparten decisión.
 await exec("Page.reload", { ignoreCache: true });

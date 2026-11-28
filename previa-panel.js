@@ -1210,9 +1210,17 @@ export function crearPreviaPanel({
   let permisosDeclarados = [];
   let permisosConcedidos = new Set();
   // Identidad canónica de la decisión. La fija quien abre la apk, ANTES de mandar la orden, y la
-  // consultan tanto el diálogo como el arranque: una sola variable, sin búsqueda por ruta ni
-  // elección por fecha. Sin identidad no se lee nada, para no heredar la clave genérica.
+  // consultan tanto el diálogo como el arranque: una sola variable, sin búsqueda por ruta. Para LEER
+  // nunca se elige por fecha; la comparación de fechas solo decide la migración de la clave vieja.
+  // Sin identidad no se lee nada, para no heredar la clave genérica.
   let idPermisosApk = "";
+  // Medición de identidad en curso en el build. El diálogo de peticiones la espera por el puente en
+  // vez de sondear: así una petición que llega ANTES de resolver el SHA usa el id nuevo sin borrar
+  // la identidad anterior (borrarla desincronizaba los `change` de permisos que vuelan a la vez).
+  let identidadPreviaPendiente = null;
+  // Generación de la medición: un evento nuevo invalida la anterior para que un hash viejo que
+  // termina tarde no fije la decisión del artefacto equivocado.
+  let generacionIdentidadPrevia = 0;
   // El último Toast que se enseña sobre el teléfono: su firma (para no reabrirlo en cada repintado)
   // y el temporizador que lo retira. El historial completo sigue en la consola de la app.
   let toastFirma = "";
@@ -2749,10 +2757,17 @@ export function crearPreviaPanel({
   // La decisión solo se escribe DESPUÉS de saber que la pantalla cambió: si el relanzamiento falla,
   // `ejecutarPreviewDe` devuelve null, se restauran los concedidos de la decisión guardada y se
   // repintan las casillas. Así no se anuncia un permiso que la app no llegó a ver.
-  async function aplicarPermisos(mensaje) {
-    const id = idPermisosApk;
+  // Un `change` alcanza a otro mientras el `preview` anterior sigue en vuelo. Sin cerrojo, la
+  // segunda llamada capturaba la decisión todavía no escrita por la primera y, si su lanzamiento
+  // fallaba, restauraba esa decisión vieja sobre un `localStorage` ya actualizado: casillas y
+  // decisión persistida discrepaban. Hay UNA orden en vuelo y solo se guarda la ÚLTIMA propuesta;
+  // la siguiente lectura de `comprometido` ve lo que la anterior acaba de escribir.
+  let aplicandoPermisos = false;
+  let idPermisosEnVuelo = "";
+  let propuestaPermisos = null;
+
+  async function aplicarUnaPropuesta(id, propuesto, mensaje) {
     const comprometido = leerDecision(id);
-    const propuesto = new Set(permisosConcedidos);
     for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
     reiniciarGuion();
     const modelo = await ejecutarPreviewDe(apkActual);
@@ -2767,6 +2782,36 @@ export function crearPreviaPanel({
     permisosConcedidos = new Set(propuesto);
     mensajeEmulador(id ? mensaje : "No se pudo guardar la decisión: falta el hash de la apk.");
     return modelo;
+  }
+
+  async function aplicarPermisos(mensaje) {
+    // La identidad se captura UNA vez: la imagen del build puede volver a medirse mientras el
+    // preview vuela, y una propuesta coalescida no debe leer una decisión bajo una clave distinta.
+    const id = idPermisosApk;
+    const propuesto = new Set(permisosConcedidos);
+    if (aplicandoPermisos) {
+      // Coalescencia: si llegan tres conmutaciones durante el vuelo, solo se relanza UNA vez con la
+      // tercera, no tres veces. Las propuestas intermedias no se escriben ni se anuncian.
+      propuestaPermisos = { id: idPermisosEnVuelo, propuesto, mensaje };
+      return null;
+    }
+    aplicandoPermisos = true;
+    idPermisosEnVuelo = id;
+    try {
+      let actual = { id, propuesto, mensaje };
+      let modelo = null;
+      while (actual) {
+        propuestaPermisos = null;
+        modelo = await aplicarUnaPropuesta(actual.id, actual.propuesto, actual.mensaje);
+        // La propuesta más nueva se aplica siempre, incluso si la anterior falló y restauró la
+        // decisión comprometida: su `comprometido` se lee ahora, ya con la escritura anterior hecha.
+        actual = propuestaPermisos;
+      }
+      return modelo;
+    } finally {
+      aplicandoPermisos = false;
+      idPermisosEnVuelo = "";
+    }
   }
 
   function montarPermisos() {
@@ -3345,13 +3390,23 @@ export function crearPreviaPanel({
       // El arrastre aún no conocía el paquete y usó `sin-paquete|sha256`. En cuanto el primer modelo
       // lo publica, se migra la decisión a la clave canónica de la ficha de instaladas: si no, la
       // misma apk tendría dos claves y el permiso concedido no viajaría al abrirla desde el launcher.
+      // La canónica puede existir ya (decisión tomada desde la ficha entre dos soltados): en ese
+      // caso gana la más reciente por `fecha`, nunca la vieja del arrastre. La clave antigua solo
+      // se borra después de verificar que la escritura canónica llegó a `localStorage`.
       if (!paquetePermisos && hash && modelo && modelo.paquete) {
         const antigua = identidadPermisos(null, hash);
         const canonica = fijarIdentidadPermisos(modelo.paquete, hash);
-        const migrada = leerDecision(antigua);
-        if (canonica && migrada) {
-          guardarDecision(canonica, migrada.concedidos);
-          borrarDecision(antigua);
+        if (canonica) {
+          const actual = leerDecision(canonica);
+          const migrada = leerDecision(antigua);
+          const debeMigrar = !!migrada && (!actual ||
+            String(migrada.fecha || "") > String(actual.fecha || ""));
+          if (debeMigrar && guardarDecision(canonica, migrada.concedidos)) {
+            const escrita = leerDecision(canonica);
+            if (escrita && escrita.concedidos.join("|") === migrada.concedidos.join("|")) {
+              borrarDecision(antigua);
+            }
+          }
         }
         hidratarPermisos();
       }
@@ -4591,18 +4646,24 @@ export function crearPreviaPanel({
         reiniciarGuion();
         apkActual = origenPrevia === "ultima" ? RUTA_ULTIMA_APK
           : origenPrevia === "soltada" ? rutaApkSoltada : "build/app.apk";
-        // La identidad ya se fijó ANTES de la orden en las puertas que leen bytes. Aquí se completa
-        // si una preview que no pasó por ellas (la del build) no la fijó y, en el build, se mide de
-        // nuevo porque cada compilación cambia el artefacto: quedarse con el hash anterior mezclaba
-        // decisiones de dos builds del mismo paquete. Nunca se usa el sufijo compartido `sin-hash`.
-        // La medición es asíncrona: al resolverse se hidrata solo si sigue siendo la misma apk.
-        const modelo = modeloActual();
+        // La identidad ya se fijó ANTES de la orden en las puertas que leen bytes (arrastre y ficha).
+        // En el build, en cambio, cada compilación cambia el artefacto y su SHA se mide de nuevo.
+        // La medición es asíncrona: se publica en `identidadPreviaPendiente` para que el módulo de
+        // permisos la espere en la microtarea de ESTE MISMO evento, en vez de leer el hash anterior
+        // y descartar la petición. Un evento más nuevo la invalida por `generacion` y, al resolverse,
+        // solo hidrata si sigue siendo la misma apk. Nunca se usa el sufijo compartido `sin-hash`.
+        const esBuild = apkActual === "build/app.apk";
         if (idPermisosApk) hidratarPermisos();
-        if (modelo && modelo.paquete && (!idPermisosApk || apkActual === "build/app.apk")) {
+        const modelo = modeloActual();
+        const generacion = ++generacionIdentidadPrevia;
+        if (modelo && modelo.paquete && esBuild) {
           const ruta = apkActual;
-          void fijarIdentidadDeApkActual(modelo.paquete).then((id) => {
+          const medicion = fijarIdentidadDeApkActual(modelo.paquete).then((id) => {
+            if (generacion !== generacionIdentidadPrevia) return idPermisosApk;
             if (id && apkActual === ruta && idPermisosApk === id) hidratarPermisos();
+            return id;
           });
+          identidadPreviaPendiente = medicion;
         }
       }
       // el modelo cambió: el canvas y los dos paneles se pintan ya. Un rAF dejaría la consola con
@@ -6602,6 +6663,11 @@ export function crearPreviaPanel({
     // identidad canónica de los permisos y conjunto hidratado, para que una prueba CDP sepa qué
     // clave sembrar sin adivinarla ni depender de la ruta compartida de soltado
     identidadPermisos: () => idPermisosApk,
+    // Igual que la anterior, pero espera a la medición del build en curso. El diálogo de peticiones
+    // la usa para no ligarse al hash del artefacto anterior cuando el evento llega antes del SHA.
+    identidadPermisosCuandoLista: () => identidadPreviaPendiente
+      ? Promise.resolve(identidadPreviaPendiente).then(() => idPermisosApk)
+      : Promise.resolve(idPermisosApk),
     permisosConcedidos: () => [...permisosConcedidos],
     // falsación del contador: cerrar la sesión obliga a crear otra instancia en la próxima orden
     forzarNuevaInstancia: () => (typeof hospedador.forzarNuevaInstancia === "function"

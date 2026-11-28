@@ -420,10 +420,15 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
     const idDe = () => gestor && typeof gestor.identidadPermisos === "function"
       ? gestor.identidadPermisos() : "";
     // Las vías de build miden el hash de los bytes de forma asíncrona, así que la identidad puede
-    // llegar unos milisegundos DESPUÉS del evento. Se espera solo lo justo para no perder la
-    // petición por una carrera, sin inventar una clave con hash vacío. Un modelo más nuevo descarta
-    // esta espera mediante `generacion`.
-    let id = idDe();
+    // llegar DESPUÉS del evento. El panel publica esa medición como promesa en su puente: esperarla
+    // evita leer el hash del artefacto anterior y descartar la petición por una decisión ajena. El
+    // sondeo con `idDe()` queda como respaldo para un panel que no ofrezca la promesa. Un modelo más
+    // nuevo descarta esta espera mediante `generacion`.
+    let id = "";
+    if (gestor && typeof gestor.identidadPermisosCuandoLista === "function") {
+      id = await gestor.identidadPermisosCuandoLista();
+      if (mia !== generacion) return;
+    }
     for (let i = 0; i < 40 && !id; i++) {
       await esperar(25);
       if (mia !== generacion) return;
