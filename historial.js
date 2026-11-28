@@ -199,6 +199,85 @@ export const Historial = (() => {
     }
   }
 
+  // Un árbol persistido es dato ajeno: puede venir de una versión antigua, de una escritura a
+  // medias o de una clave editada a mano. Antes de aceptarlo se comprueba que es un árbol cerrado:
+  // ids íntegros, `next` por encima de todos los ids (si no, el próximo `agregar` sobrescribe un
+  // nodo vivo), una sola raíz (la declarada) que es checkpoint, padres y hijos recíprocos, todos
+  // los nodos alcanzables desde la raíz, sin ciclos en `p` ni en `h` y con el actual dentro.
+  // Ningún bucle sigue un puntero sin controlar: cada recorrido lleva su conjunto de vistos, así
+  // que un árbol malformado se rechaza sin lanzar ni colgar.
+  function validarArbol(arbol) {
+    if (!arbol || typeof arbol !== "object" || Array.isArray(arbol)) return false;
+    if (arbol.v !== VERSION) return false;
+    if (!Number.isInteger(arbol.next) || arbol.next < 2) return false;
+    if (typeof arbol.raiz !== "string" || typeof arbol.actual !== "string") return false;
+    const nodos = arbol.nodos;
+    if (!nodos || typeof nodos !== "object" || Array.isArray(nodos)) return false;
+
+    let maxId = 0;
+    const ids = Object.keys(nodos);
+    for (const id of ids) {
+      if (!/^n\d+$/.test(id)) return false;
+      const nodo = nodos[id];
+      if (!nodo || typeof nodo !== "object" || Array.isArray(nodo)) return false;
+      if (nodo.id !== id) return false;
+      const numero = Number(id.slice(1));
+      if (numero > maxId) maxId = numero;
+      if (nodo.p !== null && typeof nodo.p !== "string") return false;
+      if (!Array.isArray(nodo.h)) return false;
+      if (typeof nodo.c !== "string") {
+        const d = nodo.d;
+        if (!d || typeof d !== "object" || Array.isArray(d) ||
+            !Number.isInteger(d.i) || d.i < 0 ||
+            !Number.isInteger(d.b) || d.b < 0 || typeof d.s !== "string") {
+          return false;
+        }
+      }
+    }
+    if (arbol.next <= maxId) return false;
+    if (!nodos[arbol.raiz] || !nodos[arbol.actual]) return false;
+
+    // La raíz es el único nodo sin padre y lleva el texto completo; las cadenas de deltas tienen
+    // así un checkpoint del que partir al reconstruir cualquier nodo.
+    if (nodos[arbol.raiz].p !== null || typeof nodos[arbol.raiz].c !== "string") return false;
+    let sinPadre = 0;
+    for (const id of ids) if (nodos[id].p === null) sinPadre++;
+    if (sinPadre !== 1) return false;
+
+    // Subida por `p` desde cada nodo: termina en la raíz, sin repetir ningún id y pasando siempre
+    // por padres declarados. El conjunto de vistos corta cualquier ciclo antes de dar dos vueltas.
+    for (const id of ids) {
+      const vistos = new Set();
+      let actual = id;
+      while (actual !== null) {
+        if (vistos.has(actual)) return false;
+        vistos.add(actual);
+        const nodo = nodos[actual];
+        if (!nodo) return false;
+        actual = nodo.p;
+      }
+      if (!vistos.has(arbol.raiz)) return false;
+    }
+
+    // Bajada por `h` desde la raíz: visita cada nodo una sola vez, todos los hijos existen y
+    // apuntan de vuelta a su padre. Esto descarta ciclos en `h`, hijos huérfanos y ramas sueltas.
+    const alcanzables = new Set();
+    const pila = [arbol.raiz];
+    while (pila.length) {
+      const id = pila.pop();
+      if (alcanzables.has(id)) return false;
+      const nodo = nodos[id];
+      if (!nodo) return false;
+      alcanzables.add(id);
+      for (const hijo of nodo.h) {
+        if (typeof hijo !== "string" || !nodos[hijo] || nodos[hijo].p !== id) return false;
+        pila.push(hijo);
+      }
+    }
+    if (alcanzables.size !== ids.length) return false;
+    return true;
+  }
+
   // --- IndexedDB ---------------------------------------------------------------------------
   let dbPromesa = null;
   function abrirDB() {
@@ -232,7 +311,7 @@ export const Historial = (() => {
         peticion.onsuccess = () => {
           const dato = peticion.result;
           const arbol = dato && dato.arbol;
-          if (!arbol || arbol.v !== VERSION || !arbol.nodos || !arbol.nodos[arbol.actual]) {
+          if (!validarArbol(arbol)) {
             resolver(null); return;
           }
           // cache no se persiste: se recalcula al usar el árbol
@@ -341,7 +420,7 @@ export const Historial = (() => {
 
   return {
     crear, delta, agregar, deshacer, rehacer, restaurar,
-    textoDe, recorrer, caminoActual, podar, peso,
+    textoDe, recorrer, caminoActual, podar, peso, validarArbol,
     cargar, guardar, borrar, renombrar, renombrarBajo, limpiar,
     MAX_NODOS, MAX_BYTES,
   };

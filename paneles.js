@@ -294,7 +294,10 @@ export function estadoDePreferencia(raw, estadoBase, limites = {}) {
   const y = numeroOpcional(p.y, 0, 100000);
   const ancho = numeroOpcional(p.ancho, anchoMin, anchoMax);
   const alto = numeroOpcional(p.alto, altoMin, altoMax);
-  const z = numeroOpcional(p.z, 0, 100000);
+  // El z vive en la banda 40-59 del CSS (`40 + --z`): el mismo tope 19 de `siguienteZ` y del
+  // reducer. Un z alto venido de una clave antigua o editada a mano taparía el modo editar (z 60)
+  // y los diálogos (z 80+), así que se recorta también cuando se toma del estado base.
+  const z = numeroOpcional(p.z, 1, 19);
   return {
     ...base,
     modo,
@@ -303,6 +306,6 @@ export function estadoDePreferencia(raw, estadoBase, limites = {}) {
     y: y === null ? (Number.isFinite(base.y) ? base.y : null) : y,
     ancho: ancho === null ? (Number.isFinite(base.ancho) ? base.ancho : null) : ancho,
     alto: alto === null ? (Number.isFinite(base.alto) ? base.alto : null) : alto,
-    z: z === null ? (Number.isFinite(base.z) ? base.z : 0) : z,
+    z: z === null ? medidaValida(base.z, 1, 19, 1) : z,
   };
 }
