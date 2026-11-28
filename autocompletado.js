@@ -245,6 +245,36 @@ export async function inflarConTope(bytes, tope, nombre) {
     return empiezan.concat(contienen);
   }
 
+  // Orden de los métodos del jar: la coincidencia por prefijo del nombre completo va antes del
+  // alfabeto. Entre los nombres que empiezan por lo tecleado gana el que comparte un prefijo más
+  // largo con otro nombre de la lista (familias de API como `findView*`), y dentro de la familia
+  // el nombre más corto. Así `find` y `findV` sacan `findViewById` delante de `findFocus`, sin
+  // fijar nombres a mano. Los que no empiezan por el prefijo se quedan en su sitio alfabético.
+  function ordenPorPrefijo(lista, prefijo) {
+    const p = String(prefijo || "").toLowerCase();
+    if (!p) return;
+    const nombres = lista.map((item) => String(item.texto).toLowerCase());
+    const empiezan = nombres.map((nombre, i) => (nombre.startsWith(p) ? i : -1))
+      .filter((i) => i >= 0);
+    if (empiezan.length < 2) return;
+    const compartido = (indice) => {
+      let mejor = 0;
+      for (const otro of empiezan) {
+        if (otro === indice) continue;
+        const nombre = nombres[indice];
+        const otra = nombres[otro];
+        let i = 0;
+        while (i < nombre.length && i < otra.length && nombre[i] === otra[i]) i++;
+        if (i > mejor) mejor = i;
+      }
+      return mejor;
+    };
+    const orden = empiezan.slice().sort((a, b) =>
+      compartido(b) - compartido(a) || nombres[a].length - nombres[b].length || a - b);
+    const copia = lista.slice();
+    empiezan.forEach((indice, k) => { lista[indice] = copia[orden[k]]; });
+  }
+
   // El fichero activo decide el lenguaje. La extensión manda: un layout no lleva Java y un
   // fuente no lleva etiquetas XML, aunque su texto se parezca.
   function esFicheroXml() {
@@ -347,6 +377,8 @@ export async function inflarConTope(bytes, tope, nombre) {
     }
     const lista = await metodosDe(entrada, indice);
     lista.sort((a, b) => a.texto.localeCompare(b.texto));
+    // Primero el prefijo tecleado, después el alfabeto anterior; es lo que decide la primera fila.
+    ordenPorPrefijo(lista, ctx.prefijo);
     // Con un nombre simple ambiguo se dice qué otra clase comparte nombre, para que se pueda
     // cualificar la declaración en vez de aceptar en silencio la preferencia alfabética.
     const mismos = cualificado ? [] : (indice.porSimple.get(simple) || []).map((e) => e.ruta).sort();

@@ -538,8 +538,9 @@ function clasesDeRutas(rutas) {
   return salida;
 }
 
-// Superclase declarada de la clase que contiene el caret. El prefijo suelto no trae receptor, así
-// que el tipo en curso se saca de la propia declaración (`class MainActivity extends Activity`):
+// Superclase declarada de la clase que contiene el caret. Ni el prefijo suelto ni `this.` traen
+// un tipo explícito, así que el tipo en curso se saca de la propia declaración
+// (`class MainActivity extends Activity`):
 // la clase del buffer no está en el android.jar, pero su superclase sí, y `metodosDe` ya recorre
 // esa cadena. Es inferencia de la jerarquía escrita, no una lista de métodos: sin `extends`
 // declarado no se inventa ningún tipo y la rama del prefijo suelto se queda sin contexto.
@@ -560,6 +561,7 @@ function tipoEnCurso(texto, hasta) {
 //   R.layout.ma   -> valores    (layout=layout, prefijo="ma")
 //   View.         -> metodos    (clase=View, prefijo="")
 //   v.            -> metodos    (clase = el tipo declarado de v en el buffer)
+//   this.find     -> metodos    (clase = la superclase declarada del cuerpo en curso)
 //   Acti          -> clases     (prefijo="Acti")
 //   find          -> metodos    (clase = la superclase declarada del cuerpo en curso)
 //
@@ -597,7 +599,13 @@ function contextoDeCompletado(texto, cursor) {
 
   m = /(?:^|[^\w$])(?:this\.)?([a-z_$][\w$]*)\.(\w*)$/.exec(antes);
   if (m) {
-    const tipo = tipoDeVariable(texto, m[1], hasta);
+    // `this` no se declara como variable: si el receptor capturado es `this` (el `this.` de la
+    // regex es opcional y retrocede), el tipo es el de la actividad en curso, que da `tipoEnCurso`
+    // desde la jerarquía declarada. `this.v.` y `this.v.find` siguen resolviéndose por su
+    // declaración, y `desde` deja el `this.` intacto al aceptar la sugerencia.
+    const tipo = m[1] === "this"
+      ? tipoEnCurso(texto, hasta)
+      : tipoDeVariable(texto, m[1], hasta);
     // sin declaración no se sabe el tipo: no hay contexto que ofrecer, pero tampoco se cae a la
     // lista de clases (que en `v.` no tiene sentido)
     if (!tipo) return null;

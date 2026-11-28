@@ -1,5 +1,6 @@
-// Sonda CDP de O8: diagnóstico de las cuatro hipótesis sobre `findViewById` y verificación de la
-// corrección del prefijo suelto. No es el gate: no corre e2e.sh, no compila y no firma nada.
+// Sonda CDP de O8: diagnóstico de las hipótesis sobre `findViewById` y verificación del prefijo
+// suelto, del receptor `this.` y del orden por prefijo del nombre completo. No es el gate: no corre
+// e2e.sh, no compila y no firma nada.
 //
 // Levanta un servidor ESTÁTICO PROPIO con COOP/COEP sobre una copia del directorio indicado y
 // conduce chromium headless por CDP, con el patrón de sonda-layout.js: ayudas `comprueba`,
@@ -304,6 +305,7 @@ const BASE_JAVA = PLANTILLA.slice(0, PLANTILLA.indexOf("__TECLEO__"));
 const ctxDe = (tecleo) => contextoDeCompletado(BASE_JAVA + tecleo, BASE_JAVA.length + tecleo.length);
 const ctxVariable = ctxDe("v.find");
 const ctxSuelto = ctxDe("find");
+const ctxThis = ctxDe("this.find");
 comprueba("(b) el tipo de la variable declarada en onCreate se reconoce",
   !!ctxVariable && ctxVariable.modo === "metodos" && ctxVariable.clase === "View" &&
     ctxVariable.prefijo === "find",
@@ -312,6 +314,10 @@ comprueba("(d) el prefijo suelto find resuelve al tipo en curso declarado",
   !!ctxSuelto && ctxSuelto.modo === "metodos" && ctxSuelto.clase === "Activity" &&
     ctxSuelto.prefijo === "find",
   JSON.stringify(ctxSuelto));
+comprueba("(e) this.find resuelve al tipo en curso y deja el this. intacto",
+  !!ctxThis && ctxThis.modo === "metodos" && ctxThis.clase === "Activity" &&
+    ctxThis.prefijo === "find" && ctxThis.desde === BASE_JAVA.length + 5,
+  JSON.stringify(ctxThis));
 
 // ---- preparación de la página -------------------------------------------------------------
 comprueba("la página carga con el puente de autocompletado", await paginaLista(),
@@ -368,6 +374,14 @@ comprueba("v.find abre la lista con findViewById y su descriptor en la pista",
     findViewById: conReceptor.findViewById, estado: conReceptor.estado,
     medida: conReceptor.medida && conReceptor.medida.metodos }).slice(0, 420));
 
+// El prefijo `find` compartía alfabeto con `findFocus`; la coincidencia por el prefijo del nombre
+// completo (la familia `findView*`) tiene que ganar sin una lista de nombres preferidos.
+const indiceFind = conReceptor.opciones.findIndex((o) => o.texto === "findViewById");
+const indiceFocus = conReceptor.opciones.findIndex((o) => o.texto === "findFocus");
+comprueba("v.find pone findViewById primero por prefijo de nombre completo",
+  indiceFind === 0 && indiceFocus > indiceFind,
+  JSON.stringify({ opciones: conReceptor.opciones.map((o) => o.texto).slice(0, 8) }).slice(0, 340));
+
 // Un prefijo que aísla el nombre buscado comprueba que la primera opción es la esperada; con
 // `find` suelto la primera opción depende del orden alfabético de `conPrefijo` y se mide aparte.
 const conReceptorPreciso = await teclear(RUTA_JAVA, BASE_JAVA, "v.findV");
@@ -376,6 +390,14 @@ comprueba("v.findV pone findViewById primero con su descriptor en la pista",
     conReceptorPreciso.primera.texto === "findViewById" &&
     conReceptorPreciso.primera.pista === "(I)Landroid/view/View;",
   JSON.stringify({ primera: conReceptorPreciso.primera, estado: conReceptorPreciso.estado }).slice(0, 300));
+
+const conThis = await teclear(RUTA_JAVA, BASE_JAVA, "this.find");
+comprueba("this.find ofrece findViewById de la actividad en curso con su descriptor",
+  conThis.visible === true && !!conThis.primera && conThis.primera.texto === "findViewById" &&
+    conThis.primera.pista === "(I)Landroid/view/View;" &&
+    /métodos de android\.app\.Activity/.test(conThis.estado),
+  JSON.stringify({ visible: conThis.visible, primera: conThis.primera,
+    estado: conThis.estado }).slice(0, 340));
 
 const suelto = await teclear(RUTA_JAVA, BASE_JAVA, "find");
 comprueba("find sin receptor ofrece métodos del tipo en curso, con findViewById primero",
@@ -405,7 +427,7 @@ const origen = detectorOrigen.informe();
 comprueba("cero peticiones fuera del origen", origen.limpio === true,
   JSON.stringify({ observadas: origen.observadas, ajenas: origen.ajenas }));
 
-const total = 12;
+const total = 15;
 cerrar();
 console.log(origen.limpio ? "[origen] PASS" : "[origen] FAIL");
 console.log(fallos === 0 ? "[sonda] " + total + "/" + total + " casos en PASS" :
