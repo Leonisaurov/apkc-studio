@@ -489,10 +489,11 @@ kbd {
 }
 
 /* El panel de apps instaladas es un hermano del teléfono en `#vista-cuerpo`: participa del
-   reparto, así que nunca se superpone al canvas. Plegado ocupa solo el sumario (44 px); abierto
-   cede 220 px de ancho a la lista, que es la única que se desplaza. */
+   reparto, así que nunca se superpone al canvas. Su ancho se reserva desde el primer momento,
+   esté plegado o abierto: si el `<details>` cambiase de `flex-basis` al abrirse, el marco y el
+   lienzo se encogerían y saltarían. El sumario cabe en ese ancho y solo la lista se desplaza. */
 #lado-apps {
-  flex: 0 0 44px;
+  flex: 0 0 240px;
   display: flex;
   flex-direction: column;
   align-self: stretch;
@@ -505,7 +506,6 @@ kbd {
   border-radius: 6px;
   background: var(--superficie2);
 }
-#lado-apps[open] { flex-basis: 220px; }
 #lado-apps > summary {
   flex: 0 0 auto;
   cursor: pointer;
@@ -982,8 +982,9 @@ html.modo-telefono #vista-cuerpo .previa-marco-vista[data-modulo="previa"] {
   background: var(--fondo);
 }
 /* En modo teléfono el panel de apps se saca del reparto: es una capa fija en la esquina, con el
-   canvas intacto debajo. Al abrirlo, el marco del teléfono cede el ancho por la izquierda para que
-   el dibujo se desplace y se encoja, nunca quede tapado. */
+   canvas intacto debajo. Al abrirlo no se toca el marco: añadirle `padding-left` desplazaba y
+   encogía el lienzo, y eso hacía saltar el emulador. La capa puede superponerse, pero la geometría
+   del teléfono no cambia nunca. */
 html.modo-telefono #lado-apps {
   position: fixed;
   z-index: 90;
@@ -992,9 +993,6 @@ html.modo-telefono #lado-apps {
   width: min(260px, 42dvw);
   max-height: 45dvh;
   display: block;
-}
-html.modo-telefono.apps-abiertas #vista-cuerpo .previa-marco-vista[data-modulo="previa"] {
-  padding-left: min(280px, 42dvw);
 }
 html.modo-telefono #vista-cuerpo .previa-canvas-vista,
 html.modo-telefono #previa-render.pantalla-completa .previa-canvas-lateral {
