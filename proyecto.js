@@ -9,6 +9,14 @@ import { makeZip, crc32 } from "./app.js";
 const FIRMA_LOCAL = 0x04034b50;
 const FIRMA_CENTRAL = 0x02014b50;
 const FIRMA_EOCD = 0x06054b50;
+// 0xffffffff no es un tamaño: es el centinela que ZIP64 pone cuando el valor de verdad no cabe
+// en el campo de 32 bits. Rechazar ZIP64 es el contrato de esta página, así que los centinelas
+// se miran antes de cualquier cota y se informan siempre con el mismo mensaje, también cuando
+// están dentro del directorio central y no solo en el EOCD.
+const CENTINELA_ZIP64 = 0xffffffff;
+const MOTIVO_ZIP64 = "el zip usa ZIP64, que esta página no lee; vuelve a exportarlo sin ZIP64";
+const EOCD_AUSENTE = -1;
+const EOCD_INCOHERENTE = -2;
 
 // Una ruta del zip vale si es relativa, usa `/` y no tiene tramos que salgan del proyecto.
 // `C:/…` y `C:\…` son absolutas para Windows aunque no empiecen por `/`, así que tampoco entran.
@@ -132,6 +140,7 @@ function dato(bytes) {
 
 function buscaEocd(vista) {
   const desde = Math.max(0, vista.byteLength - 65557);
+  let vioIncoherente = false;
   for (let i = vista.byteLength - 22; i >= desde; i--) {
     if (vista.getUint32(i, true) !== FIRMA_EOCD) continue;
     // La firma también puede estar dentro del comentario de un zip legítimo. Solo es el EOCD
@@ -143,10 +152,14 @@ function buscaEocd(vista) {
     if (i + 22 + largoComentario !== vista.byteLength) continue;
     const tamCentral = vista.getUint32(i + 12, true);
     const inicioCentral = vista.getUint32(i + 16, true);
-    if (tamCentral === 0xffffffff || inicioCentral === 0xffffffff) return i;
+    if (tamCentral === CENTINELA_ZIP64 || inicioCentral === CENTINELA_ZIP64) return i;
     if (inicioCentral + tamCentral === i) return i;
+    // La firma y el largo del comentario cuadran, pero el directorio no acaba donde dice.
+    // Puede ser una firma dentro del comentario, así que se sigue buscando; si al final no
+    // aparece un EOCD coherente, se distingue este caso del de que no haya firma ninguna.
+    vioIncoherente = true;
   }
-  return -1;
+  return vioIncoherente ? EOCD_INCOHERENTE : EOCD_AUSENTE;
 }
 
 // Un zip ajeno puede declarar tamaños pequeños y expandirse hasta llenar la memoria: el tamaño
@@ -187,14 +200,18 @@ export async function inflarConTope(bytes, tope, nombre) {
 export async function leerZip(bytes) {
   const vista = dato(bytes);
   const eocd = buscaEocd(vista);
-  if (eocd < 0) throw new Error("no es un zip: falta el fin del directorio central");
+  if (eocd === EOCD_AUSENTE) throw new Error("no es un zip: falta el fin del directorio central");
+  if (eocd === EOCD_INCOHERENTE) {
+    throw new Error("el fin del directorio central está, pero no cuadra con el directorio: " +
+      "se rechaza para no importar solo una parte del proyecto");
+  }
   const total = vista.getUint16(eocd + 10, true);
   // El tamaño del directorio central sí es de 32 bits: es la medida con la que se comprueba
   // que el recuento de 16 bits del EOCD no fue truncado al exportar.
   const tamCentral = vista.getUint32(eocd + 12, true);
   const inicioCentral = vista.getUint32(eocd + 16, true);
-  if (total === 0xffff || tamCentral === 0xffffffff || inicioCentral === 0xffffffff) {
-    throw new Error("el zip usa ZIP64, que esta página no lee; vuelve a exportarlo sin ZIP64");
+  if (total === 0xffff || tamCentral === CENTINELA_ZIP64 || inicioCentral === CENTINELA_ZIP64) {
+    throw new Error(MOTIVO_ZIP64);
   }
   const salida = [];
   let totalDescomprimido = 0;
@@ -215,6 +232,12 @@ export async function leerZip(bytes) {
     const nombre = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + largoNombre));
     at += 46 + largoNombre + largoExtra + largoComentario;
 
+    // Estos tres campos del central son de 32 bits y 0xffffffff significa «el valor verdadero
+    // va en el extra ZIP64», no un tamaño descomunal. Se comprueban antes de la cota de memoria,
+    // del truncado y de la cabecera local para dar siempre el aviso de ZIP64 del EOCD (CASOS
+    // Q3/Q4) y no un «demasiado grande» o «truncado» que engañe al reexportar.
+    if (comprimido === CENTINELA_ZIP64 || tamano === CENTINELA_ZIP64 ||
+        local === CENTINELA_ZIP64) throw new Error(MOTIVO_ZIP64);
     if (banderas & 0x0001) throw new Error("el zip está cifrado: " + nombre);
     if (!rutaSegura(nombre)) throw new Error("ruta insegura en el zip: " + nombre);
     if (tamano > MAX_ENTRADA) throw new Error("el fichero " + nombre + " es demasiado grande para importarlo");
