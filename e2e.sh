@@ -28,7 +28,9 @@ fi
 export CHROME_BIN="$CHROME"
 
 AQUI=$(cd "$(dirname "$0")" && pwd)
-TMP=${PREFIX:-/data/data/com.termux/files/usr}/tmp
+# El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+if [ -n "${PREFIX:-}" ]; then TMP="$PREFIX/tmp"; else TMP="$HOME/.cache/apkc-web/e2e"; fi
+mkdir -p "$TMP"
 APKC=${APKC:?faltan las ganas y la variable APKC con el binario}
 SDK=${ANDROID_HOME:-$HOME/Android}
 BUILD_TOOLS=$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)

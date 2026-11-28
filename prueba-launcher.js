@@ -22,6 +22,7 @@ const CHROME = process.env.CHROME_BIN || "chromium-browser";
 const WASM = process.env.APKC_WASM || "";
 const APK = process.env.APK_EJEMPLO || "";
 const KS = process.env.KS_EJEMPLO || "";
+// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
 const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
   : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "fase2-launcher");
 const PUERTO = Number(process.env.LAUNCHER_SERVIDOR_PORT || 8803);

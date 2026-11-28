@@ -7,6 +7,7 @@
 // uso: node prueba-navegador.js   (lanza el servidor, conduce la pagina y apaga todo)
 import { spawn, execSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
@@ -99,9 +100,11 @@ URL_PAGINA = "http://127.0.0.1:" + HTTP_PORT + "/index.html";
 
 // perfil propio y limpio de ESTA corrida (sufijo por PID): chromium deja un SingletonLock cuando
 // muere con SIGKILL y un perfil fijo compartido arrastra el OPFS del intento anterior (su proyecto
-// creado), que es justo lo que falsea el arranque «sin proyecto» de la vista previa. TMPDIR de
-// Termux, nunca /tmp.
-const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp" : (process.env.TMPDIR || "/tmp");
+// creado), que es justo lo que falsea el arranque «sin proyecto» de la vista previa.
+// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
+  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "navegador");
+fs.mkdirSync(TMP, { recursive: true });
 const PERFIL = path.join(TMP, "studio-chrome-perfil-" + process.pid);
 // brave deja procesos hijos vivos un instante después del SIGKILL y siguen escribiendo en el
 // perfil: sin reintentos, el borrado lanza ENOTEMPTY y convierte un veredicto verde en un fallo

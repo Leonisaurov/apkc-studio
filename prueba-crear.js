@@ -5,6 +5,7 @@
 // uso: APKC_WASM=$PREFIX/tmp/apkc-wasm.wasm node prueba-crear.js
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { leerZip, ajustesDelManifiesto } from "./proyecto.js";
@@ -12,7 +13,10 @@ import { leerZip, ajustesDelManifiesto } from "./proyecto.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHROME = process.env.CHROME_BIN || "chromium-browser";
 
-const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp" : "/tmp";
+// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
+  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "crear");
+fs.mkdirSync(TMP, { recursive: true });
 const WASM = process.env.APKC_WASM || "";
 const PUERTO = Number(process.env.STUDIO_CREAR_PORT || 8792);
 const CDP = process.env.STUDIO_CREAR_CDP || "9346";

@@ -23,7 +23,10 @@ const URL_BASE = URL_SITIO || `http://127.0.0.1:${PUERTO}/`;
 const ORIGEN = new URL(URL_BASE).origin;
 const JAR = process.env.ANDROID_JAR || "";
 const APKSIGNER = process.env.APKSIGNER || "";
-const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp" : os.tmpdir();
+// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
+  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "sitio");
+fs.mkdirSync(TMP, { recursive: true });
 const SALIDA = process.env.SITIO_APK || path.join(TMP, "sitio-compilado.apk");
 
 let hechos = 0, fallos = 0;

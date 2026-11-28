@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as gates from "./wisp-gates.js";
@@ -19,7 +20,10 @@ const CHROME = process.env.CHROME_BIN || "chromium-browser";
 // `WebSocket` se escapa al gate cuando la conexión solo mira la sesión de la página.
 const GATE_SIN_WORKERS = process.env.APKC_GATE_SIN_WORKERS === "1";
 
-const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp" : "/tmp";
+// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
+  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "pestana");
+fs.mkdirSync(TMP, { recursive: true });
 const WASM = process.env.APKC_WASM || "";
 const APK = process.env.APK_EJEMPLO || "";
 const KS = process.env.KS_EJEMPLO || "";

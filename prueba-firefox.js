@@ -6,6 +6,7 @@
 //   SITIO_DIR=../sitio ANDROID_JAR=/.../android.jar node prueba-firefox.js
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,7 +18,10 @@ const PUERTO = Number(process.env.SITIO_SERVIDOR_PORT || 8796);
 const DRIVER_PORT = Number(process.env.GECKODRIVER_PORT || 4455);
 const BASE = `http://127.0.0.1:${DRIVER_PORT}`;
 const URL_PAGINA = `http://127.0.0.1:${PUERTO}/index.html`;
-const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp" : "/tmp";
+// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
+  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "firefox");
+fs.mkdirSync(TMP, { recursive: true });
 
 let hechos = 0, fallos = 0;
 function comprueba(nombre, cond, detalle) {
