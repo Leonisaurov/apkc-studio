@@ -20,6 +20,7 @@ import * as autocompletado from "./autocompletado-datos.js";
 import * as xmlEditor from "./xml-editor.js";
 import * as vistaXml from "./vista-xml.js";
 import * as layoutEditor from "./layout-editor.js";
+import * as permisosMod from "./permisos.js";
 import * as depsMod from "./deps.js";
 import * as coordMod from "./deps-coordenada.js";
 import * as wispMod from "./wisp.js";
@@ -7644,6 +7645,23 @@ public final class R {
     console.log("tareas (fixture): comprobado con apkc preview sobre", process.env.APK_TAREAS);
   } else {
     console.log("tareas (fixture): sin APKC/APK_TAREAS, se omite");
+  }
+
+  // La UI y la ROM no pueden divergir: las rutas que enseña el diálogo salen del rom.json real.
+  {
+    const rom = JSON.parse(fs.readFileSync(
+      path.join(__dirname, "apkc-emulador", "rom.json"), "utf8"));
+    const esperadas = new Map();
+    for (const regla of rom.reglas || []) {
+      if (!esperadas.has(regla.permiso)) esperadas.set(regla.permiso, []);
+      esperadas.get(regla.permiso).push({ prefijo: regla.prefijo, conceder: regla.conceder });
+    }
+    for (const [nombre, rutas] of esperadas) {
+      const leidas = permisosMod.rutasPermiso(nombre);
+      if (JSON.stringify(leidas) !== JSON.stringify(rutas)) {
+        mal("rutasPermiso(" + nombre + ") diverge de rom.json: " + JSON.stringify(leidas));
+      }
+    }
   }
 
   console.log(fallos ? `PRUEBA FALLA: ${fallos} problemas` : "prueba: todo en orden");
