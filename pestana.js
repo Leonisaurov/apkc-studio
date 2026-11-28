@@ -17,6 +17,7 @@ import { SESION_INSTALADAS } from "./instaladas-sesion.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
 import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ } from "./paneles.js";
+import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -262,19 +263,25 @@ let cargandoDocumento = 0;
 // descartaba lo tecleado. La política es **rechazar la entrada** —ese texto pertenece al fichero
 // anterior— con un aviso claro, y volver a admitir teclas al terminar la lectura. Las tres
 // decisiones son puras para poder falsarlas en `prueba.js` sin DOM.
-function rechazoTecleo(cargando) {
+function rechazoTecleo(cargando, doc) {
+  // Un recurso abierto en el visor es de solo lectura: ni el teclado ni el `finally` de la
+  // activación pueden devolverle la escritura (la guarda vive en `bloquearTecleo()`).
+  if (doc && doc.soloLectura) return "este recurso es de solo lectura";
   return cargando ? "abriendo la pestaña: espera para escribir" : null;
 }
 
 // ¿Se acepta una entrada de teclado sobre `doc`? Con la pestaña cargando, no: el buffer no es suyo.
+// Tampoco en el visor: no hay buffer editable que aceptar.
 function aceptarEntrada(doc, cargando) {
-  return !!doc && !cargando;
+  return !!doc && !cargando && !doc.soloLectura;
 }
 
 // Un documento sin texto en memoria no puede quedar sucio mientras dura la carga: `guardar`
 // escribiría un buffer que no es suyo. Fuera de la carga sí se marca: un documento limpio también
-// tiene `texto = null` hasta el siguiente `guardarEnMemoria`, y teclear debe ensuciarlo.
+// tiene `texto = null` hasta el siguiente `guardarEnMemoria`, y teclear debe ensuciarlo. El visor
+// nunca se ensucia: es una pestaña de solo lectura.
 function puedeMarcarSucio(doc, cargando) {
+  if (doc && doc.soloLectura) return false;
   return !(cargando && doc && doc.texto === null);
 }
 
@@ -307,6 +314,8 @@ const EDITOR = {
     if (!area) return;
     area.addEventListener("input", () => {
       if (silencioInput) return;
+      // El visor no tiene buffer: salir antes evita incluso repintar y marcar sucio.
+      if (documentoActivo()?.soloLectura) return;
       // F5: un input que llega con la pestaña cargando pertenece al buffer anterior; se rechaza
       // sin tocar el documento ni el historial
       if (!aceptarEntrada(documentoActivo(), cargandoDocumento)) return;
@@ -320,9 +329,11 @@ const EDITOR = {
     area.addEventListener("blur", volcarHistorial);
     area.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
+      // El visor es de solo lectura: la tecla no llega a deshacer, a Tab ni a Enter.
+      if (documentoActivo()?.soloLectura) return;
       // F5: con la pestaña a medio abrir se rechaza la tecla y se explica por qué; Ctrl+S sigue
       // llegando al atajo del documento, que a su vez avisa de que hay que esperar (F1)
-      const rechazo = rechazoTecleo(cargandoDocumento);
+      const rechazo = rechazoTecleo(cargandoDocumento, documentoActivo());
       if (rechazo) { nota(rechazo); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const tecla = (e.key || "").toLowerCase();
@@ -440,6 +451,9 @@ const EDITOR = {
   // setRangeText deja el textarea sin Ctrl+Z. Si el navegador no lo soporta, se cae a
   // setRangeText: el texto queda igual, solo se pierde el deshacer de esa edición.
   cambiar(desde, hasta, texto, seleccion) {
+    // Buscar/reemplazar y los módulos de fuera también pasan por aquí: ninguno puede ensuciar
+    // una pestaña que solo se mira.
+    if (documentoActivo()?.soloLectura) return;
     const area = document.getElementById("codigo");
     let hecho = false;
     // execCommand actúa sobre el elemento con foco: si la barra de búsqueda lo tiene, el texto
@@ -1250,7 +1264,8 @@ function renderPestanas() {
     const tab = document.createElement("div");
     tab.className = "editor-tab" + (activa ? " activa" : "");
     tab.dataset.ruta = doc.ruta;
-    tab.title = doc.ruta;
+    if (doc.soloLectura) tab.dataset.visor = doc.visor ? doc.visor.tipo : "solo-lectura";
+    tab.title = doc.ruta + (doc.soloLectura ? " · solo lectura" : "");
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", String(activa));
 
@@ -1362,6 +1377,7 @@ function volcarHistorial() {
 }
 
 function programarHistorial() {
+  if (documentoActivo()?.soloLectura) return;
   if (temporizadorHistorial) clearTimeout(temporizadorHistorial);
   temporizadorHistorial = setTimeout(volcarHistorial, 500);
 }
@@ -1474,6 +1490,7 @@ function limpiarSinDocumento() {
   DOCUMENTOS.activa = null;
   estadoPestana.ruta = null;
   estadoPestana.sucio = false;
+  ocultarVisor();
   EDITOR.poner("");
   renderPestanas();
   renderHistorial();
@@ -1507,10 +1524,108 @@ function quitarDocumento(doc) {
 function bloquearTecleo() {
   const area = document.getElementById("codigo");
   if (!area) return;
-  const bloqueado = rechazoTecleo(cargandoDocumento) !== null;
+  // El `finally` de `activarDocumento()` vuelve a llamar esto con `cargandoDocumento = 0`: pasarle
+  // el documento activo es lo que impide que el visor se quede editable al terminar la carga.
+  const bloqueado = rechazoTecleo(cargandoDocumento, documentoActivo()) !== null;
   area.readOnly = bloqueado;
   if (bloqueado) area.setAttribute("aria-busy", "true");
   else area.removeAttribute("aria-busy");
+}
+
+// --- visor de recursos, solo para mirar ------------------------------------------------------
+// La URL `blob:` del recurso se revoca al cambiar de pestaña o al cerrarla; el visor guarda su
+// tipo en memoria (`doc.visor`), nunca en sessionStorage, porque se reclasifica al recargar.
+let urlVisor = null;
+
+function ocultarVisor() {
+  if (urlVisor) { URL.revokeObjectURL(urlVisor); urlVisor = null; }
+  const caja = document.getElementById("visor-recurso");
+  if (caja) caja.hidden = true;
+  const imagen = document.getElementById("visor-imagen");
+  if (imagen) { imagen.onload = null; imagen.onerror = null; imagen.removeAttribute("src"); imagen.hidden = true; }
+  const lienzo = document.getElementById("visor-drawable");
+  if (lienzo) lienzo.hidden = true;
+  const numeros = document.getElementById("numeros");
+  if (numeros) numeros.hidden = false;
+  for (const capa of document.querySelectorAll(".editor .capas")) capa.hidden = false;
+}
+
+function decirVisor(texto) {
+  const estado = document.getElementById("visor-estado");
+  if (estado) estado.textContent = texto;
+}
+
+async function coloresDelVisor() {
+  try {
+    const datos = await hospedador.leer("/proyecto/res/values/colors.xml");
+    if (datos && datos.bytes) return coloresDeTexto(new TextDecoder().decode(datos.bytes));
+  } catch (e) { /* sin colors.xml, @color/ queda sin resolver y se dice en el estado */ }
+  return {};
+}
+
+function mostrarVisor(doc, bytes, clase) {
+  ocultarVisor();
+  const caja = document.getElementById("visor-recurso");
+  const imagen = document.getElementById("visor-imagen");
+  const lienzo = document.getElementById("visor-drawable");
+  const numeros = document.getElementById("numeros");
+  const area = document.getElementById("codigo");
+  if (area) { area.value = ""; area.readOnly = true; area.setAttribute("aria-busy", "true"); }
+  if (numeros) { numeros.hidden = true; numeros.textContent = ""; }
+  for (const capa of document.querySelectorAll(".editor .capas")) capa.hidden = true;
+  if (!caja) return;
+  caja.hidden = false;
+  caja.setAttribute("aria-label", "Visor de solo lectura: " + relativa(doc.ruta));
+  if (!imagen || !lienzo) return;
+
+  if (clase.tipo === "raster" || clase.tipo === "svg") {
+    urlVisor = URL.createObjectURL(new Blob([bytes], { type: clase.mime }));
+    imagen.alt = relativa(doc.ruta) + " (" + clase.mime + ")";
+    imagen.hidden = false;
+    lienzo.hidden = true;
+    decirVisor("Abriendo " + relativa(doc.ruta) + "…");
+    // El manejador se instala ANTES de `src`: un blob en caché puede terminar de cargar en la
+    // misma tarea y, si se pusiera después, el estado se quedaría en «Abriendo» para siempre.
+    const alCargar = () => {
+      if (documentoActivo() !== doc) return;
+      decirVisor(clase.mime + " · " + imagen.naturalWidth + " × " + imagen.naturalHeight +
+        " px · " + clase.razon + " · solo lectura");
+    };
+    imagen.onload = alCargar;
+    imagen.onerror = () => decirVisor("no se pudo mostrar " + relativa(doc.ruta));
+    imagen.src = enlaceConfiable(urlVisor);
+    if (imagen.complete && imagen.naturalWidth > 0) alCargar();
+    // `decode()` cubre el caso de un blob ya en caché cuyo evento `load` se perdió: el estado
+    // siempre acaba diciendo el MIME y las dimensiones reales, no «Abriendo» para siempre.
+    if (typeof imagen.decode === "function") imagen.decode().then(alCargar).catch(() => {});
+    return;
+  }
+
+  // Un drawable es texto, pero su sitio es el canvas: el textarea se queda vacío a propósito.
+  imagen.hidden = true;
+  lienzo.hidden = false;
+  lienzo.setAttribute("aria-label", relativa(doc.ruta) + " · solo lectura");
+  const texto = new TextDecoder().decode(bytes);
+  const ancho = lienzo.width, alto = lienzo.height;
+  const aplicar = (colores) => {
+    if (documentoActivo() !== doc) return;
+    const modelo = colores ? modeloDeDrawable(texto, colores) : modeloDeDrawable(texto);
+    lienzo.width = ancho; lienzo.height = alto;
+    const contexto = lienzo.getContext ? lienzo.getContext("2d") : null;
+    if (contexto) pintar(contexto, modelo, { ancho, alto });
+    const partes = [relativa(doc.ruta) + " · " + clase.mime];
+    if (modelo.ok && modelo.interpretado) partes.push(modelo.tipo || modelo.forma);
+    if (!modelo.ok) partes.push("XML no válido: " + modelo.error);
+    if (modelo.avisos && modelo.avisos.length) partes.push(modelo.avisos.join("; "));
+    partes.push("solo lectura");
+    decirVisor(partes.join(" · "));
+  };
+  aplicar(null);
+  // Resolver `@color/` lee colors.xml de OPFS, nunca escribe. Se aplica después si la pestaña
+  // sigue siendo la misma; la primera pintura no espera al worker.
+  coloresDelVisor().then((colores) => {
+    if (documentoActivo() === doc && Object.keys(colores).length) aplicar(colores);
+  });
 }
 
 async function activarDocumento(ruta) {
@@ -1533,8 +1648,11 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
   DOCUMENTOS.activa = ruta;
   estadoPestana.ruta = ruta;
   revelarRuta(ruta);
+  ocultarVisor();
 
-  if (doc.texto === null) {
+  // Los documentos del visor se releen siempre: su `texto` es vacío y la clasificación se repite
+  // al recargar la pestaña, igual que la de cualquier fichero limpio.
+  if (doc.texto === null || doc.soloLectura) {
     // una pestaña limpia inactiva puede tener una versión vieja en el espejo del worker; solo
     // se invalida si otra ventana publicó una revisión distinta (no en el flujo local de subida)
     const revisionDisco = revisionActual(ruta);
@@ -1555,9 +1673,27 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
       nota("no existe " + ruta);
       return await quitarDocumento(doc);
     }
-    if (bytes.includes(0)) {
-      nota(ruta + " parece un binario; el editor solo abre texto");
-      return await quitarDocumento(doc);
+    // La clasificación decide ANTES del veto NUL: un PNG tiene NUL y antes se cerraba aquí;
+    // ahora abre en el visor. El NUL sigue rechazando lo que ningún visor entiende.
+    const clase = clasificar(ruta, bytes);
+    if (clase.tipo !== "texto") {
+      if (clase.tipo === "binario") {
+        nota(ruta + " parece un binario; el editor solo abre texto");
+        return await quitarDocumento(doc);
+      }
+      doc.soloLectura = true;
+      doc.visor = { tipo: clase.tipo, mime: clase.mime, razon: clase.razon };
+      doc.texto = "";
+      doc.base = "";
+      doc.sucio = false;
+      estadoPestana.sucio = false;
+      mostrarVisor(doc, bytes, clase);
+      renderPestanas();
+      renderHistorial();
+      actualizarAccionesFichero();
+      await refrescarArbol();
+      guardarPersistencia();
+      return true;
     }
     doc.texto = new TextDecoder().decode(bytes);
     doc.base = doc.texto;
@@ -1597,7 +1733,10 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
 async function cerrarDocumento(ruta) {
   const doc = documentoDe(ruta);
   if (!doc) return;
-  if (doc.ruta === DOCUMENTOS.activa) guardarEnMemoria();
+  if (doc.ruta === DOCUMENTOS.activa) {
+    if (doc.soloLectura) ocultarVisor();
+    else guardarEnMemoria();
+  }
   if (doc.sucio && !confirmarDescartes()) return;
   const i = DOCUMENTOS.lista.indexOf(doc);
   DOCUMENTOS.lista.splice(i, 1);
@@ -2093,6 +2232,7 @@ const { abrirBusqueda, cerrarBusqueda, buscarSiguiente, reemplazarUno,
 
 function marcarSucio(v) {
   const doc = documentoActivo();
+  if (doc && doc.soloLectura) return;
   // F5: con la pestaña cargando y el documento todavía sin texto, marcar sucio dejaba `texto=null`
   // en el documento nuevo y la lectura de OPFS pisaba después lo tecleado
   if (v && !puedeMarcarSucio(doc, cargandoDocumento)) return;
@@ -2108,11 +2248,14 @@ function estaSucio() {
 // Las acciones del menú Archivo que necesitan un fichero abierto se deshabilitan en vez de
 // contestar «abre uno primero» cuando no lo hay.
 function actualizarAccionesFichero() {
-  const hay = !!documentoActivo() || !!estadoPestana.ruta;
+  const doc = documentoActivo();
+  const hay = !!doc || !!estadoPestana.ruta;
   for (const id of ["renombrar-fichero", "borrar-fichero"]) {
     const boton = document.getElementById(id);
     if (boton) boton.disabled = !hay;
   }
+  const guardarBoton = document.getElementById("guardar-fichero");
+  if (guardarBoton) guardarBoton.disabled = !!(doc && doc.soloLectura);
   const descargar = document.getElementById("descargar-fichero");
   if (descargar) descargar.hidden = !hay;
 }
@@ -2183,6 +2326,11 @@ async function guardar() {
     return false;
   }
   let doc = documentoActivo();
+  // Mirar no guarda: una pestaña del visor no tiene texto que volcar a OPFS.
+  if (doc && doc.soloLectura) {
+    nota(relativa(doc.ruta) + " es de solo lectura; no se puede guardar");
+    return false;
+  }
   let nuevo = false;
   if (!doc) {
     // compatibilidad con quien fija estadoPestana.ruta a mano (las pruebas lo hacen) y con el
@@ -2277,7 +2425,7 @@ async function guardar() {
 // Antes de compilar se guardan todos los documentos sucios —lo que hace un IDE al construir— y si
 // uno no se puede guardar no se compila a medias: se devuelve -1 y el motivo ya está en la barra.
 async function guardarParaCompilar() {
-  const sucios = DOCUMENTOS.lista.filter((doc) => doc.sucio);
+  const sucios = DOCUMENTOS.lista.filter((doc) => doc.sucio && !doc.soloLectura);
   if (!sucios.length) {
     // buffer sin pestaña: la compatibilidad con `estadoPestana.ruta` puesto a mano
     if (!(estadoPestana.sucio && !documentoActivo())) return 0;

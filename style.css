@@ -2536,6 +2536,49 @@ pre {
 #codigo:focus { outline: none; }
 #codigo:focus-visible { outline: 2px solid var(--foco, #007acc); outline-offset: -2px; }
 .capas:focus-within { box-shadow: inset 0 0 0 1px var(--foco); }
+
+/* Visor de recursos: centro la imagen o el canvas sobre un tablero de transparencia. Solo usa
+   variables de tema ya definidas, para que los cinco temas sigan rigiendo también esta vista. */
+#visor-recurso[hidden] { display: none; }
+#visor-recurso:not([hidden]) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  overflow: auto;
+  background-color: var(--fondo);
+  background-image:
+    linear-gradient(45deg, var(--fondo2) 25%, transparent 25%, transparent 75%, var(--fondo2) 75%),
+    linear-gradient(45deg, var(--fondo2) 25%, transparent 25%, transparent 75%, var(--fondo2) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 10px 10px;
+}
+#visor-imagen, #visor-drawable {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border: 1px solid var(--borde);
+}
+#visor-imagen[hidden], #visor-drawable[hidden] { display: none; }
+.visor-estado {
+  margin: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--borde);
+  border-radius: 4px;
+  background: var(--superficie);
+  color: var(--tenue);
+  font: var(--ed-fuente);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.editor-tab[data-visor] .editor-tab-icono::after { content: "▣"; }
 .resalto {
   z-index: 1;
   pointer-events: none;

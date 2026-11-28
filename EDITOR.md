@@ -794,7 +794,8 @@ La fila superior del editor separa la acción principal de las de mantenimiento:
 ## Pestañas y persistencia
 
 El editor ya no tiene un solo documento. `DOCUMENTOS = { lista, activa }` guarda por pestaña
-`{ ruta, texto, sucio, cursor, scroll }`:
+`{ ruta, texto, sucio, cursor, scroll }` y, solo para los recursos que se miran,
+`{ soloLectura: true, visor: {tipo, mime, razon} }`:
 
 - `abrir(ruta)` añade la pestaña si no existe y activa; si ya existe, solo cambia a ella. Cambiar
   de pestaña **no descarta** cambios: cada una conserva lo suyo.
@@ -867,6 +868,36 @@ tiene los dos selectores `#tema-ui` y `#tema-consola`. No hay hojas externas.
 - La fusión es de tres vías por líneas (`fusion.js`), sin CRDT ni servidor. En ficheros de más de
   2000 líneas cae a conflicto explícito. Un borrado remoto conserva las pestañas sucias y marca
   `remotoEliminado`.
+
+## Visor de recursos (solo lectura)
+
+Al pulsar una imagen del explorador se abre una pestaña que la muestra, sin ficha de propiedades y
+sin posibilidad de editarla. Lo mismo vale para los XML de `res/drawable*/`.
+
+- `visor-recurso.js` clasifica los bytes ANTES del veto NUL: la magia de PNG/JPEG/WebP/GIF/BMP y la
+  raíz `<svg>` o `<shape>`/`<layer-list>`/`<selector>`/`<vector>`/`<bitmap>` de un drawable mandan al
+  visor; un NUL en cualquier otro fichero sigue diciendo «el editor solo abre texto». Ningún formato
+  se presenta como bytes en un `<pre>`: lo que no se entiende se dice «sin interpretación».
+- `cargarDocumentoEnEditor()` pone `doc.soloLectura`, guarda el tipo en `doc.visor` (solo en memoria)
+  y deja `#codigo` vacío. No llama a `asegurarHistorial()` ni a `EDITOR.poner()`: no hay nodo nuevo
+  en el undo tree. `#numeros` y `.capas` se ocultan sin borrarse y se restauran al abrir texto.
+- Las guardas viven en `aceptarEntrada()`, `rechazoTecleo()`, `puedeMarcarSucio()`, `bloquearTecleo()`,
+  `marcarSucio()`, `programarHistorial()` y `EDITOR.cambiar()`; los manejadores `input`/`keydown`
+  salen temprano con `documentoActivo()?.soloLectura`. `bloquearTecleo()` recibe el documento activo,
+  así que el `finally` de `activarDocumento()` no devuelve la escritura al visor. `guardar()` y
+  `guardarParaCompilar()` ignoran estas pestañas y `#guardar-fichero` queda deshabilitado.
+- `#visor-imagen` muestra mapas de bits y SVG desde un `blob:` del propio origen, revocado al cerrar
+  la pestaña o al cambiar de documento. `#visor-estado` da el MIME y las dimensiones naturales: es
+  la información que antes se buscaba en propiedades.
+- `#visor-drawable` pinta en canvas los `<shape>` con `solid`, `gradient` (lineal, radial y barrido),
+  `corners`, `stroke`, `size` y `padding`. `<layer-list>` y `<selector>` se anuncian como capas sin
+  interpretar; `<vector>` y `<bitmap>` también. `@color/nombre` se resuelve leyendo
+  `res/values/colors.xml` (solo lectura) con `coloresDeTexto()`; si no está, se dice en el estado.
+  Las medidas son dp≈px como en `vista-xml.js`: sirven para distinguir una esquina o un gradiente,
+  no para medir Android.
+- Al recargar, la persistencia repite la ruta y `clasificar()` decide de nuevo desde OPFS: el tipo
+  no se guarda. `prueba-visor-recurso.js` falsifica la lógica pura y `sonda-visor-recurso.mjs`
+  comprueba en chromium los píxeles, el origen y que mirar no escribe.
 
 ### Sin red
 
@@ -1285,8 +1316,10 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
 - **El resaltado es lexico.** No entiende de tipos, scopes ni errores; no sustituye a un LSP.
 - **La indentacion automatica solo mira `{`.** No conoce `switch`, `try` ni el estilo de cada
   fichero.
-- **No edita binarios.** El contenido se decodifica como UTF-8; un PNG del arbol no se abre en el
-  editor.
+- **No edita binarios ni imágenes.** Un PNG del arbol se abre en el visor de solo lectura; el
+  contenido del editor se decodifica como UTF-8 solo para texto. El visor no tiene propiedades
+  editables y no dibuja `<vector>` ni capas de `<layer-list>`/`<selector>`: los anuncia como sin
+  interpretar.
 - **La consola no es redimensionable con el raton.** Su alto lo fija el CSS (34vh, 42vh en movil).
 - **El editor recarga de OPFS, no autosalva.** Al recargar vuelven las pestañas y la activa; un
   cambio sin guardar queda como rama del undo tree, pero el editor muestra el texto del disco.

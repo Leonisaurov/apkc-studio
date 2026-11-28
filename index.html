@@ -380,6 +380,12 @@
                           autocapitalize="off" autocorrect="off" aria-label="Código del fichero"
                           placeholder="Abre un fichero del explorador o crea un proyecto en Inicio."></textarea>
               </div>
+              <div id="visor-recurso" hidden role="region" aria-label="Visor de solo lectura">
+                <img id="visor-imagen" alt="" hidden>
+                <canvas id="visor-drawable" role="img" aria-label="Drawable" hidden
+                        width="320" height="240"></canvas>
+                <p id="visor-estado" class="visor-estado" role="status" aria-live="polite"></p>
+              </div>
             </div>
 
             <div id="marco-previa" class="marco-previa" data-modulo="previa">
