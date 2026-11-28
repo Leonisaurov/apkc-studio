@@ -36,7 +36,7 @@
 import {
   pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados,
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
-  modeloConMinimos, mensajeVistaPrevia, recortaACaja,
+  modeloConMinimos, mensajeVistaPrevia, recortaACaja, maxDesplazamiento,
 } from "./vista-previa.js";
 import { modeloDeLayout, decodificarEntidades, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
 import {
@@ -51,7 +51,7 @@ import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borra
   permisosDeApk, permisosDeManifiesto, rutasPermiso } from "./permisos.js";
 // El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
 // alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
-import { registrar, EVENTO_INSTALADAS } from "./instaladas.js";
+import { registrar, EVENTO_INSTALADAS, romDeInstaladas } from "./instaladas.js";
 import { conBloqueoInstaladas } from "./instaladas-sesion.js";
 // Geometría y constantes compartidas con los módulos flotantes (§340). Se importan, no se
 // redefinen: `paneles.js` es puro y no importa de aquí, así que no hay ciclo ESM.
@@ -305,10 +305,13 @@ export function identidadPermisos(paquete, hash) {
 // ignora a propósito para que ninguna orden pueda reenviar los clics anteriores por aquí. El cuarto
 // argumento, opcional, son los permisos concedidos: viajan como `--permiso` repetible, delante de
 // la apk, igual que en el comando de una pasada.
-export function argvDePrevia(guion, apk, locale = "", concedidos = []) {
+export function argvDePrevia(guion, apk, locale = "", concedidos = [], rom = "") {
   const argv = ["preview"];
   if (localeValido(locale) && locale !== "") argv.push("--locale", locale);
   argv.push(...banderasPermisos(concedidos));
+  // La ROM de las instaladas viaja como `--rom <ruta>` delante de la apk. Sin ruta no se añade
+  // nada: los llamadores antiguos producen exactamente el mismo argv que antes.
+  if (typeof rom === "string" && rom) argv.push("--rom", rom);
   argv.push(String(apk));
   return argv;
 }
@@ -451,8 +454,13 @@ export function crearBombeoReloj({
 // Solo para el arranque clásico sin sesión (y para las pruebas de fixture con un binario anterior
 // que no entiende `--sesion`). Nadie lo llama cuando ya hay un modelo vivo: ahí se reenviarían los
 // pasos anteriores y el timeline volvería a contarlos.
-export function argvDeGuion(pasos, apk) {
-  return ["preview", ...argvDePasos(pasos), String(apk)];
+export function argvDeGuion(pasos, apk, rom = "") {
+  const argv = ["preview"];
+  // El mismo `--rom` opcional que en el arranque con banderas: la ROM se entrega al nacer la
+  // máquina, no se reenvía en cada paso de una sesión ya viva.
+  if (typeof rom === "string" && rom) argv.push("--rom", rom);
+  argv.push(...argvDePasos(pasos), String(apk));
+  return argv;
 }
 
 // El modelo de `apkc preview` trae su pantalla declarada (360×640 dp si no dice otra). El
@@ -748,10 +756,10 @@ export function claseOyenteDe(modelo, idRef) {
 
 // La vista bajo un punto del canvas, en coordenadas lógicas del panel (las mismas que usa el
 // pintor). Gana la más profunda, que es la que un dedo tocaría. Devuelve null fuera del dibujo.
-export function nodoEnPunto(modelo, ancho, alto, x, y) {
+export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto)) {
+  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
   }
@@ -833,10 +841,10 @@ export function golpeEn(modelo, x, y) {
 // La vista que ATIENDE un clic en ese punto: la más profunda que además registró el listener. Un
 // toque sobre el hijo de un contenedor con `OnClickListener` sube hasta el contenedor, como el
 // reparto de eventos del framework; si ninguna de las que contienen el punto escucha, no hay clic.
-export function oyenteEnPunto(modelo, ancho, alto, x, y) {
+export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto)) {
+  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
     if (!r.oyente || !r.idRef) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
@@ -863,10 +871,10 @@ export function textoEditableDe(rect, nodo) {
 // La vista editable bajo un punto, en las mismas coordenadas lógicas que el pintor. Se elige la más
 // profunda, como en `oyenteEnPunto`, para que un EditText dentro de un contenedor con listener se
 // quede con el toque en vez de disparar el clic del padre.
-export function editableEnPunto(modelo, ancho, alto, x, y) {
+export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto)) {
+  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
     if (!r.idRef || !esEditableTexto(r.tipo)) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
@@ -1162,6 +1170,9 @@ export function crearPreviaPanel({
   // Medidas del lienzo que ya se aplicaron: la misma caja y el mismo tamaño de pantalla dan el
   // mismo canvas, así que repetir el ajuste por un aviso de tamaño que no cambió nada no lo toca.
   const medidasCanvasAplicadas = new Map();
+  // Desplazamiento del emulador, en dp, por lienzo. Los dos canvas muestran el mismo modelo pero
+  // se desplazan de forma independiente; es estado de la vista, nunca del documento ni de OPFS.
+  const desplazamientoPorCanvas = new Map();
   // Un gesto de la consola (moverla, acoplarla, minimizarla, abrirla o cerrarla) no puede
   // reescalar el lienzo: el `ResizeObserver` de la fila se despierta con el cambio de la capa y
   // `ajustarCanvas` encogería el dibujo. Mientras dura el gesto se ignora ese aviso; el ajuste
@@ -2308,15 +2319,28 @@ export function crearPreviaPanel({
     if (r && Number.isFinite(Number(r.instanciasSesion))) instanciasSesion = Number(r.instanciasSesion);
   }
 
-  function argvDelGuion() {
+  // La ROM de las apps instaladas se escribe en OPFS al NACER el intérprete: `--rom` solo la lee
+  // en el arranque, no en los pasos de una sesión ya viva. Si el manifiesto no se puede leer, la
+  // orden sale sin ROM; nunca se inventa una lista de apps para rellenarla.
+  async function rutaRomDePrevia() {
+    try {
+      return await romDeInstaladas({
+        hospedador, sesion: sesionInstaladas, conBloqueo: bloquear,
+      });
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function argvDelGuion(rom = "") {
     if (sesionViva()) {
       // todos los llamadores añaden UN paso antes de llegar aquí; reenviar `guion` entero hacía
       // que cuatro clics se ejecutaran ocho veces y que el swap repitiera los cuatro anteriores
       const paso = guion[guion.length - 1];
       return paso ? argvDeOrden(paso, idSesion)
-        : argvDePrevia(guion, apkActual, locale, permisosConcedidos);
+        : argvDePrevia(guion, apkActual, locale, permisosConcedidos, rom);
     }
-    return argvDeGuion(guion, apkActual);
+    return argvDeGuion(guion, apkActual, rom);
   }
 
   // Corre la orden y pinta el modelo que devuelva. Si la orden no se pudo entregar, deshace
@@ -2328,7 +2352,9 @@ export function crearPreviaPanel({
     mensajeVistaPreviaRender(mensaje);
     try {
       await hospedador.cwd(carpeta);
-      const r = await hospedador.ejecutar(argvDelGuion());
+      // Solo el arranque lleva `--rom`: en una sesión viva el intérprete ya nació con ella.
+      const rom = (!sesionViva() || !guion.length) ? await rutaRomDePrevia() : "";
+      const r = await hospedador.ejecutar(argvDelGuion(rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -3135,6 +3161,9 @@ export function crearPreviaPanel({
     cerrarCampoTexto(false);
     pulsos = [];
     guion = [];
+    // otra pantalla empieza arriba: un desplazamiento de la ejecución anterior no debe dejar el
+    // primer renglón fuera del lienzo cuando el modelo nuevo cabe entero.
+    desplazamientoPorCanvas.clear();
     // otra apk o otro build: se cierra la máquina anterior y la nueva estrena sesión. El worker
     // libera su instancia al ver el id nuevo; cerrar aquí evita mezclar estados de dos builds.
     idSesion = "previa-" + (++contadorSesiones);
@@ -3287,7 +3316,8 @@ export function crearPreviaPanel({
     origenPrevia = fuente;
     try {
       await hospedador.cwd(carpeta);
-      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos));
+      const rom = await rutaRomDePrevia();
+      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos, rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -3377,8 +3407,9 @@ export function crearPreviaPanel({
     origenPrevia = "soltada";
     try {
       await hospedador.cwd(carpeta);
+      const rom = await rutaRomDePrevia();
       const r = await hospedador.ejecutar(
-        argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos));
+        argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos, rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -4177,17 +4208,26 @@ export function crearPreviaPanel({
     // las medidas del canvas, las mismas con que se convirtieron x e y; usar el tamaño de pantalla
     // elegido mezclaba dos cajas y el toque caía en el EditText anterior.
     if (apagado) return;
-    const modelo = modeloParaFramebuffer(modeloActual(), ancho, alto);
+    // En los dos canvas del emulador se usa el MISMO modelo escalado que acaba de pintar
+    // `pintarRender`; si se reescalara aquí al tamaño del lienzo, el desplazamiento en dp se
+    // aplicaría dos veces y el clic caería en la fila de al lado. La miniatura del editor sigue
+    // midiendo sobre el modelo del layout, que es otro camino.
+    const esEmulador = canvas && (canvas.id === "previa-lateral-canvas" || canvas.id === "vista-previa");
+    const modelo = esEmulador ? modeloDelEmulador()
+      : modeloParaFramebuffer(modeloActual(), ancho, alto);
+    // El MISMO desplazamiento con el que se pintó: sin él el clic caería en la fila que estaba
+    // debajo del dedo antes de desplazar, no en la que ve el usuario.
+    const corre = desplazamientoDe(canvas);
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
     // contenedor que pueda tener listener, igual que en el framework.
-    const editable = editableEnPunto(modelo, ancho, alto, x, y);
+    const editable = editableEnPunto(modelo, ancho, alto, x, y, corre);
     if (editable) {
       e.preventDefault();
       abrirCampoTexto(canvas, editable, e);
       return;
     }
     cerrarCampoTexto();
-    const nodo = oyenteEnPunto(modelo, ancho, alto, x, y);
+    const nodo = oyenteEnPunto(modelo, ancho, alto, x, y, corre);
     if (!nodo) return;
     e.preventDefault();
     pulsar(nodo.idRef);
@@ -4196,7 +4236,45 @@ export function crearPreviaPanel({
   function conectarCanvas(idCanvas) {
     const canvas = document.getElementById(idCanvas || "previa-lateral-canvas");
     if (!canvas) return;
-    canvas.addEventListener("pointerdown", (e) => ponerPulsos(canvas, e));
+    // El ratón mantiene su clic inmediato. En táctil el pulso se decide AL SOLTAR: si el dedo se
+    // movió lo bastante, fue un desplazamiento y no debe entrar en la carpeta que había debajo.
+    let toque = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") {
+        toque = { id: e.pointerId, y: e.clientY, base: desplazamientoDe(canvas), movido: false };
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* sin captura, el dedo sigue */ }
+        return;
+      }
+      ponerPulsos(canvas, e);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!toque || e.pointerId !== toque.id) return;
+      const dy = e.clientY - toque.y;
+      if (!toque.movido && Math.abs(dy) < 6) return;
+      toque.movido = true;
+      e.preventDefault();
+      fijarDesplazamiento(canvas, toque.base - dy / pxPorDpDe(canvas));
+    }, { passive: false });
+    const soltar = (e) => {
+      if (!toque || e.pointerId !== toque.id) return;
+      const gesto = toque;
+      toque = null;
+      if (!gesto.movido) ponerPulsos(canvas, e);
+    };
+    canvas.addEventListener("pointerup", soltar);
+    canvas.addEventListener("pointercancel", (e) => {
+      if (toque && e.pointerId === toque.id) toque = null;
+    });
+    // La rueda no toca el documento ni la consola: solo mueve la pantalla del emulador. Se
+    // registra como no pasiva para poder impedir que la página se desplace detrás del lienzo.
+    canvas.addEventListener("wheel", (e) => {
+      if (apagado || !modeloActual()) return;
+      e.preventDefault();
+      const espacio = canvas.__espacio || { alto: 0 };
+      const modo = e.deltaMode;
+      const pixeles = Number(e.deltaY) * (modo === 1 ? 16 : modo === 2 ? espacio.alto : 1);
+      fijarDesplazamiento(canvas, desplazamientoDe(canvas) + pixeles / pxPorDpDe(canvas));
+    }, { passive: false });
     // el teclado también puede pulsar la primera vista que responde: es la misma orden, sin puntero
     canvas.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
@@ -4350,6 +4428,35 @@ export function crearPreviaPanel({
     if (canvas.dataset) canvas.dataset.nodos = "";
   }
 
+  function desplazamientoDe(canvas) {
+    return canvas && Number.isFinite(desplazamientoPorCanvas.get(canvas.id))
+      ? desplazamientoPorCanvas.get(canvas.id) : 0;
+  }
+
+  // Aclampa al contenido y repinta. El tope sale del MODELO que se está pintando (el mismo que
+  // consume el pintor), así que la última fila nunca se pasa y un modelo que cabe no se mueve.
+  function fijarDesplazamiento(canvas, valor) {
+    const modelo = modeloDelEmulador();
+    if (!modelo) return 0;
+    const numero = Number(valor);
+    const maximo = maxDesplazamiento(modelo);
+    const siguiente = Math.max(0, Math.min(maximo, Number.isFinite(numero) ? Math.round(numero) : 0));
+    if (siguiente === desplazamientoDe(canvas)) return siguiente;
+    if (canvas) desplazamientoPorCanvas.set(canvas.id, siguiente);
+    pintarRender("desplazamiento");
+    return siguiente;
+  }
+
+  // Píxeles del lienzo por dp del modelo. Rueda y dedo entregan píxeles; el desplazamiento se
+  // guarda en dp para que el mismo número sirva al pintor y al hit-test en cualquier tamaño.
+  function pxPorDpDe(canvas) {
+    const espacio = canvas && canvas.__espacio;
+    const modelo = modeloDelEmulador();
+    const altoDp = modelo && modelo.pantalla && Number(modelo.pantalla.alto) > 0
+      ? Number(modelo.pantalla.alto) : 0;
+    return espacio && espacio.alto > 0 && altoDp > 0 ? espacio.alto / altoDp : 1;
+  }
+
   function modeloDelEmulador() {
     const modelo = modeloActual();
     if (!modelo) return null;
@@ -4391,7 +4498,10 @@ export function crearPreviaPanel({
         detalleEmulador(motivo || MENSAJE_SIN_MODELO);
         continue;
       }
-      const pintado = pintarModelo(canvas, modelo);
+      const pintado = pintarModelo(canvas, modelo, { desplazamiento: desplazamientoDe(canvas) });
+      // El desplazamiento se publica en el lienzo para que una sonda CDP pueda medirlo sin leer
+      // estado interno; el hit-test de abajo usa el MISMO número que acaba de pintar.
+      if (canvas.dataset) canvas.dataset.desplazamiento = String(desplazamientoDe(canvas));
       // El clic mide en el espacio con el que se pintó, no en el clientWidth del momento: si el panel
       // cambió de tamaño entre pintar y pulsar, el punto se desalinearía con los píxeles visibles.
       if (pintado && pintado.ancho > 0 && pintado.alto > 0) {

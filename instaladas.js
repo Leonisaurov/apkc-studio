@@ -73,6 +73,13 @@ export function rutaManifiesto(sesion) {
   return rutaDentroDe(sesion, RAIZ_INSTALADAS + "/" + sanitizarSesion(sesion) + "/manifiesto.json");
 }
 
+// La ROM que lee `apkc preview --rom` vive bajo la misma raíz de la sesión que las apks. Es una
+// ruta absoluta del OPFS del worker: no depende del directorio de trabajo de la pestaña ni viaja
+// como contenido, solo como nombre de fichero en el argv.
+export function rutaRom(sesion) {
+  return rutaDentroDe(sesion, RAIZ_INSTALADAS + "/" + sanitizarSesion(sesion) + "/rom.json");
+}
+
 function segmentoDePaquete(paquete) {
   const limpio = String(paquete || "").replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^\.+|\.+$/g, "").replace(/^-+|-+$/g, "").slice(0, 64);
@@ -236,6 +243,45 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
     }
     return { version: 1, sesion: id, actualizado: texto(manifiesto.actualizado),
       apps, noDisponibles };
+  });
+}
+
+// La ROM se construye SOLO con lo que el manifiesto ya midió al registrar: `paquete` y
+// `actividad` verificados y `nombre`, la etiqueta medida. Ninguna etiqueta se escribe aquí a mano.
+// Sin fichas válidas no se inventa una app: la ROM sale sin la clave `apps`, que es lo que el
+// intérprete entiende como «no hay nada sembrado».
+export function romDeManifiesto(manifiesto) {
+  const apps = [];
+  for (const ficha of manifiesto && Array.isArray(manifiesto.apps) ? manifiesto.apps : []) {
+    if (!ficha || typeof ficha !== "object") continue;
+    const paquete = texto(ficha.paquete);
+    const etiqueta = texto(ficha.nombre);
+    if (!paquete || !etiqueta) continue;
+    apps.push({ paquete, etiqueta, actividad: texto(ficha.actividad) });
+  }
+  return apps.length ? { apps } : {};
+}
+
+// Escribe la ROM de las apps registradas y devuelve la ruta para `--rom`. Un manifiesto ilegible
+// o una escritura fallida se lanzan: nunca se entrega una ROM a medias ni se disfraza con una
+// lista vacía la ausencia del registro.
+export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
+  if (!hospedador || typeof hospedador.leer !== "function" ||
+      typeof hospedador.escribir !== "function") {
+    throw new Error("el hospedador no expone leer/escribir");
+  }
+  const id = idDe(sesion);
+  const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
+  return bloquear(async () => {
+    const manifiesto = await leerManifiesto(hospedador, id);
+    const rom = romDeManifiesto(manifiesto);
+    const ruta = rutaRom(id);
+    const respuesta = await hospedador.escribir(ruta,
+      new TextEncoder().encode(JSON.stringify(rom)));
+    if (respuesta && respuesta.tipo === "error") {
+      throw new Error(respuesta.error || "no se pudo escribir " + ruta);
+    }
+    return ruta;
   });
 }
 

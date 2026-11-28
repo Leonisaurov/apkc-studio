@@ -21,6 +21,7 @@ import * as xmlEditor from "./xml-editor.js";
 import * as vistaXml from "./vista-xml.js";
 import * as layoutEditor from "./layout-editor.js";
 import * as permisosMod from "./permisos.js";
+import * as instaladas from "./instaladas.js";
 import * as depsMod from "./deps.js";
 import * as coordMod from "./deps-coordenada.js";
 import * as wispMod from "./wisp.js";
@@ -2491,6 +2492,47 @@ for (const [entrada, valido, esperado] of casosLocale) {
     mal(`argvDePrevia con ${etiqueta} dio ${JSON.stringify(argv)} y se esperaba ${JSON.stringify(esperado)}`);
   }
 }
+// La ROM del emulador sale de los manifiestos medidos, nunca de una lista escrita aquí. La
+// etiqueta es el `nombre` que se midió al registrar, y sin apps la ROM no trae la clave `apps`.
+{
+  const ficha = { paquete: "com.ejemplo.apk", actividad: ".Main", nombre: "ApkShare",
+    sha256: "a".repeat(64), ruta: "/sdk/instaladas/compartido/apps/ejemplo-apk-aaaaaaaaaaaa.apk" };
+  const rom = instaladas.romDeManifiesto({ apps: [ficha, null, { paquete: "", nombre: "x" }] });
+  if (JSON.stringify(rom) !== JSON.stringify({ apps: [{ paquete: "com.ejemplo.apk",
+    etiqueta: "ApkShare", actividad: ".Main" }] })) {
+    mal("romDeManifiesto no usa la etiqueta medida ni filtra las fichas sin paquete: " + JSON.stringify(rom));
+  }
+  if ("apps" in instaladas.romDeManifiesto({ apps: [] })) {
+    mal("romDeManifiesto inventó una lista `apps` vacía: la ROM debe salir sin la clave");
+  }
+  const escrito = new Map();
+  const hospedadorRom = {
+    leer: async (ruta) => ({ tipo: "contenido", bytes: ruta === instaladas.rutaManifiesto("compartido")
+      ? new TextEncoder().encode(JSON.stringify({ version: 1, sesion: "compartido", apps: [ficha] }))
+      : new Uint8Array() }),
+    escribir: async (ruta, bytes) => { escrito.set(ruta, bytes.slice()); return { tipo: "ok" }; },
+  };
+  const rutaRom = await instaladas.romDeInstaladas({ hospedador: hospedadorRom, sesion: "compartido" });
+  if (rutaRom !== instaladas.rutaRom("compartido") || !escrito.has(rutaRom)) {
+    mal("romDeInstaladas no devolvió la ruta que escribió: " + rutaRom);
+  }
+  const grabado = JSON.parse(new TextDecoder().decode(escrito.get(rutaRom)));
+  if (!grabado.apps || grabado.apps[0].etiqueta !== "ApkShare") {
+    mal("la ROM escrita en OPFS no trae la etiqueta medida: " + JSON.stringify(grabado));
+  }
+  const argvRom = previaPanel.argvDePrevia([], "build/app.apk", "", [], rutaRom);
+  if (JSON.stringify(argvRom) !== JSON.stringify(["preview", "--rom", rutaRom, "build/app.apk"])) {
+    mal("argvDePrevia no entrega --rom al lanzar preview: " + JSON.stringify(argvRom));
+  }
+  const argvGuionRom = previaPanel.argvDeGuion([{ tipo: "pulsar", valor: "id/a" }], "build/app.apk", rutaRom);
+  if (JSON.stringify(argvGuionRom) !== JSON.stringify(["preview", "--rom", rutaRom,
+    "--pulsar", "id/a", "build/app.apk"])) {
+    mal("argvDeGuion no entrega --rom al lanzar preview: " + JSON.stringify(argvGuionRom));
+  }
+  console.log("ROM de instaladas (manifiesto -> OPFS -> argv): " + JSON.stringify({
+    ruta: rutaRom, apps: grabado.apps, argv: argvRom }));
+}
+
 // el guard anti-omisión se falsifica leyendo las fuentes: sin chromium no hace falta levantar uno
 // para comprobar que el gate no puede decir «todo en orden» con la pestaña saltada.
 const fuenteE2e = fs.readFileSync(path.join(__dirname, "e2e.sh"), "utf8");
@@ -2502,8 +2544,12 @@ for (const [fragmento, motivo] of [
 ]) {
   if (!fuenteE2e.includes(fragmento)) mal(motivo);
 }
-const fuenteGate = fs.readFileSync(path.join(__dirname, "..", ".github/workflows/gate.yml"), "utf8");
-if (!fuenteGate.includes('EXIGIR_PESTANA: "1"')) {
+// En un worktree del submódulo el `.github` del repo padre no está al lado: se omite la
+// comprobación, igual que la del workflow de Maven más abajo, en vez de abortar la suite.
+const rutaGate = path.join(__dirname, "..", ".github/workflows/gate.yml");
+if (!fs.existsSync(rutaGate)) {
+  console.log("  (sin el gate del repo padre: la comprobación de EXIGIR_PESTANA se omite)");
+} else if (!fs.readFileSync(rutaGate, "utf8").includes('EXIGIR_PESTANA: "1"')) {
   mal("el job pesado de CI no fija EXIGIR_PESTANA=1");
 }
 // La línea base al medir es parte del contrato del pintor: medir en "top" y pintar en "alphabetic"
@@ -3932,6 +3978,149 @@ if (!hijo || hijo.idRef !== "0x7f010000") {
 if (previaPanel.oyenteEnPunto(modeloEmulador, 270, 480, 20, 5) !== null) {
   mal("oyenteEnPunto devuelve una vista sin listener");
 }
+
+// El Gestor del cell: las filas de `id/list` son contenedores `c.b` sin id ni idRef. Su texto
+// manda, y la cuarta es `test_files`: sin una referencia sintética el canvas no podía pedir a
+// `pulsaHijoContenedor` que entrara en esa carpeta. El índice es el del hermano, desde cero,
+// y las vistas con idRef medido conservan el suyo.
+const modeloGestor = {
+  pantalla: { x: 0, y: 0, ancho: 360, alto: 640 },
+  raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+    { tipo: "ListView", id: "id/list", idRef: "0x7f010001",
+      rect: { x: 0, y: 0, ancho: 360, alto: 640 },
+      hijos: ["Download", "Documents", "Music", "test_files", "Android"].map((nombre, i) => ({
+        tipo: "c.b", texto: nombre, rect: { x: 0, y: i * 48, ancho: 360, alto: 48 },
+      })) },
+  ] },
+  ejecucion: { oyentes: [{ id: "id/list", idRef: "id/list:3" }], capturas: [], consola: [] },
+};
+const rectsGestor = vistaPrevia.rectsEscalados(modeloGestor, 360, 640);
+const filasGestor = rectsGestor.filter((r) => r.tipo === "c.b");
+if (filasGestor.length !== 5 || filasGestor[3].texto !== "test_files" ||
+    filasGestor[3].idRef !== "id/list:3") {
+  mal("la fila test_files del Gestor no expone id/list:3: " + JSON.stringify(
+    filasGestor.map((r) => ({ texto: r.texto, idRef: r.idRef }))));
+}
+if (filasGestor.filter((r) => r.idRef).map((r) => r.idRef).join("|") !==
+    "id/list:0|id/list:1|id/list:2|id/list:3|id/list:4") {
+  mal("las filas del Gestor no llevan su índice entre hermanos: " + JSON.stringify(
+    filasGestor.map((r) => r.idRef)));
+}
+const listaGestor = rectsGestor.find((r) => r.id === "id/list");
+if (!listaGestor || listaGestor.idRef !== "0x7f010001") {
+  mal("el idRef medido de `id/list` cambió al sintetizar las filas");
+}
+const filaTests = previaPanel.oyenteEnPunto(modeloGestor, 360, 640, 20, 3 * 48 + 20);
+if (!filaTests || filaTests.idRef !== "id/list:3" || filaTests.oyente !== true) {
+  mal("el canvas no entrega la fila test_files al intérprete: " + JSON.stringify(filaTests));
+}
+console.log("filas del Gestor (idRef sintético): " + JSON.stringify(
+  filasGestor.map((r) => ({ texto: r.texto, idRef: r.idRef, oyente: r.oyente }))));
+
+// Desplazamiento: el offset corre el pintor y el hit-test con la MISMA cuenta y se aclampa a lo
+// que el modelo mide. Con 96dp de scroll la fila que estaba en y=144 se ve en y=48: un clic ahí
+// debe pulsar `id/list:3`, no la fila que ocupaba ese sitio antes de desplazar.
+const modeloDesplazable = {
+  pantalla: { x: 0, y: 0, ancho: 360, alto: 160 },
+  raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 160 }, hijos: [
+    { tipo: "ListView", id: "id/list", rect: { x: 0, y: 0, ancho: 360, alto: 160 },
+      hijos: Array.from({ length: 10 }, (_, i) => ({
+        tipo: "c.b", texto: "fila " + i, rect: { x: 0, y: i * 48, ancho: 360, alto: 48 },
+      })) },
+  ] },
+  ejecucion: { oyentes: Array.from({ length: 10 }, (_, i) => ({ idRef: "id/list:" + i })),
+    capturas: [], consola: [] },
+};
+const topeScroll = vistaPrevia.maxDesplazamiento(modeloDesplazable);
+if (topeScroll !== 320) mal("maxDesplazamiento no aclampa a lo que mide el modelo: " + topeScroll);
+const fila3SinCorre = vistaPrevia.rectsEscalados(modeloDesplazable, 360, 160)
+  .find((r) => r.idRef === "id/list:3");
+const fila3ConCorre = vistaPrevia.rectsEscalados(modeloDesplazable, 360, 160, null, 96)
+  .find((r) => r.idRef === "id/list:3");
+if (!fila3SinCorre || !fila3ConCorre || fila3SinCorre.y - fila3ConCorre.y !== 96) {
+  mal("el desplazamiento no corre los rects que pinta el canvas: " + JSON.stringify(
+    { sin: fila3SinCorre && fila3SinCorre.y, con: fila3ConCorre && fila3ConCorre.y }));
+}
+const golpeSinCorre = previaPanel.oyenteEnPunto(modeloDesplazable, 360, 160, 20, 60);
+const golpeConCorre = previaPanel.oyenteEnPunto(modeloDesplazable, 360, 160, 20, 60, 96);
+if (!golpeSinCorre || golpeSinCorre.idRef !== "id/list:1" ||
+    !golpeConCorre || golpeConCorre.idRef !== "id/list:3") {
+  mal("el clic tras desplazar no cae en la fila visible: " + JSON.stringify(
+    { sin: golpeSinCorre && golpeSinCorre.idRef, con: golpeConCorre && golpeConCorre.idRef }));
+}
+if (vistaPrevia.maxDesplazamiento({ pantalla: { x: 0, y: 0, ancho: 360, alto: 640 },
+  raiz: { tipo: "FrameLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 } } }) !== 0) {
+  mal("un modelo que cabe entero se puede desplazar");
+}
+console.log("desplazamiento del emulador (pintura y clic): " + JSON.stringify({
+  tope: topeScroll, fila3Antes: fila3SinCorre.y, fila3Despues: fila3ConCorre.y,
+  clicAntes: golpeSinCorre.idRef, clicDespues: golpeConCorre.idRef }));
+
+// El menú flotante del Gestor: los tres contenedores van `visible:false` con rect 0×0 y sus
+// botones declaran `visible:true` con medidas propias. Ningún descendiente de un contenedor
+// oculto puede entrar en el lienzo; al abrir `id/menu_list` solo aparecen sus cinco ítems.
+const botonesMenuGestor = [
+  ["id/menu_toggle_theme", "Switch drive menu", 68],
+  ["id/menu_toggle_hidden", "Toggle hidden", 116],
+  ["id/menu_sorter", "Sort by", 164],
+  ["id/menu_create_new_directory", "New folder", 212],
+  ["id/menu_quick_switch", "Quick switch", 260],
+];
+const filaDeMenu = ([id, texto, y]) => ({ tipo: "Button", id, texto, tamTexto: "20sp",
+  rect: { x: 208, y, ancho: 152, alto: 48 } });
+const grupoDeMenu = (id, hijos) => ({ tipo: "LinearLayout", id, visible: false,
+  visibilidad: "gone", rect: { x: 0, y: 0, ancho: 0, alto: 0 }, hijos });
+const modeloMenuGestor = {
+  pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true,
+  raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+    grupoDeMenu("id/menu_list", botonesMenuGestor.map(filaDeMenu)),
+    grupoDeMenu("id/select_operation", [
+      filaDeMenu(["id/select_cut", "Cut", 296]),
+      filaDeMenu(["id/select_copy", "Copy", 296]),
+    ]),
+    grupoDeMenu("id/paste_operation", [
+      filaDeMenu(["id/paste_paste", "Paste", 296]),
+      filaDeMenu(["id/paste_cancel", "Cancel", 296]),
+    ]),
+  ] },
+};
+const idsMenu = [...botonesMenuGestor.map((b) => b[0]), "id/select_cut", "id/select_copy",
+  "id/paste_paste", "id/paste_cancel"];
+const itemsEnLienzo = (modelo) => vistaPrevia.rectsEscalados(modelo, 360, 640)
+  .filter((r) => idsMenu.includes(r.id)).map((r) => r.id);
+if (itemsEnLienzo(modeloMenuGestor).length !== 0) {
+  mal("los botones de los grupos de menú ocultos se pintan: " + JSON.stringify(itemsEnLienzo(modeloMenuGestor)));
+}
+const modeloMenuAbierto = JSON.parse(JSON.stringify(modeloMenuGestor));
+modeloMenuAbierto.raiz.hijos[0].visible = true;
+modeloMenuAbierto.raiz.hijos[0].visibilidad = "visible";
+const visibles = itemsEnLienzo(modeloMenuAbierto);
+if (JSON.stringify(visibles) !== JSON.stringify(botonesMenuGestor.map((b) => b[0]))) {
+  mal("abrir id/menu_list no pinta solo sus cinco ítems: " + JSON.stringify(visibles));
+}
+// La misma regla de ajustarTexto de los botones normales achica la etiqueta antes de recortarla:
+// «Switch drive menu» y «Toggle hidden» se leen completas en una sola línea dentro de 152 dp.
+const medidorBoton = {
+  textBaseline: "top", font: "",
+  measureText(texto) {
+    const px = Number(/(\d+(?:\.\d+)?)px/.exec(this.font) ?.[1] || 20);
+    return { width: String(texto).length * px * 0.55,
+      fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 };
+  },
+};
+for (const [id, texto] of [botonesMenuGestor[0], botonesMenuGestor[1]]) {
+  const ajustado = vistaPrevia.partirTextoEnLineas(medidorBoton, texto, 20, 152,
+    400, "Roboto", { boton: true, densidad: 1, minPx: 6 });
+  if (ajustado.lineas.length !== 1 || ajustado.lineas[0].texto !== texto ||
+      ajustado.recortado || ajustado.elipsizado || ajustado.px > 20) {
+    mal("la etiqueta «" + texto + "» se recorta en vez de achicarse: " + JSON.stringify(ajustado));
+  }
+  if (id === "id/menu_quick_switch" && !(ajustado.px < 20)) {
+    mal("«Switch drive menu» no se achicó para caber en el botón: " + JSON.stringify(ajustado));
+  }
+}
+console.log("menú del Gestor (visibilidad y etiquetas): " + JSON.stringify({
+  cerrados: itemsEnLienzo(modeloMenuGestor).length, abiertos: visibles.length }));
 
 // la lista de clics solo se borra ante una ejecución nueva: un repintado del mismo modelo que
 // devolvió el clic (entrar en Pantalla, cambiar el tamaño) llega con `pulsando` en false y no puede
@@ -7911,9 +8100,12 @@ public final class R {
   }
 
   // La UI y la ROM no pueden divergir: las rutas que enseña el diálogo salen del rom.json real.
-  {
-    const rom = JSON.parse(fs.readFileSync(
-      path.join(__dirname, "apkc-emulador", "rom.json"), "utf8"));
+  // En un worktree con el submódulo sin materializar no hay oráculo: se omite, no se inventa uno.
+  const rutaRomOraculo = path.join(__dirname, "apkc-emulador", "rom.json");
+  if (!fs.existsSync(rutaRomOraculo)) {
+    console.log("  (sin apkc-emulador/rom.json: la paridad de la ROM se omite)");
+  } else {
+    const rom = JSON.parse(fs.readFileSync(rutaRomOraculo, "utf8"));
     const esperadas = new Map();
     for (const regla of rom.reglas || []) {
       if (!esperadas.has(regla.permiso)) esperadas.set(regla.permiso, []);

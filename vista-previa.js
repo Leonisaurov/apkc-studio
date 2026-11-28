@@ -391,6 +391,16 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   };
   if (!inicial || !(hueco > 0)) return salida;
 
+  // Los botones de un menú abierto llevan una etiqueta larga en una caja estrecha (152 dp en
+  // el Gestor: «Switch drive menu», «Toggle hidden»). ART achica la fuente del botón ANTES de
+  // partirla o ponerle puntos: se usa la misma regla de `ajustarTexto` que ya cabe en una
+  // etiqueta normal, y solo si ni siquiera el mínimo legible cabe se sigue con la partida.
+  // Se restringe a botones para no cambiar la partida medida de los TextView del oráculo.
+  if (opt.boton === true) {
+    const ajustado = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr);
+    if (!ajustado.recortado) return { ...ajustado, ...comun, ancho: ajustado.ancho };
+  }
+
   const anchoDe = (parte) => {
     const m = medirTexto(ctx, parte, deseado, peso, familia);
     return m ? m.ancho : null;
@@ -1140,18 +1150,96 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
   return { ...modelo, raiz };
 }
 
+// Las filas del Gestor son contenedores sin id ni idRef dentro de `id/list`; el intérprete ya
+// entiende `id/list:<índice>` para entrar en una carpeta (`pulsaHijoContenedor`). El índice es el
+// del hijo entre sus hermanos, desde cero, que es el que ve el adaptador. Se calcula aparte, con
+// la misma cota que el aplanado, y nunca se escribe en el modelo: mirar no lo muta.
+function hermanosDelModelo(modelo) {
+  const indices = new Map();
+  if (!modelo || !modelo.raiz || typeof modelo.raiz !== "object") return indices;
+  const visitados = new Set();
+  const pila = [{ nodo: modelo.raiz, padre: null, indice: 0, profundidad: 0 }];
+  while (pila.length && indices.size < NODOS_MAXIMOS) {
+    const { nodo, padre, indice, profundidad } = pila.pop();
+    if (!visitarNodo(nodo, visitados, profundidad)) continue;
+    if (padre) indices.set(nodo, { padre, indice });
+    const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
+    for (let i = hijos.length - 1; i >= 0; i--) {
+      pila.push({ nodo: hijos[i], padre: nodo, indice: i, profundidad: profundidad + 1 });
+    }
+  }
+  return indices;
+}
+
+function idRefSintetico(nodo, hermanos) {
+  if (!nodo || nodo.id || nodo.idRef) return "";
+  const info = hermanos.get(nodo);
+  if (!info || !info.padre) return "";
+  const padre = String(info.padre.id || info.padre.idRef || "");
+  if (padre !== "id/list") return "";
+  return "id/list:" + info.indice;
+}
+
+// Un hijo no se pinta nunca si ALGÚN ancestro está oculto, aunque él declare `visible:true`.
+// El Gestor publica así sus grupos de menú: `id/menu_list`, `id/select_operation` y
+// `id/paste_operation` van `visible:false` con un rect de 0×0, mientras sus botones siguen
+// `visible:true` y con medidas propias. Sin esta subida, los tres grupos se pintaban a la vez
+// y el texto se recortaba al solaparse. Es la misma regla para pintura y lectura del modelo.
+function bajoInvisible(nodo, hermanos) {
+  let actual = nodo;
+  const vistos = new Set();
+  while (actual && !vistos.has(actual)) {
+    vistos.add(actual);
+    const info = hermanos.get(actual);
+    if (!info || !info.padre) return false;
+    actual = info.padre;
+    if (actual && (actual.visible === false || actual.visibilidad === "gone" ||
+        actual.visibilidad === "invisible")) return true;
+  }
+  return false;
+}
+
+// Cuánto se puede desplazar la pantalla, en dp. Solo cuenta lo que el modelo mide de verdad:
+// la caja más baja de sus vistas menos la altura declarada de la pantalla. Si todo cabe, cero,
+// así que un modelo que no desborda nunca se mueve por un gesto aislado.
+export function maxDesplazamiento(modelo) {
+  const pantalla = modelo && modelo.pantalla;
+  const altoPantalla = aNumeroOFinito(pantalla && pantalla.alto);
+  if (altoPantalla === null || !(altoPantalla > 0)) return 0;
+  let mayor = 0;
+  for (const { nodo } of nodosAplanados(modelo)) {
+    const r = nodo && nodo.rect;
+    if (!r) continue;
+    const y = aNumeroOFinito(r.y), alto = aNumeroOFinito(r.alto);
+    if (y === null || alto === null) continue;
+    mayor = Math.max(mayor, y + Math.max(0, alto));
+  }
+  return Math.max(0, Math.round(mayor - altoPantalla));
+}
+
 // Los rectángulos ya escalados, en el orden de pintado. Un nodo sin `rect` numérico se omite en
 // lugar de pintarse en (0,0): un rectángulo inventado miente más que un hueco. Nunca devuelve un
 // ancho o alto menor que 1 px, para que una view diminuta siga viéndose. Los mínimos se aplican en
 // `modeloConMinimos`, antes de llegar aquí: reaplicarlos sobre píxeles ya reducidos era lo que
-// dejaba el botón en 88×48 px a media pantalla.
-export function rectsEscalados(modelo, ancho, alto, tema) {
+// dejaba el botón en 88×48 px a media pantalla. El desplazamiento, opcional y en dp, corre la
+// pintura y el hit-test con la MISMA cuenta: los dos consumen esta función.
+export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
   // Cuarto argumento OPCIONAL: las 39 llamadas que no lo pasan derivan el tema con la misma regla
   // de `temaEfectivo` que usa `aparienciaDe` y el pintor, así que el camino sin tema y el que
   // entrega el tema efectivo coinciden también en los modelos sin color declarado.
   const temaRects = tema || temaEfectivo(modelo);
   const caja = escalaPara(modelo, ancho, alto);
   if (!caja.valida) return [];
+  const hermanos = hermanosDelModelo(modelo);
+  // Solo se marcan como respondedores las filas sintéticas que el intérprete SÍ registró:
+  // `oyenteEnPunto` no inventa clics donde la ejecución no puso un listener.
+  const idRefsOyentes = new Set();
+  const oyentes = modelo && modelo.ejecucion && modelo.ejecucion.oyentes;
+  for (const o of Array.isArray(oyentes) ? oyentes : []) {
+    if (o && typeof o.idRef === "string" && o.idRef) idRefsOyentes.add(o.idRef);
+  }
+  const corre = aNumeroOFinito(desplazamiento) || 0;
+  const escalaYRect = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
   const rects = [];
   // Un contenedor `gone`/`invisible` oculta también a sus hijos: el intérprete solo marca al
   // padre, pero ART no pinta los descendientes. Sin esto los botones de un menú cerrado se
@@ -1201,7 +1289,7 @@ export function rectsEscalados(modelo, ancho, alto, tema) {
     // el árbol (su id y su sitio los necesita la colocación), pero no sale en el lienzo. `apkc
     // preview` publica el estado como `visible: false` y el editor como `visibilidad`; los dos
     // ocultan también a los descendientes, que el marcado de arriba ya incluyó.
-    if (ocultos.has(nodo)) continue;
+    if (ocultos.has(nodo) || bajoInvisible(nodo, hermanos)) continue;
     // las cuatro medidas se leen con la misma regla que la pantalla: `null` o una cadena vacía
     // no valen cero, valen «este nodo no se puede situar»
     const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y);
@@ -1211,17 +1299,19 @@ export function rectsEscalados(modelo, ancho, alto, tema) {
     // Se valida antes de reenviarlo al pintor: el canvas solo acepta un bitmap real, y un campo
     // con otro tipo lanzaba al llamar a `drawImage`, abortando el pintado completo del modelo.
     const imagen = imagenParaPintar(nodo.imagen);
+    const sintetico = idRefSintetico(nodo, hermanos);
     const escalado = {
       x: caja.x + x * caja.escala,
-      y: caja.y + y * (Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala),
+      y: caja.y + (y - corre) * escalaYRect,
       ancho: Math.max(1, ancho * caja.escala),
-      alto: Math.max(1, alto * (Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala)),
+      alto: Math.max(1, alto * escalaYRect),
       tipo: String(nodo.tipo || ""),
       id: String(nodo.id || ""),
       // el id de recurso numérico y la marca de oyente son lo que necesita el clic del canvas: el
-      // primero para pedir `--pulsar`, la segunda para saber si esa vista responde
-      idRef: String(nodo.idRef || ""),
-      oyente: nodo.oyente === true,
+      // primero para pedir `--pulsar`, la segunda para saber si esa vista responde. Una fila sin
+      // idRef real recibe la referencia sintética del adaptador, nunca una etiqueta escrita a mano.
+      idRef: String(nodo.idRef || "") || sintetico,
+      oyente: nodo.oyente === true || (!!sintetico && idRefsOyentes.has(sintetico)),
       texto: textoDeNodo(nodo),
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
       // que `textoDeNodo` siga sin confundirla con lo que la app escribió.
@@ -1790,12 +1880,15 @@ export function pintarModelo(canvas, modelo, medir) {
   modelo = modeloConEjecucion(modelo);
 
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
-  const caja = medir || {
-    ancho: canvas.clientWidth || Number(pantalla.ancho) || PANTALLA_POR_DEFECTO.ancho,
-    alto: canvas.clientHeight || Number(pantalla.alto) || PANTALLA_POR_DEFECTO.alto,
-  };
-  const ancho = Math.max(1, Math.round(caja.ancho));
-  const alto = Math.max(1, Math.round(caja.alto));
+  const caja = medir || {};
+  const ancho = Math.max(1, Math.round(caja.ancho || canvas.clientWidth ||
+    Number(pantalla.ancho) || PANTALLA_POR_DEFECTO.ancho));
+  const alto = Math.max(1, Math.round(caja.alto || canvas.clientHeight ||
+    Number(pantalla.alto) || PANTALLA_POR_DEFECTO.alto));
+  // El desplazamiento viaja en `medir.desplazamiento` (dp) como una opción, sin añadir un
+  // parámetro a la firma pública. El mismo número corre el fondo de la lista, los rects y el
+  // hit-test, así que un clic después de desplazar cae en la vista que se ve.
+  const corre = aNumeroOFinito(medir && medir.desplazamiento) || 0;
   // La geometría de las líneas se decide en el MODELO, antes de pedir los rects: el pintor, el
   // contorno y el hit-test que consume `rectsEscalados` leen el mismo `rect.alto` crecido y el
   // mismo reparto de líneas. Medir aquí una vez evita que la caja pintada y la selección divergan.
@@ -1834,7 +1927,7 @@ export function pintarModelo(canvas, modelo, medir) {
     const r = nodo.rect;
     return {
       x: marcoRect.x + Number(r.x) * marcoRect.escala,
-      y: marcoRect.y + Number(r.y) * escalaYMarco,
+      y: marcoRect.y + (Number(r.y) - corre) * escalaYMarco,
       ancho: Math.max(1, Number(r.ancho) * marcoRect.escala),
       alto: Math.max(1, Number(r.alto) * escalaYMarco),
     };
@@ -1850,7 +1943,7 @@ export function pintarModelo(canvas, modelo, medir) {
     r.y + r.alto / 2 <= listaPintada.y + listaPintada.alto;
   if (!marcoRect.valida) {
     // un modelo sin pantalla medible deja el fondo y lo dice el estado; no se inventan rectángulos
-    return { ancho, alto, nodos: 0, escala: 0, valida: false, modelo };
+    return { ancho, alto, nodos: 0, escala: 0, valida: false, modelo, desplazamiento: corre };
   }
   // La pantalla del teléfono lleva el fondo de su tema, no el del editor. Si la raíz declara un
   // color opaco se respeta; si no, se toma el color dominante del icono que el propio JSON trae en
@@ -1872,7 +1965,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // ningún borde de selección. Antes el acento del editor dibujaba dos líneas azules que Droidloom
   // no pinta y que contaban como tinta ajena en la comparación con la captura del cell.
 
-  const rects = rectsEscalados(modelo, ancho, alto, tema);
+  const rects = rectsEscalados(modelo, ancho, alto, tema, corre);
   ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   ctx.textBaseline = "top";
   // Todo lo que represente la pantalla va recortado a su marco. Sin este clip, un nodo que se sale
@@ -1957,7 +2050,8 @@ export function pintarModelo(canvas, modelo, medir) {
               elipsizado: false, partido: false, interlineado: r.tamanoDp * escalaTexto,
               lineas: [{ texto: visible, ancho: null }] }
           : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
-            r.peso, FUENTE_APP, { ...r.opcionesTexto, densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
+            r.peso, FUENTE_APP, { ...r.opcionesTexto, boton: !!r.boton,
+              densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
       }
       if (sinAltura) {
         const sube = medida.sube !== null ? medida.sube : medida.px;
@@ -2181,9 +2275,9 @@ export function pintarModelo(canvas, modelo, medir) {
   if (canvas.dataset) canvas.dataset.nodos = resumen;
   // el espacio con el que se pintó queda en el canvas: el manejador del clic mide con él y no con
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
-  canvas.__espacio = { ancho, alto };
+  canvas.__espacio = { ancho, alto, desplazamiento: corre };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
       texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
