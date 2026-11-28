@@ -81,6 +81,17 @@ const TEXTO_POR_ESTILO = {
   "1030046": 14, // @android:style/TextAppearance.Small
 };
 const ALTO_FILA_DP = ALTO_ACCION_DP + ALTO_PESTANA_DP; // fila ancha del tema, en dp
+// El título del Gestor declara `match_parent` y su rect medido es de 185dp, pero en el cell el
+// nombre de la ruta ocupa una sola línea. El id es el que el layout publica; no se elige por app.
+const ID_TITULO = /(?:^|\/)title$/i;
+// `ejecucion.oyentes` solo publica vistas con id de recurso (`previewinterprete.go:3241-3260`).
+// Las filas que la app construye en código no tienen id y no aparecen ahí, pero el propio dex
+// muestra que el Gestor les pone un id sintético (`dexdump.txt:2654-2656`: `setOnClickListener`
+// seguido de `setId(0x7ffffffd)`). Esa es la señal del MODELO de que la app registró listeners
+// sobre vistas creadas por código; sin ella las filas sintéticas no se marcan como respondedoras.
+// No es un `OnItemClickListener` de AdapterView (el dex no contiene `setOnItemClickListener`): es
+// el único indicador publicado y por eso va acompañado del control negativo en `prueba.js`.
+const ID_OYENTE_CODIGO = /^0x7ffffff[0-9a-f]$/i;
 // Las dos familias que el canvas ya usaba. Medir con la familia que se va a pintar es la única
 // forma de no inventar un ancho por carácter: la métrica la da el navegador, no la app.
 const FUENTE_APP = "Roboto, 'Noto Sans', system-ui, sans-serif";
@@ -716,12 +727,15 @@ function cabeceraConContenidoMedido(nodo) {
 // app: solo se compone cuando el modelo trae una cabecera medida, porque en ese caso la franja
 // sintetizada no puede hacer las veces de barra del sistema sin tapar la cabecera real.
 const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24, referencia: 640 };
-function decorDelSistema(modelo, caja, altoLienzo) {
-  if (!modelo || !modelo.raiz || !caja || !caja.valida) return null;
+// La decisión de si el modelo lleva decor del sistema se separa de la escala al lienzo para que
+// `maxDesplazamiento` pueda contar la banda inferior con la MISMA regla que el pintor, sin necesitar
+// el canvas. No es una medición nueva: solo consulta el árbol que el propio JSON publica.
+function modeloConDecor(modelo) {
+  if (!modelo || !modelo.raiz) return false;
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
   const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
-  if (!(altoPantalla > 0)) return null;
-  const conCabeceraMedida = nodosAplanados(modelo).some(({ nodo }) => {
+  if (!(altoPantalla > 0)) return false;
+  return nodosAplanados(modelo).some(({ nodo }) => {
     const r = nodo && nodo.rect;
     if (!r || aNumeroOFinito(r.y) === null || aNumeroOFinito(r.y) > 8) return false;
     if (!ID_BARRA.test(String(nodo.id || "") + " " + String(nodo.tipo || ""))) return false;
@@ -730,7 +744,10 @@ function decorDelSistema(modelo, caja, altoLienzo) {
     return cabeceraConContenidoMedido(nodo) && aNumeroOFinito(r.alto) !== null &&
       aNumeroOFinito(r.alto) >= 8 && aNumeroOFinito(r.alto) <= altoPantalla / 2;
   });
-  if (!conCabeceraMedida) return null;
+}
+function decorDelSistema(modelo, caja, altoLienzo) {
+  if (!modelo || !modelo.raiz || !caja || !caja.valida) return null;
+  if (!modeloConDecor(modelo)) return null;
   // 48/24 son píxeles de la captura de 640px de alto, no dp del modelo: escalarlos con la
   // caja del modelo los convertía en 128/64px cuando el lienzo se dibujaba a 960/360.
   const altoReferencia = aNumeroOFinito(altoLienzo);
@@ -1081,6 +1098,26 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     ? caja.escalaY : caja.escala;
   const cambios = new Set();
   const visitados = new Set();
+  // `match_parent` no es una estimación de 185dp: el hueco real es lo que queda del padre desde
+  // la x del nodo. El título del Gestor lo declara así y necesita su ancho completo para que la
+  // ruta del cell quepa en una línea (la fuente no se toca).
+  const anchosLibres = new Map();
+  const medirPadres = (nodo, padre) => {
+    if (!nodo || typeof nodo !== "object") return;
+    const anchoPadre = padre && padre.rect ? aNumeroOFinito(padre.rect.ancho) : null;
+    const x = nodo.rect ? aNumeroOFinito(nodo.rect.x) : null;
+    if (anchoPadre !== null && anchoPadre > 0 && x !== null) {
+      anchosLibres.set(nodo, Math.max(0, anchoPadre - x));
+    }
+    for (const hijo of Array.isArray(nodo.hijos) ? nodo.hijos : []) medirPadres(hijo, nodo);
+  };
+  medirPadres(modelo.raiz, null);
+  // Los nombres de fichero/carpeta son filas creadas por código dentro de `id/list`. Se miden con
+  // la regla de los botones —`ajustarTexto` achica antes que partir o elipsizar— para que el nombre
+  // quepa completo en el hueco que deja el icono, como se ve en el oráculo del cell.
+  const hermanos = hermanosDelModelo(modelo);
+  const filasConNombre = new Set(nodosAplanados(modelo).map(({ nodo }) => nodo)
+    .filter((nodo) => !!idRefSintetico(nodo, hermanos)));
 
   const preparar = (nodo, profundidad) => {
     if (!visitarNodo(nodo, visitados, profundidad)) return null;
@@ -1110,22 +1147,29 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const unidad = caja.escala;
     const relleno = apariencia.relleno;
     const creceAncho = creceEnAncho(nodo);
-    // Con `wrap_content` el ancho lo dicta el propio texto, no la estimación del rect: ART ensancha
-    // la vista y por eso el rótulo sigue en una línea. Con un ancho fijo sí se parte al sp medido.
-    const hueco = creceAncho ? Infinity
+    const tituloConPadre = ID_TITULO.test(String(nodo.id || "")) &&
+      /match_parent/i.test(String(nodo.ancho || ""));
+    const disponibleDp = tituloConPadre ? anchosLibres.get(nodo) : null;
+    // Con `wrap_content` o `match_parent` el ancho lo dicta el padre y el propio texto, no la
+    // estimación del rect. Con un ancho fijo sí se parte al sp medido.
+    const hueco = creceAncho || (disponibleDp !== undefined && disponibleDp !== null) ? Infinity
       : Math.max(0, anchoDp * unidad - (relleno.izq + relleno.der) * unidad);
     const medida = partirTextoEnLineas(medidor, visibleTexto,
       apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
-      { ...opcionesDeTexto(nodo), densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
+      { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo), densidad: dpr,
+        minPx: PX_APARATO_LEGIBLES / dpr });
     copia.lineas = medida.lineas;
     copia.interlineado = medida.interlineado;
     copia.medidaTexto = medida;
     // La pintura recorta cada vista a su rect: si el texto natural excede la estimación del modelo,
     // ensanchamos el rect en dp para que el último glifo no quede cortado por el clip.
-    if (creceAncho && medida.medido && medida.ancho !== null) {
+    if ((creceAncho || disponibleDp !== undefined && disponibleDp !== null) &&
+        medida.medido && medida.ancho !== null) {
       const anchoNatural = (medida.ancho + (relleno.izq + relleno.der) * unidad) / unidad;
+      const tope = disponibleDp !== undefined && disponibleDp !== null && disponibleDp > 0
+        ? disponibleDp : Infinity;
       if (anchoNatural > anchoDp + 0.001) {
-        copia.rect.ancho = anchoNatural;
+        copia.rect.ancho = Math.min(tope, anchoNatural);
         cambios.add(copia);
       }
     }
@@ -1201,7 +1245,12 @@ function bajoInvisible(nodo, hermanos) {
 
 // Cuánto se puede desplazar la pantalla, en dp. Solo cuenta lo que el modelo mide de verdad:
 // la caja más baja de sus vistas menos la altura declarada de la pantalla. Si todo cabe, cero,
-// así que un modelo que no desborda nunca se mueve por un gesto aislado.
+// así que un modelo que no desborda nunca se mueve por un gesto aislado (sumar la banda sin esta
+// compuerta daría 32dp espurios a un modelo que mide exactamente 640). Cuando el modelo trae
+// decor del sistema, la banda inferior reservada por el pintor se descuenta del recorrido y se
+// dejan 8dp de margen: medido en el Gestor real (74 → 106), la última fila queda a 480..608,
+// por encima de la banda negra que empieza en y=616. La cabecera MEDIDA se desplaza con el
+// contenido (es parte de la actividad); la franja sintética y los paneles Registro/Consola no.
 export function maxDesplazamiento(modelo) {
   const pantalla = modelo && modelo.pantalla;
   const altoPantalla = aNumeroOFinito(pantalla && pantalla.alto);
@@ -1214,7 +1263,12 @@ export function maxDesplazamiento(modelo) {
     if (y === null || alto === null) continue;
     mayor = Math.max(mayor, y + Math.max(0, alto));
   }
-  return Math.max(0, Math.round(mayor - altoPantalla));
+  if (mayor <= altoPantalla) return 0;
+  let tope = mayor - altoPantalla;
+  if (modeloConDecor(modelo)) {
+    tope += DECORO_SISTEMA.abajo * altoPantalla / DECORO_SISTEMA.referencia + 8;
+  }
+  return Math.max(0, Math.round(tope));
 }
 
 // Los rectángulos ya escalados, en el orden de pintado. Un nodo sin `rect` numérico se omite en
@@ -1232,11 +1286,18 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
   if (!caja.valida) return [];
   const hermanos = hermanosDelModelo(modelo);
   // Solo se marcan como respondedores las filas sintéticas que el intérprete SÍ registró:
-  // `oyenteEnPunto` no inventa clics donde la ejecución no puso un listener.
+  // `oyenteEnPunto` no inventa clics donde la ejecución no puso un listener. Las filas creadas
+  // por código no tienen id de recurso y no aparecen en `ejecucion.oyentes`; la guarda es que la
+  // ejecución haya publicado AL MENOS un listener sobre una vista con id sintético (el caso del
+  // Gestor, documentado en `ID_OYENTE_CODIGO`). Sin esa señal, `id/list:N` sigue sin responder.
   const idRefsOyentes = new Set();
+  let conOyenteDeCodigo = false;
   const oyentes = modelo && modelo.ejecucion && modelo.ejecucion.oyentes;
   for (const o of Array.isArray(oyentes) ? oyentes : []) {
-    if (o && typeof o.idRef === "string" && o.idRef) idRefsOyentes.add(o.idRef);
+    if (o && typeof o.idRef === "string" && o.idRef) {
+      idRefsOyentes.add(o.idRef);
+      if (ID_OYENTE_CODIGO.test(o.idRef)) conOyenteDeCodigo = true;
+    }
   }
   const corre = aNumeroOFinito(desplazamiento) || 0;
   const escalaYRect = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
@@ -1311,7 +1372,8 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
       // primero para pedir `--pulsar`, la segunda para saber si esa vista responde. Una fila sin
       // idRef real recibe la referencia sintética del adaptador, nunca una etiqueta escrita a mano.
       idRef: String(nodo.idRef || "") || sintetico,
-      oyente: nodo.oyente === true || (!!sintetico && idRefsOyentes.has(sintetico)),
+      oyente: nodo.oyente === true ||
+        (!!sintetico && (idRefsOyentes.has(sintetico) || conOyenteDeCodigo)),
       texto: textoDeNodo(nodo),
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
       // que `textoDeNodo` siga sin confundirla con lo que la app escribió.

@@ -4056,18 +4056,103 @@ console.log("desplazamiento del emulador (pintura y clic): " + JSON.stringify({
   tope: topeScroll, fila3Antes: fila3SinCorre.y, fila3Despues: fila3ConCorre.y,
   clicAntes: golpeSinCorre.idRef, clicDespues: golpeConCorre.idRef }));
 
+// El MODELO REAL del Gestor, medido sobre el cell y guardado por el frente. Las filas de `id/list`
+// no traen `oyente` ni `idRef`: el rect sintético se deriva del índice entre hermanos. La señal de
+// que la app registró listeners sobre vistas creadas por código es el id sintético publicado en
+// `ejecucion.oyentes` (`vista-previa.js:ID_OYENTE_CODIGO`; el dex confirma el `setId` junto a un
+// `setOnClickListener` en `gestor-oraculo/dexdump.txt:2654-2656`). No es un `OnItemClickListener`
+// de AdapterView: el dex no contiene esa llamada, así que se documenta como señal disponible, no
+// como prueba de un listener de ítem.
+const rutaGestorReal = path.join(process.env.HOME || "", ".cache/apkc-web/gestor-claro/preview.json");
+const modeloGestorReal = fs.existsSync(rutaGestorReal)
+  ? JSON.parse(fs.readFileSync(rutaGestorReal, "utf8")) : null;
+if (!modeloGestorReal) {
+  console.log("  (sin el modelo real del Gestor: se omiten sus comprobaciones)");
+} else {
+  const filasReales = vistaPrevia.rectsEscalados(modeloGestorReal, 360, 640)
+    .filter((r) => /^id\/list:/.test(r.idRef));
+  const filaTestsReal = filasReales.find((r) => r.idRef === "id/list:3");
+  if (filasReales.length !== 5 || !filaTestsReal || filaTestsReal.texto !== "test_files" ||
+      filaTestsReal.oyente !== true) {
+    mal("la fila real test_files no responde: " + JSON.stringify(filasReales.map((r) =>
+      ({ texto: r.texto, idRef: r.idRef, oyente: r.oyente }))));
+  }
+  const golpeTestsReal = previaPanel.oyenteEnPunto(modeloGestorReal, 360, 640, 20, 458 + 60);
+  if (!golpeTestsReal || golpeTestsReal.idRef !== "id/list:3" || !golpeTestsReal.oyente) {
+    mal("el clic real sobre test_files no entrega id/list:3: " + JSON.stringify(golpeTestsReal));
+  }
+  // CONTROL NEGATIVO: sin la señal de listener creado por código, las filas sintéticas NO responden.
+  const sinOyenteCodigo = { ...modeloGestorReal,
+    ejecucion: { ...modeloGestorReal.ejecucion, oyentes: [] } };
+  const filasSinOyente = vistaPrevia.rectsEscalados(sinOyenteCodigo, 360, 640)
+    .filter((r) => /^id\/list:/.test(r.idRef));
+  if (filasSinOyente.length !== 5 || filasSinOyente.some((r) => r.oyente !== false) ||
+      previaPanel.oyenteEnPunto(sinOyenteCodigo, 360, 640, 20, 518) !== null) {
+    mal("el modelo sin listener de código inventa clics en las filas del Gestor");
+  }
+  // La compuerta `mayor <= altoPantalla -> 0` se conserva arriba; el modelo real desborda y su
+  // tope es 106 (74 + la banda inferior de 24dp + 8dp de margen), medido con CDP en el frente.
+  if (vistaPrevia.maxDesplazamiento(modeloGestorReal) !== 106) {
+    mal("el tope del Gestor real no deja la última fila por encima de la banda: " +
+      vistaPrevia.maxDesplazamiento(modeloGestorReal));
+  }
+  // La cabecera MEDIDA baja con el contenido al desplazar (y=0 -> -74); es comportamiento actual
+  // del pintor, no un defecto de este frente. La franja sintética y Registro/Consola no se mueven.
+  const nodoPorId = (n, id) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.id === id) return n;
+    for (const h of Array.isArray(n.hijos) ? n.hijos : []) {
+      const encontrado = nodoPorId(h, id);
+      if (encontrado) return encontrado;
+    }
+    return null;
+  };
+  const medidorGestor = {
+    textBaseline: "top", font: "",
+    measureText(texto) {
+      const px = Number(/(\d+(?:\.\d+)?)px/.exec(this.font) ?.[1] || 20);
+      return { width: String(texto).length * px * 0.55,
+        fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 };
+    },
+  };
+  const gestorConLineas = vistaPrevia.modeloConLineas(medidorGestor, modeloGestorReal, 360, 640);
+  const titulo = nodoPorId(gestorConLineas.raiz, "id/title");
+  if (!titulo || !titulo.lineas || titulo.lineas.length !== 1 ||
+      titulo.lineas[0].texto !== "/storage/emulated/0" || titulo.medidaTexto.recortado ||
+      titulo.medidaTexto.originalPx !== 20) {
+    mal("el título del Gestor real no cabe en una línea con match_parent o cambió de fuente: " +
+      JSON.stringify(titulo && { lineas: titulo.lineas,
+        recortado: titulo.medidaTexto && titulo.medidaTexto.recortado,
+        px: titulo.medidaTexto && titulo.medidaTexto.originalPx }));
+  }
+  // Los nombres de las filas se achican con la regla de `ajustarTexto`, nunca se elipsizan.
+  const nombreFila = vistaPrevia.partirTextoEnLineas(medidorGestor, "Download", 14, 60,
+    400, "Roboto", { boton: true, densidad: 1, minPx: 6 });
+  if (nombreFila.lineas.length !== 1 || nombreFila.lineas[0].texto !== "Download" ||
+      nombreFila.elipsizado || nombreFila.recortado || nombreFila.px >= 14) {
+    mal("un nombre de fila se elipsiza en vez de ajustarse: " + JSON.stringify(nombreFila));
+  }
+  console.log("Gestor real (clic con guarda, tope y título): " + JSON.stringify({
+    filas: filasReales.length, idRefClic: golpeTestsReal.idRef, sinListener: filasSinOyente.length,
+    tope: vistaPrevia.maxDesplazamiento(modeloGestorReal), titulo: titulo.lineas[0].texto }));
+}
+
 // El menú flotante del Gestor: los tres contenedores van `visible:false` con rect 0×0 y sus
 // botones declaran `visible:true` con medidas propias. Ningún descendiente de un contenedor
 // oculto puede entrar en el lienzo; al abrir `id/menu_list` solo aparecen sus cinco ítems.
+// Las etiquetas son las del MODELO REAL del Gestor: dos llegan en `textoDinamico` (`Theme: System`
+// y `By character ASC`), no en `texto`, y por eso se leen con `textoDeNodo`.
 const botonesMenuGestor = [
-  ["id/menu_toggle_theme", "Switch drive menu", 68],
+  ["id/menu_toggle_theme", "Theme: System", 68],
   ["id/menu_toggle_hidden", "Toggle hidden", 116],
-  ["id/menu_sorter", "Sort by", 164],
+  ["id/menu_sorter", "By character ASC", 164],
   ["id/menu_create_new_directory", "New folder", 212],
-  ["id/menu_quick_switch", "Quick switch", 260],
+  ["id/menu_quick_switch", "Switch drive menu", 260],
 ];
-const filaDeMenu = ([id, texto, y]) => ({ tipo: "Button", id, texto, tamTexto: "20sp",
-  rect: { x: 208, y, ancho: 152, alto: 48 } });
+const filaDeMenu = ([id, texto, y]) => ({ tipo: "Button", id,
+  ...((id === "id/menu_toggle_theme" || id === "id/menu_sorter")
+    ? { textoDinamico: texto } : { texto }),
+  tamTexto: "20sp", rect: { x: 208, y, ancho: 152, alto: 48 } });
 const grupoDeMenu = (id, hijos) => ({ tipo: "LinearLayout", id, visible: false,
   visibilidad: "gone", rect: { x: 0, y: 0, ancho: 0, alto: 0 }, hijos });
 const modeloMenuGestor = {
@@ -4098,8 +4183,9 @@ const visibles = itemsEnLienzo(modeloMenuAbierto);
 if (JSON.stringify(visibles) !== JSON.stringify(botonesMenuGestor.map((b) => b[0]))) {
   mal("abrir id/menu_list no pinta solo sus cinco ítems: " + JSON.stringify(visibles));
 }
-// La misma regla de ajustarTexto de los botones normales achica la etiqueta antes de recortarla:
-// «Switch drive menu» y «Toggle hidden» se leen completas en una sola línea dentro de 152 dp.
+// La misma regla de ajustarTexto de los botones normales achica la etiqueta antes de recortarla.
+// Se recorren los CINCO ítems del menú abierto y se mide `texto || textoDinamico`, que es lo que
+// pinta `textoDeNodo`: antes el bucle solo veía dos y la rama de `id/menu_quick_switch` era muerta.
 const medidorBoton = {
   textBaseline: "top", font: "",
   measureText(texto) {
@@ -4108,19 +4194,66 @@ const medidorBoton = {
       fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 };
   },
 };
-for (const [id, texto] of [botonesMenuGestor[0], botonesMenuGestor[1]]) {
+const itemsAbiertos = vistaPrevia.nodosAplanados(modeloMenuAbierto).map(({ nodo }) => nodo)
+  .filter((nodo) => botonesMenuGestor.some(([id]) => id === nodo.id));
+if (itemsAbiertos.length !== 5) {
+  mal("el menú abierto no expone cinco ítems medibles: " + itemsAbiertos.length);
+}
+let etiquetasAchicadas = 0;
+for (const nodo of itemsAbiertos) {
+  const texto = vistaPrevia.textoDeNodo(nodo);
   const ajustado = vistaPrevia.partirTextoEnLineas(medidorBoton, texto, 20, 152,
     400, "Roboto", { boton: true, densidad: 1, minPx: 6 });
   if (ajustado.lineas.length !== 1 || ajustado.lineas[0].texto !== texto ||
       ajustado.recortado || ajustado.elipsizado || ajustado.px > 20) {
     mal("la etiqueta «" + texto + "» se recorta en vez de achicarse: " + JSON.stringify(ajustado));
   }
-  if (id === "id/menu_quick_switch" && !(ajustado.px < 20)) {
+  if (ajustado.px < 20) etiquetasAchicadas++;
+  if (nodo.id === "id/menu_quick_switch" && !(ajustado.px < 20)) {
     mal("«Switch drive menu» no se achicó para caber en el botón: " + JSON.stringify(ajustado));
   }
 }
+if (etiquetasAchicadas < 2) mal("ninguna etiqueta larga del menú se achicó: " + etiquetasAchicadas);
 console.log("menú del Gestor (visibilidad y etiquetas): " + JSON.stringify({
-  cerrados: itemsEnLienzo(modeloMenuGestor).length, abiertos: visibles.length }));
+  cerrados: itemsEnLienzo(modeloMenuGestor).length, abiertos: visibles.length,
+  etiquetas: itemsAbiertos.map((n) => vistaPrevia.textoDeNodo(n)), achicadas: etiquetasAchicadas }));
+
+// El menú abierto REAL, devuelto por `apkc preview --pulsar 0x7f030006` sobre el mismo APK y ROM.
+// No se muta `visible` a mano: el JSON ya trae `id/menu_list` medido y sus cinco ítems.
+const rutaMenuReal = path.join(process.env.HOME || "",
+  ".cache/apkc-web/gestor-claro/menu-0x7f030006.json");
+if (fs.existsSync(rutaMenuReal)) {
+  const modeloMenuReal = JSON.parse(fs.readFileSync(rutaMenuReal, "utf8"));
+  const buscarId = (n, id) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.id === id) return n;
+    for (const h of Array.isArray(n.hijos) ? n.hijos : []) {
+      const hallado = buscarId(h, id);
+      if (hallado) return hallado;
+    }
+    return null;
+  };
+  const grupoReal = buscarId(modeloMenuReal.raiz, "id/menu_list");
+  const hijosReales = grupoReal && Array.isArray(grupoReal.hijos) ? grupoReal.hijos : [];
+  const pintadosReales = vistaPrevia.rectsEscalados(modeloMenuReal, 360, 640)
+    .filter((r) => botonesMenuGestor.some(([id]) => id === r.id));
+  if (!grupoReal || grupoReal.visible !== true || hijosReales.length !== 5 ||
+      pintadosReales.length !== 5) {
+    mal("el menú abierto real no pinta sus cinco ítems: " + JSON.stringify({
+      visible: grupoReal && grupoReal.visible, hijos: hijosReales.length,
+      pintados: pintadosReales.length }));
+  }
+  const etiquetasReales = hijosReales.map((n) => vistaPrevia.textoDeNodo(n));
+  for (const [id, texto] of botonesMenuGestor) {
+    if (!etiquetasReales.includes(texto) || !pintadosReales.some((r) => r.id === id)) {
+      mal("el menú real no trae la etiqueta " + id + ": " + texto);
+    }
+  }
+  console.log("menú abierto real (0x7f030006): " + JSON.stringify({
+    visible: grupoReal.visible, items: etiquetasReales }));
+} else {
+  console.log("  (sin el modelo del menú real: se omite su comprobación)");
+}
 
 // la lista de clics solo se borra ante una ejecución nueva: un repintado del mismo modelo que
 // devolvió el clic (entrar en Pantalla, cambiar el tamaño) llega con `pulsando` en false y no puede
