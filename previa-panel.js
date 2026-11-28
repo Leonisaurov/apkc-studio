@@ -2625,6 +2625,14 @@ export function crearPreviaPanel({
     return idPermisosApk;
   }
 
+  // La copia estable guarda el paquete en su ficha. Fijar la identidad desde esa ficha —y no con
+  // un paquete vacío— es lo que mantiene UNA sola clave `paquete|sha256` entre `abrirFicha` y
+  // «Usar última APK» tras recargar. Sin paquete (una apk soltada sin ficha) queda a propósito
+  // `sin-paquete|sha256`; las dos claves nunca se mezclan para el mismo SHA.
+  function fijarIdentidadDeUltima(meta) {
+    return fijarIdentidadPermisos(meta && meta.paquete, meta && meta.sha256);
+  }
+
   // Única lectura de la decisión: la clave exacta de la identidad fijada. No se busca por sufijo
   // de ruta ni se elige por fecha: eso permitía que una apk soltada heredara la decisión de otra.
   // Solo LEE: ni hidratar ni abrir el diálogo escriben en el documento, OPFS o localStorage.
@@ -3159,9 +3167,9 @@ export function crearPreviaPanel({
       hay = false;
       ultimaMeta = null;
     }
-    // El build publica la ficha antes de previsualizar: fijar aquí la identidad con su hash
-    // mantiene una sola clave entre el preview del build y «Usar última APK».
-    if (hay && ultimaMeta && ultimaMeta.sha256) fijarIdentidadPermisos("", ultimaMeta.sha256);
+    // El build publica la ficha antes de previsualizar: fijar aquí paquete y hash mantiene una
+    // sola clave entre el preview del build, `abrirFicha` y «Usar última APK».
+    if (hay && ultimaMeta && ultimaMeta.sha256) fijarIdentidadDeUltima(ultimaMeta);
     const fecha = fechaDeMeta(ultimaMeta);
     const hash = ultimaMeta && typeof ultimaMeta.sha256 === "string" && ultimaMeta.sha256
       ? ultimaMeta.sha256.slice(0, 12) : "";
@@ -3400,10 +3408,10 @@ export function crearPreviaPanel({
     reiniciarGuion();
     limpiarLog("Encendiendo desde la última APK guardada…");
     mensajeEmulador("Encendiendo desde la última APK guardada…");
-    // La ficha de la copia estable trae el SHA-256. Fijar la identidad e hidratar ANTES de la orden
-    // es lo que hace que «Usar última APK» arranque con `--permiso` después de recargar: la
-    // hidratación que llega con el modelo es demasiado tarde para el primer lanzamiento.
-    fijarIdentidadPermisos("", ultima.meta && ultima.meta.sha256);
+    // La ficha de la copia estable trae paquete y SHA-256. Fijar la identidad e hidratar ANTES de
+    // la orden es lo que hace que «Usar última APK» arranque con `--permiso` después de recargar:
+    // la hidratación que llega con el modelo es demasiado tarde para el primer lanzamiento.
+    fijarIdentidadDeUltima(ultima.meta);
     hidratarPermisos();
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
@@ -3448,8 +3456,8 @@ export function crearPreviaPanel({
     limpiarLog("Reiniciando el emulador desde onCreate…");
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
     mensajeEmulador("Reiniciando el emulador desde onCreate…");
-    // Igual que al encender: la decisión se lee antes de la orden, con la misma identidad.
-    fijarIdentidadPermisos("", ultima.meta && ultima.meta.sha256);
+    // Igual que al encender: la decisión se lee antes de la orden, con la identidad de la ficha.
+    fijarIdentidadDeUltima(ultima.meta);
     hidratarPermisos();
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }

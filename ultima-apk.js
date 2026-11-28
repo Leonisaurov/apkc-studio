@@ -3,11 +3,33 @@
 // permite volver a ejecutar `apkc preview` cuando se quiera, sin compilar otra vez. No es un
 // fichero del proyecto ni entra en el zip: es una preferencia de esta pestaña.
 //
-// El JSON que la acompaña lleva la fecha, el tamaño y el SHA-256. El botón del emulador lo lee
-// para decir si hay copia y de cuándo es; si no hay copia no se inventa ninguna.
+// El JSON que la acompaña lleva la fecha, el tamaño, el SHA-256 y el paquete. El botón del
+// emulador lo lee para decir si hay copia y de cuándo es; el panel usa paquete y hash para fijar
+// la MISMA identidad de permisos que `abrirFicha`. Sin paquete conocido el campo queda vacío y
+// la identidad es `sin-paquete|sha256`, nunca una mezcla de las dos claves para un mismo SHA.
+// Si no hay copia no se inventa ninguna.
+import { paqueteDelManifiesto } from "./proyecto.js";
+
 export const RUTA_ULTIMA_APK = "/sdk/ultimo.apk";
 export const RUTA_ULTIMA_META = "/sdk/ultimo.json";
 export const EVENTO_ULTIMA_APK = "apkc:ultima-apk";
+
+// El manifiesto fuente del que sale `build/app.apk` se lee, nunca se escribe. Da el paquete
+// cuando el llamante no lo trae: es la misma fuente que `pestana.js` usa al exportar el zip.
+const RUTA_MANIFIESTO_FUENTE = "/proyecto/AndroidManifest.xml";
+
+async function paqueteDelProyecto(hospedador) {
+  if (!hospedador || typeof hospedador.leer !== "function") return "";
+  try {
+    const respuesta = await hospedador.leer(RUTA_MANIFIESTO_FUENTE);
+    if (!respuesta || respuesta.tipo === "error" || !respuesta.bytes) return "";
+    const bytes = respuesta.bytes instanceof Uint8Array
+      ? respuesta.bytes : new Uint8Array(respuesta.bytes);
+    return paqueteDelManifiesto(new TextDecoder().decode(bytes));
+  } catch (e) {
+    return "";
+  }
+}
 
 function hexDe(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -39,12 +61,19 @@ export async function guardarUltimaApk(hospedador, origen, datos = {}) {
   if (!bytes || !bytes.length) return null;
   const escrito = await hospedador.escribir(RUTA_ULTIMA_APK, bytes);
   if (escrito && escrito.tipo === "error") throw new Error(escrito.error || "no se pudo escribir la copia");
+  // El paquete se conserva en la ficha para que «Usar última APK» fije la identidad de permisos
+  // `paquete|sha256`, la misma que fija `abrirFicha` con una app instalada. Se toma el que pase
+  // el llamante y, si no lo hay, se lee del manifiesto fuente; una apk soltada sin ficha deja el
+  // campo vacío, que `identidadPermisos` convierte en `sin-paquete|sha256`.
+  const declarado = datos && typeof datos.paquete === "string" ? datos.paquete.trim() : "";
+  const paquete = declarado || await paqueteDelProyecto(hospedador);
   const meta = {
     ruta: RUTA_ULTIMA_APK,
     origen: String(origen || ""),
     tipo: String((datos && datos.tipo) || ""),
     bytes: bytes.length,
     sha256: await hashSha256(bytes),
+    paquete,
     fecha: new Date().toISOString(),
   };
   const ficha = await hospedador.escribir(
