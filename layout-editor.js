@@ -31,13 +31,21 @@
 import { analizarXml, atributoLocal, tipoDeContenedor } from "./vista-xml.js";
 
 // Las propiedades que el panel sabe leer y escribir. El orden es el de la ficha: identidad, texto,
-// colores, medidas, gravedad y el resto. `tipo` decide el control y la validación.
+// colores, medidas, gravedad y el resto. `tipo` decide el control y la validación. Las banderas
+// `solo*` deciden QUÉ se ofrece; no son decoración: una propiedad solo entra en la ficha si el XML
+// que escribe tiene un consumidor en el pintor (`vista-xml.js` → `vista-previa.js`) o en el emulador
+// (`preview.go`). `inactiva` conserva la lectura y la escritura para XML ya existente, pero retira
+// el campo de la ficha cuando nadie consume lo que escribe (O7 del plan).
 const PROPIEDADES = [
   { nombre: "android:id", etiqueta: "id", tipo: "id", ayuda: "nombre del recurso: nuevo → @+id/nuevo" },
   { nombre: "android:text", etiqueta: "Texto", tipo: "texto", ayuda: "texto literal o @string/nombre", soloTexto: true },
   { nombre: "android:textColor", etiqueta: "Color del texto", tipo: "color", ayuda: "#RRGGBB o @color/nombre", soloTexto: true },
+  { nombre: "android:hint", etiqueta: "Pista", tipo: "texto", ayuda: "texto literal o @string/nombre del campo vacío", soloPista: true },
+  { nombre: "android:textColorHint", etiqueta: "Color de la pista", tipo: "color", ayuda: "#RRGGBB o @color/nombre", soloPista: true },
   { nombre: "android:src", etiqueta: "Imagen", tipo: "imagen", ayuda: "@drawable/nombre o @android:drawable/ic_delete", soloImagen: true },
-  { nombre: "android:contentDescription", etiqueta: "Descripción", tipo: "texto", ayuda: "texto para lectores de pantalla (alt)", soloImagen: true },
+  // Ni `vista-xml.js`/`vista-previa.js` ni el emulador leen `contentDescription`: se escribe al XML
+  // para no romper ficheros que ya lo tengan, pero ofrecerlo como campo sería una promesa falsa.
+  { nombre: "android:contentDescription", etiqueta: "Descripción", tipo: "texto", ayuda: "texto para lectores de pantalla (alt)", soloImagen: true, inactiva: true },
   { nombre: "android:background", etiqueta: "Fondo", tipo: "color", ayuda: "#RRGGBB, #AARRGGBB o @color/nombre" },
   { nombre: "android:layout_width", etiqueta: "Ancho", tipo: "dimension", ayuda: "match_parent, wrap_content o 120dp" },
   { nombre: "android:layout_height", etiqueta: "Alto", tipo: "dimension", ayuda: "match_parent, wrap_content o 48dp" },
@@ -47,7 +55,10 @@ const PROPIEDADES = [
   { nombre: "android:layout_margin", etiqueta: "Margen", tipo: "medida", ayuda: "8dp, 12dp…", soloHijo: true },
   { nombre: "android:layout_weight", etiqueta: "Peso", tipo: "numero", ayuda: "0, 1, 2…", soloHijo: true },
   { nombre: "android:orientation", etiqueta: "Orientación", tipo: "orientacion", ayuda: "vertical u horizontal", soloLineal: true },
-  { nombre: "android:enabled", etiqueta: "Activa", tipo: "booleano", ayuda: "true o false" },
+  // `enabled` solo lo consulta el emulador en el MANIFIESTO (preview.go:2316): en una vista del
+  // layout no lo lee nadie. Igual que la descripción, queda como atributo legible/escribible pero
+  // no se ofrece en la ficha (O7: nunca un campo inerte).
+  { nombre: "android:enabled", etiqueta: "Activa", tipo: "booleano", ayuda: "true o false", inactiva: true },
 ];
 
 // El orden de la paleta: primero las vistas de texto y de acción, después los campos, los
@@ -89,24 +100,30 @@ const ICONOS_SISTEMA = [
 // lo enseña y el tipo no se pinta como si funcionara.
 const TIPOS = {
   TextView: { etiqueta: "TextView", id: "texto", texto: "Texto" },
-  EditText: { etiqueta: "EditText", id: "entrada", texto: "Texto" },
+  EditText: {
+    etiqueta: "EditText", id: "entrada", texto: "Texto",
+    aviso: "la pista y su color llegan al modelo; lo tecleado al ejecutar no cambia el XML",
+  },
   Button: { etiqueta: "Button", id: "boton", texto: "Boton" },
   ImageButton: {
     etiqueta: "ImageButton", id: "boton_imagen", descripcion: "Imagen",
-    aviso: "se dibuja como bloque, sin imagen",
+    aviso: "se dibuja como bloque, sin imagen de los iconos del sistema; la descripción accesible no se dibuja",
   },
-  ImageView: { etiqueta: "ImageView", id: "imagen", descripcion: "Imagen" },
+  ImageView: {
+    etiqueta: "ImageView", id: "imagen", descripcion: "Imagen",
+    aviso: "la descripción accesible no se dibuja ni entra en el modelo",
+  },
   CheckBox: {
     etiqueta: "CheckBox", id: "casilla", texto: "Opcion",
-    aviso: "se dibuja como bloque, sin la casilla",
+    aviso: "se dibuja como bloque, sin la casilla; el estado marcado no se edita aquí",
   },
   RadioButton: {
     etiqueta: "RadioButton", id: "opcion", texto: "Opcion",
-    aviso: "se dibuja como bloque, sin el círculo",
+    aviso: "se dibuja como bloque, sin el círculo; el estado marcado no se edita aquí",
   },
   Switch: {
     etiqueta: "Switch", id: "interruptor", texto: "Ajuste",
-    aviso: "se dibuja como bloque, sin el interruptor",
+    aviso: "se dibuja como bloque, sin el interruptor; el estado marcado no se edita aquí",
   },
   ProgressBar: {
     etiqueta: "ProgressBar", id: "progreso",
@@ -140,7 +157,11 @@ const TIPOS = {
 
 // Los tipos que llevan texto visible (para ofrecer `android:text` y `textColor` en la ficha).
 const CON_TEXTO = /^(TextView|EditText|AutoCompleteTextView|CheckedTextView|TextInputEditText|Button|ImageButton|MaterialButton|AppCompatButton|CheckBox|RadioButton|Switch)$/;
-// Las vistas que admiten una imagen: `android:src` y su `contentDescription`.
+// Los campos de entrada con pista. `preview.go:2694` publica `android:hint` como `pista` y el pintor
+// ya lee `nodo.pista`; `textColorHint` entra en el mismo canal de color del modelo (vista-xml.js).
+const CON_PISTA = /^(EditText|TextInputEditText|AutoCompleteTextView)$/;
+// Las vistas que admiten una imagen: `android:src`. La descripción accesible NO se ofrece: nadie
+// la consume en el pintor ni en el emulador (O7).
 const CON_IMAGEN = /^(ImageView|ImageButton|MaterialImageView|AppCompatImageView)$/;
 
 // Los tipos entre los que se puede cambiar la raíz. `RelativeLayout` se nombra aparte porque es el
@@ -210,13 +231,18 @@ export function tiposRaizDisponibles() {
   ];
 }
 
-// Las propiedades que tienen sentido para un nodo: `texto` solo en las vistas de texto, `layout_*`
-// solo en los hijos (la raíz no tiene padre) y `orientation` solo en un lineal.
+// La matriz tipo × propiedad (O7). Solo se ofrece lo que tiene consumidor: `texto`/`textColor` en
+// las vistas de texto, `hint`/`textColorHint` en los campos de entrada, `src` en las vistas de
+// imagen, `layout_*` en los hijos (la raíz no tiene padre) y `orientation` en un lineal. Quedan
+// fuera `contentDescription` y `enabled`: se leen y se escriben al XML, pero ni el pintor ni el
+// emulador las consumen, así que ofrecerlas sería un campo inerte.
 export function propiedadesDisponibles(opciones) {
   const tipo = String((opciones && opciones.tipo) || "").replace(/^.*\./, "");
   const raiz = !!(opciones && opciones.raiz);
   return PROPIEDADES.filter((p) => {
+    if (p.inactiva) return false;
     if (p.soloTexto && !CON_TEXTO.test(tipo)) return false;
+    if (p.soloPista && !CON_PISTA.test(tipo)) return false;
     if (p.soloImagen && !CON_IMAGEN.test(tipo)) return false;
     if (p.soloHijo && raiz) return false;
     if (p.soloLineal && !/LinearLayout$/.test(tipo)) return false;

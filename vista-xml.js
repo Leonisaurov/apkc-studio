@@ -14,9 +14,11 @@
 //     (vertical u horizontal según `android:orientation`) para que sus hijos se repartan y no se
 //     apilen en (0,0). Frontera: un tipo propio que en realidad herede de `View` también se dibuja
 //     como contenedor, y un tipo desconocido SIN cualificar sigue tratándose como hoja;
-//   - `android:text` literal y `@string/nombre` con el mapa que se le pase (OPFS lo lee el panel);
+//   - `android:text` literal y `@string/nombre` con el mapa que se le pase (OPFS lo lee el panel),
+//     y `android:hint` como `pista` del campo vacío, sin contarla en la medida;
 //   - `android:background` y `android:textColor` (`#RGB`, `#ARGB`, `#RRGGBB`, `#AARRGGBB` o
 //     `@color/nombre` con el mapa de colores que también lee el panel), que el canvas usa al pintar;
+//     `android:textColorHint` entra en el mismo canal `colorTexto` cuando solo se ve la pista;
 //   - `layout_width`/`layout_height` con `match_parent`, `wrap_content`, `Ndp` y `@dimen/…` (si el
 //     panel pasa el mapa `dimenes`; `preview.go:3626-3638` sigue la referencia en la tabla);
 //   - medidas con especificaciones (`preview.go:3743-3809`): `weight`, `weightSum`, el contenido de
@@ -333,13 +335,26 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes) {
     const m = /^@\+?id\/(.+)$/.exec(crudo.trim());
     return m ? "id/" + m[1] : crudo;
   })();
+  const texto = resolverTexto(local(elemento.atributos, "text"), strings, resolucion);
+  // `android:hint` es la pista del campo vacío: el emulador ya la publica como `pista`
+  // (`preview.go:2694`) y el pintor la lee con ese mismo nombre. `@string/…` se resuelve igual que
+  // el texto. La medida NO la cuenta: `contenidoHoja` de `preview.go:3864` mide `Texto`, no `Pista`.
+  const pista = resolverTexto(local(elemento.atributos, "hint"), strings, resolucion);
+  const colorTextoDeclarado = colorDeCanvas(local(elemento.atributos, "textColor"), colores);
+  const colorPistaDeclarado = colorDeCanvas(local(elemento.atributos, "textColorHint"), colores);
   const nodo = {
     tipo,
     contenedor: tipoDeContenedor(elemento.nombre),
     id,
-    texto: resolverTexto(local(elemento.atributos, "text"), strings, resolucion),
+    texto,
+    pista,
     fondo: colorDeCanvas(local(elemento.atributos, "background"), colores),
-    colorTexto: colorDeCanvas(local(elemento.atributos, "textColor"), colores),
+    // El color de la pista entra en el MISMO canal `colorTexto` que ya lee el pintor: no hay un
+    // segundo campo `colorPista` que pueda divergir. Si el nodo declara texto propio, manda el color
+    // del texto (la pista no se ve); si solo se ve la pista, manda `textColorHint`. Frontera
+    // declarada: `vista-previa.js` elige hoy la tinta de la pista por contraste con el campo, así
+    // que el color declarado viaja en el modelo pero el pintor todavía no lo aplica al glifo.
+    colorTexto: colorTextoDeclarado || (!texto && pista ? colorPistaDeclarado : ""),
     // El pintor comparte la apariencia por defecto con el emulador: lo declarado gana y lo que
     // falta cae al tema del aparato (texto de 14sp, botón gris, relleno del botón).
     tamTexto: String(local(elemento.atributos, "textSize") || "").trim(),
