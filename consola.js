@@ -9,10 +9,20 @@ function textoHtml(s) {
 // Una salida de javac o del compilador trae `ruta:línea:`; en la consola es un enlace que abre
 // el fichero y selecciona esa línea. Se aplica al texto ya escapado, así que las comillas de
 // los atributos van como &quot; y no pueden romper el HTML.
-const RE_SALTO = /\b([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:java|kt|xml)):(\d+)\b/g;
+const RE_SALTO = /\b(?:[A-Za-z]:[\\/]|https?:\/\/)?([A-Za-z0-9_][A-Za-z0-9_.\\/-]*\.(?:java|kt|xml)):(\d+)\b/g;
+function rutaDeSalto(ruta) {
+  const normal = ruta.replace(/\\/g, "/");
+  const raiz = /(?:^|\/)(?:src|res)\//.exec(normal);
+  if (!raiz) return "";                                // ruta ajena al proyecto: no se enlaza
+  const destino = normal.slice(raiz.index + (normal[raiz.index] === "/" ? 1 : 0));
+  return /(^|\/)\.\.(\/|$)/.test(destino) ? "" : destino;
+}
 function enlazarSalidas(html) {
-  return html.replace(RE_SALTO, (todo, ruta, linea) =>
-    '<a href="#" class="salto" data-ruta="' + ruta + '" data-linea="' + linea + '">' + todo + "</a>");
+  return html.replace(RE_SALTO, (todo, ruta, linea) => {
+    const destino = rutaDeSalto(ruta);
+    if (!destino) return todo;
+    return '<a href="#" class="salto" data-ruta="' + destino + '" data-linea="' + linea + '">' + todo + "</a>";
+  });
 }
 
 // La consola de apkc escribe colores ANSI (`\u001b[34m...\u001b[0m`). En un <pre> se veían
@@ -20,9 +30,13 @@ function enlazarSalidas(html) {
 // (borrar línea, mover cursor) se descartan. Los parámetros admiten `;` y `:` para que las
 // secuencias extendidas (`38:2::r:g:b`, `38;5;n`) se consuman enteras y no quede código crudo,
 // aunque la paleta solo traduzca los colores básicos. Es puro para probarlo en node.
+// Una OSC (por ejemplo el título del terminal) termina con BEL o ST. Si acaba el trozo sin
+// terminador se descarta hasta el salto de línea: dejar el ESC crudo ensucia el <pre> y la regex
+// CSI podría teñir el payload como si fuera salida.
+const RE_OSC = /\u001b\](?:[^\u0007\u001b]|\u001b(?!\\))*?(?:\u0007|\u001b\\|$)/gm;
 function consolaHtml(texto) {
   const limpio = String(texto).replace(/\r\n/g, "\n").replace(/\r/g, "\n")
-    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "");
+    .replace(RE_OSC, "");
   const patron = /\u001b\[([0-9;?:]*)([A-Za-z])/g;
   let salida = "", desde = 0, clases = [];
   const anadir = (c) => { if (!clases.includes(c)) clases.push(c); };
@@ -61,7 +75,10 @@ function consolaHtml(texto) {
       else if (c >= 100 && c <= 107) color("consola-bg-", c - 100 + 8);
       else if (c === 38 || c === 48) {
         // colores extendidos (256 colores o RGB, con `;` o con `:`): se descarta la secuencia
-        // completa sin teñir, porque aquí solo hay clases para la paleta básica de 16 colores
+        // completa sin teñir, porque aquí solo hay clases para la paleta básica de 16 colores.
+        // Se apaga antes el color básico anterior, como haría un ESC[0m de ese canal: apagar
+        // todo sería quitar también la negrita o la cursiva, que sí tienen clase propia.
+        quitar(...clases.filter((x) => x.startsWith(c === 38 ? "consola-fg-" : "consola-bg-")));
         const modo = codigos[i + 1];
         if (modo === 5) i += 2;                       // 38;5;n o 38:5:n
         else if (modo === 2) i += 4;                  // 38;2;r;g;b o 38:2::r:g:b
@@ -112,11 +129,25 @@ async function conCarga(texto, tarea) {
   }
 }
 
+const LIMITE_CONSOLA = 300000;
+// Secuencia completa que empieza en el corte. Si el recorte cae dentro de un SGR, conservar la
+// secuencia entera en vez de soltar su cola (`1m`) como texto; el exceso se quita del final para
+// que el buffer siga midiendo como mucho LIMITE_CONSOLA y no se pierda el color del resto.
+const RE_SECUENCIA = /^\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?:]*[A-Za-z]|\][^\n]*)/;
+function recortarConsola(texto) {
+  if (texto.length <= LIMITE_CONSOLA) return texto;
+  let inicio = texto.length - LIMITE_CONSOLA;
+  const anterior = texto.lastIndexOf("\u001b", inicio - 1);
+  if (anterior >= 0) {
+    const secuencia = RE_SECUENCIA.exec(texto.slice(anterior));
+    if (secuencia && anterior + secuencia[0].length > inicio) inicio = anterior;
+  }
+  return texto.slice(inicio, inicio + LIMITE_CONSOLA);
+}
 const CONSOLA = {
   texto: "",
   escribir(trozo) {
-    this.texto += String(trozo);
-    if (this.texto.length > 300000) this.texto = this.texto.slice(-300000);
+    this.texto = recortarConsola(this.texto + String(trozo));
     pintarConsola();
   },
 };
