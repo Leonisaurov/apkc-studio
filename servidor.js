@@ -108,7 +108,7 @@ const MIME = {
 const FICHEROS_SERVIBLES = new Set([
   "index.html", "style.css", "manifest.webmanifest", "main.js", "temas.js", "offline.js",
   "app.js", "pestana.js", "vistas.js", "diagnostico.js", "diagnostico-vivo.js",
-  "consola.js", "editor.js", "autocompletado.js", "autocompletado-datos.js", "xml-editor.js",
+  "consola.js", "registro-sesion.js", "editor.js", "autocompletado.js", "autocompletado-datos.js", "xml-editor.js",
   "recursos-proyecto.js", "busqueda.js", "ajustes.js", "historial.js", "fusion.js", "proyecto.js",
   "vista-previa.js", "vista-xml.js", "layout-editor.js", "previa-panel.js", "deps.js",
   "deps-coordenada.js", "hospedador.js", "fs-fragmento.js", "ultima-apk.js",

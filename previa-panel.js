@@ -61,6 +61,11 @@ import {
   cajaAcoplada, MODULOS, instanciaModulo, reducirPanel, clavesDePanel, estadoDePreferencia,
   preferenciaDeEstado, siguienteZ, ordenZFlotantes,
 } from "./paneles.js";
+// La consola tipo LogCat: el buffer acumula la ejecución y el DOM solo pinta desde él. `consola.js`
+// sigue llevando los colores ANSI y los enlaces `ruta:línea` de los comandos de compilación.
+import { iniciarRegistro, siguienteSesion, reiniciarDedupe, registrarEvento, entradas,
+  hayErrorReciente, formatoTiempo } from "./registro-sesion.js";
+iniciarRegistro();
 
 // Persistencia de la vista dividida. Son preferencias de esta ventana, no del proyecto.
 const CLAVE_ANCHO = "apkc-studio/previa-ancho";
@@ -68,6 +73,9 @@ const CLAVE_ALTO = "apkc-studio/previa-alto";
 const CLAVE_ARRIBA = "apkc-studio/previa-arriba";
 const CLAVE_VISIBLE = "apkc-studio/previa-visible";
 const CLAVE_MODO = "apkc-studio/previa-modo";
+// Filtro de nivel de la consola tipo LogCat: oculta filas ya pintadas, sin repintar el buffer.
+const CLAVE_NIVEL_FILTRO = "apkc-studio/registro-nivel";
+let nivelFiltro = "TODO";
 // La miniatura flotante es una opción añadida. Cada clave tiene un solo formato y se valida con
 // lista blanca y `Object.hasOwn`, como `temas.js`: un valor heredado o corrupto cae al defecto.
 const CLAVE_FLOTANTE = "apkc-studio/previa-flotante";
@@ -2119,91 +2127,199 @@ export function crearPreviaPanel({
   }
 
   // --- consola de la ejecución -------------------------------------------------------------
+  // El número de secuencia del intérprete puede caer a 0 (`resumenEjecucion` lo normaliza). Un
+  // contador local monotóno, independiente del DOM, da la base de clave en ese caso: usar
+  // `lista.children.length` duplicaba las líneas en cada repintado.
+  let contadorLocal = 1;
+  let contadorSoltadas = 1;
+  let contadorSwaps = 1;
+
+  function claseDeNivel(nivel) {
+    return nivel === "WARN" ? "aviso" : nivel === "ERROR" ? "peligro" : "captura";
+  }
+
+  // El sello viaja en atributos y se muestra con `::before` (CSS): el `textContent` de cada línea
+  // sigue siendo solo el dato del intérprete, que es lo que comprueban las pruebas de fidelidad.
+  function anadirSellos(li, entrada) {
+    const tiempo = document.createElement("span");
+    tiempo.className = "registro-tiempo";
+    tiempo.setAttribute("aria-hidden", "true");
+    tiempo.dataset.tiempo = formatoTiempo(entrada.tMs);
+    const nivel = document.createElement("span");
+    nivel.className = "registro-nivel";
+    nivel.setAttribute("aria-hidden", "true");
+    nivel.dataset.nivel = entrada.nivel;
+    li.appendChild(tiempo);
+    li.appendChild(nivel);
+  }
+
+  function aplicarFilasOcultas() {
+    for (const li of document.querySelectorAll(".previa-log-lista li[data-nivel]")) {
+      li.hidden = nivelFiltro !== "TODO" && li.dataset.nivel !== nivelFiltro;
+    }
+  }
+
+  function aplicarFiltroNivel(nivel) {
+    nivelFiltro = ["TODO", "INFO", "WARN", "ERROR"].includes(nivel) ? nivel : "TODO";
+    guardarClave(CLAVE_NIVEL_FILTRO, nivelFiltro);
+    for (const boton of document.querySelectorAll(".previa-log-cab [data-nivel-filtro]")) {
+      const activo = boton.dataset.nivelFiltro === nivelFiltro;
+      boton.classList.toggle("activo", activo);
+      boton.setAttribute("aria-pressed", String(activo));
+    }
+    aplicarFilasOcultas();
+  }
+
+  function fragmentoConsola(visibles) {
+    const fragmento = document.createDocumentFragment();
+    let marcada = false;
+    for (const entrada of visibles) {
+      const li = document.createElement("li");
+      li.className = "previa-consola-linea";
+      li.dataset.nivel = entrada.nivel;
+      if (entrada.fidelidad && !marcada) {
+        li.dataset.fidelidad = MARCA_FIDELIDAD_311;
+        marcada = true;
+      }
+      const secuencia = document.createElement("span");
+      secuencia.className = "previa-consola-secuencia";
+      secuencia.textContent = String(entrada.secuencia || "");
+      const origen = document.createElement("span");
+      origen.className = "previa-consola-origen";
+      origen.textContent = entrada.origen || "salida";
+      const cuerpo = document.createElement("span");
+      cuerpo.className = "previa-consola-texto";
+      cuerpo.textContent = entrada.texto;
+      li.appendChild(secuencia);
+      li.appendChild(origen);
+      li.appendChild(cuerpo);
+      anadirSellos(li, entrada);
+      fragmento.appendChild(li);
+    }
+    return fragmento;
+  }
+
+  function fragmentoRegistro(visibles) {
+    const fragmento = document.createDocumentFragment();
+    for (const entrada of visibles) {
+      let li;
+      if (entrada.separador || entrada.retiradas) {
+        li = document.createElement("li");
+        li.className = "registro-sesion";
+        li.textContent = entrada.texto;
+        li.dataset.nivel = entrada.nivel;
+      } else {
+        li = lineaLog(entrada.clase || claseDeNivel(entrada.nivel), entrada.origen, entrada.texto);
+        anadirSellos(li, entrada);
+      }
+      li.dataset.nivel = entrada.nivel;
+      fragmento.appendChild(li);
+    }
+    return fragmento;
+  }
+
+  // Los errores de carga se registran fuera del modelo. Repintar desde el buffer los hace visibles
+  // en las dos superficies incluso cuando el preview falló y no publicó modelo nuevo.
+  function repintarBuffers() {
+    const registro = entradas({ canal: "registro" });
+    const consola = entradas({ canal: "consola" });
+    const fragRegistro = fragmentoRegistro(registro);
+    const fragConsola = fragmentoConsola(consola);
+    for (const superficie of SUPERFICIES) {
+      const listaRegistro = el(superficie.log.lista);
+      if (listaRegistro) listaRegistro.replaceChildren(fragRegistro.cloneNode(true));
+      const listaConsola = el(superficie.consola.lista);
+      if (listaConsola) listaConsola.replaceChildren(fragConsola.cloneNode(true));
+      const vacioRegistro = el(superficie.log.vacio);
+      if (vacioRegistro && registro.length) vacioRegistro.hidden = true;
+      const vacioConsola = el(superficie.consola.vacio);
+      if (vacioConsola && consola.length) vacioConsola.hidden = true;
+    }
+    aplicarFilasOcultas();
+  }
+
   function limpiarLog(texto) {
+    const visibles = entradas({ canal: "registro", desdeUltimoReinicio: true });
+    const fragmento = fragmentoRegistro(visibles);
     for (const superficie of SUPERFICIES) {
       const lista = el(superficie.log.lista);
       const cabecera = el(superficie.log.cabecera);
       const vacio = el(superficie.log.vacio);
-      if (lista) lista.textContent = "";
+      if (lista) lista.replaceChildren(fragmento.cloneNode(true));
       if (cabecera) {
         cabecera.textContent = "sin ejecución";
         cabecera.classList.remove("con-error");
       }
       if (vacio) {
-        vacio.hidden = false;
+        vacio.hidden = visibles.length > 0;
         vacio.textContent = texto || MENSAJE_SIN_MODELO;
       }
     }
+    aplicarFilasOcultas();
     limpiarConsola();
     limpiarOyentes();
   }
 
   // La consola de la app: solo `print`/`println`/`Log.*`. Se pinta con `textContent` y el número de
-  // secuencia que trae el intérprete, que es el orden real de emisión. Las dos superficies (panel y
-  // Pantalla) tienen su propia lista: el modelo es uno y la consola no puede quedarse atrás.
+  // secuencia que trae el intérprete. El buffer conserva la sesión y las dos superficies pintan
+  // desde él, así que alternar Registro/Consola o acoplar el panel no pierde ni duplica líneas.
   function limpiarConsola(texto) {
+    const visibles = entradas({ canal: "consola", desdeUltimoReinicio: true });
+    const fragmento = fragmentoConsola(visibles);
     for (const superficie of SUPERFICIES) {
       const lista = el(superficie.consola.lista);
       const cabecera = el(superficie.consola.cabecera);
       const vacio = el(superficie.consola.vacio);
-      if (lista) lista.textContent = "";
+      if (lista) lista.replaceChildren(fragmento.cloneNode(true));
       if (cabecera) cabecera.textContent = "sin salida";
       if (vacio) {
-        vacio.hidden = false;
+        vacio.hidden = visibles.length > 0;
         if (texto) vacio.textContent = texto;
       }
     }
+    aplicarFilasOcultas();
   }
 
   // Marca de la aseveración de fidelidad del §311: identifica la primera línea de la consola de
-  // una ejecución por su secuencia, no por su posición de pintado. `pintarConsola` limpia la lista
-  // antes de repintarla, así que un repintado por acoplar la consola no puede añadir una copia.
+  // una ejecución por su secuencia, no por su posición de pintado. El dedupe por clave deja una
+  // sola línea aunque el modelo se repinta al acoplar o al entrar en Pantalla.
   const MARCA_FIDELIDAD_311 = "MARCA-FIDELIDAD-311";
 
   function pintarConsola(modelo) {
     const resumen = resumenEjecucion(modelo);
+    if (resumen) {
+      for (const linea of resumen.consola) {
+        const n = Number(linea.secuencia);
+        const numeroSecuencia = n > 0 ? n : contadorLocal++;
+        registrarEvento("INFO", linea.origen || "salida", linea.texto, {
+          canal: "consola", claveBase: "seq:" + numeroSecuencia,
+          secuencia: numeroSecuencia, fidelidad: numeroSecuencia === 1, clase: "consola",
+        });
+      }
+    }
+    // El buffer conserva el historial, pero cada modelo pinta solo su arranque: los conteos y el
+    // estado de la ejecución siguen siendo los del modelo vigente, no los de todas las sesiones.
+    const visibles = entradas({ canal: "consola", desdeUltimoReinicio: true });
+    const fragmento = fragmentoConsola(visibles);
     for (const superficie of SUPERFICIES) {
       const lista = el(superficie.consola.lista);
       const cabecera = el(superficie.consola.cabecera);
       const vacio = el(superficie.consola.vacio);
       if (!lista || !cabecera || !vacio) continue;
-      lista.textContent = "";
+      lista.replaceChildren(fragmento.cloneNode(true));
       if (!resumen) {
         cabecera.textContent = "sin salida";
         vacio.hidden = false;
         vacio.textContent = "Compila el proyecto para ver lo que la app imprime.";
-        continue;
+      } else {
+        const clics = resumen.pulsaciones.length;
+        cabecera.textContent = (resumen.consola.length === 1 ? "1 línea" : resumen.consola.length + " líneas") +
+          " · " + clics + (clics === 1 ? " clic" : " clics");
+        vacio.hidden = visibles.length > 0;
+        if (!visibles.length) vacio.textContent = "La app no imprimió nada en esta ejecución.";
       }
-      let marcada = false;
-      for (const linea of resumen.consola) {
-        const numeroSecuencia = Number(linea.secuencia) || lista.children.length + 1;
-        const li = document.createElement("li");
-        if (!marcada && numeroSecuencia === 1) {
-          li.dataset.fidelidad = MARCA_FIDELIDAD_311;
-          marcada = true;
-        }
-        li.className = "previa-consola-linea";
-        const secuencia = document.createElement("span");
-        secuencia.className = "previa-consola-secuencia";
-        secuencia.textContent = String(numeroSecuencia);
-        const origen = document.createElement("span");
-        origen.className = "previa-consola-origen";
-        origen.textContent = linea.origen || "salida";
-        const cuerpo = document.createElement("span");
-        cuerpo.className = "previa-consola-texto";
-        cuerpo.textContent = linea.texto;
-        li.appendChild(secuencia);
-        li.appendChild(origen);
-        li.appendChild(cuerpo);
-        lista.appendChild(li);
-      }
-      const clics = resumen.pulsaciones.length;
-      cabecera.textContent = (resumen.consola.length === 1 ? "1 línea" : resumen.consola.length + " líneas") +
-        " · " + clics + (clics === 1 ? " clic" : " clics");
-      const hay = lista.children.length > 0;
-      vacio.hidden = hay;
-      if (!hay) vacio.textContent = "La app no imprimió nada en esta ejecución.";
     }
+    aplicarFilasOcultas();
   }
 
   function lineaLog(clase, origen, texto) {
@@ -2222,47 +2338,57 @@ export function crearPreviaPanel({
 
   function pintarLog(modelo) {
     const resumen = resumenEjecucion(modelo);
+    if (resumen) {
+      // La base lleva el índice de emisión: dos avisos idénticos del mismo modelo son dos entradas.
+      resumen.capturas.forEach((captura, i) => {
+        const origen = captura.origen || "captura";
+        const conId = captura.id ? origen + " " + captura.id : origen;
+        registrarEvento("INFO", conId + ":", captura.texto === "" ? "(sin texto)" : captura.texto,
+          { canal: "registro", claveBase: "cap:" + i, clase: "captura" });
+      });
+      resumen.avisos.forEach((aviso, i) => {
+        registrarEvento("WARN", "aviso:", aviso,
+          { canal: "registro", claveBase: "aviso:" + i, clase: "aviso" });
+      });
+      resumen.intercambios.forEach((cambio, i) => {
+        const id = cambio.clase && cambio.metodo ? cambio.clase + ":" + cambio.metodo : "i" + i;
+        registrarEvento("INFO", "swap:", textoDeIntercambio(cambio),
+          { canal: "registro", claveBase: "swap:" + id, clase: "intercambio" });
+      });
+      if (resumen.error) {
+        registrarEvento("ERROR", "error:", resumen.error,
+          { canal: "registro", claveBase: "error:0", espejoConsola: true, clase: "peligro" });
+      }
+    }
+    const visibles = entradas({ canal: "registro", desdeUltimoReinicio: true });
+    const fragmento = fragmentoRegistro(visibles);
     for (const superficie of SUPERFICIES) {
       const lista = el(superficie.log.lista);
       const cabecera = el(superficie.log.cabecera);
       const vacio = el(superficie.log.vacio);
       if (!lista || !cabecera || !vacio) continue;
-      lista.textContent = "";
+      lista.replaceChildren(fragmento.cloneNode(true));
       if (!resumen) {
         cabecera.textContent = "sin ejecución";
         cabecera.classList.remove("con-error");
         vacio.hidden = false;
         vacio.textContent = MENSAJE_SIN_EJECUCION;
-        continue;
+      } else {
+        const partes = [];
+        if (resumen.metodo) partes.push(resumen.metodo);
+        if (resumen.actividad) partes.push(resumen.actividad);
+        partes.push(resumen.pasos + (resumen.pasos === 1 ? " paso" : " pasos"));
+        if (resumen.interacciones) {
+          // la misma palabra que el contador de pulsos: el registro y la cuenta hablan de lo mismo
+          partes.push(resumen.interacciones + (resumen.interacciones === 1 ? " clic" : " clics"));
+        }
+        cabecera.textContent = partes.join(" · ");
+        cabecera.classList.toggle("con-error", !!resumen.error);
+        vacio.hidden = visibles.length > 0;
+        if (!visibles.length) vacio.textContent = "La ejecución no capturó escrituras ni dejó avisos.";
       }
-      const partes = [];
-      if (resumen.metodo) partes.push(resumen.metodo);
-      if (resumen.actividad) partes.push(resumen.actividad);
-      partes.push(resumen.pasos + (resumen.pasos === 1 ? " paso" : " pasos"));
-      if (resumen.interacciones) {
-        // la misma palabra que el contador de pulsos: el registro y la cuenta hablan de lo mismo
-        partes.push(resumen.interacciones + (resumen.interacciones === 1 ? " clic" : " clics"));
-      }
-      cabecera.textContent = partes.join(" · ");
-      cabecera.classList.toggle("con-error", !!resumen.error);
-      // el orden del JSON es el de la ejecución: primero las capturas y después los avisos
-      for (const captura of resumen.capturas) {
-        const origen = captura.origen || "captura";
-        const conId = captura.id ? origen + " " + captura.id : origen;
-        lista.appendChild(lineaLog("captura", conId + ":", captura.texto === "" ? "(sin texto)" : captura.texto));
-      }
-      for (const aviso of resumen.avisos) lista.appendChild(lineaLog("aviso", "aviso:", aviso));
-      // el hot swap se pinta desde el modelo, no desde el último mensaje: un repintado o un cambio
-      // de superficie conserva lo que el intérprete cambió en la sesión
-      for (const cambio of resumen.intercambios) {
-        lista.appendChild(lineaLog("intercambio", "swap:", textoDeIntercambio(cambio)));
-      }
-      if (resumen.error) lista.appendChild(lineaLog("peligro", "error:", resumen.error));
-      const hay = lista.children.length > 0;
-      vacio.hidden = hay;
-      if (!hay) vacio.textContent = "La ejecución no capturó escrituras ni dejó avisos.";
     }
-
+    aplicarFilasOcultas();
   }
 
   // --- clics del emulador -------------------------------------------------------------------
@@ -2407,13 +2533,11 @@ export function crearPreviaPanel({
   // pidió, la sesión conserva la identidad de sus objetos y la pantalla no se reinicia. La firma la
   // escribe el usuario; el modelo devuelve el resultado en `ejecucion.intercambios`.
   function registrarSwap(texto, clase) {
-    for (const superficie of SUPERFICIES) {
-      const lista = el(superficie.log.lista);
-      if (!lista) continue;
-      lista.appendChild(lineaLog(clase || "aviso", "swap:", texto));
-      const vacio = el(superficie.log.vacio);
-      if (vacio) vacio.hidden = true;
-    }
+    const peligro = clase === "peligro";
+    registrarEvento(peligro ? "ERROR" : clase === "aviso" ? "WARN" : "INFO",
+      "swap:", texto, { canal: "registro", claveBase: "swap:i" + contadorSwaps++,
+        espejoConsola: peligro, clase: clase || "aviso" });
+    repintarBuffers();
   }
 
   function superficieDe(idSuperficie) {
@@ -2808,7 +2932,7 @@ export function crearPreviaPanel({
   async function aplicarUnaPropuesta(id, propuesto, mensaje) {
     const comprometido = leerDecision(id);
     for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
-    reiniciarGuion();
+    reiniciarGuion(false, "permisos");
     const modelo = await ejecutarPreviewDe(apkActual);
     if (!modelo) {
       permisosConcedidos = new Set((comprometido && comprometido.concedidos) || []);
@@ -3167,7 +3291,7 @@ export function crearPreviaPanel({
 
   // Un modelo nuevo (compilación, apk soltada, reinicio) empieza otra ejecución: los clics y las
   // órdenes del menú anteriores dejan de valer y el desplegable se cierra.
-  function reiniciarGuion() {
+  function reiniciarGuion(sesionNueva = false, motivo = "") {
     // una apk o un build nuevo cierra la máquina anterior: ningún golpe pendiente puede avanzar
     // el reloj de la sesión que se acaba de descartar
     bombeoReloj.detener();
@@ -3186,6 +3310,11 @@ export function crearPreviaPanel({
     // el texto tecleado era estado de la ejecución anterior: una compilación o una apk nueva
     // arrancan desde `onCreate` y no heredan lo que el usuario escribió en la pantalla anterior
     textosEscritos.clear();
+    // Rearma el dedupe para que la misma secuencia vuelva a aceptarse en la ejecución nueva, y toma
+    // la marca que usan `limpiarLog`/`limpiarConsola` para pintar solo este arranque. El historial
+    // del buffer no se borra. Solo una apk o un build nuevo abren una sesión con separador.
+    reiniciarDedupe();
+    if (sesionNueva) siguienteSesion(motivo || "nueva ejecución");
   }
 
   function mensajeVistaPreviaRender(texto) {
@@ -3226,6 +3355,10 @@ export function crearPreviaPanel({
   // queda ahí hasta que el usuario pulsa el emulador o suelta otro fichero.
   let progresoToken = 0;
   let progresoDesde = 0;
+  // Doble guardia para el aviso de fin de carga: `clearTimeout` al empezar/cerrar y, dentro del
+  // callback, el token. Si hay un error reciente se reprograma una sola vez a 12 s; en `error` no
+  // se programa nada, para no tapar el fallo.
+  let avisoTemporizador = null;
   function pintarProgresoApk(texto, estado) {
     for (const id of PROGRESOS) {
       const caja = el(id);
@@ -3238,6 +3371,8 @@ export function crearPreviaPanel({
     }
   }
   function empezarProgresoApk(texto) {
+    clearTimeout(avisoTemporizador);
+    avisoTemporizador = null;
     progresoToken += 1;
     progresoDesde = Date.now();
     pintarProgresoApk(texto, "cargando");
@@ -3250,21 +3385,36 @@ export function crearPreviaPanel({
     if (falta > 0) await new Promise((ok) => setTimeout(ok, falta));
     if (token !== progresoToken) return;
     pintarProgresoApk(texto, estado);
+    if (estado !== "listo") return;
+    clearTimeout(avisoTemporizador);
+    avisoTemporizador = setTimeout(() => {
+      if (token !== progresoToken) return;
+      if (hayErrorReciente(4000)) {
+        avisoTemporizador = setTimeout(() => {
+          if (token !== progresoToken) return;
+          avisoTemporizador = null;
+          cerrarProgresoApk();
+        }, 12000);
+        return;
+      }
+      avisoTemporizador = null;
+      cerrarProgresoApk();
+    }, 4500);
   }
   function cerrarProgresoApk() {
+    clearTimeout(avisoTemporizador);
+    avisoTemporizador = null;
     progresoToken += 1;
     pintarProgresoApk("", "");
   }
   // La línea del registro del emulador, en las dos superficies: lo que se soltó se lee también ahí
   // y no solo en la línea de estado.
   function registrarSoltada(texto, clase) {
-    for (const superficie of SUPERFICIES) {
-      const lista = el(superficie.log.lista);
-      if (!lista) continue;
-      lista.appendChild(lineaLog(clase || "aviso", "soltar:", texto));
-      const vacio = el(superficie.log.vacio);
-      if (vacio) vacio.hidden = true;
-    }
+    const peligro = clase === "peligro";
+    registrarEvento(peligro ? "ERROR" : clase === "aviso" ? "WARN" : "INFO",
+      "soltar:", texto, { canal: "registro", claveBase: "soltada:" + contadorSoltadas++,
+        espejoConsola: peligro, clase: clase || "aviso" });
+    repintarBuffers();
   }
 
   // --- energía, tamaño y última apk ---------------------------------------------------------
@@ -3418,7 +3568,7 @@ export function crearPreviaPanel({
     }
     locale = valor;
     if (selector && selector.value !== valor) selector.value = valor;
-    reiniciarGuion();
+    reiniciarGuion(false, "idioma");
     return ejecutarPreviewDe(apkActual);
   }
 
@@ -3462,7 +3612,7 @@ export function crearPreviaPanel({
     apagado = false;
     guardarClave(CLAVE_ENERGIA, "encendido");
     actualizarEnergiaBotones();
-    reiniciarGuion();
+    reiniciarGuion(true, "apk soltada");
     rutaApkSoltada = RUTA_APK_SOLTADA;
     // La identidad se fija ANTES de la orden: la ficha trae paquete y hash verificados; un arrastre
     // aún no tiene paquete, pero el hash de sus bytes basta para no heredar la decisión de otra
@@ -3612,7 +3762,7 @@ export function crearPreviaPanel({
     apagado = false;
     guardarClave(CLAVE_ENERGIA, "encendido");
     actualizarEnergiaBotones();
-    reiniciarGuion();
+    reiniciarGuion(true, "última apk");
     limpiarLog("Encendiendo desde la última APK guardada…");
     mensajeEmulador("Encendiendo desde la última APK guardada…");
     // La ficha de la copia estable trae paquete y SHA-256. Fijar la identidad e hidratar ANTES de
@@ -3667,7 +3817,7 @@ export function crearPreviaPanel({
     apagado = false;
     guardarClave(CLAVE_ENERGIA, "encendido");
     actualizarEnergiaBotones();
-    reiniciarGuion();
+    reiniciarGuion(false, "reinicio");
     apkActual = RUTA_ULTIMA_APK;
     limpiarLog("Reiniciando el emulador desde onCreate…");
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
@@ -4832,7 +4982,7 @@ export function crearPreviaPanel({
       // Un repintado del mismo modelo que devolvió el clic (entrar en Pantalla, cambiar el tamaño,
       // mover la consola) llega con `pulsando` en false y NO puede borrar los clics ya entregados.
       if (reiniciaPulsos({ pulsando, modelo: detalle.modelo, modeloDeClics })) {
-        reiniciarGuion();
+        reiniciarGuion(false, "modelo");
         apkActual = origenPrevia === "ultima" ? RUTA_ULTIMA_APK
           : origenPrevia === "soltada" ? rutaApkSoltada : "build/app.apk";
         // La identidad ya se fijó ANTES de la orden en las puertas que leen bytes (arrastre y ficha).
@@ -6720,6 +6870,11 @@ export function crearPreviaPanel({
 
     conectarModos();
     conectarSecciones();
+    // Chips Todo/INFO/WARN/ERROR: ocultan filas ya pintadas, sin repintar ni tocar el buffer.
+    for (const boton of document.querySelectorAll(".previa-log-cab [data-nivel-filtro]")) {
+      boton.addEventListener("click", () => aplicarFiltroNivel(boton.dataset.nivelFiltro));
+    }
+    aplicarFiltroNivel(leerClave(CLAVE_NIVEL_FILTRO, "TODO"));
     conectarEntrada();
     conectarCanvas("previa-lateral-canvas");
     conectarCanvas("vista-previa");

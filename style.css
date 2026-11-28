@@ -1771,6 +1771,37 @@ body.arrastrando-paleta { cursor: grabbing; }
 .previa-log-linea.peligro .previa-log-origen,
 .previa-log-linea.peligro .previa-log-texto { color: var(--peligro); }
 
+/* Consola tipo LogCat: sello de tiempo relativo y nivel. El texto va en atributos y se muestra con
+   `::before` para que el `textContent` de la línea siga siendo solo el dato del intérprete. */
+.registro-tiempo, .registro-nivel {
+  flex: 0 0 auto;
+  color: var(--texto-medio);
+  font-variant-numeric: tabular-nums;
+}
+.registro-tiempo::before { content: attr(data-tiempo); }
+.registro-nivel::before { content: attr(data-nivel); }
+.registro-nivel[data-nivel="WARN"] { color: var(--aviso); }
+.registro-nivel[data-nivel="ERROR"] { color: var(--peligro); }
+.registro-sesion {
+  padding: 2px 0;
+  color: var(--texto-medio);
+  font-style: italic;
+}
+.registro-filtros { display: inline-flex; gap: 2px; margin-left: auto; }
+.registro-filtro {
+  padding: 0 5px;
+  color: var(--texto-medio);
+  background: transparent;
+  border: 1px solid var(--borde);
+  border-radius: 3px;
+  font: var(--ed-fuente);
+  font-size: 10px;
+  cursor: pointer;
+}
+.registro-filtro.activo { color: var(--texto-editor); border-color: var(--acento); }
+.registro-filtro[data-nivel-filtro="WARN"].activo { color: var(--aviso); }
+.registro-filtro[data-nivel-filtro="ERROR"].activo { color: var(--peligro); }
+
 /* ---- el emulador: pulsar y consola de la app ------------------------------ */
 .previa-pulsos {
   flex: 0 0 auto;
