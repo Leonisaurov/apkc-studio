@@ -34,18 +34,37 @@ export function nombreDeZip(paquete) {
 // Los ajustes viven en el propio AndroidManifest.xml: no hay un fichero paralelo que se pueda
 // desincronizar ni un estado que perder al recargar. `conAjustes` solo toca los atributos que
 // pide y deja el resto del XML como estaba.
+const ESPACIO_ANDROID = "http://schemas.android.com/apk/res/android";
+// Un `>` dentro de un valor entre comillas es legal en XML y no cierra la etiqueta: los
+// delimitadores tratan cada valor comillas adentro como una pieza indivisible.
+const ETIQUETA_MANIFIESTO = /<manifest\b(?:"[^"]*"|[^>])*>/;
+const ETIQUETA_USES_SDK = /<uses-sdk\b(?:"[^"]*"|[^>])*>/;
+const DECLARACION_ANDROID =
+  /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(?:"http:\/\/schemas\.android\.com\/apk\/res\/android"|'http:\/\/schemas\.android\.com\/apk\/res\/android')/;
+
+// El prefijo del namespace de Android no tiene por qué ser `android`: basta con que esté
+// enlazado. Si no hay declaración se usa `android`, pero hay que añadirla antes de escribir.
+const escapaRegex = (texto) => String(texto).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const prefijoAndroid = (texto) => {
+  const etiqueta = String(texto || "").match(ETIQUETA_MANIFIESTO);
+  const declarado = etiqueta && etiqueta[0].match(DECLARACION_ANDROID);
+  return declarado ? declarado[1] : "android";
+};
+
 const atributoDe = (texto, nombre) => {
-  const m = String(texto || "").match(new RegExp("\\b" + nombre + '\\s*=\\s*"([^"]*)"'));
+  const m = String(texto || "").match(new RegExp("\\b" + escapaRegex(nombre) + '\\s*=\\s*"([^"]*)"'));
   return m ? m[1] : "";
 };
+
+const atributoAndroid = (texto, nombre) => atributoDe(texto, prefijoAndroid(texto) + ":" + nombre);
 
 export function ajustesDelManifiesto(texto) {
   return {
     package: atributoDe(texto, "package"),
-    versionCode: atributoDe(texto, "android:versionCode"),
-    versionName: atributoDe(texto, "android:versionName"),
-    minSdk: atributoDe(texto, "android:minSdkVersion"),
-    targetSdk: atributoDe(texto, "android:targetSdkVersion"),
+    versionCode: atributoAndroid(texto, "versionCode"),
+    versionName: atributoAndroid(texto, "versionName"),
+    minSdk: atributoAndroid(texto, "minSdkVersion"),
+    targetSdk: atributoAndroid(texto, "targetSdkVersion"),
   };
 }
 
@@ -54,7 +73,7 @@ function conAtributo(texto, etiqueta, nombre, valor) {
   if (!encontrada) return texto;
   const actual = encontrada[0];
   const conValor = actual.replace(
-    new RegExp("(\\b" + nombre + '\\s*=\\s*")[^"]*(")'), `$1${valor}$2`);
+    new RegExp("(\\b" + escapaRegex(nombre) + '\\s*=\\s*")[^"]*(")'), `$1${valor}$2`);
   if (conValor !== actual) return String(texto).replace(actual, conValor);
   return String(texto).replace(actual, actual.replace(/\s*(\/?)>$/, ` ${nombre}="${valor}"$1>`));
 }
@@ -77,15 +96,25 @@ export function conAjustes(texto, cambios) {
   if (!versionName || /["<>&]/.test(versionName) || versionName.length > 64) {
     throw new Error("versionName no puede ir vacío ni llevar «, <, > o &");
   }
-  if (!/<uses-sdk\b/.test(s)) {
-    s = s.replace(/(<manifest\b[^>]*>)/, "$1\n    <uses-sdk />");
+  // Escribir `android:*` sin declarar el prefijo deja un XML que ningún parser acepta.
+  const cabecera = s.match(ETIQUETA_MANIFIESTO);
+  if (cabecera && !DECLARACION_ANDROID.test(cabecera[0])) {
+    s = s.replace(ETIQUETA_MANIFIESTO, (bloque) =>
+      bloque.replace(/<manifest\b/, '<manifest xmlns:android="' + ESPACIO_ANDROID + '"'));
   }
-  s = conAtributo(s, /<manifest\b[^>]*>/, "android:versionCode", versionCode);
-  s = conAtributo(s, /<manifest\b[^>]*>/, "android:versionName", versionName);
-  s = conAtributo(s, /<uses-sdk\b[^>]*>/, "android:minSdkVersion", minSdk);
-  s = conAtributo(s, /<uses-sdk\b[^>]*>/, "android:targetSdkVersion", targetSdk);
-  // maxSdkVersion fija la app a una API máxima para siempre y no lo pide nadie al publicar
-  s = s.replace(/\s*android:maxSdkVersion\s*=\s*"[^"]*"/, "");
+  const prefijo = prefijoAndroid(s);
+  if (!/<uses-sdk\b/.test(s)) {
+    s = s.replace(ETIQUETA_MANIFIESTO, (bloque) => bloque + "\n    <uses-sdk />");
+  }
+  s = conAtributo(s, ETIQUETA_MANIFIESTO, prefijo + ":versionCode", versionCode);
+  s = conAtributo(s, ETIQUETA_MANIFIESTO, prefijo + ":versionName", versionName);
+  s = conAtributo(s, ETIQUETA_USES_SDK, prefijo + ":minSdkVersion", minSdk);
+  s = conAtributo(s, ETIQUETA_USES_SDK, prefijo + ":targetSdkVersion", targetSdk);
+  // maxSdkVersion fija la app a una API máxima para siempre y no lo pide nadie al publicar.
+  // Solo se retira de <uses-sdk> y de todas sus apariciones: en <uses-permission> significa
+  // otra cosa, y un comentario no es marcado.
+  s = s.replace(ETIQUETA_USES_SDK, (bloque) =>
+    bloque.replace(new RegExp("\\s+" + escapaRegex(prefijo) + ':maxSdkVersion\\s*=\\s*"[^"]*"', "g"), ""));
   return s;
 }
 
