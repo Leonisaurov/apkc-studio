@@ -445,7 +445,12 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
 // La apariencia por defecto de una vista sin atributos, tal como la pinta ART con el tema medido.
 // Es pura y se prueba en node: decide el relleno del fondo, el tamaño y peso de la letra, las
 // mayúsculas del Button y el relleno interior. Lo que el modelo declare gana siempre al respaldo.
-export function aparienciaDe(nodo) {
+export function aparienciaDe(nodo, tema) {
+  // El segundo argumento es OPCIONAL: los nueve llamadores que solo pasan el nodo siguen válidos.
+  // Se deriva del PROPIO nodo —nunca de un `modelo` que aquí no existe— con la misma regla de
+  // contraste que `temaDerivado`, de modo que un nodo sin colores declarados conserva el tema
+  // medido del aparato (`#30323a` de tinta) y nada cambia para esos llamadores.
+  const temaNodo = tema || temaDerivado({ raiz: nodo });
   const tipo = typeof nodo?.tipo === "string" ? nodo.tipo : "";
   const boton = /Button/.test(tipo);
   const estilo = String(nodo?.estilo || "");
@@ -470,12 +475,15 @@ export function aparienciaDe(nodo) {
     aba: lado("aba", boton ? 8 : 0),
   };
   // Solo lo que el layout declara llega en `fondo`; el gris del botón por defecto lo pinta
-  // `pintarFondoBoton` con esquinas redondeadas, como el drawable del tema.
+  // `pintarFondoBoton` con esquinas redondeadas, como el drawable del tema. Un color declarado se
+  // normaliza aquí: el #00rrggbb de apkc pasa a rrggbb opaco y el tema nunca se inventa.
   const fondo = typeof nodo?.fondo === "string" && nodo.fondo.trim() !== ""
-    ? nodo.fondo : "";
-  const colorTexto = typeof nodo?.colorTexto === "string" && nodo.colorTexto.trim() !== ""
+    ? colorParaPintar(nodo.fondo, temaNodo.fondo) : "";
+  const declarado = typeof nodo?.colorTexto === "string" && nodo.colorTexto.trim() !== ""
     ? nodo.colorTexto : (typeof nodo?.color === "string" && nodo.color.trim() !== ""
-      ? nodo.color : TEMA_APARATO.texto);
+      ? nodo.color : "");
+  const colorTexto = declarado
+    ? colorParaPintar(declarado, temaNodo.texto) : (temaNodo.texto || TEMA_APARATO.texto);
   return { boton, tamanoDp, peso, mayusculas: boton, relleno, fondo, colorTexto };
 }
 
@@ -499,6 +507,30 @@ function temaDerivado(modelo) {
 // Una sola definición: el pintor la usa con su nombre interno y las pruebas la importan con el
 // nombre público que declara el contrato del modelo.
 export { temaDerivado as temaDelModelo };
+
+// Tema que gobierna la APP pintada. Es una API estable y DISTINTA de `temaDelModelo`: aquella sigue
+// derivando solo la tinta por contraste y responde con `#ffffff` en el modelo sin fondo de la
+// prueba antigua; esta decide con el modelo completo y, si el modelo no declara ningún color,
+// recurre al `respaldo` que `pintarModelo` leyó de `--superficie` y `--texto`. Cuando el modelo sí
+// declara color, manda él normalizado y la tinta se deriva por contraste de ese fondo. `divisor` y
+// `acento` alimentan la paleta de la lista compuesta sin introducir colores nuevos.
+export function temaEfectivo(modelo, respaldo) {
+  const raiz = modelo && modelo.raiz ? modelo.raiz : null;
+  const fondoDecl = colorParaPintar(raiz && (raiz.fondo || raiz.color), null);
+  const textoDecl = colorParaPintar(raiz && (raiz.colorTexto || raiz.color), null);
+  const base = respaldo && typeof respaldo === "object" ? respaldo
+    : { fondo: colorDe("--superficie", "#202020"), texto: colorDe("--texto", "#cccccc") };
+  let fondo, texto;
+  if (fondoDecl || textoDecl) {
+    const derivado = temaDerivado(modelo);
+    fondo = fondoDecl || derivado.fondo;
+    texto = textoDecl || derivado.texto;
+  } else {
+    fondo = base.fondo || TEMA_APARATO.fondo;
+    texto = base.texto || TEMA_APARATO.texto;
+  }
+  return { fondo, texto, divisor: divisorDe(fondo), acento: texto };
+}
 
 // Fondo del campo de texto cuando el layout no declara uno: el blanco del tema medido en
 // Contador.apk para los temas claros, y el gris claro medido en el cell para los oscuros.
@@ -587,6 +619,45 @@ function colorOpacoDe(valor) {
   return digitos.length === 6 ? "#" + digitos.toLowerCase() : null;
 }
 
+// Normaliza un color del MODELO a un hexadecimal opaco que el canvas puede rellenar. `apkc`
+// publica los colores como #aarrggbb: con alfa 00 —el color heredado del tema del aparato— la vista
+// no pinta nada por sí misma, pero los seis dígitos RGB sí son el color que ART dejó ver, así que se
+// toman como opacos en lugar de descartarse. `#RRGGBB`/`#RGB` ya son opacos. Lo que no es hex caerá
+// al color del tema que se pasa como segundo argumento. Se distingue de `colorOpacoDe` (que solo
+// acepta alfa ff) porque el JSON congelado de ApkShare trae #00eeeeee y #00333333 y el pintor tiene
+// que presentarlos como #eeeeee y #333333.
+export function colorParaPintar(valor, tema) {
+  const texto = typeof valor === "string" ? valor.trim() : "";
+  if (/^#[0-9a-fA-F]{6}$/.test(texto)) return texto.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(texto)) {
+    return "#" + [...texto.slice(1)].map((c) => c + c).join("").toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{8}$/.test(texto)) {
+    const digitos = texto.slice(1).toLowerCase();
+    // Solo el alfa heredado (00) y el opaco (ff) se presentan como RGB opaco; cualquier otro alfa
+    // conserva el contrato anterior de `colorOpacoDe` y cae al tema.
+    if (digitos.slice(0, 2) === "00" || digitos.slice(0, 2) === "ff") {
+      return "#" + digitos.slice(2);
+    }
+  }
+  return tema;
+}
+
+// Regla medida sobre el tema del cell: un fondo oscuro (luminancia < 0,5) aclara cada componente
+// 12 y uno claro lo oscurece 12, saturando entre 0 y 255. Así #333333 da #3f3f3f y #eeeeee da
+// #e2e2e2. Es la línea divisoria de la lista compuesta, nunca un color nuevo escrito a mano.
+export function divisorDe(fondo) {
+  const hex = colorParaPintar(fondo, "");
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex || "")) return "";
+  const rojo = parseInt(hex.slice(1, 3), 16);
+  const verde = parseInt(hex.slice(3, 5), 16);
+  const azul = parseInt(hex.slice(5, 7), 16);
+  const luminancia = (0.2126 * rojo + 0.7152 * verde + 0.0722 * azul) / 255;
+  const delta = luminancia < 0.5 ? 12 : -12;
+  return "#" + [rojo, verde, azul].map((c) =>
+    Math.max(0, Math.min(255, c + delta)).toString(16).padStart(2, "0")).join("");
+}
+
 // Una banda del modelo es la cabecera de la actividad (y no la del sistema) cuando trae hijos
 // medidos y visibles: repintarla al final taparía los botones y el título que el propio JSON ya
 // declara dentro. La franja del sistema no trae descendientes: solo la historia de la vista.
@@ -639,8 +710,12 @@ function decorDelSistema(modelo, caja, altoLienzo) {
 // de la pantalla; el que lleva toolbar/header en el id o el tipo gana, y, si no hay ninguno, el
 // contenedor ancho menos profundo. El resultado lleva la altura ya escalada al lienzo, el color y
 // el texto del nodo, para que el resumen del pintor diga de dónde salió la franja.
-export function cabeceraDeModelo(modelo, caja) {
+export function cabeceraDeModelo(modelo, caja, tema) {
   if (!modelo || !modelo.raiz || typeof modelo.raiz !== "object" || !caja || !caja.valida) return null;
+  const temaCabecera = tema || temaDerivado(modelo);
+  // Un color ausente sigue siendo null: la comparación de abajo decide si hay franja que dibujar.
+  const normalizar = (valor) => typeof valor === "string" && valor.trim() !== ""
+    ? colorParaPintar(valor, temaCabecera.fondo) : null;
   const pantalla = (modelo && modelo.pantalla) || PANTALLA_POR_DEFECTO;
   const anchoPantalla = aNumeroOFinito(pantalla.ancho) || PANTALLA_POR_DEFECTO.ancho;
   const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
@@ -663,13 +738,13 @@ export function cabeceraDeModelo(modelo, caja) {
     if (cabeceraConContenidoMedido(nodo)) continue;
     // `color` es la tinta del texto, no el fondo: usarlo aquí pintaba de blanco la banda
     // superior de un TextView con texto claro (visible en el Gestor del cell).
-    candidatos.push({ nodo, profundidad, y, alto, porId, fondo: colorOpacoDe(nodo.fondo) });
+    candidatos.push({ nodo, profundidad, y, alto, porId, fondo: normalizar(nodo.fondo) });
   }
   if (!candidatos.length) return null;
   candidatos.sort((a, b) => (Number(b.porId) - Number(a.porId)) ||
     (a.profundidad - b.profundidad) || (b.alto - a.alto));
   const elegido = candidatos[0];
-  const fondoRaiz = colorOpacoDe(modelo.raiz.fondo) || colorOpacoDe(modelo.raiz.color);
+  const fondoRaiz = normalizar(modelo.raiz.fondo) || normalizar(modelo.raiz.color);
   // Si la barra y el fondo de la raíz son el mismo color opaco, no hay franja que dibujar: un
   // relleno extra solo taparía el borde del marco sin acercarse a lo que pinta el aparato.
   if (elegido.fondo && fondoRaiz && elegido.fondo === fondoRaiz) return null;
@@ -1042,7 +1117,11 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
 // ancho o alto menor que 1 px, para que una view diminuta siga viéndose. Los mínimos se aplican en
 // `modeloConMinimos`, antes de llegar aquí: reaplicarlos sobre píxeles ya reducidos era lo que
 // dejaba el botón en 88×48 px a media pantalla.
-export function rectsEscalados(modelo, ancho, alto) {
+export function rectsEscalados(modelo, ancho, alto, tema) {
+  // Cuarto argumento OPCIONAL: las 39 llamadas que no lo pasan conservan su comportamiento con el
+  // tema derivado del propio modelo. Solo el pintor (`pintarModelo`) entrega el tema efectivo para
+  // que los #00rrggbb del JSON congelado se presenten opacos en los dos caminos de pintura.
+  const temaRects = tema || temaDerivado(modelo);
   const caja = escalaPara(modelo, ancho, alto);
   if (!caja.valida) return [];
   const rects = [];
@@ -1100,7 +1179,7 @@ export function rectsEscalados(modelo, ancho, alto) {
     const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y);
     let ancho = aNumeroOFinito(r.ancho), alto = aNumeroOFinito(r.alto);
     if ([x, y, ancho, alto].some((v) => v === null)) continue;
-    const apariencia = aparienciaDe(nodo);
+    const apariencia = aparienciaDe(nodo, temaRects);
     // Se valida antes de reenviarlo al pintor: el canvas solo acepta un bitmap real, y un campo
     // con otro tipo lanzaba al llamar a `drawImage`, abortando el pintado completo del modelo.
     const imagen = imagenParaPintar(nodo.imagen);
@@ -1302,14 +1381,16 @@ export function cabeceraDeLista(modelo) {
   return null;
 }
 
-// Los mismos tokens de tema que `pintarModelo` ya lee. El respaldo es el tema por defecto; nunca
-// se escriben colores de una APK concreta.
-function paletaDeComposicion() {
+// La paleta de la lista compuesta sale del tema EFECTIVO de la app: si el modelo declaró fondo y
+// tinta, gobiernan ellos; si no, gobierna el respaldo leído de `--superficie`/`--texto`. El divisor
+// se calcula con la regla medida (fondo ±12) y el acento es la propia tinta, sin colores nuevos.
+function paletaDeComposicion(modelo, tema) {
+  const efectivo = tema || temaEfectivo(modelo);
   return {
-    fondo: colorDe("--superficie", "#202020"),
-    texto: colorDe("--texto-fuerte", "#e7e7e7"),
-    divisor: colorDe("--borde2", "#3c3c3c"),
-    acento: colorDe("--acento", "#007acc"),
+    fondo: efectivo.fondo,
+    texto: efectivo.texto,
+    divisor: efectivo.divisor,
+    acento: efectivo.acento,
   };
 }
 
@@ -1372,8 +1453,7 @@ function pintarFilasCompuestas(ctx, regiones, marco, paleta, dpr) {
     ctx.textBaseline = "middle";
     for (let i = 0; i < total; i++) {
       const y = y0 + i * altoFila;
-      ctx.fillStyle = zona.fondo && /^#[0-9a-fA-F]{3,8}$/.test(zona.fondo)
-        ? zona.fondo : paleta.fondo;
+      ctx.fillStyle = colorParaPintar(zona.fondo, paleta.fondo);
       ctx.fillRect(x, y, ancho, altoFila);
       ctx.fillStyle = paleta.acento;
       ctx.fillRect(x + margen, y + (altoFila - icono) / 2, icono, icono);
@@ -1623,7 +1703,13 @@ export function pintarModelo(canvas, modelo, medir) {
   const bordeFuerte = colorDe("--borde2", "#3c3c3c");
   const tinta = colorDe("--texto-fuerte", "#e7e7e7");
   // El lienzo representa la pantalla del aparato: si el modelo declaró fondo en su raíz, ese manda.
-  const tema = temaDerivado(modelo);
+  // El respaldo se lee AQUÍ de las variables de tema del editor (`--superficie`/`--texto`, no
+  // `--texto-fuerte`); `temaDelModelo` queda intacto para las pruebas que lo consumen con #ffffff.
+  const respaldo = {
+    fondo: colorDe("--superficie", "#202020"),
+    texto: colorDe("--texto", "#cccccc"),
+  };
+  const tema = temaEfectivo(modelo, respaldo);
 
   // el fondo del panel y el rectángulo de la pantalla, que es el límite de lo que se pinta
   ctx.fillStyle = fondo;
@@ -1646,14 +1732,14 @@ export function pintarModelo(canvas, modelo, medir) {
   // La franja superior se calcula aquí y se pinta al terminar los nodos: los colores de apkc son
   // #aarrggbb y el canvas los lee como #rrggbbaa, así que el fondo semitransparente de la raíz
   // taparía una banda dibujada antes del bucle.
-  const cabecera = cabeceraDeModelo(modelo, marcoRect);
+  const cabecera = cabeceraDeModelo(modelo, marcoRect, tema);
   const decor = decorDelSistema(modelo, marcoRect, alto);
   const bajada = decor ? decor.arriba : 0;
   // El marco no lleva contorno de editor: el canvas es la pantalla del aparato y en ella no hay
   // ningún borde de selección. Antes el acento del editor dibujaba dos líneas azules que Droidloom
   // no pinta y que contaban como tinta ajena en la comparación con la captura del cell.
 
-  const rects = rectsEscalados(modelo, ancho, alto);
+  const rects = rectsEscalados(modelo, ancho, alto, tema);
   ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   ctx.textBaseline = "top";
   // Todo lo que represente la pantalla va recortado a su marco. Sin este clip, un nodo que se sale
@@ -1745,7 +1831,7 @@ export function pintarModelo(canvas, modelo, medir) {
     // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
     // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
     if (r.fondo && !r.fondoCabecera) {
-      ctx.fillStyle = r.fondo;
+      ctx.fillStyle = colorParaPintar(r.fondo, tema.fondo);
       ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
     } else if (r.boton && !r.fondoCabecera) {
       pintarFondoBoton(ctx, r.creceAlto && altoFondo > r.alto ? { ...r, alto: altoFondo } : r,
@@ -1759,7 +1845,7 @@ export function pintarModelo(canvas, modelo, medir) {
       // medido en el aparato el tono exacto del EditText de Theme.DeviceDefault.Light, así que se
       // reutiliza `colorTexto`/`texto` del tema en vez de inventar un literal nuevo.
       const grosorSubrayado = Math.max(1, marcoRect.escala);
-      ctx.strokeStyle = r.colorTexto || TEMA_APARATO.texto;
+      ctx.strokeStyle = colorParaPintar(r.colorTexto, tema.texto);
       ctx.lineWidth = grosorSubrayado;
       ctx.beginPath();
       ctx.moveTo(r.x, r.y + altoFondo - grosorSubrayado / 2);
@@ -1841,7 +1927,8 @@ export function pintarModelo(canvas, modelo, medir) {
       // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
       // campo que la contiene y no por la tinta del tema de la app.
       ctx.fillStyle = esPista ? colorPistaSobre(colorCampoDe(tema))
-        : (r.colorTexto && r.colorTexto !== TEMA_APARATO.texto ? r.colorTexto : tema.texto);
+        : colorParaPintar(r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
+          ? r.colorTexto : tema.texto, tema.texto);
       ctx.textAlign = r.boton ? "center" : "left";
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
@@ -1898,7 +1985,7 @@ export function pintarModelo(canvas, modelo, medir) {
   let filasCompuestas = 0;
   let cabecerasCompuestas = 0;
   if (regionesCompuestas.length) {
-    const paleta = paletaDeComposicion();
+    const paleta = paletaDeComposicion(modelo, tema);
     filasCompuestas = pintarFilasCompuestas(ctx, regionesCompuestas, marcoRect, paleta, dpr);
     const cabeceraLista = cabeceraDeLista(modelo);
     if (cabeceraLista) {

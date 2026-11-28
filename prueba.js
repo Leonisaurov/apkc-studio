@@ -947,6 +947,9 @@ const modeloPrevia = {
   pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 3,
   raiz: {
     tipo: "LinearLayout", ancho: "match_parent", alto: "match_parent",
+    // Con el cambio 3 el respaldo sale de `--superficie`/`--texto` del editor; el blanco medido
+    // del aparato se declara en el modelo para que la prueba siga midiendo ESE tema.
+    fondo: "#ffffff",
     rect: { x: 0, y: 0, ancho: 360, alto: 640 },
     hijos: [
       { tipo: "TextView", id: "id/total", idRef: "0x7f010001", texto: "Pulsos: 0",
@@ -1304,13 +1307,19 @@ if (hijosVisibles.length !== 1 || hijosVisibles[0] !== "id/visible") {
   if (vistaPrevia.cabeceraDeModelo(modeloIgual, caja) !== null) {
     mal("cabeceraDeModelo pinta una franja del mismo color que el fondo de la raiz");
   }
-  const modeloTransparente = { pantalla: { ancho: 360, alto: 640 }, raiz: { tipo: "X", fondo: "#00333333",
-    rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
-      { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 64 }, fondo: "#00333333" },
-    ] } };
-  const clara = vistaPrevia.cabeceraDeModelo(modeloTransparente, caja);
-  if (!clara || clara.color !== "#ffffff" || clara.alto !== 64) {
-    mal("cabeceraDeModelo no cae al tema con un fondo transparente: " + JSON.stringify(clara));
+  // El alfa 00 ya no se descarta: `#00rrggbb` se hereda como rrggbb opaco (cambio 2). Con la
+  // barra y la raíz del mismo color no hay franja; con un color distinto gana el de la barra.
+  const barraHeredada = (fondo) => ({ pantalla: { ancho: 360, alto: 640 },
+    raiz: { tipo: "X", fondo: "#00333333",
+      rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+        { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 64 }, fondo },
+      ] } });
+  const clara = vistaPrevia.cabeceraDeModelo(barraHeredada("#00eeeeee"), caja);
+  if (!clara || clara.color !== "#eeeeee" || clara.alto !== 64) {
+    mal("cabeceraDeModelo no hereda el color opaco del alfa 00: " + JSON.stringify(clara));
+  }
+  if (vistaPrevia.cabeceraDeModelo(barraHeredada("#00333333"), caja) !== null) {
+    mal("cabeceraDeModelo pinta una franja del mismo color opaco que la raíz");
   }
 }
 
@@ -1641,7 +1650,9 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
     mal("el tema no se deriva del fondo del modelo: " +
       JSON.stringify({ tema, respaldo }));
   }
-  if (vistaPrevia.rectsEscalados(modelo, 197, 353).some((r) => r.id === "id/oculto")) {
+  const temaEfectivo = vistaPrevia.temaEfectivo(modelo, { fondo: "#ffffff", texto: "#ffffff" });
+  if (vistaPrevia.rectsEscalados(modelo, 197, 353, temaEfectivo)
+    .some((r) => r.id === "id/oculto")) {
     mal("una vista con visible:false sigue entrando en el lienzo");
   }
   const { canvas, llamadas } = lienzoFalso(197, 353);
@@ -1652,6 +1663,79 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
   }
   if (!pintado || pintado.texto.nodos !== 1 || pintado.nodos !== 2) {
     mal("el resumen no cuenta el texto del nodo sin altura: " + JSON.stringify(pintado && pintado.texto));
+  }
+}
+
+// 6b-quater-bis. guarda de la paleta de lista: se comprueba el ORIGEN del tema y los SIETE bloques
+// de interfaz contra literales fijados aquí, nunca contra otra lectura del CSS. Sin la comprobación
+// de origen la comparación sería tautológica: `temaEfectivo` podría dejar de leer las variables y la
+// prueba seguiría verde. El CDP real con `getComputedStyle` corrobora los siete temas y, sobre el
+// modelo congelado, el fondo #333333 y el divisor #3f3f3f.
+{
+  const fuenteVista = fs.readFileSync(path.join(__dirname, "vista-previa.js"), "utf8");
+  if (!/colorDe\(["']--superficie["']/.test(fuenteVista) ||
+      !/colorDe\(["']--texto["']/.test(fuenteVista)) {
+    mal("temaEfectivo no lee --superficie y --texto con colorDe en vista-previa.js");
+  }
+  const fuenteTemas = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  // Valores medidos en los siete bloques de interfaz; `--texto`, NO `--texto-fuerte`.
+  const temasEsperados = [
+    ["catppuccin", "#cdd6f4", "#181825"],
+    ["rose-pine", "#e0def4", "#1f1d2e"],
+    ["tokyo-night", "#c0caf5", "#16161e"],
+    ["gruvbox", "#ebdbb2", "#1d2021"],
+    ["taller", "#e8dfd1", "#29251f"],
+    ["terminal", "#c7e6cd", "#121812"],
+    ["azul-refinado", "#dbe7f2", "#1b2836"],
+  ];
+  const anteriorGet = globalThis.getComputedStyle;
+  const anteriorDoc = globalThis.document;
+  try {
+    for (const [nombre, texto, superficie] of temasEsperados) {
+      const bloque = new RegExp(':root\\[data-tema="' + nombre + '"\\]\\s*\\{([^}]*)\\}')
+        .exec(fuenteTemas);
+      if (!bloque) { mal("falta el bloque de tema " + nombre); continue; }
+      const valor = (variable) => {
+        const m = new RegExp(variable + ":\\s*(#[0-9a-fA-F]{6})").exec(bloque[1]);
+        return m ? m[1].toLowerCase() : null;
+      };
+      if (valor("--texto") !== texto || valor("--superficie") !== superficie) {
+        mal(nombre + ": los literales del tema no coinciden con style.css: " +
+          JSON.stringify({ texto: valor("--texto"), superficie: valor("--superficie") }));
+      }
+      // Se entrega a `colorDe` por el camino del navegador: `getComputedStyle` sobre la raíz.
+      // Cada valor se compara con SU literal, nunca con otra lectura del CSS.
+      globalThis.getComputedStyle = () => ({
+        getPropertyValue: (prop) => prop === "--texto" ? texto
+          : prop === "--superficie" ? superficie : "",
+      });
+      globalThis.document = { documentElement: {} };
+      const efectivo = vistaPrevia.temaEfectivo({ raiz: { tipo: "FrameLayout" } });
+      if (efectivo.fondo !== superficie || efectivo.texto !== texto ||
+          efectivo.acento !== texto) {
+        mal(nombre + ": temaEfectivo no gobierna con el getComputedStyle del tema: " +
+          JSON.stringify(efectivo));
+      }
+    }
+  } finally {
+    globalThis.getComputedStyle = anteriorGet;
+    globalThis.document = anteriorDoc;
+  }
+  if (!/--texto:\s*#cccccc/.test(fuenteTemas) ||
+      !/--superficie:\s*#202020/.test(fuenteTemas)) {
+    mal("style.css no fija #cccccc/#202020 como tema por defecto");
+  }
+  if (vistaPrevia.divisorDe("#333333") !== "#3f3f3f" ||
+      vistaPrevia.divisorDe("#eeeeee") !== "#e2e2e2") {
+    mal("divisorDe no aplica la regla medida ±12: " + vistaPrevia.divisorDe("#333333") +
+      " / " + vistaPrevia.divisorDe("#eeeeee"));
+  }
+  if (vistaPrevia.colorParaPintar("#00333333", "#ffffff") !== "#333333" ||
+      vistaPrevia.colorParaPintar("#00eeeeee", "#ffffff") !== "#eeeeee" ||
+      vistaPrevia.colorParaPintar("#abc", "#ffffff") !== "#aabbcc" ||
+      vistaPrevia.colorParaPintar("#123456", "#ffffff") !== "#123456" ||
+      vistaPrevia.colorParaPintar("no", "#765432") !== "#765432") {
+    mal("colorParaPintar no normaliza el alfa heredado, #RGB y el inválido");
   }
 }
 
@@ -1987,7 +2071,9 @@ if (conDinamico.length !== 2 || conDinamico[1].texto !== "Pulsos: 1") {
   const nodo = { tipo: "EditText", id: "id/editor", idRef: "0x7f010002", pista: "Escribe una nota",
     texto: "", rect: { x: 0, y: 48, ancho: 100, alto: 24 } };
   const modelo = { pantalla: { x: 0, y: 0, ancho: 100, alto: 100 }, aproximado: true, nodos: 2,
-    raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 100, alto: 100 }, hijos: [nodo] } };
+    // El fondo blanco del aparato va declarado: sin él el respaldo sería el del editor (§ cambio 3).
+    raiz: { tipo: "LinearLayout", fondo: "#ffffff",
+      rect: { x: 0, y: 0, ancho: 100, alto: 100 }, hijos: [nodo] } };
   const rects = vistaPrevia.rectsEscalados(modelo, 100, 100);
   if (rects.length !== 2 || rects[1].pista !== "Escribe una nota" || rects[1].texto !== "") {
     mal("rectsEscalados no propaga la pista sin mezclarla con el texto: " +
