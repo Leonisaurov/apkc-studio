@@ -6734,6 +6734,10 @@ export function crearPreviaPanel({
     // necesita para relanzar la respuesta de un helper con la MISMA sesión; sin ella el repintado
     // volvería a la ROM sembrada. Es solo lectura: escribir la ROM sigue siendo trabajo del panel.
     rutaRomDePrevia,
+    // la APK que respalda la ejecución actual: la MISMA variable que recibe `argvDePrevia`, sin
+    // volver a resolverla y sin leer la copia de la última compilación. El diálogo helper debe
+    // relanzar sobre esta ruta, no sobre `build/app.apk` ni sobre otra sesión.
+    apkDePrevia: () => apkActual,
     // abre una ficha del registro de instaladas; la usa el launcher desde la vista Aplicaciones
     abrirFicha,
     // la misma entrada que el evento de arrastre, para que una prueba pueda soltar una apk con un

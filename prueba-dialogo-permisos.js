@@ -896,6 +896,73 @@ comprueba("R4: la petición helper sigue nombrando al modelo, no al marcador del
   !!reales && reales.gestorDialogo.app === "com.martinmimigames.simplefileexplorer",
   JSON.stringify(reales && reales.gestorDialogo.app));
 
+// La APK de la respuesta helper no está en el JSON de `preview`: se toma del puente del panel, que
+// publica la MISMA ruta que usa `argvDePrevia`. El arnés no monta el fichero del equipo, así que la
+// ruta de Termux se publica en el espejo del puente como centinela; el modelo lleva a propósito la
+// ruta vieja para demostrar que el JSON no manda en esta decisión.
+const RUTA_TERMUX = "/home/leonisauro/Downloads/termux-app_v0.118.3+github-debug_x86_64.apk";
+const termux = await evaluar(`
+  const vp = await import("/vista-previa.js");
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  const puente = window.PREVIA_PANEL;
+  const RUTA = ${JSON.stringify(RUTA_TERMUX)};
+  const apkReal = puente.apkDePrevia;
+  const ejecutarAntes = window.hospedador.ejecutar;
+  window.__dialogoArgv = [];
+  window.hospedador.ejecutar = async (argv) => {
+    window.__dialogoArgv.push(argv.slice());
+    const modelo = window.__modeloHelper();
+    modelo.ejecucion.solicitudesPermisos = [];
+    return { tipo: "terminado", codigo: 0,
+      consola: JSON.stringify(modelo) + "\\n[apkc] finished" };
+  };
+  // Una orden REAL del panel (cambiar idioma vuelve a lanzar preview) debe dejar expuesta la
+  // MISMA ruta que viajó en su argv, no la copia de la última compilación.
+  await puente.cambiarLocale("es");
+  const argvPanel = window.__dialogoArgv[window.__dialogoArgv.length - 1] || [];
+  const expuesta = typeof apkReal === "function" ? apkReal() : null;
+  const modelo = window.__modeloHelper();
+  modelo.apk = "build/app.apk";
+  if (dlg.open) dlg.close();
+  puente.apkDePrevia = () => RUTA;
+  vp.pintarVistaPrevia(modelo);
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const antes = window.__dialogoArgv.length;
+  document.getElementById("permiso-peticion-permitir").click();
+  for (let i = 0; i < 100 && window.__dialogoArgv.length === antes && dlg.open; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const argv = window.__dialogoArgv[window.__dialogoArgv.length - 1] || [];
+  // Una APK cargada sin ruta resoluble no debe relanzar contra otra apk: queda pendiente y avisa.
+  puente.apkDePrevia = () => "";
+  vp.pintarVistaPrevia(window.__modeloHelper());
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const antesSinRuta = window.__dialogoArgv.length;
+  document.getElementById("permiso-peticion-permitir").click();
+  for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 25));
+  const aviso = document.getElementById("dialogo-peticion-permisos-aviso");
+  const sinRuta = { abierto: dlg.open, ordenes: window.__dialogoArgv.length - antesSinRuta,
+    aviso: !!aviso && !!aviso.textContent };
+  puente.apkDePrevia = apkReal;
+  window.hospedador.ejecutar = ejecutarAntes;
+  if (dlg.open) dlg.close();
+  return { expuesta, argvPanel, argv, sinRuta };
+`);
+comprueba("R5: el puente publica la ruta exacta que usó la última orden del panel",
+  !!termux && typeof termux.expuesta === "string" && termux.expuesta.length > 0 &&
+  termux.expuesta === termux.argvPanel[termux.argvPanel.length - 1],
+  JSON.stringify(termux && [termux.expuesta, termux.argvPanel]));
+comprueba("R6: Permitir en el helper recarga la APK de Termux, nunca build/app.apk",
+  !!termux && termux.argv[0] === "preview" &&
+  termux.argv.indexOf("--rom") > 0 &&
+  termux.argv[termux.argv.length - 1] === RUTA_TERMUX &&
+  !termux.argv.includes("build/app.apk"),
+  JSON.stringify(termux && termux.argv));
+comprueba("R7: sin ruta resoluble la petición queda pendiente, con aviso y sin relanzar",
+  !!termux && termux.sinRuta.abierto === true && termux.sinRuta.ordenes === 0 &&
+  termux.sinRuta.aviso === true,
+  JSON.stringify(termux && termux.sinRuta));
+
 console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado, capturaHelper].join(", "));
 const origenLimpio = detector.informar();
 console.log("dialogo: " + (hechos + fallos) + " comprobaciones, " + fallos + " fallos");

@@ -459,8 +459,21 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
     const concedidos = conceder
       ? unicos([...actuales, ...solicitud.permisos])
       : actuales.filter((p) => !solicitud.permisos.includes(p));
-    const modelo = gestor && typeof gestor.modeloCrudo === "function" ? gestor.modeloCrudo() : null;
-    const apk = (modelo && (modelo.apk || modelo.rutaApk)) || "build/app.apk";
+    // La APK se toma del puente del panel: es la MISMA ruta que `argvDePrevia` está usando en esta
+    // corrida, no la del JSON (que no trae `apk`) ni la última copia registrada. Sin panel no hay
+    // APK cargada y el build es el respaldo; con panel, una ruta no resoluble NO se relanza contra
+    // otra apk: se deja la petición pendiente y el aviso visible (`false` en `decidir`).
+    let apk = "build/app.apk";
+    if (gestor && typeof gestor.apkDePrevia === "function") {
+      let ruta;
+      try {
+        ruta = gestor.apkDePrevia();
+      } catch (e) {
+        return false;
+      }
+      if (typeof ruta !== "string" || !ruta.trim()) return false;
+      apk = ruta;
+    }
     // La ROM de las instaladas viaja en el arranque, no en los pasos de una sesión viva. Si el
     // panel la expone se reutiliza LA MISMA ruta que usa `argvDePrevia`; sin ella el repintado de la
     // respuesta caería en la ROM sembrada y la app volvería a pedir el permiso. Es solo la orden:
