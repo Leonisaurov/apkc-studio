@@ -8498,6 +8498,16 @@ public final class R {
       mal("servidor.js sin lista blanca de ficheros servibles");
     } else {
       const permitidos = new Set([...bloque[1].matchAll(/"([\w.-]+\.(?:js|mjs))"/g)].map((m) => m[1]));
+      // El SW que gobierna el puerto de desarrollo se genera en servidor.js (no en sw.js, que es
+      // el del sitio publicado). Su SHELL es lo único que se precachea al instalar: un módulo del
+      // grafo que no esté ahí se sirve por red mientras hay red, pero desaparece offline (§448).
+      const precache = servidor.match(/const SHELL = \[([\s\S]*?)\];/);
+      if (!precache) {
+        mal("servidor.js sin SHELL precacheado en el service worker de desarrollo");
+      }
+      const precacheados = precache
+        ? new Set([...precache[1].matchAll(/"\.\/([\w.-]+\.(?:js|mjs))"/g)].map((m) => m[1]))
+        : new Set();
       const visitados = new Set();
       const explorar = (nombre) => {
         if (visitados.has(nombre)) return;
@@ -8510,12 +8520,19 @@ public final class R {
         }
       };
       explorar("main.js");
+      let enPrecache = 0;
       for (const nombre of visitados) {
         if (!permitidos.has(nombre) && !permitidos.has(nombre.replace(/\.mjs$/, ".js"))) {
           mal("módulo " + nombre + " fuera de la lista blanca de servidor.js");
         }
+        if (precacheados.has(nombre) || precacheados.has(nombre.replace(/\.mjs$/, ".js"))) {
+          enPrecache++;
+        } else {
+          mal("módulo " + nombre + " fuera del SHELL precacheado de servidor.js (SW de 8791)");
+        }
       }
       console.log("grafo ESM servible: " + visitados.size + " módulos");
+      console.log("grafo ESM precacheado: " + enPrecache + "/" + visitados.size + " módulos");
     }
   }
 
