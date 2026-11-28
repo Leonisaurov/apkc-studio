@@ -2045,6 +2045,19 @@ if (!/^Emulador aproximado de el layout/.test(vistaPrevia.textoDelModelo({ panta
   mal("textoDelModelo no cae a «el layout» y a la pantalla por defecto: " +
     vistaPrevia.textoDelModelo({ pantalla: {}, raiz: {} }));
 }
+// F0 (Compose). Un layout que empieza por `compose:` se clasifica por su sufijo: la línea del
+// emulador dice «de Compose …» y nunca inventa un `res/A1.xml`. El caso negativo exige que un
+// layout de recursos cualquiera siga diciendo exactamente lo que decía antes.
+const textoCompose = vistaPrevia.textoDelModelo({ ...modeloPrevia, layout: "compose:org/fdroid/MainActivity" });
+if (!/^Emulador aproximado de Compose/.test(textoCompose) ||
+    !/^Emulador aproximado de Compose org\/fdroid\/MainActivity: 3 nodos en una pantalla de 360×640 dp\.$/.test(textoCompose) ||
+    /res\/A1\.xml/.test(textoCompose)) {
+  mal("textoDelModelo no clasifica el layout de Compose: " + textoCompose);
+}
+const textoRecurso = vistaPrevia.textoDelModelo({ ...modeloPrevia, layout: "res/A1.xml" });
+if (!/^Emulador aproximado de res\/A1\.xml/.test(textoRecurso)) {
+  mal("textoDelModelo reescribió un layout de recursos: " + textoRecurso);
+}
 // La línea visible del emulador ya no cuenta el modelo: el párrafo `role=status` está fuera del
 // flujo (`.previa-estado-oculto`, solo para `aria-live`) y el detalle se enseña en la capa
 // flotante de registro y consola y en el `title` del canvas. Así ningún modelo puede cambiar la
@@ -2082,6 +2095,14 @@ for (const id of ["previa-render-estado", "vista-previa-estado"]) {
   }
 }
 const fuentePreviaEstado = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
+// F0 (Compose). `layoutDelModelo` es interna del panel, así que se falsifica en origen: devuelve el
+// valor crudo del modelo y no puede reescribir un `compose:` a `res/A1.xml`.
+const bloqueLayout = /function layoutDelModelo\(\)\s*\{([\s\S]*?)\n  \}/.exec(fuentePreviaEstado);
+if (!bloqueLayout ||
+    !/return modelo && typeof modelo\.layout === "string" \? modelo\.layout : ""/.test(bloqueLayout[1]) ||
+    /A1\.xml|compose:/.test(bloqueLayout[1])) {
+  mal("layoutDelModelo no devuelve el layout crudo (reescritura a res/A1.xml o parecida)");
+}
 // §340: la geometría y sus constantes viven en `paneles.js`; el test de bordes mira allí.
 const fuentePaneles = fs.readFileSync(path.join(__dirname, "paneles.js"), "utf8");
 for (const id of ["previa-detalle-modelo", "vista-lado-detalle"]) {

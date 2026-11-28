@@ -2466,6 +2466,15 @@ export function textoDelModelo(modelo) {
   const nodos = declarados !== null && declarados > 0 ? declarados : nodosAplanados(modelo).length;
   const aproximado = modelo && modelo.aproximado === false ? "" : " aproximado";
   const pantalla = (modelo && modelo.pantalla) || {};
+  const layoutCrudo = modelo && modelo.layout;
+  // Un layout de Compose no es un fichero de recursos: se clasifica por su sufijo y no se le
+  // inventa un `res/A1.xml`. Cualquier otro layout conserva el texto anterior byte a byte.
+  if (typeof layoutCrudo === "string" && layoutCrudo.startsWith("compose:")) {
+    return "Emulador" + aproximado + " de Compose " + layoutCrudo.slice("compose:".length) + ": " +
+      nodos + " nodos en una pantalla de " +
+      (pantalla.ancho || PANTALLA_POR_DEFECTO.ancho) + "×" +
+      (pantalla.alto || PANTALLA_POR_DEFECTO.alto) + " dp.";
+  }
   return "Emulador" + aproximado + " de " + ((modelo && modelo.layout) || "el layout") + ": " +
     nodos + " nodos en una pantalla de " +
     (pantalla.ancho || PANTALLA_POR_DEFECTO.ancho) + "×" +

@@ -4556,6 +4556,8 @@ export function crearPreviaPanel({
   }
 
   // --- el layout en vivo --------------------------------------------------------------------
+  // El layout se devuelve crudo: un modelo de Compose trae `compose:<clase>` y no debe reescribirse
+  // a `res/A1.xml`; la clasificación en la línea de estado la hace `textoDelModelo` (vista-previa.js).
   function layoutDelModelo() {
     const modelo = modeloActual();
     return modelo && typeof modelo.layout === "string" ? modelo.layout : "";
