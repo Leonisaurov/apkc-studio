@@ -47,7 +47,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
-import { banderasPermisos, clavePermisos, etiquetaPermiso, guardarDecision, leerDecision,
+import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision,
   permisosDeApk, permisosDeManifiesto, rutasPermiso } from "./permisos.js";
 // El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
 // alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
@@ -289,6 +289,14 @@ export function menuDeModelo(modelo) {
 const LOCALES_DE_LA_APP = Object.freeze(["", "es", "es-MX"]);
 export function localeValido(valor) {
   return typeof valor === "string" && LOCALES_DE_LA_APP.includes(valor);
+}
+
+// La identidad de una decisión de permisos es paquete y SHA-256 de la apk, NUNCA la ruta: todas
+// las apks instaladas se escriben en `/previa-soltada/apk-soltado.apk`, así que buscar por ruta
+// heredaba la decisión más reciente de otra app. Es función pura para que el diálogo, el arranque
+// y una prueba puedan derivar la misma clave sin adivinarla.
+export function identidadPermisos(paquete, hash) {
+  return String(paquete || "sin-paquete") + "|" + String(hash || "sin-hash");
 }
 
 // La línea de arranque de `apkc preview`: la apk, sin guion. Con sesión viva los pasos ya no se
@@ -1178,6 +1186,9 @@ export function crearPreviaPanel({
   // legible la lista está vacía y el diálogo lo dice.
   let permisosDeclarados = [];
   let permisosConcedidos = new Set();
+  // Identidad canónica de la decisión. La fija quien abre la apk, ANTES de mandar la orden, y la
+  // consultan tanto el diálogo como el arranque: una sola variable, sin búsqueda por ruta ni
+  // elección por fecha. Sin identidad no se lee nada, para no heredar la clave genérica.
   let idPermisosApk = "";
   // El último Toast que se enseña sobre el teléfono: su firma (para no reabrirlo en cada repintado)
   // y el temporizador que lo retira. El historial completo sigue en la consola de la app.
@@ -2556,50 +2567,27 @@ export function crearPreviaPanel({
   // El botón vive junto al de Menú y abre un `<dialog>` modal de verdad: foco atrapado por el
   // navegador, Escape para cerrar y devolución del foco al botón. El diálogo es una capa aparte
   // del teléfono (no se dibuja en su canvas), así que la pantalla de la app sigue legible.
-  function idDePermisos() {
-    const modelo = modeloActual();
-    const paquete = modelo && modelo.paquete ? modelo.paquete : "";
-    return (paquete || "sin-paquete") + "|" + apkActual;
+  // Fija la identidad de la apk que se va a lanzar. Se llama ANTES de `hospedador.ejecutar`, para
+  // que la decisión persistida viaje en la MISMA orden como `--permiso` y no llegue tarde con el
+  // modelo. El paquete puede faltar al abrir; el hash, si se midió, distingue apks con la misma ruta.
+  function fijarIdentidadPermisos(paquete, hash) {
+    idPermisosApk = identidadPermisos(paquete, hash);
+    return idPermisosApk;
   }
 
-  // La decisión se guarda con clave `<paquete>|<apk>`. Al arrancar todavía no hay modelo y el
-  // paquete se desconoce, así que se busca por la ruta de la apk y gana la decisión más reciente.
-  // Un fichero instalado trae su paquete en la ficha y se prueba primero esa clave exacta. Solo se
-  // LEE: hidratar no escribe en el documento ni en OPFS.
-  function decisionGuardada(ruta, id) {
-    if (id) {
-      const exacta = leerDecision(id);
-      if (exacta) return exacta;
-    }
-    const propia = idDePermisos();
-    if (propia.endsWith("|" + ruta)) {
-      const exacta = leerDecision(propia);
-      if (exacta) return exacta;
-    }
-    // `clavePermisos("")` cae a "sin-apk", así que el prefijo se deriva de una clave centinela.
-    const centinela = "x";
-    const prefijo = clavePermisos(centinela).slice(0, -encodeURIComponent(centinela).length);
-    let elegida = null;
-    try {
-      if (typeof localStorage === "undefined") return null;
-      for (let i = 0; i < localStorage.length; i++) {
-        const clave = localStorage.key(i);
-        if (!clave || !clave.startsWith(prefijo)) continue;
-        let guardada = clave.slice(prefijo.length);
-        try { guardada = decodeURIComponent(guardada); } catch (e) { continue; }
-        if (!guardada.endsWith("|" + ruta)) continue;
-        const decision = leerDecision(guardada);
-        if (decision && (!elegida || String(decision.fecha) > String(elegida.fecha))) elegida = decision;
-      }
-    } catch (e) { /* sin almacenamiento legible: no hay decisión que hidratar */ }
-    return elegida;
+  // Única lectura de la decisión: la clave exacta de la identidad fijada. No se busca por sufijo
+  // de ruta ni se elige por fecha: eso permitía que una apk soltada heredara la decisión de otra.
+  // Solo LEE: ni hidratar ni abrir el diálogo escriben en el documento, OPFS o localStorage.
+  function decisionGuardada() {
+    return idPermisosApk ? leerDecision(idPermisosApk) : null;
   }
 
-  // Pone en `permisosConcedidos` la decisión persistida para la apk indicada, antes de pintar o
-  // lanzar `preview`. Sin decisión el conjunto queda vacío: nunca se inventa un permiso.
-  function hidratarPermisos(ruta = apkActual, id) {
-    const decision = decisionGuardada(ruta, id);
+  // Pone en `permisosConcedidos` la decisión de la apk en pantalla, antes de pintar o lanzar
+  // `preview`. Sin identidad o sin decisión el conjunto queda vacío: nunca se inventa un permiso.
+  function hidratarPermisos() {
+    const decision = decisionGuardada();
     permisosConcedidos = new Set(decision ? decision.concedidos : []);
+    return permisosConcedidos;
   }
 
   async function declaracionesDeLaApk() {
@@ -2678,7 +2666,7 @@ export function crearPreviaPanel({
   // máquina ejecuta `onCreate` otra vez, así que la pantalla refleja la decisión y no solo el
   // estado del diálogo. Los pulsos anteriores se descartan, como en un reinicio del dispositivo.
   async function aplicarPermisos(mensaje) {
-    guardarDecision(idDePermisos(), permisosConcedidos);
+    guardarDecision(idPermisosApk, permisosConcedidos);
     for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
     reiniciarGuion();
     await ejecutarPreviewDe(apkActual);
@@ -2750,9 +2738,17 @@ export function crearPreviaPanel({
       boton.addEventListener("click", async (e) => {
         e.preventDefault();
         // Cada apertura relee el manifiesto: una compilación o una apk soltada puede cambiarlo.
-        idPermisosApk = idDePermisos();
+        // La decisión se lee con la MISMA identidad que usó el arranque: si el diálogo calculase
+        // su propia clave con el paquete del modelo, una ficha con otro paquete mostraría casas
+        // denegadas y al conmutar escribiría una clave nueva que el lanzamiento nunca encontraría.
+        // Si todavía no se lanzó nada, se completa con el paquete conocido para no usar la clave
+        // genérica; a partir de ahí esa es la identidad de la apk en pantalla.
+        if (!idPermisosApk) {
+          const modelo = modeloActual();
+          fijarIdentidadPermisos(modelo && modelo.paquete, "");
+        }
         permisosDeclarados = await declaracionesDeLaApk();
-        const decidido = leerDecision(idPermisosApk);
+        const decidido = decisionGuardada();
         permisosConcedidos = new Set(
           ((decidido && decidido.concedidos) || []).filter((p) => permisosDeclarados.includes(p)));
         pintarPermisos(dialogo);
@@ -3113,6 +3109,9 @@ export function crearPreviaPanel({
       hay = false;
       ultimaMeta = null;
     }
+    // El build publica la ficha antes de previsualizar: fijar aquí la identidad con su hash
+    // mantiene una sola clave entre el preview del build y «Usar última APK».
+    if (hay && ultimaMeta && ultimaMeta.sha256) fijarIdentidadPermisos("", ultimaMeta.sha256);
     const fecha = fechaDeMeta(ultimaMeta);
     const hash = ultimaMeta && typeof ultimaMeta.sha256 === "string" && ultimaMeta.sha256
       ? ultimaMeta.sha256.slice(0, 12) : "";
@@ -3203,7 +3202,7 @@ export function crearPreviaPanel({
   // Una apk válida sin `res/layout` se publica como frontera con el motivo de `preview`; no se
   // finge una pantalla vacía. Todo el camino deja rastro en el teléfono, el estado y el registro.
   async function abrirBytesApk(bytes, nombre, { registrarFicha = false, etiqueta = "APK soltado",
-    token, fallar, idPermisos } = {}) {
+    token, fallar, paquetePermisos, hashPermisos } = {}) {
     if (!fallar) ({ token, fallar } = prepararApertura(nombre));
     const rechazo = mensajeApkRechazado(nombre, bytes);
     if (rechazo) return fallar(rechazo);
@@ -3224,9 +3223,12 @@ export function crearPreviaPanel({
     actualizarEnergiaBotones();
     reiniciarGuion();
     rutaApkSoltada = RUTA_APK_SOLTADA;
-    // Una ficha instalada conoce su paquete antes de arrancar: su decisión se hidrata aquí para
-    // que las banderas viajen en la MISMA orden de lanzamiento. Un arrastre aún no tiene paquete.
-    if (idPermisos) hidratarPermisos(RUTA_APK_SOLTADA, idPermisos);
+    // La identidad se fija ANTES de la orden: la ficha trae paquete y hash verificados; un arrastre
+    // aún no tiene paquete, pero el hash de sus bytes basta para no heredar la decisión de otra
+    // app que pasó por la misma ruta de soltado. Hidratar aquí hace que `--permiso` viaje ya en
+    // este lanzamiento, no en el modelo que llega después.
+    fijarIdentidadPermisos(paquetePermisos, hashPermisos || await hashSha256(bytes));
+    hidratarPermisos();
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
     mensajeEmulador("Abriendo " + nombre + "…");
     origenPrevia = "soltada";
@@ -3317,10 +3319,9 @@ export function crearPreviaPanel({
     if (medido !== esperado) {
       return fallar("hash distinto: la apk registrada cambió y no se reescribe nada");
     }
-    const idPermisos = String((ficha && ficha.paquete) || "sin-paquete") + "|" + RUTA_APK_SOLTADA;
     return abrirBytesApk(bytes, nombre,
       { registrarFicha: false, etiqueta: "APK de instaladas", token: preparado.token, fallar,
-        idPermisos });
+        paquetePermisos: ficha.paquete, hashPermisos: medido });
   }
 
   // Enciende desde la copia estable. Si no hay copia no compila por su cuenta: lo dice y se queda
@@ -3349,6 +3350,11 @@ export function crearPreviaPanel({
     reiniciarGuion();
     limpiarLog("Encendiendo desde la última APK guardada…");
     mensajeEmulador("Encendiendo desde la última APK guardada…");
+    // La ficha de la copia estable trae el SHA-256. Fijar la identidad e hidratar ANTES de la orden
+    // es lo que hace que «Usar última APK» arranque con `--permiso` después de recargar: la
+    // hidratación que llega con el modelo es demasiado tarde para el primer lanzamiento.
+    fijarIdentidadPermisos("", ultima.meta && ultima.meta.sha256);
+    hidratarPermisos();
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
 
@@ -3392,6 +3398,9 @@ export function crearPreviaPanel({
     limpiarLog("Reiniciando el emulador desde onCreate…");
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
     mensajeEmulador("Reiniciando el emulador desde onCreate…");
+    // Igual que al encender: la decisión se lee antes de la orden, con la misma identidad.
+    fijarIdentidadPermisos("", ultima.meta && ultima.meta.sha256);
+    hidratarPermisos();
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
 
@@ -4470,8 +4479,13 @@ export function crearPreviaPanel({
         reiniciarGuion();
         apkActual = origenPrevia === "ultima" ? RUTA_ULTIMA_APK
           : origenPrevia === "soltada" ? rutaApkSoltada : "build/app.apk";
-        // Con el modelo ya pintado se conoce el paquete: la clave exacta sustituye a la búsqueda
-        // por ruta que hizo falta al arrancar, para no heredar la decisión de otra apk.
+        // La identidad ya se fijó ANTES de la orden. Aquí solo se completa si una preview que no
+        // pasó por nuestras puertas (la del build) no la fijó: usar `apkActual` sería volver a la
+        // ruta compartida por todas las instaladas.
+        if (!idPermisosApk) {
+          const modelo = modeloActual();
+          fijarIdentidadPermisos(modelo && modelo.paquete, "");
+        }
         hidratarPermisos();
       }
       // el modelo cambió: el canvas y los dos paneles se pintan ya. Un rAF dejaría la consola con
@@ -6455,6 +6469,10 @@ export function crearPreviaPanel({
     tieneSesion: () => !!resumenEjecucion(modeloActual()),
     // el id con el que el panel habla a la sesión viva del worker; cambia con cada build/apk
     idSesion: () => idSesion,
+    // identidad canónica de los permisos y conjunto hidratado, para que una prueba CDP sepa qué
+    // clave sembrar sin adivinarla ni depender de la ruta compartida de soltado
+    identidadPermisos: () => idPermisosApk,
+    permisosConcedidos: () => [...permisosConcedidos],
     // falsación del contador: cerrar la sesión obliga a crear otra instancia en la próxima orden
     forzarNuevaInstancia: () => (typeof hospedador.forzarNuevaInstancia === "function"
       ? hospedador.forzarNuevaInstancia() : Promise.resolve(false)),

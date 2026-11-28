@@ -9,7 +9,7 @@
 //
 // Uso:
 //   node sonda-layout.js [--directorio=<ruta>] [--caso=<nombre>]
-//   nombre: texto | seleccion | ocultos | superficies | vistas. Sin --caso corren los cinco.
+//   nombre: texto | seleccion | ocultos | superficies | vistas | ultima. Sin --caso corren los seis.
 //
 // Salida: una línea `PASS`/`FAIL` por caso con el motivo y las medidas reales; las capturas y el
 // perfil se guardan bajo ~/.cache/apkc-web/sonda/, nunca en /tmp. Sale 0 solo si todos los casos
@@ -21,7 +21,7 @@ import http from "node:http";
 import path from "node:path";
 import { crearDetectorOrigen } from "./origen-seguro.js";
 
-const CASOS = ["texto", "seleccion", "ocultos", "superficies", "vistas"];
+const CASOS = ["texto", "seleccion", "ocultos", "superficies", "vistas", "ultima"];
 const MIMOS = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -225,7 +225,25 @@ async function paginaLista() {
           typeof EDITOR !== "undefined" && typeof estadoPestana !== "undefined" &&
           document.readyState === "complete" && typeof window.__sondaMarca === "undefined";
       `);
-      if (listo) return true;
+      if (listo) {
+        // iniciarPestana termina DESPUÉS de que el módulo y el DOM ya existan, y su restauración
+        // puede dejar `estadoPestana.ruta` en null y vaciar el editor: esperar a que el documento
+        // deje de cambiar evita que borre el layout sembrado. Es espera de la sonda, no un cambio
+        // del producto, y no depende de un plazo fijo.
+        const foto = () => evaluar(`
+          return JSON.stringify({ ruta: estadoPestana ? estadoPestana.ruta : null,
+            activa: DOCUMENTOS.activa, texto: EDITOR.texto().length });
+        `);
+        let anterior = await foto();
+        let estables = 0;
+        for (let i = 0; i < 30 && estables < 3; i++) {
+          await esperar(150);
+          const actual = await foto();
+          estables = actual === anterior ? estables + 1 : 0;
+          anterior = actual;
+        }
+        return true;
+      }
     } catch (e) { /* la página todavía se está cargando */ }
     await esperar(200);
   }
@@ -298,6 +316,12 @@ async function sembrar(xml) {
     if (!PREVIA_PANEL.estado().visible) document.getElementById("previa-alternar").click();
     document.getElementById("previa-modo-vivo").click();
     await PREVIA_PANEL.refrescarVivo();
+    // Una refrescada programada puede invalidar la nuestra y dejar modeloVivo en null. Reintentar
+    // en caliente, sin esperas, reconstruye el modelo con el mismo buffer antes de que llegue el
+    // plazo del observador del árbol. Es espera de la sonda, no un cambio del producto.
+    for (let intento = 0; intento < 6 && !PREVIA_PANEL.modeloVivo(); intento++) {
+      await PREVIA_PANEL.refrescarVivo();
+    }
     const modelo = PREVIA_PANEL.modeloVivo();
     return { modelo: !!modelo, datos: document.getElementById("previa-vivo-canvas").dataset.nodos || "",
       nodos: modelo ? modelo.nodos : 0 };
@@ -503,15 +527,18 @@ async function casoSeleccion() {
 
 async function casoOcultos() {
   await recargar();
-  const sembrado = await sembrar(XML.ocultos);
-  await evaluar(`document.getElementById("previa-modo-editar").click(); return PREVIA_PANEL.estado().editando;`);
-  const caja = await fijarCanvas();
   // vista-xml.js no traduce android:visibility, así que el nodo oculto se inyecta en el modelo en
   // vivo con la forma que publica apkc preview (`visible: false`). Es datos de prueba, no código de
   // producción, y permite falsificar golpeEn (previa-panel.js:5374-5392), que no filtra ocultos.
+  const sembrado = await sembrar(XML.ocultos);
+  await evaluar(`document.getElementById("previa-modo-editar").click(); return PREVIA_PANEL.estado().editando;`);
+  const caja = await fijarCanvas();
+  // La inyección va DESPUÉS de entrar en modo editar: cambiar de modo reconstruye el modelo y, si
+  // se hiciera antes, el oculto volvería a estar visible al golpear.
   const inyeccion = await evaluar(`
     const vp = await import("/vista-previa.js");
     const modelo = PREVIA_PANEL.modeloVivo();
+    if (!modelo) return { error: "no hay modelo en vivo al inyectar" };
     const oculto = modelo.raiz.hijos.find((n) => n.id === "id/oculto");
     if (!oculto) return { error: "no está el nodo id/oculto" };
     oculto.visible = false;
@@ -525,10 +552,17 @@ async function casoOcultos() {
   const punto = await centroDe("id/visible");
   if (punto.error || !punto.dentro) {
     return resultado("ocultos", false, punto.error || "el centro cae fuera del canvas",
-      { sembrado, inyeccion, punto });
+      { sembrado, punto });
   }
   await clicar(punto);
-  const despues = await despuesDeMirar();
+  // La ficha de propiedades se pinta en el mismo turno del clic; una lectura inmediata podía
+  // encontrar el campo todavía vacío aunque la selección ya fuera la correcta. Son relecturas de
+  // la sonda, no reintentos del clic: la aserción sigue exigiendo el id del botón visible.
+  let despues = await despuesDeMirar();
+  for (let i = 0; i < 4 && !despues.id; i++) {
+    await esperar(60);
+    despues = await despuesDeMirar();
+  }
   const captura = await capturar("ocultos-960x640.png");
   const idVisible = String(despues.id || "").replace(/^@\+?id\//, "id/");
   const correcto = idVisible === "id/visible" && despues.seleccion === punto.ruta &&
@@ -538,8 +572,72 @@ async function casoOcultos() {
     : "selección " + JSON.stringify({ id: despues.id, ruta: despues.seleccion }) +
       " frente a id/visible con ruta " + punto.ruta + "; data-nodos=" + inyeccion.datos;
   return resultado("ocultos", correcto, motivo,
-    { caja, inyeccion, centro: { x: punto.x, y: punto.y }, datos: punto.datos,
+    { caja, sembrado, inyeccion, centro: { x: punto.x, y: punto.y }, datos: punto.datos,
       despues: { id: despues.id, titulo: despues.titulo, seleccion: despues.seleccion }, captura });
+}
+
+// La decisión de «Usar última APK» debe viajar en la PRIMERA orden, no llegar después con el modelo.
+// Se siembra una ficha de copia estable con su hash, una decisión bajo la identidad canónica y un
+// hospedador espejo que captura el argv; se dispara el botón real y se comprueban las banderas.
+const HASH_ULTIMA = "9".repeat(64);
+const PERMISOS_ULTIMA = ["android.permission.CAMERA", "android.permission.INTERNET"];
+
+async function casoUltima() {
+  await recargar();
+  const sembrado = await evaluar(`
+    const pp = await import("/previa-panel.js");
+    const permisos = await import("/permisos.js");
+    const meta = { ruta: "/sdk/ultimo.apk", origen: "build/app.apk", bytes: 4,
+      sha256: ${JSON.stringify(HASH_ULTIMA)}, fecha: new Date().toISOString() };
+    const identidad = pp.identidadPermisos("", meta.sha256);
+    const clave = permisos.clavePermisos(identidad);
+    localStorage.setItem(clave, JSON.stringify({ concedidos: ${JSON.stringify(PERMISOS_ULTIMA)},
+      fecha: new Date().toISOString() }));
+    window.__sondaArgv = null;
+    const hospedador = window.hospedador;
+    hospedador.leer = async (ruta) => String(ruta).endsWith("ultimo.json")
+      ? { tipo: "ok", bytes: new TextEncoder().encode(JSON.stringify(meta)) }
+      : { tipo: "ok", bytes: new Uint8Array(0) };
+    hospedador.bytes = async (ruta) => String(ruta).endsWith("ultimo.apk")
+      ? new Uint8Array([1, 2, 3, 4]) : new Uint8Array(0);
+    hospedador.cwd = async () => ({ tipo: "ok" });
+    hospedador.ejecutar = async (argv) => {
+      window.__sondaArgv = argv.slice();
+      return { tipo: "terminado", codigo: 0, consola: "" };
+    };
+    const boton = document.getElementById("previa-usar-ultima");
+    if (boton) boton.click();
+    return { identidad, clave, boton: !!boton };
+  `);
+  let argv = null;
+  for (let i = 0; i < 60 && !argv; i++) {
+    argv = await evaluar("return window.__sondaArgv;");
+    if (!argv) await esperar(100);
+  }
+  const estado = await evaluar(`
+    const permisos = await import("/permisos.js");
+    const identidad = PREVIA_PANEL.identidadPermisos();
+    return { identidad, concedidos: PREVIA_PANEL.permisosConcedidos(),
+      decision: permisos.leerDecision(identidad) };
+  `);
+  const banderas = [];
+  for (let i = 1; i < (argv || []).length; i++) {
+    if (argv[i - 1] === "--permiso") banderas.push(argv[i]);
+  }
+  const correcto = sembrado.boton && !!argv && argv[0] === "preview" &&
+    argv[argv.length - 1] === "/sdk/ultimo.apk" &&
+    banderas.length === PERMISOS_ULTIMA.length &&
+    PERMISOS_ULTIMA.every((p) => banderas.includes(p)) &&
+    estado.identidad === sembrado.identidad &&
+    estado.concedidos.length === PERMISOS_ULTIMA.length &&
+    !!estado.decision;
+  const motivo = correcto
+    ? "«Usar última APK» arranca con --permiso en la primera orden, con la identidad paquete|hash"
+    : "orden " + JSON.stringify(argv) + ", banderas " + JSON.stringify(banderas) +
+      ", identidad " + JSON.stringify({ esperada: sembrado.identidad, vista: estado.identidad }) +
+      ", concedidos " + JSON.stringify(estado.concedidos);
+  return resultado("ultima", correcto, motivo,
+    { sembrado, argv, banderas, concedidos: estado.concedidos, decision: !!estado.decision });
 }
 
 async function casoSuperficies() {
@@ -671,7 +769,7 @@ for (const nombre of CASOS_A_CORRER) {
   try {
     const fn = {
       texto: casoTexto, seleccion: casoSeleccion, ocultos: casoOcultos,
-      superficies: casoSuperficies, vistas: casoVistas,
+      superficies: casoSuperficies, vistas: casoVistas, ultima: casoUltima,
     }[nombre];
     ejecutadas.push(await fn());
   } catch (error) {
