@@ -447,10 +447,10 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
 // mayúsculas del Button y el relleno interior. Lo que el modelo declare gana siempre al respaldo.
 export function aparienciaDe(nodo, tema) {
   // El segundo argumento es OPCIONAL: los nueve llamadores que solo pasan el nodo siguen válidos.
-  // Se deriva del PROPIO nodo —nunca de un `modelo` que aquí no existe— con la misma regla de
-  // contraste que `temaDerivado`, de modo que un nodo sin colores declarados conserva el tema
-  // medido del aparato (`#30323a` de tinta) y nada cambia para esos llamadores.
-  const temaNodo = tema || temaDerivado({ raiz: nodo });
+  // Se deriva del PROPIO nodo —nunca de un `modelo` que aquí no existe— con la MISMA regla de
+  // `temaEfectivo` que usa `rectsEscalados`, de modo que un nodo sin colores declarados conserva
+  // el tema medido del aparato (`#30323a` de tinta) y los dos caminos de pintura no divergen.
+  const temaNodo = tema || temaEfectivo({ raiz: nodo });
   const tipo = typeof nodo?.tipo === "string" ? nodo.tipo : "";
   const boton = /Button/.test(tipo);
   const estilo = String(nodo?.estilo || "");
@@ -510,26 +510,36 @@ export { temaDerivado as temaDelModelo };
 
 // Tema que gobierna la APP pintada. Es una API estable y DISTINTA de `temaDelModelo`: aquella sigue
 // derivando solo la tinta por contraste y responde con `#ffffff` en el modelo sin fondo de la
-// prueba antigua; esta decide con el modelo completo y, si el modelo no declara ningún color,
-// recurre al `respaldo` que `pintarModelo` leyó de `--superficie` y `--texto`. Cuando el modelo sí
-// declara color, manda él normalizado y la tinta se deriva por contraste de ese fondo. `divisor` y
-// `acento` alimentan la paleta de la lista compuesta sin introducir colores nuevos.
+// prueba antigua; esta decide con el modelo completo. Si el modelo no declara ningún color, la
+// PANTALLA usa el tema medido del aparato (`TEMA_APARATO`), nunca `--superficie`/`--texto` del
+// editor: pintar con esas variables dejaba a Notas y Contador con el fondo oscuro del editor y la
+// tinta clara encima. Las variables siguen gobernando solo el divisor y el acento de la lista
+// compuesta, además de los temas del editor. Con color declarado manda él normalizado y la tinta
+// se deriva por contraste. Se conservan `colorParaPintar` y `divisorDe` para la normalización ARGB.
 export function temaEfectivo(modelo, respaldo) {
   const raiz = modelo && modelo.raiz ? modelo.raiz : null;
   const fondoDecl = colorParaPintar(raiz && (raiz.fondo || raiz.color), null);
   const textoDecl = colorParaPintar(raiz && (raiz.colorTexto || raiz.color), null);
+  // El respaldo del editor no decide el fondo ni la tinta pintados; solo acompaña a la paleta
+  // compuesta cuando el modelo no trae colores propios.
   const base = respaldo && typeof respaldo === "object" ? respaldo
     : { fondo: colorDe("--superficie", "#202020"), texto: colorDe("--texto", "#cccccc") };
+  const declarado = Boolean(fondoDecl || textoDecl);
   let fondo, texto;
-  if (fondoDecl || textoDecl) {
+  if (declarado) {
     const derivado = temaDerivado(modelo);
     fondo = fondoDecl || derivado.fondo;
     texto = textoDecl || derivado.texto;
   } else {
-    fondo = base.fondo || TEMA_APARATO.fondo;
-    texto = base.texto || TEMA_APARATO.texto;
+    fondo = TEMA_APARATO.fondo;
+    texto = TEMA_APARATO.texto;
   }
-  return { fondo, texto, divisor: divisorDe(fondo), acento: texto };
+  return {
+    fondo,
+    texto,
+    divisor: divisorDe(declarado ? fondo : (base.fondo || fondo)),
+    acento: declarado ? texto : (base.texto || texto),
+  };
 }
 
 // Fondo del campo de texto cuando el layout no declara uno: el blanco del tema medido en
@@ -1118,10 +1128,10 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
 // `modeloConMinimos`, antes de llegar aquí: reaplicarlos sobre píxeles ya reducidos era lo que
 // dejaba el botón en 88×48 px a media pantalla.
 export function rectsEscalados(modelo, ancho, alto, tema) {
-  // Cuarto argumento OPCIONAL: las 39 llamadas que no lo pasan conservan su comportamiento con el
-  // tema derivado del propio modelo. Solo el pintor (`pintarModelo`) entrega el tema efectivo para
-  // que los #00rrggbb del JSON congelado se presenten opacos en los dos caminos de pintura.
-  const temaRects = tema || temaDerivado(modelo);
+  // Cuarto argumento OPCIONAL: las 39 llamadas que no lo pasan derivan el tema con la misma regla
+  // de `temaEfectivo` que usa `aparienciaDe` y el pintor, así que el camino sin tema y el que
+  // entrega el tema efectivo coinciden también en los modelos sin color declarado.
+  const temaRects = tema || temaEfectivo(modelo);
   const caja = escalaPara(modelo, ancho, alto);
   if (!caja.valida) return [];
   const rects = [];
@@ -1394,8 +1404,9 @@ export function cabeceraDeLista(modelo) {
 }
 
 // La paleta de la lista compuesta sale del tema EFECTIVO de la app: si el modelo declaró fondo y
-// tinta, gobiernan ellos; si no, gobierna el respaldo leído de `--superficie`/`--texto`. El divisor
-// se calcula con la regla medida (fondo ±12) y el acento es la propia tinta, sin colores nuevos.
+// tinta, gobiernan ellos; si no, el fondo y la tinta son los medidos del aparato y solo el divisor
+// y el acento siguen leyendo `--superficie`/`--texto`. El divisor se calcula con la regla medida
+// (fondo ±12) y el acento es la propia tinta, sin colores nuevos.
 function paletaDeComposicion(modelo, tema) {
   const efectivo = tema || temaEfectivo(modelo);
   return {

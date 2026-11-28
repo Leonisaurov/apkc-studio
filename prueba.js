@@ -1720,8 +1720,8 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
 // 6b-quater-bis. guarda de la paleta de lista: se comprueba el ORIGEN del tema y los SIETE bloques
 // de interfaz contra literales fijados aquí, nunca contra otra lectura del CSS. Sin la comprobación
 // de origen la comparación sería tautológica: `temaEfectivo` podría dejar de leer las variables y la
-// prueba seguiría verde. El CDP real con `getComputedStyle` corrobora los siete temas y, sobre el
-// modelo congelado, el fondo #333333 y el divisor #3f3f3f.
+// prueba seguiría verde. La pantalla pintada ya no toma esas variables: con un modelo sin color
+// declara el blanco medido del aparato y el CSS solo gobierna divisor y acento de la lista.
 {
   const fuenteVista = fs.readFileSync(path.join(__dirname, "vista-previa.js"), "utf8");
   if (!/colorDe\(["']--superficie["']/.test(fuenteVista) ||
@@ -1762,10 +1762,10 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
       });
       globalThis.document = { documentElement: {} };
       const efectivo = vistaPrevia.temaEfectivo({ raiz: { tipo: "FrameLayout" } });
-      if (efectivo.fondo !== superficie || efectivo.texto !== texto ||
-          efectivo.acento !== texto) {
-        mal(nombre + ": temaEfectivo no gobierna con el getComputedStyle del tema: " +
-          JSON.stringify(efectivo));
+      if (efectivo.fondo !== "#ffffff" || efectivo.texto !== "#30323a" ||
+          efectivo.acento !== texto || efectivo.divisor !== vistaPrevia.divisorDe(superficie)) {
+        mal(nombre + ": temaEfectivo no separa la pantalla del tema del editor: " +
+          JSON.stringify({ efectivo, texto, superficie }));
       }
     }
   } finally {
@@ -1788,6 +1788,73 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
       vistaPrevia.colorParaPintar("no", "#765432") !== "#765432") {
     mal("colorParaPintar no normaliza el alfa heredado, #RGB y el inválido");
   }
+}
+
+// 6b-quater-ter. regresión visual confirmada: Notas y Contador no declaran color y el pintor les
+// daba el fondo oscuro del editor con tinta clara encima. Con cuatro modelos —dos sin color,
+// Termux y Gestor con fondo propio— se exige el tema medido del aparato y la MISMA derivación con
+// y sin el argumento opcional de tema en `rectsEscalados` y en `aparienciaDe`.
+{
+  const respaldoEditor = { fondo: "#202020", texto: "#cccccc" };
+  const modeloTema = (paquete, fondo) => {
+    const raiz = { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "TextView", texto: "Hola", rect: { x: 8, y: 8, ancho: 64, alto: 24 } },
+    ] };
+    if (fondo) raiz.fondo = fondo;
+    return { paquete, pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, raiz };
+  };
+  const casos = [
+    ["notas", modeloTema("com.hola.notas", null), "#ffffff", "#30323a"],
+    ["contador", modeloTema("com.hola.contador", null), "#ffffff", "#30323a"],
+    ["termux", modeloTema("com.termux", "#000000"), "#000000", "#ffffff"],
+    ["gestor", modeloTema("com.martinmimigames.simplefileexplorer", "#2c2c2c"), "#2c2c2c", "#ffffff"],
+  ];
+  for (const [nombre, modelo, fondoEsperado, textoEsperado] of casos) {
+    const efectivo = vistaPrevia.temaEfectivo(modelo, respaldoEditor);
+    if (efectivo.fondo !== fondoEsperado || efectivo.texto !== textoEsperado) {
+      mal(nombre + ": temaEfectivo no usa el tema del aparato sin color declarado: " +
+        JSON.stringify(efectivo));
+    }
+    const sinTema = JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640));
+    const conTema = JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640, efectivo));
+    if (sinTema !== conTema) {
+      mal(nombre + ": rectsEscalados diverge con y sin tema: " + JSON.stringify({
+        sinTema: JSON.parse(sinTema)[0], conTema: JSON.parse(conTema)[0],
+      }));
+    }
+    // `aparienciaDe` solo recibe el nodo: sin tema no puede saber el fondo que declaró la raíz,
+    // así que la igualdad se exige solo en los modelos sin color, que son los que se rompían.
+    // En los otros, el pintor entrega el tema efectivo a `rectsEscalados`, ya comprobado arriba.
+    if (!modelo.raiz.fondo) {
+      const apariencia = JSON.stringify(vistaPrevia.aparienciaDe(modelo.raiz.hijos[0]));
+      const conApariencia = JSON.stringify(vistaPrevia.aparienciaDe(modelo.raiz.hijos[0], efectivo));
+      if (apariencia !== conApariencia) {
+        mal(nombre + ": aparienciaDe diverge con y sin tema: " + apariencia + " / " + conApariencia);
+      }
+    }
+  }
+  // El píxel de la PANTALLA se lee del segundo rectángulo que cubre el lienzo: el primero es el
+  // respaldo del editor y el segundo el marco del aparato.
+  const lienzoTema = lienzoFalso(360, 640);
+  vistaPrevia.pintarModelo(lienzoTema.canvas, casos[1][1], { ancho: 360, alto: 640 });
+  const marcos = lienzoTema.llamadas.map((llamada, indice) => ({ llamada, indice }))
+    .filter(({ llamada }) => llamada.nombre === "fillRect" && llamada.args[0] === 0 &&
+      llamada.args[1] === 0 && llamada.args[2] === 360 && llamada.args[3] === 640);
+  const fondoPintado = marcos.length > 1
+    ? estiloAntes(lienzoTema.llamadas, marcos[1].indice, "fillStyle") : null;
+  if (fondoPintado !== "#ffffff") {
+    mal("la pantalla de Contador no se pinta con el blanco del aparato: " +
+      JSON.stringify({ fondoPintado, marcos: marcos.length }));
+  }
+  console.log("tema del aparato (modelo sin color): " + JSON.stringify({
+    notas: vistaPrevia.temaEfectivo(casos[0][1], respaldoEditor),
+    contador: vistaPrevia.temaEfectivo(casos[1][1], respaldoEditor),
+    rectsIguales: casos.every(([nombre, modelo]) => nombre.length > 0 &&
+      JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640)) ===
+      JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640,
+        vistaPrevia.temaEfectivo(modelo, respaldoEditor)))),
+    fondoPintado,
+  }));
 }
 
 // 6b-ter-bis. las plantillas `chatbt` y `tareas` también declaran `android:hint` sobre un EditText
