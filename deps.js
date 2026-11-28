@@ -422,22 +422,17 @@ export async function importarDependencias({ plan, hospedador, conBloqueo, alPro
   if (!Array.isArray(ficheros) || !ficheros.length) throw new Error("no hay nada que importar");
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
   const destinos = ficheros.map((f) => DESTINO_IMPORTADO + f.ruta);
-  // La copia se lee antes de tocar nada, igual que en `reemplazarProyecto`. El descriptor entra
-  // también en la copia: se escribe el último y puede fallar después de los artefactos.
-  const previas = new Map();
-  const conocidas = new Set();
+  // Solo se mira qué rutas tienen bytes para preguntar antes de tomar el cerrojo. Esta lectura es
+  // orientativa: no guarda copias y nunca se usa para deshacer. La instantánea que manda se lee
+  // dentro del bloqueo, justo después de adquirirlo.
   const existentes = [];
   if (typeof hospedador.leer === "function") {
     for (const ruta of [...destinos, RUTA_IMPORTADO]) {
       try {
         const leido = await hospedador.leer(ruta);
         if (leido && leido.tipo === "error") continue;
-        conocidas.add(ruta);
-        if (leido && leido.bytes) {
-          previas.set(ruta, leido.bytes instanceof Uint8Array ? leido.bytes : new Uint8Array(leido.bytes));
-          if (ruta !== RUTA_IMPORTADO) existentes.push(ruta);
-        }
-      } catch (e) { /* estado desconocido: al deshacer no se borrará esa ruta */ }
+        if (leido && leido.bytes && ruta !== RUTA_IMPORTADO) existentes.push(ruta);
+      } catch (e) { /* estado desconocido: solo se pregunta por lo que sí se vio */ }
     }
   }
   if (existentes.length && typeof confirmar === "function" && !(await confirmar(existentes))) {
@@ -449,6 +444,23 @@ export async function importarDependencias({ plan, hospedador, conBloqueo, alPro
   const registro = [];
   let bytesTotales = 0;
   const resultado = await bloquear(async () => {
+    // La copia se lee con el cerrojo ya tomado: así la ventana que entra después ve los bytes que
+    // dejó la anterior y su rollback no restaura una instantánea vieja. El descriptor entra también
+    // en la copia: se escribe el último y puede fallar después de los artefactos.
+    const previas = new Map();
+    const conocidas = new Set();
+    if (typeof hospedador.leer === "function") {
+      for (const ruta of [...destinos, RUTA_IMPORTADO]) {
+        try {
+          const leido = await hospedador.leer(ruta);
+          if (leido && leido.tipo === "error") continue;
+          conocidas.add(ruta);
+          if (leido && leido.bytes) {
+            previas.set(ruta, leido.bytes instanceof Uint8Array ? leido.bytes : new Uint8Array(leido.bytes));
+          }
+        } catch (e) { /* estado desconocido: al deshacer no se borrará esa ruta */ }
+      }
+    }
     try {
       avisar({ hechos: 0, total: ficheros.length, ruta: "" });
       for (let i = 0; i < ficheros.length; i++) {
