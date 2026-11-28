@@ -97,6 +97,17 @@ function aNumeroOFinito(valor) {
   return null;
 }
 
+// Solo un mapa de bits del modelo puede llegar al `drawImage` del canvas: un PNG en línea con
+// píxeles, o un bitmap que el panel ya decodificó y trae `width`/`height` finitos y positivos.
+// Cualquier otro tipo —una cadena `javascript:`, un objeto sin medidas, un número, un array— se
+// descarta: pasarlo al canvas lanza un TypeError que abortaría todo el pintado sin try/catch.
+function imagenParaPintar(imagen) {
+  if (!imagen || typeof imagen !== "object") return null;
+  if (esImagenEnLinea(imagen)) return imagen;
+  const ancho = aNumeroOFinito(imagen.width), alto = aNumeroOFinito(imagen.height);
+  return ancho !== null && alto !== null && ancho > 0 && alto > 0 ? imagen : null;
+}
+
 // Caja segura para un modelo que no se puede medir: cero rectángulos y `valida: false`, que es
 // lo que el pintor y la línea de estado usan para no fingir una pantalla.
 function cajaNula() {
@@ -133,15 +144,28 @@ export function textoDeNodo(nodo) {
   return typeof nodo.texto === "string" ? nodo.texto : "";
 }
 
+// Cota compartida por todos los paseos del modelo: el aplanado, las copias, el marcado de
+// ocultos y el de la cabecera. Un JSON hostil puede traer un ciclo (`raiz.hijos.push(raiz)`) o
+// miles de hijos encadenados; sin visitados ni profundidad máxima esos paseos agotan la pila
+// y tiran la pestaña. La misma regla rige los cuatro, así que ninguno puede cansarse antes.
+function visitarNodo(nodo, visitados, profundidad) {
+  if (!nodo || typeof nodo !== "object" || visitados.has(nodo) || profundidad >= NODOS_MAXIMOS) {
+    return false;
+  }
+  visitados.add(nodo);
+  return true;
+}
+
 // Recorre el árbol en el orden del XML (padre antes que hijos) y devuelve pares
 // {nodo, profundidad}. La cota evita que un JSON hostil con un ciclo deje la pestaña colgada.
 export function nodosAplanados(modelo) {
   const salida = [];
   if (!modelo || !modelo.raiz || typeof modelo.raiz !== "object") return salida;
+  const visitados = new Set();
   const pila = [{ nodo: modelo.raiz, profundidad: 0 }];
   while (pila.length && salida.length < NODOS_MAXIMOS) {
     const { nodo, profundidad } = pila.pop();
-    if (!nodo || typeof nodo !== "object") continue;
+    if (!visitarNodo(nodo, visitados, profundidad)) continue;
     salida.push({ nodo, profundidad });
     const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
     // al revés para que el primero del XML sea el primero en pintarse
@@ -797,8 +821,9 @@ function propagaMinimos(nodo, cambios) {
 export function modeloConMinimos(modelo) {
   if (!modelo || typeof modelo !== "object" || !modelo.raiz) return modelo;
   const cambios = new WeakMap();
-  const copiar = (nodo) => {
-    if (!nodo || typeof nodo !== "object") return nodo;
+  const visitados = new Set();
+  const copiar = (nodo, profundidad) => {
+    if (!visitarNodo(nodo, visitados, profundidad)) return null;
     const copia = { ...nodo };
     if (nodo.rect && typeof nodo.rect === "object") {
       const { x, y, ancho, alto } = nodo.rect;
@@ -819,10 +844,17 @@ export function modeloConMinimos(modelo) {
         if (anchoNuevo !== ancho || altoNuevo !== alto) cambios.set(copia, true);
       }
     }
-    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(copiar);
+    if (Array.isArray(nodo.hijos)) {
+      // Un hijo ya visitado (el ciclo) se descarta: la copia sale siempre libre de ciclos, así
+      // que `refluyeFilaBotones` y `propagaMinimos` recorren un árbol finito.
+      copia.hijos = nodo.hijos
+        .map((hijo) => copiar(hijo, profundidad + 1))
+        .filter(Boolean);
+    }
     return copia;
   };
-  const raiz = copiar(modelo.raiz);
+  const raiz = copiar(modelo.raiz, 0);
+  if (!raiz) return modelo;
   refluyeFilaBotones(raiz);
   propagaMinimos(raiz, cambios);
   return { ...modelo, raiz };
@@ -886,8 +918,9 @@ export function modeloConEjecucion(modelo) {
     (typeof nodo.texto === "string" || typeof nodo.pista === "string" || !!nodo.imagen));
   const textosPorFila = filas.slice(-filasNodos.length);
 
-  const copiar = (nodo, dentroDeLista = false) => {
-    if (!nodo || typeof nodo !== "object") return nodo;
+  const visitados = new Set();
+  const copiar = (nodo, dentroDeLista, profundidad) => {
+    if (!visitarNodo(nodo, visitados, profundidad)) return null;
     const copia = { ...nodo };
     const clave = String(nodo.idRef || nodo.id || "");
     if (clave && porClave.has(clave)) copia.textoDinamico = porClave.get(clave);
@@ -900,10 +933,16 @@ export function modeloConEjecucion(modelo) {
     if (enLista && !clave && !nodo.imagen && !nodo.recurso &&
         /TextView/i.test(String(nodo.tipo || "")) &&
         esMensajeTransitorio(textoDeNodo(copia))) copia.visible = false;
-    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map((h) => copiar(h, enLista));
+    if (Array.isArray(nodo.hijos)) {
+      copia.hijos = nodo.hijos
+        .map((h) => copiar(h, enLista, profundidad + 1))
+        .filter(Boolean);
+    }
     return copia;
   };
-  return { ...modelo, raiz: copiar(modelo.raiz) };
+  const raizCopiada = copiar(modelo.raiz, false, 0);
+  if (!raizCopiada) return modelo;
+  return { ...modelo, raiz: raizCopiada };
 }
 
 // Prepara en el MODELO la geometría de las líneas antes de que nadie mida o pinte. `apkc preview`
@@ -928,12 +967,17 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
   const escalaY = Number.isFinite(caja.escalaY) && caja.escalaY !== 0
     ? caja.escalaY : caja.escala;
   const cambios = new Set();
+  const visitados = new Set();
 
-  const preparar = (nodo) => {
-    if (!nodo || typeof nodo !== "object") return nodo;
+  const preparar = (nodo, profundidad) => {
+    if (!visitarNodo(nodo, visitados, profundidad)) return null;
     const copia = { ...nodo };
     if (nodo.rect && typeof nodo.rect === "object") copia.rect = { ...nodo.rect };
-    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(preparar);
+    if (Array.isArray(nodo.hijos)) {
+      copia.hijos = nodo.hijos
+        .map((hijo) => preparar(hijo, profundidad + 1))
+        .filter(Boolean);
+    }
     if (!medidor || !copia.rect || nodo.visible === false ||
         nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") return copia;
     const apariencia = aparienciaDe(nodo);
@@ -987,7 +1031,8 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     return copia;
   };
 
-  const raiz = preparar(modelo.raiz);
+  const raiz = preparar(modelo.raiz, 0);
+  if (!raiz) return modelo;
   propagaMinimos(raiz, cambios);
   return { ...modelo, raiz };
 }
@@ -1005,28 +1050,33 @@ export function rectsEscalados(modelo, ancho, alto) {
   // padre, pero ART no pinta los descendientes. Sin esto los botones de un menú cerrado se
   // dibujaban sobre la lista y el lienzo no se parecía a la pantalla de la app.
   const ocultos = new Set();
-  const marcar = (nodo) => {
-    if (!nodo || typeof nodo !== "object" || ocultos.has(nodo)) return;
+  const vistosOcultos = new Set();
+  const marcar = (nodo, profundidad) => {
+    if (!visitarNodo(nodo, vistosOcultos, profundidad)) return;
     const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
     if (nodo.visible === false || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
       const pila = [nodo];
       while (pila.length) {
         const actual = pila.pop();
+        // `ocultos` también sirve de visitados aquí: sin esto un ciclo dentro de un contenedor
+        // oculto metía los mismos nodos en la pila una y otra vez.
+        if (!actual || typeof actual !== "object" || ocultos.has(actual)) continue;
         ocultos.add(actual);
         for (const h of Array.isArray(actual.hijos) ? actual.hijos : []) pila.push(h);
       }
       return;
     }
-    for (const hijo of hijos) marcar(hijo);
+    for (const hijo of hijos) marcar(hijo, profundidad + 1);
   };
-  marcar(modelo.raiz);
+  marcar(modelo.raiz, 0);
   // Los botones de acción de una cabecera (atrás, menú,SearchView…) son transparentes en el
   // framework: el gris que el modelo aproximado les asigna no aparece en el framebuffer del cell.
   // Se marcan por jerarquía, no por color ni por nombre de app: cualquier nodo identificado como
   // toolbar/header cerca de y=0 y con hijos medidos transmite la transparencia a sus descendientes.
   const botonesCabecera = new Set();
-  const marcarCabecera = (nodo, dentro) => {
-    if (!nodo || typeof nodo !== "object") return;
+  const vistosCabecera = new Set();
+  const marcarCabecera = (nodo, dentro, profundidad) => {
+    if (!visitarNodo(nodo, vistosCabecera, profundidad)) return;
     const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
     const r = nodo.rect || {};
     const esCabecera = dentro || (aNumeroOFinito(r.y) !== null && aNumeroOFinito(r.y) <= 8 &&
@@ -1034,9 +1084,9 @@ export function rectsEscalados(modelo, ancho, alto) {
       hijos.some((h) => h && h.rect && aNumeroOFinito(h.rect.ancho) > 0 &&
         aNumeroOFinito(h.rect.alto) > 0));
     if (esCabecera) for (const h of hijos) botonesCabecera.add(h);
-    for (const h of hijos) marcarCabecera(h, esCabecera);
+    for (const h of hijos) marcarCabecera(h, esCabecera, profundidad + 1);
   };
-  marcarCabecera(modelo.raiz, false);
+  marcarCabecera(modelo.raiz, false, 0);
   for (const { nodo, profundidad } of nodosAplanados(modelo)) {
     const r = nodo.rect;
     if (!r || typeof r !== "object") continue;
@@ -1051,6 +1101,9 @@ export function rectsEscalados(modelo, ancho, alto) {
     let ancho = aNumeroOFinito(r.ancho), alto = aNumeroOFinito(r.alto);
     if ([x, y, ancho, alto].some((v) => v === null)) continue;
     const apariencia = aparienciaDe(nodo);
+    // Se valida antes de reenviarlo al pintor: el canvas solo acepta un bitmap real, y un campo
+    // con otro tipo lanzaba al llamar a `drawImage`, abortando el pintado completo del modelo.
+    const imagen = imagenParaPintar(nodo.imagen);
     const escalado = {
       x: caja.x + x * caja.escala,
       y: caja.y + y * (Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala),
@@ -1093,10 +1146,10 @@ export function rectsEscalados(modelo, ancho, alto) {
         ? nodo.medidaTexto : null,
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
-      imagen: nodo.imagen || null,
+      imagen,
       // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
       // se usa en el marcador cuando el recurso no se pudo decodificar, nunca como una ruta
-      nombreImagen: nodo.imagen && typeof nodo.imagen.nombre === "string" ? nodo.imagen.nombre : "",
+      nombreImagen: imagen && typeof imagen.nombre === "string" ? imagen.nombre : "",
       // lo que el `onDraw` de una vista propia pidió al Canvas del modelo (`previewdibujo.go`):
       // viaja con el nodo y se pinta dentro de este rect. Sin `dibujo` no cambia nada.
       dibujo: nodo.dibujo && typeof nodo.dibujo === "object" ? nodo.dibujo : null,
