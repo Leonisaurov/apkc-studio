@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFFFFF">
+
+    <TextView
+        android:id="@+id/titulo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Widgets fieles" />
+
+    <CheckBox
+        android:id="@+id/cb_corta"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Sí"
+        android:checked="true" />
+
+    <CheckBox
+        android:id="@+id/cb_larga"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Aceptar los términos y condiciones de uso y privacidad de esta aplicación" />
+
+    <RadioGroup
+        android:id="@+id/grupo"
+        android:orientation="vertical"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:checkedButton="@+id/rb_larga">
+
+        <RadioButton
+            android:id="@+id/rb_corta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="No" />
+
+        <RadioButton
+            android:id="@+id/rb_larga"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Opción larga con etiqueta que ocupa casi toda la pantalla" />
+    </RadioGroup>
+
+    <Switch
+        android:id="@+id/sw_corta"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Wi-Fi"
+        android:checked="true" />
+
+    <Switch
+        android:id="@+id/sw_larga"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Activar la sincronización automática de datos en segundo plano"
+        android:checked="true" />
+
+    <ToggleButton
+        android:id="@+id/tg_corta"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Sí"
+        android:textOn="Sí"
+        android:textOff="No"
+        android:checked="true" />
+
+    <ToggleButton
+        android:id="@+id/tg_larga"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Activado con una etiqueta bastante larga"
+        android:textOn="Activado con una etiqueta bastante larga"
+        android:textOff="Desactivado con una etiqueta bastante larga"
+        android:checked="true" />
+</LinearLayout>
