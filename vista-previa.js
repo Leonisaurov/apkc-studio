@@ -1,9 +1,10 @@
 // La vista previa de la pestaña: toma el JSON que imprime `apkc preview` y lo pinta en un
 // <canvas> de solo lectura (no se arrastra ni se edita nada). Las funciones de modelo —
-// `modeloDeSalida`, `textoDeNodo`, `nodosAplanados`, `escalaPara`, `rectsEscalados`,
-// `medirTexto`, `ajustarTexto` y `partirTextoEnLineas` — son puras y
+// `modeloDeSalida`, `textoDeNodo`, `nodosAplanados`, `escalaPara`, `modeloConLineas`,
+// `rectsEscalados`, `medirTexto`, `ajustarTexto` y `partirTextoEnLineas` — son puras y
 // se prueban en node; solo `pintarModelo` y `pintarVistaPrevia` tocan el DOM. El canvas existe
-// únicamente en la página: ninguna de las funciones puras lee `document`, así que importar este
+// únicamente en la página: las funciones de modelo no leen `document` (solo lo consulta el
+// contexto de medida opcional, cuando el panel prepara fuera del pintor), así que importar este
 // módulo desde `prueba.js` no necesita navegador.
 //
 import { esImagenEnLinea, imagenDePixeles, colorDominante, medidaDp } from "./lienzo.js";
@@ -164,6 +165,20 @@ function dpDeValor(valor) {
 export function densidadLienzo() {
   if (typeof window === "undefined" || !window.devicePixelRatio) return 1;
   return Math.min(2, Math.max(1, window.devicePixelRatio));
+}
+
+// Contexto de medida compartido para quien prepara el modelo fuera del pintor (el panel, que
+// hit-testa sobre el mismo modelo que pinta). Se crea una vez, sin insertarlo en el documento, y
+// mide con la misma familia que usa `pintarModelo`. En node no existe `document`: devuelve null y
+// las funciones puras siguen sin depender del DOM ni inventan métricas de fuente.
+let contextoMedidaCompartido = null;
+export function contextoDeMedida() {
+  if (typeof document === "undefined" || !document.createElement) return null;
+  if (!contextoMedidaCompartido) {
+    const lienzo = document.createElement("canvas");
+    contextoMedidaCompartido = lienzo.getContext ? lienzo.getContext("2d") : null;
+  }
+  return contextoMedidaCompartido;
 }
 
 // Mide una cadena con la fuente que el canvas va a usar. Devuelve null cuando el contexto no sabe
@@ -661,12 +676,13 @@ function refluyeFilaBotones(nodo) {
   }
 }
 
-// Propaga los mínimos de ART al contenedor inmediato y al hermano que comparte eje con el botón
-// crecido. El botón NO se mueve: conserva el centro que mide §293; quien cede es el contenedor —su
-// medida pasa a ser max(medida, máximo de hijos con mínimos + padding)— y el EditText, que se remide
-// antes del escalado para no solaparse con la caja ensanchada (layout de ApkShare). Solo se toca al
-// padre que tiene un botón crecido como hijo directo: la raíz `match_parent` no se agranda por un
-// nieto, y una fila de varios botones ya se resolvió en `refluyeFilaBotones` (§336).
+// Propaga al contenedor inmediato y a los hermanos la caja de un hijo crecido, tanto si es un botón
+// con los mínimos de ART como si es un TextView `wrap_content` que partió en varias líneas. El nodo
+// crecido NO se mueve: conserva el centro que mide §293 (botón) o su origen (texto); quien cede es
+// el hermano y el contenedor, cuya medida pasa a ser max(medida, máximo de hijos + padding). Solo se
+// toca al padre que tiene el hijo crecido como directo: la raíz `match_parent` no se agranda por un
+// nieto, y una fila de botones ya se resolvió en `refluyeFilaBotones` (§336). `cambios` trae los
+// nodos ya preparados por `modeloConMinimos` o por `modeloConLineas`.
 function propagaMinimos(nodo, cambios) {
   if (!nodo || typeof nodo !== "object") return;
   if (Array.isArray(nodo.hijos)) for (const hijo of nodo.hijos) propagaMinimos(hijo, cambios);
@@ -675,30 +691,45 @@ function propagaMinimos(nodo, cambios) {
         .every((v) => aNumeroOFinito(v) !== null)) return;
   const buenos = nodo.hijos.filter((h) => h && h.rect &&
     [h.rect.x, h.rect.y, h.rect.ancho, h.rect.alto].every((v) => aNumeroOFinito(v) !== null));
-  const crecidos = buenos.filter((h) => cambios.has(h) && aparienciaDe(h).boton);
+  const crecidos = buenos.filter((h) => cambios.has(h));
   if (!crecidos.length) return;
-  for (const boton of crecidos) {
+  for (const crecido of crecidos) {
+    const textoCrecido = !aparienciaDe(crecido).boton;
     for (const hermano of buenos) {
-      if (hermano === boton || aparienciaDe(hermano).boton) continue;
-      const solapaY = hermano.rect.y < boton.rect.y + boton.rect.alto &&
-        boton.rect.y < hermano.rect.y + hermano.rect.alto;
-      const solapaX = hermano.rect.x < boton.rect.x + boton.rect.ancho &&
-        boton.rect.x < hermano.rect.x + hermano.rect.ancho;
-      if (solapaY && hermano.rect.x <= boton.rect.x &&
-          hermano.rect.x + hermano.rect.ancho > boton.rect.x) {
-        hermano.rect.ancho = Math.max(1, boton.rect.x - hermano.rect.x);
-      } else if (solapaY && hermano.rect.x > boton.rect.x &&
-                 hermano.rect.x < boton.rect.x + boton.rect.ancho) {
+      if (hermano === crecido || aparienciaDe(hermano).boton) continue;
+      const solapaY = hermano.rect.y < crecido.rect.y + crecido.rect.alto &&
+        crecido.rect.y < hermano.rect.y + hermano.rect.alto;
+      const solapaX = hermano.rect.x < crecido.rect.x + crecido.rect.ancho &&
+        crecido.rect.x < hermano.rect.x + hermano.rect.ancho;
+      if (textoCrecido) {
+        // Un TextView `wrap_content` crece por ABAJO: el hermano se desplaza conservando su
+        // medida, en vez de recortarse como se recorta un campo a lado de un botón ancho. Sin
+        // esto la franja del hermano repintaba encima de la primera línea y la segunda caía
+        // fuera de todo rect (el hit-test devolvía la raíz).
+        if (!solapaX || !solapaY) continue;
+        if (hermano.rect.y >= crecido.rect.y) {
+          hermano.rect.y = crecido.rect.y + crecido.rect.alto;
+        } else {
+          hermano.rect.alto = Math.max(1, crecido.rect.y - hermano.rect.y);
+        }
+        continue;
+      }
+      // Los botones conservan el reflow medido en §293 y §336: quien cede es el hermano.
+      if (solapaY && hermano.rect.x <= crecido.rect.x &&
+          hermano.rect.x + hermano.rect.ancho > crecido.rect.x) {
+        hermano.rect.ancho = Math.max(1, crecido.rect.x - hermano.rect.x);
+      } else if (solapaY && hermano.rect.x > crecido.rect.x &&
+                 hermano.rect.x < crecido.rect.x + crecido.rect.ancho) {
         const der = hermano.rect.x + hermano.rect.ancho;
-        hermano.rect.x = boton.rect.x + boton.rect.ancho;
+        hermano.rect.x = crecido.rect.x + crecido.rect.ancho;
         hermano.rect.ancho = Math.max(1, der - hermano.rect.x);
-      } else if (solapaX && hermano.rect.y <= boton.rect.y &&
-                 hermano.rect.y + hermano.rect.alto > boton.rect.y) {
-        hermano.rect.alto = Math.max(1, boton.rect.y - hermano.rect.y);
-      } else if (solapaX && hermano.rect.y > boton.rect.y &&
-                 hermano.rect.y < boton.rect.y + boton.rect.alto) {
+      } else if (solapaX && hermano.rect.y <= crecido.rect.y &&
+                 hermano.rect.y + hermano.rect.alto > crecido.rect.y) {
+        hermano.rect.alto = Math.max(1, crecido.rect.y - hermano.rect.y);
+      } else if (solapaX && hermano.rect.y > crecido.rect.y &&
+                 hermano.rect.y < crecido.rect.y + crecido.rect.alto) {
         const abajo = hermano.rect.y + hermano.rect.alto;
-        hermano.rect.y = boton.rect.y + boton.rect.alto;
+        hermano.rect.y = crecido.rect.y + crecido.rect.alto;
         hermano.rect.alto = Math.max(1, abajo - hermano.rect.y);
       }
     }
@@ -824,6 +855,73 @@ export function modeloConEjecucion(modelo) {
   return { ...modelo, raiz: copiar(modelo.raiz) };
 }
 
+// Prepara en el MODELO la geometría de las líneas antes de que nadie mida o pinte. `apkc preview`
+// estima 27dp para un TextView `wrap_content`, pero ART parte el texto y la caja crece con él; si
+// ese crecimiento se calcula solo al pintar, `rectsEscalados` y el hit-test siguen usando los 27dp
+// y el hermano repinta encima de la primera línea mientras la segunda queda fuera de todo rect.
+// Aquí cada nodo con texto se mide UNA vez con la fuente real, guarda `lineas`/`interlineado` y, si
+// crece, ensancha su `rect.alto` en dp. El mismo `propagaMinimos` de los botones desplaza a los
+// hermanos y al contenedor, así que pintura, selección y contorno comparten una sola geometría.
+// Es pura: copia nodo y rect antes de tocarlos y devuelve un modelo nuevo. `ctx` puede ser el del
+// pintor; si no se da, se usa el contexto de medida del navegador (en node no hay fuente que medir
+// y el modelo se devuelve sin cambios). No inventa elipsis: solo reenvía `singleLine`/`ellipsize`/
+// `maxLines` cuando el modelo ya los publica.
+export function modeloConLineas(ctx, modelo, ancho, alto) {
+  if (!modelo || typeof modelo !== "object" || !modelo.raiz) return modelo;
+  const caja = escalaPara(modelo, ancho, alto);
+  if (!caja.valida) return modelo;
+  const medidor = ctx && typeof ctx.measureText === "function" ? ctx : contextoDeMedida();
+  const dpr = densidadLienzo();
+  const escalaY = Number.isFinite(caja.escalaY) && caja.escalaY !== 0
+    ? caja.escalaY : caja.escala;
+  const cambios = new Set();
+
+  const preparar = (nodo) => {
+    if (!nodo || typeof nodo !== "object") return nodo;
+    const copia = { ...nodo };
+    if (nodo.rect && typeof nodo.rect === "object") copia.rect = { ...nodo.rect };
+    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(preparar);
+    if (!medidor || !copia.rect || nodo.visible === false ||
+        nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") return copia;
+    const apariencia = aparienciaDe(nodo);
+    // Los botones ya los mide `modeloConMinimos` y sus símbolos se dibujan con trazos: medirlos
+    // aquí también los haría crecer dos veces y cambiaría la caja de 88×40dp ya verificada.
+    if (apariencia.boton) return copia;
+    const visibleTexto = textoDeNodo(nodo) ||
+      (typeof nodo.pista === "string" ? nodo.pista : "");
+    if (!visibleTexto) return copia;
+    const x = aNumeroOFinito(copia.rect.x), y = aNumeroOFinito(copia.rect.y);
+    const anchoDp = aNumeroOFinito(copia.rect.ancho), altoDp = aNumeroOFinito(copia.rect.alto);
+    if ([x, y, anchoDp, altoDp].some((v) => v === null)) return copia;
+
+    const hueco = Math.max(0, anchoDp * caja.escala -
+      (apariencia.relleno.izq + apariencia.relleno.der) * caja.escala);
+    const medida = partirTextoEnLineas(medidor, visibleTexto,
+      apariencia.tamanoDp * caja.escala, hueco, apariencia.peso, FUENTE_APP,
+      { ...opcionesDeTexto(nodo), densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
+    copia.lineas = medida.lineas;
+    copia.interlineado = medida.interlineado;
+    copia.medidaTexto = medida;
+
+    const creceAlto = /wrap_content/i.test(String(
+      nodo.alto || atributoDeTexto(nodo, "layout_height") || ""));
+    if (creceAlto && medida.medido && medida.lineas.length > 0) {
+      const altoLineas = medida.lineas.length * medida.interlineado +
+        (apariencia.relleno.arr + apariencia.relleno.aba) * caja.escala;
+      const altoNecesario = altoLineas / escalaY;
+      if (altoNecesario > altoDp + 0.001) {
+        copia.rect.alto = altoNecesario;
+        cambios.add(copia);
+      }
+    }
+    return copia;
+  };
+
+  const raiz = preparar(modelo.raiz);
+  propagaMinimos(raiz, cambios);
+  return { ...modelo, raiz };
+}
+
 // Los rectángulos ya escalados, en el orden de pintado. Un nodo sin `rect` numérico se omite en
 // lugar de pintarse en (0,0): un rectángulo inventado miente más que un hueco. Nunca devuelve un
 // ancho o alto menor que 1 px, para que una view diminuta siga viéndose. Los mínimos se aplican en
@@ -916,6 +1014,12 @@ export function rectsEscalados(modelo, ancho, alto) {
       creceAlto: /wrap_content/i.test(String(
         nodo.alto || atributoDeTexto(nodo, "layout_height") || "")),
       opcionesTexto: opcionesDeTexto(nodo),
+      // El reparto de líneas viaja con el rect para que el pintor no vuelva a medir y el
+      // hit-test, que consume estos mismos rects, caiga dentro de la caja realmente pintada.
+      lineas: Array.isArray(nodo.lineas) ? nodo.lineas : null,
+      interlineado: aNumeroOFinito(nodo.interlineado),
+      medidaTexto: nodo.medidaTexto && typeof nodo.medidaTexto === "object"
+        ? nodo.medidaTexto : null,
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen: nodo.imagen || null,
@@ -1377,6 +1481,10 @@ export function pintarModelo(canvas, modelo, medir) {
   };
   const ancho = Math.max(1, Math.round(caja.ancho));
   const alto = Math.max(1, Math.round(caja.alto));
+  // La geometría de las líneas se decide en el MODELO, antes de pedir los rects: el pintor, el
+  // contorno y el hit-test que consume `rectsEscalados` leen el mismo `rect.alto` crecido y el
+  // mismo reparto de líneas. Medir aquí una vez evita que la caja pintada y la selección divergan.
+  modelo = modeloConLineas(ctx, modelo, ancho, alto);
   // la densidad del aparato no puede inflar el lienzo hasta hacerlo lento: 2 es suficiente
   const dpr = typeof window !== "undefined" && window.devicePixelRatio
     ? Math.min(2, Math.max(1, window.devicePixelRatio)) : 1;
@@ -1466,7 +1574,13 @@ export function pintarModelo(canvas, modelo, medir) {
     const visibleTexto = r.texto || r.pista;
     const escalaTexto = marcoRect.escala;
     const sinAltura = !!visibleTexto && r.alto < 8 && r.ancho >= 8;
-    let medida = null;
+    // La medida preparada en el modelo gana: es la que fijó `rect.alto` y la que consumen los
+    // rects del hit-test. Si el modelo se preparó para otra caja (`originalPx` distinto), se
+    // descarta y se mide aquí para no pintar con una escala ajena.
+    const preparada = r.medidaTexto &&
+      Math.abs(Number(r.medidaTexto.originalPx) - r.tamanoDp * escalaTexto) < 0.01
+      ? r.medidaTexto : null;
+    let medida = preparada;
     let simbolos = null;
     let altoTexto = r.alto;
     let visible = "";
@@ -1476,15 +1590,17 @@ export function pintarModelo(canvas, modelo, medir) {
       simbolos = r.boton ? simbolosDeBoton(visible) : null;
       const hueco = Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
-      // Los símbolos se dibujan con trazos: les corresponde el sp declarado, sin comprimirlo
-      // para que quepa como si fuera una cadena de texto.
-      medida = simbolos
-        ? { px: r.tamanoDp * escalaTexto, originalPx: r.tamanoDp * escalaTexto,
-            ancho: null, sube: null, baja: null, medido: false, recortado: false,
-            elipsizado: false, partido: false, interlineado: r.tamanoDp * escalaTexto,
-            lineas: [{ texto: visible, ancho: null }] }
-        : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
-          r.peso, FUENTE_APP, { ...r.opcionesTexto, densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
+      if (!medida || simbolos) {
+        // Los símbolos se dibujan con trazos: les corresponde el sp declarado, sin comprimirlo
+        // para que quepa como si fuera una cadena de texto.
+        medida = simbolos
+          ? { px: r.tamanoDp * escalaTexto, originalPx: r.tamanoDp * escalaTexto,
+              ancho: null, sube: null, baja: null, medido: false, recortado: false,
+              elipsizado: false, partido: false, interlineado: r.tamanoDp * escalaTexto,
+              lineas: [{ texto: visible, ancho: null }] }
+          : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
+            r.peso, FUENTE_APP, { ...r.opcionesTexto, densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
+      }
       if (sinAltura) {
         const sube = medida.sube !== null ? medida.sube : medida.px;
         const baja = medida.baja !== null ? medida.baja : 0;
