@@ -5,11 +5,18 @@
 // para el intérprete. Las etiquetas y las rutas son solo presentación; el nombre que viaja al motor
 // es siempre el que estaba escrito en el manifiesto.
 import { leerZip } from "./proyecto.js";
-import { EVENTO_PREVIA } from "./vista-previa.js";
+import { EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia } from "./vista-previa.js";
 
 const CLAVE_PERMISOS = "apkc-studio/permisos/v1/";
 const SIN_VALOR = 0xffffffff;
 const DIALOGO_PETICION = "dialogo-peticion-permisos";
+const ID_AYUDA_HELPER = "dialogo-peticion-permisos-helper";
+
+// Texto propio del ESTUDIO, no de Android: la ROM pidió el permiso como ayuda del emulador porque
+// `canRead` lo encontró denegado y la petición nunca se entregó. Se dice literalmente para que
+// nadie lo confunda con el diálogo del sistema.
+const TEXTO_AYUDA_HELPER = "Se detectó que este permiso estaba denegado y no se pidió el permiso. " +
+  "Es una ayuda del emulador de desarrollo, no un comportamiento de Android.";
 
 // Los nombres legibles son display, no una decisión: un permiso que no esté aquí se muestra con su
 // sufijo separado en palabras. No se añade ningún permiso que no viniera del manifiesto.
@@ -279,10 +286,14 @@ export function solicitudesDeModelo(modelo) {
     return uno.permiso || uno.nombre || uno.name || "";
   }));
   if (!permisos.length) return null;
+  // `helper:true` marca una petición generada por el emulador de desarrollo (la ROM denegó
+  // `canRead` y no entregó la petición). No es un permiso de Android: se trata distinto en el
+  // diálogo (se explica), en el dedupe (no hay) y en la persistencia (no se escribe).
+  const helper = crudo.some((uno) => uno && typeof uno === "object" && uno.helper === true);
   const app = (campo && typeof campo === "object" &&
     (campo.app || campo.paquete || campo.actividad)) ||
     (modelo && (modelo.paquete || modelo.actividad)) || "";
-  return { app: String(app), permisos, firma: permisos.join("|") };
+  return { app: String(app), permisos, firma: permisos.join("|"), helper };
 }
 
 function nombreDeCaja(caja) {
@@ -362,6 +373,29 @@ function pintarPeticion(documento, solicitud) {
       lista.appendChild(fila);
     }
   }
+  // La nota del index.html dice que la respuesta se guarda para esta apk: en una petición helper
+  // sería falsa, así que se oculta y se sustituye por la explicación del estudio. El id de la
+  // explicación entra en `aria-describedby` sin quitar el del cuerpo, que sigue nombrando la app
+  // y los permisos. Al volver a una petición normal todo queda como estaba.
+  const cuerpo = documento.getElementById("dialogo-peticion-permisos-cuerpo");
+  const dialogo = documento.getElementById(DIALOGO_PETICION);
+  const notaGuardado = cuerpo && [...cuerpo.querySelectorAll("p.nota")]
+    .find((p) => p.id !== ID_AYUDA_HELPER);
+  const anteriorAyuda = documento.getElementById(ID_AYUDA_HELPER);
+  if (anteriorAyuda) anteriorAyuda.remove();
+  if (solicitud.helper) {
+    const ayuda = documento.createElement("p");
+    ayuda.id = ID_AYUDA_HELPER;
+    ayuda.className = "nota";
+    ayuda.textContent = TEXTO_AYUDA_HELPER;
+    if (cuerpo) cuerpo.appendChild(ayuda);
+    if (notaGuardado) notaGuardado.hidden = true;
+    if (dialogo) dialogo.setAttribute("aria-describedby",
+      "dialogo-peticion-permisos-cuerpo " + ID_AYUDA_HELPER);
+  } else {
+    if (notaGuardado) notaGuardado.hidden = false;
+    if (dialogo) dialogo.setAttribute("aria-describedby", "dialogo-peticion-permisos-cuerpo");
+  }
 }
 
 // Una sola instalación por documento. La decisión pendiente se guarda en una variable: el botón
@@ -381,6 +415,39 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
   let pendiente = null;
   let aplicando = false;
   let generacion = 0;
+  // La repintada que hace el propio relanzamiento de una petición helper no debe volver a abrir el
+  // diálogo: la respuesta ya se tomó para esa corrida. Se consume en el primer evento de
+  // `EVENTO_PREVIA` que llegue, sea o no otra petición helper.
+  let ignorarSiguienteHelper = false;
+
+  // Una petición helper es una ayuda del emulador de desarrollo, no un permiso de Android: su
+  // respuesta vale SOLO para la corrida que se relanza aquí. Por eso no pasa por los ajustes, que
+  // conmutan casillas y escriben la decisión en `localStorage`, y tampoco escribe nada. El cerrojo
+  // de `aplicarPermisos` del panel sigue intacto para las peticiones normales; este camino comparte
+  // el guard de reentrada `aplicando` de `decidir`.
+  async function aplicarHelper(solicitud, conceder) {
+    const gestor = api();
+    const actuales = gestor && typeof gestor.permisosConcedidos === "function"
+      ? gestor.permisosConcedidos() : [];
+    const concedidos = conceder
+      ? unicos([...actuales, ...solicitud.permisos])
+      : actuales.filter((p) => !solicitud.permisos.includes(p));
+    const modelo = gestor && typeof gestor.modeloCrudo === "function" ? gestor.modeloCrudo() : null;
+    const apk = (modelo && (modelo.apk || modelo.rutaApk)) || "build/app.apk";
+    const hospedador = typeof window === "undefined" ? null : window.hospedador;
+    if (!hospedador || typeof hospedador.ejecutar !== "function") return false;
+    try {
+      const resultado = await hospedador.ejecutar(
+        ["preview", ...banderasPermisos(concedidos), String(apk)]);
+      const salida = modeloDeSalida(resultado && resultado.consola);
+      if (!salida) return false;
+      ignorarSiguienteHelper = true;
+      pintarVistaPrevia(salida);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 
   const decidir = async (conceder) => {
     if (!pendiente || aplicando) return;
@@ -390,7 +457,10 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
       // La apertura de los ajustes y la búsqueda de casillas son asíncronas: hasta que termina no
       // se sabe si la decisión se pudo entregar. `false` significa que no había botón o no apareció
       // ninguna casilla; en ese caso no se descarta la petición ni se cierra el diálogo sin aviso.
-      const aplicado = await aplicarDesdeAjustes(documento, solicitud, conceder);
+      // Las peticiones helper tienen su propio camino: relanzar sin persistir la respuesta.
+      const aplicado = solicitud.helper
+        ? await aplicarHelper(solicitud, conceder)
+        : await aplicarDesdeAjustes(documento, solicitud, conceder);
       if (!aplicado) {
         pendiente = { solicitud, id };
         avisarNoAplicado(documento);
@@ -414,6 +484,13 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
   });
 
   const alActualizar = async (modelo, mia) => {
+    // El evento publicado por la repintada de nuestra propia relanzada helper no abre nada: la
+    // decisión de esa corrida ya se tomó. Se consume aquí, antes de mirar si hay petición, para que
+    // también se gaste si la app relanzada ya no pide el permiso.
+    if (ignorarSiguienteHelper) {
+      ignorarSiguienteHelper = false;
+      return;
+    }
     const solicitud = solicitudesDeModelo(modelo);
     if (!solicitud || dialogo.open) return;
     const gestor = api();
@@ -434,8 +511,9 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
       if (mia !== generacion) return;
       id = idDe();
     }
-    if (mia !== generacion || dialogo.open || !id || leerDecision(id)) return;
-    // Con decisión guardada no se vuelve a preguntar: el cambio se hace desde los ajustes.
+    // La deduplicación es solo de las peticiones normales: una decisión guardada NO puede callar a
+    // una ayuda del emulador, porque el permiso es efímero y debe preguntarse en cada corrida.
+    if (mia !== generacion || dialogo.open || !id || (!solicitud.helper && leerDecision(id))) return;
     pendiente = { solicitud, id };
     pintarPeticion(documento, solicitud);
     if (typeof dialogo.showModal === "function") dialogo.showModal();

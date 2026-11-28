@@ -5,7 +5,7 @@
 // y que la pantalla de `chatbt` se repinta con el permiso concedido o denegado.
 //
 // uso: node prueba-dialogo-permisos.js --directorio=.
-// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/dialogo-page/ y veredicto
+// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/dialogo-helper/ y veredicto
 // `[origen] PASS` cuando ninguna petición ni websocket sale del origen propio.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,7 +25,7 @@ if (!fs.existsSync(path.join(DIRECTORIO, "index.html"))) {
   console.error("no hay index.html en " + DIRECTORIO);
   process.exit(2);
 }
-const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "dialogo-page");
+const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "dialogo-helper");
 fs.mkdirSync(CACHE, { recursive: true });
 const PERFIL = path.join(CACHE, "perfil-" + process.pid);
 fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -650,7 +650,172 @@ comprueba("F3: las casillas coinciden con la decisión persistida tras el fallo"
   concurrente.casillas.join(",") === concurrente.decision.concedidos.join(","),
   JSON.stringify(concurrente && [concurrente.casillas, concurrente.decision]));
 
-console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado].join(", "));
+// Helper del emulador: el diálogo es del ESTUDIO, se abre en cada corrida y no guarda la respuesta.
+// Se falsifica `hospedador.ejecutar` para que la corrida relanzada ya no pida el permiso, como haría
+// una ROM que pudo leer el archivo después de concederlo.
+const helperPrep = await evaluar(`
+  const permisos = await import("/permisos.js");
+  localStorage.clear();
+  window.__dialogoArgv = [];
+  window.__ejecutarAntesHelper = window.hospedador.ejecutar;
+  const plantilla = ${JSON.stringify(PLANTILLA)};
+  window.__modeloHelper = () => {
+    const modelo = JSON.parse(JSON.stringify(plantilla));
+    modelo.ejecucion.solicitudesPermisos = [
+      { permiso: "android.permission.BLUETOOTH_CONNECT", helper: true, entregada: false },
+    ];
+    return modelo;
+  };
+  window.hospedador.ejecutar = async (argv) => {
+    window.__dialogoArgv.push(argv.slice());
+    const modelo = window.__modeloHelper();
+    modelo.ejecucion.solicitudesPermisos = [];
+    modelo.raiz.hijos[0].textoDinamico = argv.includes("android.permission.BLUETOOTH_CONNECT")
+      ? "Permiso concedido: chatbt conectado" : "Permiso denegado: chatbt sin Bluetooth";
+    return { tipo: "terminado", codigo: 0,
+      consola: JSON.stringify(modelo) + "\\n[apkc] finished" };
+  };
+  const detectada = permisos.solicitudesDeModelo({ paquete: "com.hola.chatbt",
+    ejecucion: { solicitudesPermisos: [
+      { permiso: "android.permission.CAMERA", helper: true, entregada: false },
+    ] } });
+  const normal = permisos.solicitudesDeModelo({ paquete: "com.hola.chatbt",
+    ejecucion: { solicitudesPermisos: ["android.permission.CAMERA"] } });
+  return {
+    helper: !!(detectada && detectada.helper),
+    permisos: (detectada && detectada.permisos) || [],
+    normalHelper: !!(normal && normal.helper),
+  };
+`);
+comprueba("H0: una entrada helper se detecta y una petición normal no",
+  !!helperPrep && helperPrep.helper === true && helperPrep.normalHelper === false &&
+  (helperPrep.permisos || []).join(",") === "android.permission.CAMERA",
+  JSON.stringify(helperPrep));
+
+const helperUno = await evaluar(`
+  const vp = await import("/vista-previa.js");
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  if (dlg.open) dlg.close();
+  vp.pintarVistaPrevia(window.__modeloHelper());
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const ayuda = document.getElementById("dialogo-peticion-permisos-helper");
+  const cuerpo = document.getElementById("dialogo-peticion-permisos-cuerpo");
+  const nota = [...cuerpo.querySelectorAll("p.nota")]
+    .find((p) => p.id !== "dialogo-peticion-permisos-helper");
+  const caja = ayuda ? ayuda.getBoundingClientRect() : { height: 0 };
+  return {
+    abierto: dlg.open,
+    descrito: (dlg.getAttribute("aria-describedby") || "").split(/\\s+/),
+    texto: ayuda ? ayuda.textContent : "",
+    visible: !!ayuda && !ayuda.hidden && caja.height > 0,
+    notaOculta: nota ? !!nota.hidden : false,
+  };
+`);
+comprueba("H1: la petición helper abre el diálogo (primera corrida)",
+  !!helperUno && helperUno.abierto === true);
+comprueba("H3: el texto de ayuda del emulador está visible",
+  !!helperUno && helperUno.visible &&
+  /Se detectó que este permiso estaba denegado y no se pidió el permiso/.test(helperUno.texto) &&
+  /no un comportamiento de Android/.test(helperUno.texto),
+  helperUno && helperUno.texto);
+comprueba("H3: aria-describedby apunta al texto de ayuda y al cuerpo",
+  !!helperUno && helperUno.descrito.includes("dialogo-peticion-permisos-helper") &&
+  helperUno.descrito.includes("dialogo-peticion-permisos-cuerpo"),
+  JSON.stringify(helperUno && helperUno.descrito));
+comprueba("H3: la nota de decisión guardada se oculta en una petición helper",
+  !!helperUno && helperUno.notaOculta === true);
+const capturaHelper = await capturar("dialogo-helper.png");
+
+const helperDos = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  const id = PREVIA_PANEL.identidadPermisos();
+  const clavesAntes = Object.keys(localStorage).sort();
+  const ordenesAntes = window.__dialogoArgv.length;
+  document.getElementById("permiso-peticion-permitir").click();
+  for (let i = 0; i < 100; i++) {
+    if (window.__dialogoArgv.length > ordenesAntes && !dlg.open) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const argv = window.__dialogoArgv[window.__dialogoArgv.length - 1] || [];
+  const banderas = [];
+  for (let i = 1; i < argv.length; i++) if (argv[i - 1] === "--permiso") banderas.push(argv[i]);
+  const despues = {
+    argv, banderas, abierto: dlg.open, claves: Object.keys(localStorage).sort(),
+    clavesAntes, decision: permisos.leerDecision(id), id,
+  };
+  // Otra corrida con la MISMA petición helper debe volver a abrir el diálogo.
+  vp.pintarVistaPrevia(window.__modeloHelper());
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  return { ...despues, segunda: dlg.open };
+`);
+comprueba("H2: Permitir relanza preview con --permiso del helper",
+  !!helperDos && helperDos.argv[0] === "preview" &&
+  (helperDos.banderas || []).includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(helperDos && helperDos.argv));
+comprueba("H2: la decisión helper no escribe ninguna clave en localStorage",
+  !!helperDos && helperDos.claves.join(",") === helperDos.clavesAntes.join(",") &&
+  helperDos.decision === null,
+  JSON.stringify(helperDos && [helperDos.clavesAntes, helperDos.claves, helperDos.decision]));
+comprueba("H2: la misma petición helper abre el diálogo en otra corrida",
+  !!helperDos && helperDos.segunda === true);
+
+const helperDenegar = await evaluar(`
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  const antes = window.__dialogoArgv.length;
+  document.getElementById("permiso-peticion-denegar").click();
+  for (let i = 0; i < 100; i++) {
+    if (window.__dialogoArgv.length > antes && !dlg.open) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const argv = window.__dialogoArgv[window.__dialogoArgv.length - 1] || [];
+  const banderas = [];
+  for (let i = 1; i < argv.length; i++) if (argv[i - 1] === "--permiso") banderas.push(argv[i]);
+  return { argv, banderas, abierto: dlg.open };
+`);
+comprueba("H2: Denegar relanza preview sin la bandera del helper",
+  !!helperDenegar && helperDenegar.argv[0] === "preview" && helperDenegar.banderas.length === 0,
+  JSON.stringify(helperDenegar && helperDenegar.argv));
+
+const normalRound = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  window.hospedador.ejecutar = window.__ejecutarAntesHelper;
+  if (dlg.open) dlg.close();
+  const plantilla = ${JSON.stringify(PLANTILLA)};
+  const modeloNormal = () => JSON.parse(JSON.stringify(plantilla));
+  vp.pintarVistaPrevia(modeloNormal());
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const primera = dlg.open;
+  const ayuda = !!document.getElementById("dialogo-peticion-permisos-helper");
+  const descrito = dlg.getAttribute("aria-describedby") || "";
+  document.getElementById("permiso-peticion-permitir").click();
+  const id = PREVIA_PANEL.identidadPermisos();
+  let decision = null;
+  for (let i = 0; i < 100; i++) {
+    decision = permisos.leerDecision(id);
+    if (decision && !dlg.open) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  vp.pintarVistaPrevia(modeloNormal());
+  await new Promise((r) => setTimeout(r, 250));
+  return { primera, ayuda, descrito, decision, reabrio: dlg.open,
+    clave: permisos.clavePermisos(id) };
+`);
+comprueba("H4: una petición normal abre sin texto de ayuda y con el aria original",
+  !!normalRound && normalRound.primera === true && normalRound.ayuda === false &&
+  normalRound.descrito === "dialogo-peticion-permisos-cuerpo",
+  JSON.stringify(normalRound && [normalRound.primera, normalRound.ayuda, normalRound.descrito]));
+comprueba("H4: la petición normal sigue persistiendo su decisión",
+  !!normalRound && !!normalRound.decision &&
+  (normalRound.decision.concedidos || []).includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(normalRound && normalRound.decision));
+comprueba("H4: la petición normal sigue deduplicando",
+  !!normalRound && normalRound.reabrio === false);
+
+console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado, capturaHelper].join(", "));
 const origenLimpio = detector.informar();
 console.log("dialogo: " + (hechos + fallos) + " comprobaciones, " + fallos + " fallos");
 cdp.cerrar();
