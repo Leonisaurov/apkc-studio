@@ -263,6 +263,16 @@ function atributoDeTexto(nodo, nombre) {
   return prefijado !== undefined ? prefijado : atributos[nombre];
 }
 
+// Un TextView `wrap_content` no lleva un ancho impuesto: ART lo ensancha hasta que el texto cabe
+// entero. El `rect.ancho` que publica `apkc preview` es solo una estimación en dp (88 dp en el
+// contador), calculada con una fuente y un tamaño ajenos al sp que el layout declara. Tomarla como
+// hueco a 22sp partía «Pulsos: 0» aunque en el aparato quepa en un renglón. El ancho del rect solo
+// limita cuando el layout lo fijó con una medida explícita.
+function creceEnAncho(nodo) {
+  return /wrap_content/i.test(String(
+    (nodo && nodo.ancho) || atributoDeTexto(nodo, "layout_width") || ""));
+}
+
 function opcionesDeTexto(nodo) {
   const salida = {};
   const unaLinea = atributoDeTexto(nodo, "singleLine");
@@ -894,14 +904,31 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const anchoDp = aNumeroOFinito(copia.rect.ancho), altoDp = aNumeroOFinito(copia.rect.alto);
     if ([x, y, anchoDp, altoDp].some((v) => v === null)) return copia;
 
-    const hueco = Math.max(0, anchoDp * caja.escala -
-      (apariencia.relleno.izq + apariencia.relleno.der) * caja.escala);
+    // Una sola unidad para el glifo y para el hueco: `unidad` pasa los dp del modelo a los píxeles
+    // CSS en que `medirTexto` devuelve el ancho. Mezclar la escala en uno de los dos lados hacía
+    // que un mismo texto partiera o no según el tamaño del lienzo.
+    const unidad = caja.escala;
+    const relleno = apariencia.relleno;
+    const creceAncho = creceEnAncho(nodo);
+    // Con `wrap_content` el ancho lo dicta el propio texto, no la estimación del rect: ART ensancha
+    // la vista y por eso el rótulo sigue en una línea. Con un ancho fijo sí se parte al sp medido.
+    const hueco = creceAncho ? Infinity
+      : Math.max(0, anchoDp * unidad - (relleno.izq + relleno.der) * unidad);
     const medida = partirTextoEnLineas(medidor, visibleTexto,
-      apariencia.tamanoDp * caja.escala, hueco, apariencia.peso, FUENTE_APP,
+      apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
       { ...opcionesDeTexto(nodo), densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
     copia.lineas = medida.lineas;
     copia.interlineado = medida.interlineado;
     copia.medidaTexto = medida;
+    // La pintura recorta cada vista a su rect: si el texto natural excede la estimación del modelo,
+    // ensanchamos el rect en dp para que el último glifo no quede cortado por el clip.
+    if (creceAncho && medida.medido && medida.ancho !== null) {
+      const anchoNatural = (medida.ancho + (relleno.izq + relleno.der) * unidad) / unidad;
+      if (anchoNatural > anchoDp + 0.001) {
+        copia.rect.ancho = anchoNatural;
+        cambios.add(copia);
+      }
+    }
 
     const creceAlto = /wrap_content/i.test(String(
       nodo.alto || atributoDeTexto(nodo, "layout_height") || ""));
@@ -1013,6 +1040,7 @@ export function rectsEscalados(modelo, ancho, alto) {
       // el pintor parte en líneas, que es el comportamiento por defecto de ART.
       creceAlto: /wrap_content/i.test(String(
         nodo.alto || atributoDeTexto(nodo, "layout_height") || "")),
+      creceAncho: creceEnAncho(nodo),
       opcionesTexto: opcionesDeTexto(nodo),
       // El reparto de líneas viaja con el rect para que el pintor no vuelva a medir y el
       // hit-test, que consume estos mismos rects, caiga dentro de la caja realmente pintada.
@@ -1588,7 +1616,10 @@ export function pintarModelo(canvas, modelo, medir) {
     if (visibleTexto && (r.alto >= 8 || sinAltura)) {
       visible = r.mayusculas ? visibleTexto.toUpperCase() : visibleTexto;
       simbolos = r.boton ? simbolosDeBoton(visible) : null;
-      const hueco = Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
+      // El mismo criterio que en `modeloConLineas`: sin ancho impuesto el texto manda (el rect ya
+      // se ensanchó al preparar el modelo); con una medida fija, el hueco escalado limita el reparto.
+      const hueco = r.creceAncho ? Infinity
+        : Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
       if (!medida || simbolos) {
         // Los símbolos se dibujan con trazos: les corresponde el sp declarado, sin comprimirlo
