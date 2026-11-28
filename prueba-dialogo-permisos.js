@@ -25,7 +25,7 @@ if (!fs.existsSync(path.join(DIRECTORIO, "index.html"))) {
   console.error("no hay index.html en " + DIRECTORIO);
   process.exit(2);
 }
-const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "dialogo-helper");
+const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "dialogo-rom");
 fs.mkdirSync(CACHE, { recursive: true });
 const PERFIL = path.join(CACHE, "perfil-" + process.pid);
 fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -220,7 +220,12 @@ async function listo() {
 comprueba("la página carga con el panel y el diálogo de permisos", await listo());
 
 // El manifiesto falso declara el permiso pedido y uno más: la decisión no debe tocar el que no
-// se pidió. El `preview` falso devuelve el modelo de `chatbt` con el estado que corresponda.
+// se pidió. El `preview` falso devuelve el modelo de `chatbt` con el estado que corresponda. Se
+// comparte con F2: un artefacto de build nuevo debe seguir trayendo su manifiesto, o el diálogo de
+// ajustes no tendría casillas que conmutar (un fixture con texto arbitrario no es una APK real).
+const MANIFIESTO_FALSO = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' +
+  '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>' +
+  '<uses-permission android:name="android.permission.INTERNET"/></manifest>';
 const sembrado = await evaluar(`
   localStorage.clear();
   // La decisión se toma con el teléfono a la vista: el canvas de vista-previa es el que repinta
@@ -237,10 +242,7 @@ const sembrado = await evaluar(`
   };
   const hosp = window.hospedador;
   hosp.cwd = async () => ({ tipo: "ok" });
-  hosp.bytes = async () => new TextEncoder().encode(
-    '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' +
-    '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>' +
-    '<uses-permission android:name="android.permission.INTERNET"/></manifest>');
+  hosp.bytes = async () => new TextEncoder().encode(${JSON.stringify(MANIFIESTO_FALSO)});
   hosp.ejecutar = async (argv) => {
     window.__dialogoArgv.push(argv.slice());
     const concedido = argv.includes("android.permission.BLUETOOTH_CONNECT");
@@ -524,7 +526,10 @@ comprueba("F1b: al restaurar las casillas la misma petición se decide",
 // F2: carrera de identidad en el build. Se publica un modelo con petición mientras el SHA del
 // artefacto nuevo sigue sin resolverse. El id del build anterior no puede descartar la petición ni
 // ligarla a su clave: el panel publica la medición en su puente y el módulo la espera en el evento.
-const shaNuevo = createHash("sha256").update("apk-build-nuevo").digest("hex");
+// Un comentario distinto cambia el hash del artefacto sin cambiar sus permisos: así F2 sigue
+// probando la carrera de identidad pero el diálogo de ajustes puede conmutar la casilla pedida.
+const MANIFIESTO_NUEVO = "<!-- build nuevo -->" + MANIFIESTO_FALSO;
+const shaNuevo = createHash("sha256").update(MANIFIESTO_NUEVO, "utf8").digest("hex");
 const carrera = await evaluar(`
   const permisos = await import("/permisos.js");
   const vp = await import("/vista-previa.js");
@@ -533,7 +538,7 @@ const carrera = await evaluar(`
   const idViejo = PREVIA_PANEL.identidadPermisos();
   permisos.guardarDecision(idViejo, ["android.permission.INTERNET"]);
   // La medición del SHA queda suspendida a propósito: el evento llega ANTES de que exista el id.
-  const bytesNuevos = new TextEncoder().encode("apk-build-nuevo");
+  const bytesNuevos = new TextEncoder().encode(${JSON.stringify(MANIFIESTO_NUEVO)});
   const bytesReal = window.hospedador.bytes;
   let resolverBytes;
   window.hospedador.bytes = () => new Promise((res) => { resolverBytes = res; });
@@ -759,6 +764,11 @@ comprueba("H2: Permitir relanza preview con --permiso del helper",
   !!helperDos && helperDos.argv[0] === "preview" &&
   (helperDos.banderas || []).includes("android.permission.BLUETOOTH_CONNECT"),
   JSON.stringify(helperDos && helperDos.argv));
+comprueba("H2: la relanzada helper conserva la ROM de la sesión y la apk correcta",
+  !!helperDos && helperDos.argv.indexOf("--rom") > 0 &&
+  !!helperDos.argv[helperDos.argv.indexOf("--rom") + 1] &&
+  helperDos.argv[helperDos.argv.length - 1] === "build/app.apk",
+  JSON.stringify(helperDos && helperDos.argv));
 comprueba("H2: la decisión helper no escribe ninguna clave en localStorage",
   !!helperDos && helperDos.claves.join(",") === helperDos.clavesAntes.join(",") &&
   helperDos.decision === null,
@@ -819,6 +829,60 @@ comprueba("H4: la petición normal sigue persistiendo su decisión",
   JSON.stringify(normalRound && normalRound.decision));
 comprueba("H4: la petición normal sigue deduplicando",
   !!normalRound && normalRound.reabrio === false);
+
+// Los JSON REALES que publica `apkc preview` con apps instaladas, no los objetos inventados arriba:
+// `oracle-chatbt.json` trae un `requestPermissions` entregado (petición normal) y `oracle-gestor.json`
+// trae un `canRead` denegado marcado como helper. El arnés debe abrir el diálogo correcto en cada
+// uno aunque la forma de `solicitudesPermisos` no sea la del `permiso` suelto de las fixtures.
+const ORACULOS = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web",
+  "apps-instaladas-rom");
+const chatbtReal = fs.readFileSync(path.join(ORACULOS, "oracle-chatbt.json"), "utf8");
+const gestorReal = fs.readFileSync(path.join(ORACULOS, "oracle-gestor.json"), "utf8");
+const reales = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  localStorage.clear();
+  if (dlg.open) dlg.close();
+  const forma = (texto) => {
+    const s = permisos.solicitudesDeModelo(JSON.parse(texto));
+    return s && { helper: s.helper, permisos: s.permisos, app: s.app };
+  };
+  const chat = forma(${JSON.stringify(chatbtReal)});
+  const gestor = forma(${JSON.stringify(gestorReal)});
+  const estadoDialogo = () => ({
+    abierto: dlg.open,
+    ayuda: !!document.getElementById("dialogo-peticion-permisos-helper"),
+    descrito: dlg.getAttribute("aria-describedby") || "",
+    permisos: [...document.querySelectorAll("#dialogo-peticion-permisos-lista code")]
+      .map((e) => e.textContent),
+  });
+  vp.pintarVistaPrevia(JSON.parse(${JSON.stringify(chatbtReal)}));
+  for (let i = 0; i < 120 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const chatDialogo = estadoDialogo();
+  if (dlg.open) dlg.close();
+  vp.pintarVistaPrevia(JSON.parse(${JSON.stringify(gestorReal)}));
+  for (let i = 0; i < 120 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  const gestorDialogo = estadoDialogo();
+  return { chat, gestor, chatDialogo, gestorDialogo };
+`);
+comprueba("R0: los JSON reales se leen con su forma verdadera (uno normal, uno helper)",
+  !!reales && reales.chat && reales.chat.helper === false &&
+  (reales.chat.permisos || []).includes("android.permission.BLUETOOTH_CONNECT") &&
+  !!reales.gestor && reales.gestor.helper === true &&
+  (reales.gestor.permisos || []).join(",") === "android.permission.READ_EXTERNAL_STORAGE",
+  JSON.stringify(reales && [reales.chat, reales.gestor]));
+comprueba("R1: el JSON real de chatbt abre un diálogo normal, sin texto de ayuda",
+  !!reales && reales.chatDialogo.abierto === true && reales.chatDialogo.ayuda === false &&
+  reales.chatDialogo.descrito === "dialogo-peticion-permisos-cuerpo" &&
+  reales.chatDialogo.permisos.includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(reales && reales.chatDialogo));
+comprueba("R2: el JSON real del Gestor abre el diálogo helper con su texto y su aria",
+  !!reales && reales.gestorDialogo.abierto === true && reales.gestorDialogo.ayuda === true &&
+  /dialogo-peticion-permisos-helper/.test(reales.gestorDialogo.descrito) &&
+  /dialogo-peticion-permisos-cuerpo/.test(reales.gestorDialogo.descrito) &&
+  reales.gestorDialogo.permisos.join(",") === "android.permission.READ_EXTERNAL_STORAGE",
+  JSON.stringify(reales && reales.gestorDialogo));
 
 console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado, capturaHelper].join(", "));
 const origenLimpio = detector.informar();

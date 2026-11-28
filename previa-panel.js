@@ -6730,6 +6730,10 @@ export function crearPreviaPanel({
     // el modelo CRUDO de `apkc preview`, sin reescalar: es lo que compara el launcher contra la
     // apertura directa. `modeloParaEmulador` cambia medidas y no sirve para esa comparación.
     modeloCrudo: () => modeloActual(),
+    // la ROM de las instaladas que viaja en el arranque de `preview`. El diálogo de peticiones la
+    // necesita para relanzar la respuesta de un helper con la MISMA sesión; sin ella el repintado
+    // volvería a la ROM sembrada. Es solo lectura: escribir la ROM sigue siendo trabajo del panel.
+    rutaRomDePrevia,
     // abre una ficha del registro de instaladas; la usa el launcher desde la vista Aplicaciones
     abrirFicha,
     // la misma entrada que el evento de arrastre, para que una prueba pueda soltar una apk con un

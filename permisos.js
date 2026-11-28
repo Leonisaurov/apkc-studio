@@ -323,14 +323,20 @@ async function aplicarDesdeAjustes(documento, solicitud, conceder) {
   if (!botonAjustes) return false;
   const ajustes = documento.getElementById("previa-permisos-dialogo") ||
     documento.getElementById("vista-permisos-dialogo");
+  // La apertura del diálogo de ajustes es asíncrona: el botón relee el manifiesto, rehidrata el
+  // conjunto de concedidos desde `localStorage` y solo al final pinta las casillas y abre el diálogo.
+  // Conmutar casillas de una apertura anterior antes de ese repintado dejaba la decisión nueva en el
+  // conjunto, que el manejador del botón sobrescribía acto seguido desde la decisión guardada. El
+  // `await` de `rutaRomDePrevia()` en el lanzamiento ensanchaba esa carrera y el argv salía con la
+  // decisión vieja (o sin ninguna). Se cierra si quedó abierto y se espera a la apertura NUEVA: en
+  // ese momento las casillas y el conjunto son ya los de esta corrida.
+  if (ajustes && ajustes.open) ajustes.close();
   botonAjustes.click();
-  // La apertura del diálogo de ajustes es asíncrona: relee el manifiesto antes de pintar casillas.
-  let cajas = [];
   for (let i = 0; i < 40; i++) {
-    cajas = ajustes ? [...ajustes.querySelectorAll(".previa-permisos-caja")] : [];
-    if (cajas.length) break;
+    if (ajustes && ajustes.open) break;
     await esperar(25);
   }
+  const cajas = ajustes ? [...ajustes.querySelectorAll(".previa-permisos-caja")] : [];
   let tocada = false;
   for (const caja of cajas) {
     if (!solicitud.permisos.includes(nombreDeCaja(caja))) continue;
@@ -441,11 +447,19 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
       : actuales.filter((p) => !solicitud.permisos.includes(p));
     const modelo = gestor && typeof gestor.modeloCrudo === "function" ? gestor.modeloCrudo() : null;
     const apk = (modelo && (modelo.apk || modelo.rutaApk)) || "build/app.apk";
+    // La ROM de las instaladas viaja en el arranque, no en los pasos de una sesión viva. Si el
+    // panel la expone se reutiliza LA MISMA ruta que usa `argvDePrevia`; sin ella el repintado de la
+    // respuesta caería en la ROM sembrada y la app volvería a pedir el permiso. Es solo la orden:
+    // la decisión helper sigue sin escribirse en `localStorage`.
+    const rom = gestor && typeof gestor.rutaRomDePrevia === "function"
+      ? await gestor.rutaRomDePrevia() : "";
+    const argv = ["preview", ...banderasPermisos(concedidos)];
+    if (typeof rom === "string" && rom) argv.push("--rom", rom);
+    argv.push(String(apk));
     const hospedador = typeof window === "undefined" ? null : window.hospedador;
     if (!hospedador || typeof hospedador.ejecutar !== "function") return false;
     try {
-      const resultado = await hospedador.ejecutar(
-        ["preview", ...banderasPermisos(concedidos), String(apk)]);
+      const resultado = await hospedador.ejecutar(argv);
       const salida = modeloDeSalida(resultado && resultado.consola);
       if (!salida) return false;
       ignorarSiguienteHelper = true;
