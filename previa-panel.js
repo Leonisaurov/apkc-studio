@@ -838,6 +838,16 @@ export function golpeEn(modelo, x, y) {
   return null;
 }
 
+// PRIORIDAD_MENU: el desplegable de la app se pinta encima de las filas que hay detrás y el
+// framework entrega el toque a lo que ve el usuario, no al contenedor más profundo. Se reconoce
+// por el prefijo declarado `id/menu_` del modelo —nunca por un texto ni por un idRef escrito a
+// mano— y solo gana sobre las filas sintéticas `id/list:N` que `vista-previa.js` inventa para el
+// adaptador. `rectsEscalados` ya descartó los nodos ocultos y los descendientes de un padre
+// invisible, así que todo candidato aquí está visible. Entre dos ítems del desplegable, o entre
+// dos vistas cualesquiera que no sean ese par, sigue mandando la profundidad de siempre.
+const esItemDeMenu = (id) => String(id || "").startsWith("id/menu_");
+const esFilaSintetica = (idRef) => /^id\/list:\d+$/.test(String(idRef || ""));
+
 // La vista que ATIENDE un clic en ese punto: la más profunda que además registró el listener. Un
 // toque sobre el hijo de un contenedor con `OnClickListener` sube hasta el contenedor, como el
 // reparto de eventos del framework; si ninguna de las que contienen el punto escucha, no hay clic.
@@ -847,7 +857,10 @@ export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
   for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
     if (!r.oyente || !r.idRef) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
-    if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
+    const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
+    const filaNoRoba = esFilaSintetica(r.idRef) && elegido && esItemDeMenu(elegido.id);
+    if (filaNoRoba) continue;
+    if (!elegido || ganaAlMenu || r.profundidad >= elegido.profundidad) elegido = r;
   }
   return elegido;
 }
