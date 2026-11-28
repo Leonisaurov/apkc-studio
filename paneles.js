@@ -171,6 +171,29 @@ export function siguienteZ(z) {
   return Math.min(19, (Number.isFinite(z) ? Math.round(z) : 0) + 1);
 }
 
+// Banda de las ventanas flotantes de la página: la miniatura de vista previa y las dos capas
+// desprendidas del registro. Va de 45 a 90, por encima de la banda de módulos (40-59) y por
+// debajo de la nav móvil (95); el aviso de conflicto se coloca en 97 y los diálogos nativos
+// viven en la capa superior del navegador. A diferencia de los módulos, aquí el foco reordena.
+export const Z_FLOTANTE_MIN = 45;
+export const Z_FLOTANTE_MAX = 90;
+export function siguienteZFlotante(z) {
+  const n = Number.isFinite(z) ? Math.round(z) : Z_FLOTANTE_MIN - 1;
+  return n >= Z_FLOTANTE_MAX ? Z_FLOTANTE_MIN : n + 1;
+}
+// Mapa `nombre -> z` con `enfocado` arriba del todo. Reordenar en vez de dejar crecer un
+// contador suelto evita que, al llegar al tope y dar la vuelta, una ventana antigua se quede
+// por encima de la que acaba de recibir el foco. Solo calcula números: no toca el DOM.
+export function ordenZFlotantes(nombres, enfocado) {
+  const lista = Array.isArray(nombres) ? nombres.filter((n) => typeof n === "string") : [];
+  const orden = enfocado && lista.includes(enfocado)
+    ? [...lista.filter((n) => n !== enfocado), enfocado] : [...lista];
+  const base = Math.max(Z_FLOTANTE_MIN, Z_FLOTANTE_MAX - Math.max(0, orden.length - 1));
+  const salida = {};
+  orden.forEach((nombre, i) => { salida[nombre] = base + i; });
+  return salida;
+}
+
 // Estado inicial de un módulo. La geometría preferida es pequeña y el modo es flotante.
 export function estadoInicial(id = "", z = 1) {
   return {

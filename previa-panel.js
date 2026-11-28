@@ -59,7 +59,7 @@ import {
   ANCHO_POR_DEFECTO, ANCHO_MINIMO, ANCHO_MAXIMO, ALTO_MINIMO, LADO_POR_DEFECTO, LADO_MINIMO,
   LADO_ALTO_MINIMO, BORDES, BORDE_POR_DEFECTO, medidaValida, numeroOpcional, cajaRedimensionada,
   cajaAcoplada, MODULOS, instanciaModulo, reducirPanel, clavesDePanel, estadoDePreferencia,
-  preferenciaDeEstado, siguienteZ,
+  preferenciaDeEstado, siguienteZ, ordenZFlotantes,
 } from "./paneles.js";
 
 // Persistencia de la vista dividida. Son preferencias de esta ventana, no del proyecto.
@@ -884,9 +884,26 @@ export function reiniciaPulsos({ pulsando, modelo, modeloDeClics } = {}) {
   return modelo == null || modelo !== modeloDeClics;
 }
 
+// La miniatura es preferencia de ESTA ventana, no del origen: antes sus claves vivían en
+// `localStorage`, así que una ventana móvil escribía su defecto `activo` y una ventana de
+// escritorio lo heredaba al recargar, además de pisarse la escritura sin aviso. `sessionStorage`
+// está aislado por pestaña y sobrevive a la recarga de esa pestaña, que es justo el contrato.
+// Se conservan los nombres `apkc-studio/previa-flotante*`; no se lee el valor viejo de
+// `localStorage` para que el defecto dependiente del ancho no se herede entre ventanas.
+const CLAVES_FLOTANTE = new Set([
+  CLAVE_FLOTANTE, CLAVE_FLOTANTE_MODO, CLAVE_FLOTANTE_OPACIDAD,
+  CLAVE_FLOTANTE_TAMANO, CLAVE_FLOTANTE_POSICION,
+]);
+
+function almacenDe(clave) {
+  if (CLAVES_FLOTANTE.has(clave) && typeof sessionStorage !== "undefined") return sessionStorage;
+  return typeof localStorage !== "undefined" ? localStorage : null;
+}
+
 function leerClave(clave, respaldo) {
   try {
-    const valor = localStorage.getItem(clave);
+    const almacen = almacenDe(clave);
+    const valor = almacen ? almacen.getItem(clave) : null;
     return valor === null ? respaldo : valor;
   } catch (e) {
     return respaldo;
@@ -894,11 +911,17 @@ function leerClave(clave, respaldo) {
 }
 
 function guardarClave(clave, valor) {
-  try { localStorage.setItem(clave, String(valor)); } catch (e) { /* preferencia, no dato */ }
+  try {
+    const almacen = almacenDe(clave);
+    if (almacen) almacen.setItem(clave, String(valor));
+  } catch (e) { /* preferencia, no dato */ }
 }
 
 function borrarClave(clave) {
-  try { localStorage.removeItem(clave); } catch (e) { /* preferencia, no dato */ }
+  try {
+    const almacen = almacenDe(clave);
+    if (almacen) almacen.removeItem(clave);
+  } catch (e) { /* preferencia, no dato */ }
 }
 
 // El tamaño elegido: un preset de `PANTALLAS` o un par ancho×alto en dp. Se guarda como JSON para
@@ -1308,6 +1331,30 @@ export function crearPreviaPanel({
       contenedor.style.setProperty("--z", String(contadorZ));
     }
     return contadorZ;
+  }
+  // Banda compartida de las ventanas flotantes: miniatura y las dos capas del registro compiten
+  // en 45-90. El foco (toque primario o teclado) solo reescribe `z-index` en línea: no mueve la
+  // ventana, no cambia su contenido y no escribe en OPFS, en `estadoPestana` ni en `#codigo`.
+  const ventanasFlotantes = new Map();
+  function registrarFlotante(nombre, nodo) {
+    if (nodo) ventanasFlotantes.set(nombre, nodo);
+  }
+  function enfocarFlotante(nombre) {
+    if (!ventanasFlotantes.has(nombre)) return;
+    const z = ordenZFlotantes([...ventanasFlotantes.keys()], nombre);
+    for (const [otro, valor] of Object.entries(z)) {
+      const nodo = ventanasFlotantes.get(otro);
+      if (nodo) nodo.style.zIndex = String(valor);
+    }
+  }
+  function conectarEnfoqueFlotante(nombre, nodo) {
+    if (!nodo) return;
+    registrarFlotante(nombre, nodo);
+    nodo.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      enfocarFlotante(nombre);
+    });
+    nodo.addEventListener("focus", () => enfocarFlotante(nombre));
   }
   const completa = { panel: false, vista: false };
   // Modo teléfono: la clase `.modo-telefono` en <html> es el camino robusto (móvil donde la
@@ -1982,6 +2029,9 @@ export function crearPreviaPanel({
     }
     // el modo editar no existe sobre el emulador con eventos: cambiar de lectura lo apaga
     if (modo === "render" && editando) aplicarEditable(false);
+    // `vivo` es la vista previa dibujada del layout y `render` el emulador con eventos: los dos
+    // grupos van en ese orden (botón y sección). No inverterlos: el botón «Vista previa» llama a
+    // `aplicarModo("vivo")` y el «Emulador» a `aplicarModo("render")`, igual que el modo editar.
     const grupos = [
       { botones: ["previa-modo-vivo", "previa-modo-render"], secciones: ["previa-vivo", "previa-render"] },
       { botones: ["vista-modo-previa", "vista-modo-emulador"], secciones: ["vista-layout", "vista-emulador"] },
@@ -1994,10 +2044,10 @@ export function crearPreviaPanel({
         boton.setAttribute("aria-selected", String(activo));
         boton.tabIndex = activo ? 0 : -1;
       }
-      const seccionVivo = el(grupo.secciones[0]);
-      const seccionRender = el(grupo.secciones[1]);
-      if (seccionVivo) seccionVivo.hidden = modo !== "vivo";
-      if (seccionRender) seccionRender.hidden = modo !== "render";
+      const seccionLayout = el(grupo.secciones[0]);
+      const seccionEmulador = el(grupo.secciones[1]);
+      if (seccionLayout) seccionLayout.hidden = modo !== "vivo";
+      if (seccionEmulador) seccionEmulador.hidden = modo !== "render";
     }
     // el registro del panel es una capa: si estaba oculto en Vista previa y aún no tenía caja, se
     // coloca ahora que el emulador se ve; si ya tenía posición, solo se reacota a la ventana
@@ -3558,6 +3608,7 @@ export function crearPreviaPanel({
     const estado = f.estado;
     const contenedor = f.contenedor();
     if (!contenedor) return;
+    conectarEnfoqueFlotante(nombre, contenedor);
     const asa = el(f.ids.asidero);
     if (!asa) return;
     const cabecera = contenedor.querySelector(".previa-inspector-cab");
@@ -5888,21 +5939,22 @@ export function crearPreviaPanel({
   }
 
   // Atajos del DISEÑADOR. Solo con el lápiz encendido y con el foco dentro del panel de la vista
-  // previa (canvas, ficha, paleta) o en el cuerpo: ahí Ctrl+Z no debe llegar al historial de texto
-  // del editor de código (ni al undo nativo del navegador, que reescribía el XML a espaldas del
-  // modelo). Con el foco en el editor de código o en la búsqueda, la combinación es suya.
+  // previa (canvas, ficha, paleta), de la miniatura flotante (hija directa de `body`) o en el
+  // cuerpo: ahí Ctrl+Z no debe llegar al historial de texto del editor de código (ni al undo
+  // nativo del navegador, que reescribía el XML a espaldas del modelo). Con el foco en el editor
+  // de código o en la búsqueda, la combinación es suya. Un solo escucha en el documento: la
+  // superficie se decide con `closest`, sin añadir otro listener por ventana.
   function conectarAtajosDiseno() {
+    const enDiseno = (nodo) => !!(nodo && typeof nodo.closest === "function" &&
+      nodo.closest("#previa-lateral, #previa-flotante"));
     document.addEventListener("keydown", (e) => {
       if (!editando || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       const tecla = String(e.key || "").toLowerCase();
       if (tecla !== "z" && tecla !== "y") return;
       const destino = e.target;
-      const enPanel = destino && typeof destino.closest === "function" &&
-        !!destino.closest("#previa-lateral");
+      const enPanel = enDiseno(destino);
       const enCuerpo = destino === document.body || destino === document.documentElement;
-      const activo = document.activeElement;
-      const focoEnPanel = activo && typeof activo.closest === "function" &&
-        !!activo.closest("#previa-lateral");
+      const focoEnPanel = enDiseno(document.activeElement);
       if (!enPanel && !enCuerpo && !focoEnPanel) return;
       e.preventDefault();
       e.stopPropagation();
@@ -6025,7 +6077,8 @@ export function crearPreviaPanel({
   // corrupta no gana; cae al defecto igual que en `temas.js`.
   function leerDeLista(clave, permitidos, defecto) {
     try {
-      const valor = localStorage.getItem(clave);
+      const almacen = almacenDe(clave);
+      const valor = almacen ? almacen.getItem(clave) : null;
       return valor !== null && Object.hasOwn(permitidos, valor) ? valor : defecto;
     } catch (e) {
       return defecto;
@@ -6118,7 +6171,8 @@ export function crearPreviaPanel({
     if (flotanteActivo && !flotanteMinimizado) pintarVivo();
   }
 
-  function conectarFlotante() {
+  function conectarMiniatura() {
+    conectarEnfoqueFlotante("miniatura", el("previa-flotante"));
     const alternar = el("previa-flotante-alternar");
     if (alternar) alternar.addEventListener("click", () => {
       flotanteActivo = !flotanteActivo;
@@ -6173,6 +6227,9 @@ export function crearPreviaPanel({
       // El asa también es un botón: con el foco, las flechas mueven la miniatura por el mismo
       // helper acotado que el puntero, sin exigir arrastrar.
       asa.addEventListener("keydown", (e) => {
+        // Ctrl/Alt/Meta pertenecen a los atajos globales: no mover la miniatura ni cancelar
+        // la navegación nativa. Mayús no se filtra porque no modifica esta acción.
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
         flotanteDesplazamiento += e.key === "ArrowLeft" ? 8 : -8;
@@ -6190,6 +6247,8 @@ export function crearPreviaPanel({
         e.preventDefault();
       });
       esquina.addEventListener("keydown", (e) => {
+        // Mayús es el modificador documentado de la opacidad; Ctrl/Alt/Meta se dejan pasar.
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
           e.preventDefault();
           const claves = Object.keys(OPACIDADES_FLOTANTES);
@@ -6318,10 +6377,12 @@ export function crearPreviaPanel({
     conectarEntrada();
     conectarCanvas("previa-lateral-canvas");
     conectarCanvas("vista-previa");
-    conectarFlotante();
+    conectarMiniatura();
     montarCampoTexto();
     conectarEditable();
     conectarControles();
+    // orden inicial de la banda: la miniatura nace encima de las dos capas del registro
+    enfocarFlotante("miniatura");
     montarMenuDeOpciones();
     montarPermisos();
     montarControlIntercambio();

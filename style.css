@@ -2631,6 +2631,11 @@ pre {
   z-index: calc(40 + var(--z, 0));
   box-shadow: 0 8px 22px rgba(0, 0, 0, .38);
 }
+/* El editor es una superficie base, no una ventana arrastrable: conserva `.modulo` para la
+   sombra y el contorno de selección, pero no debe competir en la banda 40-59. Con `--z` alto
+   su z llegaba a 80 y tapaba la vista flotante y el registro del panel. Con `auto` deja de crear
+   contexto de apilamiento y sus capas internas (z 1-4) quedan bajo esas ventanas. */
+.editor.modulo { z-index: auto; }
 .modulo.seleccionado { outline: 2px solid var(--acento); outline-offset: 1px; }
 .modulo.seleccionado > .modulo-cab { background: var(--acento2); }
 .modulo-cab {
@@ -3767,7 +3772,22 @@ pre {
     padding: 2px 8px;
     border-radius: 0;
     box-sizing: border-box;
+    /* Los huecos entre controles dejan pasar el toque al lienzo; solo los controles reales
+       lo reciben. Los objetivos de 44 px y el desplazamiento horizontal no cambian. */
+    pointer-events: none;
   }
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-campo,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-campo input,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-campo select,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-avanzado,
+  html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles
+    .previa-control-avanzado * { pointer-events: auto; }
   html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control,
   html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control-campo input,
   html.pantallas-movil[data-movil-superficie="vista"] #vista-emulador-controles .previa-control-campo select {
@@ -3937,10 +3957,16 @@ pre {
   inline-size: 100%;
   block-size: 100%;
   background: var(--superficie);
-  /* En modo mirar el canvas no toca el documento; el contenedor sigue recibiendo los gestos
-     de asa, minimizar, cerrar y esquina. */
   pointer-events: none;
 }
+/* En modo mirar la miniatura es solo una ventana de observación: todo su rectángulo deja pasar
+   el toque al emulador que hay debajo. Solo los controles reales lo aceptan, para no perder
+   arrastrar, minimizar, cerrar ni cambiar el tamaño. En modo editar el canvas vuelve a pulsarse. */
+#previa-flotante:not(.editando) { pointer-events: none; }
+#previa-flotante:not(.editando) .previa-flotante-cab button,
+#previa-flotante:not(.editando) #previa-flotante-asa,
+#previa-flotante:not(.editando) #previa-flotante-esquina { pointer-events: auto; }
+#previa-flotante.editando { pointer-events: auto; }
 #previa-flotante.editando #previa-flotante-canvas { pointer-events: auto; cursor: crosshair; }
 #previa-flotante-esquina {
   position: absolute;
@@ -3972,6 +3998,7 @@ html.modo-telefono #previa-flotante { display: none !important; }
   #previa-flotante .previa-flotante-cab button,
   #previa-flotante-esquina { min-inline-size: 44px; min-block-size: 44px; }
 }
-/* El aviso de conflicto entre ventanas gana a la flotante: es una decisión del usuario y no
-   puede quedar tapada por una opción de vista previa. */
-#conflicto-aviso { position: relative; z-index: 46; }
+/* El aviso de conflicto entre ventanas gana a cualquier flotante (banda 45-90): es una decisión
+   del usuario y no puede quedar tapada por una opción de vista previa. La nav móvil sigue en 95
+   y los diálogos nativos viven en la capa superior del navegador. */
+#conflicto-aviso { position: relative; z-index: 97; }
