@@ -327,14 +327,31 @@ export async function inflarConTope(bytes, tope, nombre) {
     }
     const indice = await cargarJar();
     // Un nombre cualificado elige la entrada exacta del jar; uno simple, la preferida. Así
-    // `Manifest.` no acaba en los métodos de `java.util.jar.Manifest` por el orden del zip.
+    // `Manifest.` no acaba en los métodos de `java.util.jar.Manifest` por el orden del zip, y
+    // `java.util.Date` (paquete conservado por `tipoDeVariable`) no cae en los de `java.sql.Date`
+    // por la preferencia alfabética entre dos clases con la misma prioridad.
+    const cualificado = ctx.clase.includes(".");
     const simple = ctx.clase.slice(ctx.clase.lastIndexOf(".") + 1);
-    const entrada = indice.rutas.get(ctx.clase) || indice.clases.get(ctx.clase) ||
-      indice.clases.get(simple);
-    if (!entrada) return { estado: `sin ${ctx.clase} en el android.jar`, lista: [] };
+    const entrada = cualificado
+      ? indice.rutas.get(ctx.clase)
+      : indice.clases.get(ctx.clase);
+    if (!entrada) {
+      // Sin la clase exacta no se adivina otra: se ofrecen las alternativas cualificadas del
+      // mismo nombre simple en vez de caer al orden alfabético del zip.
+      const alternativas = (indice.porSimple.get(simple) || []).map((e) => e.ruta).sort();
+      return {
+        estado: `sin ${ctx.clase} en el android.jar` +
+          (alternativas.length ? " · alternativas: " + alternativas.join(", ") : ""),
+        lista: [],
+      };
+    }
     const lista = await metodosDe(entrada, indice);
     lista.sort((a, b) => a.texto.localeCompare(b.texto));
-    return { estado: `métodos de ${entrada.ruta} · ${lista.length}`, lista };
+    // Con un nombre simple ambiguo se dice qué otra clase comparte nombre, para que se pueda
+    // cualificar la declaración en vez de aceptar en silencio la preferencia alfabética.
+    const mismos = cualificado ? [] : (indice.porSimple.get(simple) || []).map((e) => e.ruta).sort();
+    const nota = mismos.length > 1 ? " · también " + mismos.join(", ") : "";
+    return { estado: `métodos de ${entrada.ruta} · ${lista.length}${nota}`, lista };
   }
 
   // ---- pintar -------------------------------------------------------------------------

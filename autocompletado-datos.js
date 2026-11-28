@@ -53,17 +53,22 @@ function recursosDeRutas(rutas, tipos) {
   return destino;
 }
 
-// Los comentarios XML no son marcado: se tapan con espacios (conservando los saltos de línea)
-// antes de buscar declaraciones. Sin esto un `<string name="fantasma">` dentro de `<!-- … -->`
-// entraba en `R.string.` y un `@+id/fantasma` comentado entraba en `R.id.`. El texto se recorre
-// una sola vez y se devuelve con la misma longitud, así que los índices siguen siendo válidos.
+// Los comentarios XML y el contenido de `<![CDATA[ … ]]>` no son marcado: se tapan con espacios
+// (conservando los saltos de línea) antes de buscar declaraciones. Sin esto un `<string
+// name="fantasma">` dentro de un comentario o de un CDATA entraba en `R.string.` y un
+// `@+id/fantasma` ahí dentro entraba en `R.id.`. `xml-editor.js` ya trata el CDATA como texto;
+// aquí se aplica el mismo contrato para que el barrido y el linter no discrepen. El texto se
+// recorre una sola vez y se devuelve con la misma longitud, así que los índices siguen siendo
+// válidos.
 function sinComentariosXml(texto) {
   const fuente = String(texto || "");
   const salida = fuente.split("");
   let i = 0;
   while (i < fuente.length) {
-    if (!fuente.startsWith("<!--", i)) { i++; continue; }
-    const cierre = fuente.indexOf("-->", i + 4);
+    const esComentario = fuente.startsWith("<!--", i);
+    const esCdata = !esComentario && fuente.startsWith("<![CDATA[", i);
+    if (!esComentario && !esCdata) { i++; continue; }
+    const cierre = fuente.indexOf(esComentario ? "-->" : "]]>", i + (esComentario ? 4 : 9));
     const fin = cierre < 0 ? fuente.length : cierre + 3;
     for (let j = i; j < fin; j++) {
       if (fuente[j] !== "\n" && fuente[j] !== "\r") salida[j] = " ";
@@ -476,9 +481,23 @@ function tipoDeVariable(texto, nombre, hasta) {
       re.lastIndex = 0;
       while ((m = re.exec(tramo))) {
         if (m[2] === nombre) tipo = m[1];
+        // Los declaradores que siguen a una coma comparten el tipo: `TextView a, v;` declara
+        // también `v`. Se mira solo hasta el `;` de esta sentencia para no robar el tipo de una
+        // declaración posterior (`TextView a, v; Button b;`).
+        const fin = tramo.indexOf(";", m.index);
+        const cola = tramo.slice(m.index + m[0].length, fin < 0 ? tramo.length : fin);
+        for (const d of cola.matchAll(/,\s*([a-z_$][\w$]*)\s*(?=[=;,):]|$)/g)) {
+          if (d[1] === nombre) tipo = m[1];
+        }
       }
     }
-    if (tipo) return tipo.slice(tipo.lastIndexOf(".") + 1);
+    if (tipo) {
+      // Los tipos del framework (`android.*`) se devuelven simples: el índice del jar ya los
+      // prefiere sin ambigüedad (prioridad 0), así que recortar el paquete no pierde información.
+      // Cualquier otro paquete se conserva: `java.util.Date` debe resolverse a esa clase exacta
+      // y no a `java.sql.Date` por el orden alfabético entre dos clases con la misma prioridad.
+      return tipo.startsWith("android.") ? tipo.slice(tipo.lastIndexOf(".") + 1) : tipo;
+    }
   }
   return null;
 }
