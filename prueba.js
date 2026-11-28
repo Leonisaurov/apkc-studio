@@ -8314,6 +8314,144 @@ public final class R {
     console.log("tareas (fixture): sin APKC/APK_TAREAS, se omite");
   }
 
+  // Fidelidad de casilla, radio e interruptor contra el fixture del cell
+  // (`arnes-widgets-fieles/fixture/`). El modelo es el que imprime `apkc preview` sobre esa apk
+  // (`modelo.json` del arnés); `cell-widgets.png` y `pintor-widgets.png` fijan tres exigencias: la
+  // pista del Switch no se pinta encima de «Wi-Fi», la etiqueta larga sigue en un renglón donde ART
+  // la mantiene en uno, y la marca usa el acento #4e5c7f, no la tinta #30323a del tema.
+  {
+    const modeloWidgets = {
+      pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 11,
+      raiz: { tipo: "LinearLayout", ancho: "match_parent", alto: "match_parent", visible: true,
+        fondo: "#ffffff", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+          { tipo: "TextView", id: "id/titulo", texto: "Widgets fieles", ancho: "match_parent",
+            alto: "wrap_content", rect: { x: 0, y: 0, ancho: 360, alto: 24 } },
+          { tipo: "CheckBox", id: "id/cb_corta", texto: "Sí", marcado: true,
+            ancho: "wrap_content", alto: "wrap_content", rect: { x: 0, y: 24, ancho: 32, alto: 24 } },
+          { tipo: "CheckBox", id: "id/cb_larga",
+            texto: "Aceptar los términos y condiciones de uso y privacidad de esta aplicación",
+            marcado: false, ancho: "match_parent", alto: "wrap_content",
+            rect: { x: 0, y: 48, ancho: 360, alto: 24 } },
+          { tipo: "RadioGroup", id: "id/grupo", ancho: "match_parent", alto: "wrap_content",
+            rect: { x: 0, y: 72, ancho: 360, alto: 48 }, hijos: [
+              { tipo: "RadioButton", id: "id/rb_corta", texto: "No", marcado: false,
+                ancho: "wrap_content", alto: "wrap_content",
+                rect: { x: 0, y: 72, ancho: 32, alto: 24 } },
+              { tipo: "RadioButton", id: "id/rb_larga",
+                texto: "Opción larga con etiqueta que ocupa casi toda la pantalla", marcado: true,
+                ancho: "match_parent", alto: "wrap_content",
+                rect: { x: 0, y: 96, ancho: 360, alto: 24 } },
+            ] },
+          { tipo: "Switch", id: "id/sw_corta", texto: "Wi-Fi", marcado: true,
+            ancho: "wrap_content", alto: "wrap_content", rect: { x: 0, y: 120, ancho: 56, alto: 24 } },
+          { tipo: "Switch", id: "id/sw_larga",
+            texto: "Activar la sincronización automática de datos en segundo plano", marcado: true,
+            ancho: "match_parent", alto: "wrap_content", rect: { x: 0, y: 144, ancho: 360, alto: 24 } },
+          { tipo: "ToggleButton", id: "id/tg_corta", texto: "Sí", marcado: true,
+            ancho: "wrap_content", alto: "wrap_content", rect: { x: 0, y: 168, ancho: 32, alto: 24 } },
+          { tipo: "ToggleButton", id: "id/tg_larga", texto: "Activado con una etiqueta bastante larga",
+            marcado: true, ancho: "match_parent", alto: "wrap_content",
+            rect: { x: 0, y: 192, ancho: 360, alto: 24 } },
+        ] },
+    };
+    // `cell-widgets.png` mide 960×640 px a densidad 1, y ahí ART deja las etiquetas largas en un
+    // renglón; el JSON publica 360 dp. Se adapta solo la anchura del framebuffer, sin tocar ids,
+    // textos, estados ni etiquetas, que son lo que se compara con la captura.
+    const modeloCell = JSON.parse(JSON.stringify(modeloWidgets));
+    modeloCell.pantalla.ancho = 960;
+    (function ensanchar(nodo) {
+      if (nodo.rect && nodo.rect.ancho === 360) nodo.rect.ancho = 960;
+      for (const hijo of nodo.hijos || []) ensanchar(hijo);
+    })(modeloCell.raiz);
+    const FACTOR_GLIFO = 0.58;
+    const anchoDe = (texto, fuente) => texto.length *
+      Number(/(\d+(?:\.\d+)?)px/.exec(fuente)[1]) * FACTOR_GLIFO;
+    function lienzoWidgets() {
+      const llamadas = [];
+      const destino = { font: "" };
+      const ctx = new Proxy(destino, {
+        get(t, propiedad) {
+          if (propiedad === "measureText") return (texto) => {
+            const px = Number(/(\d+(?:\.\d+)?)px/.exec(t.font)[1]);
+            return { width: texto.length * px * FACTOR_GLIFO, fontBoundingBoxAscent: px * 0.8,
+              fontBoundingBoxDescent: px * 0.2 };
+          };
+          if (propiedad === "fillText") return (...args) => {
+            llamadas.push({ tipo: "metodo", nombre: "fillText", args, fuente: t.font });
+          };
+          if (propiedad in t) return t[propiedad];
+          return (...args) => { llamadas.push({ tipo: "metodo", nombre: String(propiedad), args }); };
+        },
+        set(t, propiedad, valor) {
+          llamadas.push({ tipo: "propiedad", nombre: String(propiedad), valor });
+          t[propiedad] = valor;
+          return true;
+        },
+      });
+      const canvas = { width: 0, height: 0, clientWidth: 960, clientHeight: 640, dataset: {},
+        getContext: () => ctx };
+      return { canvas, llamadas };
+    }
+    const { canvas, llamadas } = lienzoWidgets();
+    const pintado = vistaPrevia.pintarModelo(canvas, modeloCell, { ancho: 960, alto: 640 });
+    if (!pintado || pintado.valida !== true) {
+      mal("el modelo del fixture de widgets no se pinta a la anchura del cell");
+    }
+    // 1. la pista aislada: el último glifo de «Wi-Fi» debe acabar ANTES de que empiece la pista.
+    const wifi = llamadas.find((c) => c.tipo === "metodo" && c.nombre === "fillText" &&
+      c.args[0] === "Wi-Fi");
+    const pista = llamadas.find((c) => c.tipo === "metodo" && c.nombre === "roundRect" &&
+      c.args[1] > 119 && c.args[1] < 144 && Math.abs(c.args[4] - 9) < 0.01);
+    if (!wifi || !pista || wifi.args[1] + anchoDe(wifi.args[0], wifi.fuente) > pista.args[0]) {
+      mal("la pista del Switch solapa la etiqueta «Wi-Fi»: " + JSON.stringify({
+        texto: wifi && wifi.args, pista: pista && pista.args }));
+    }
+    // 2. las etiquetas largas del fixture no se parten donde ART las deja en un solo renglón. El
+    // RadioButton entra en la regla de botón (el pintador lo mide aparte), así que su comprobación
+    // se hace sobre el texto que realmente llega al canvas, no sobre `modeloConLineas`.
+    const preparado = vistaPrevia.modeloConLineas(canvas.getContext("2d"), modeloCell, 960, 640);
+    for (const id of ["id/cb_larga", "id/sw_larga"]) {
+      const nodo = vistaPrevia.nodosAplanados(preparado).find((x) => x.nodo.id === id);
+      if (!nodo || !nodo.nodo.lineas || nodo.nodo.lineas.length !== 1) {
+        mal(id + ": la etiqueta larga se parte en renglones donde el cell la mantiene en uno: " +
+          JSON.stringify(nodo && nodo.nodo.lineas));
+      }
+    }
+    const nodosFixture = vistaPrevia.nodosAplanados(modeloCell);
+    for (const id of ["id/cb_larga", "id/rb_larga", "id/sw_larga"]) {
+      const nodo = nodosFixture.find((x) => x.nodo.id === id);
+      const texto = nodo && vistaPrevia.textoDeNodo(nodo.nodo);
+      const pintadoEntero = !!texto && llamadas.some((c) => c.tipo === "metodo" &&
+        c.nombre === "fillText" && (c.args[0] === texto || c.args[0] === texto.toUpperCase()));
+      if (!pintadoEntero) mal(id + ": la etiqueta larga no llega entera al canvas del cell");
+    }
+    // 3. la tinta de la marca es el acento medido del cell, no el texto del tema.
+    const indicePista = llamadas.findIndex((c) => c === pista);
+    if (indicePista < 0 || estiloAntes(llamadas, indicePista, "strokeStyle") !== "#4e5c7f") {
+      mal("la pista del Switch no se tracea con el acento #4e5c7f del cell");
+    }
+    const indiceCasilla = llamadas.findIndex((c) => c.tipo === "metodo" && c.nombre === "strokeRect" &&
+      Math.abs(c.args[0] - 1.5) < 0.01 && Math.abs(c.args[1] - 27.5) < 0.01);
+    if (indiceCasilla < 0 || estiloAntes(llamadas, indiceCasilla, "strokeStyle") !== "#4e5c7f") {
+      mal("la casilla no se tracea con el acento #4e5c7f del cell");
+    }
+    // El estado `marcado` solo cambia la marca: ni la posición ni el reparto del texto se mueven.
+    const sinMarca = JSON.parse(JSON.stringify(modeloCell));
+    (function quitar(nodo) {
+      if (nodo.id === "id/sw_corta") delete nodo.marcado;
+      for (const hijo of nodo.hijos || []) quitar(hijo);
+    })(sinMarca.raiz);
+    const otro = lienzoWidgets();
+    vistaPrevia.pintarModelo(otro.canvas, sinMarca, { ancho: 960, alto: 640 });
+    const textoDe = (x) => x.llamadas.filter((c) => c.tipo === "metodo" && c.nombre === "fillText")
+      .map((c) => JSON.stringify([c.args[0], c.args[1]]));
+    if (JSON.stringify(textoDe({ llamadas })) !== JSON.stringify(textoDe(otro))) {
+      mal("marcar el Switch desplaza o reparte la etiqueta fuera del widget");
+    }
+    console.log("widgets del cell (fixture): " + JSON.stringify({
+      pista: pista && pista.args[0], etiqueta: wifi && wifi.args[1], acento: "#4e5c7f" }));
+  }
+
   // La UI y la ROM no pueden divergir: las rutas que enseña el diálogo salen del rom.json real.
   // En un worktree con el submódulo sin materializar no hay oráculo: se omite, no se inventa uno.
   const rutaRomOraculo = path.join(__dirname, "apkc-emulador", "rom.json");

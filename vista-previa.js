@@ -26,6 +26,11 @@ const NODOS_MAXIMOS = 512;
 // `Widget.Material.Button` sale #d6d7d7. Son del tema de la APP, no del editor: el lienzo
 // representa la pantalla del teléfono aunque quien lo mire esté en tema oscuro.
 const TEMA_APARATO = { fondo: "#ffffff", texto: "#30323a", boton: "#d6d7d7" };
+// El acento de los widgets marcables, medido en `cell-widgets.png` (`~/.cache/apkc-web/widgets-fieles/`):
+// la marca del CheckBox y del RadioButton y el pulgar del Switch son #4E5C7F, no la tinta del texto
+// (#30323a). Es una constante del tema del cell, no un color que el layout declare ni uno que el
+// modelo publique; por eso no sale de `tema.texto`.
+const ACENTO_MARCA = "#4e5c7f";
 // Paleta de la LISTA del cell, medida en `apkshare-virtual.png`: el renglón del adaptador pinta
 // #333333, la tinta es #eeeeee y la línea entre renglones #3f3f3f (la regla `divisorDe` ya
 // verificada sobre #333333). Es una regla de PINTURA DE LISTA, no del tema de la pantalla: la
@@ -92,13 +97,21 @@ function geometriaMarca(r, escala) {
     const ancho = Math.min(34 * escala, r.ancho - r.relleno.der * escala - 2 * borde);
     if (ancho < alto) return null;
     const x = r.x + r.ancho - r.relleno.der * escala - ancho - borde;
-    // El interruptor va a la derecha, como en un Switch del framework: la etiqueta conserva su
-    // posición y la pista no roba sitio al texto.
-    return { forma, x, y, ancho, alto, borde, hueco: 0 };
+    // El interruptor va a la derecha, como en un Switch del framework, pero SU pista también
+    // reserva sitio: en el cell la etiqueta «Wi-Fi» termina antes de que empiece la pista y las dos
+    // trazas no se solapan. `hueco` mide la pista más una separación de 8 dp; se descuenta al medir
+    // el texto y se suma al ancho natural de la caja cuando el layout es `wrap_content`, nunca a la
+    // posición de la etiqueta (que va a la izquierda y no debe cruzar la pista).
+    return { forma, x, y, ancho, alto, borde, hueco: ancho + 8 * escala };
   }
   const ancho = Math.min((forma === "marca" ? 14 : 18) * escala, r.ancho - 2 * borde);
   const x = r.x + r.relleno.izq * escala + borde;
-  return { forma, x, y, ancho, alto, borde, hueco: ancho + (forma === "marca" ? 4 : 6) * escala };
+  // En el cell la casilla y el círculo dejan ~9 dp hasta la etiqueta (antes se usaban 6 dp y la
+  // tinta quedaba demasiado junta al glifo). El CheckedTextView conserva su separación de 4 dp y
+  // el ToggleButton la suya: el encargo solo mide casilla y radio.
+  const separacion = (forma === "casilla" || forma === "circulo") ? 9
+    : (forma === "marca" ? 4 : 6);
+  return { forma, x, y, ancho, alto, borde, hueco: ancho + separacion * escala };
 }
 
 function pintarGancho(ctx, x, y, ancho, alto, tinta, grosor) {
@@ -1270,7 +1283,11 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     // ensanchamos el rect en dp para que el último glifo no quede cortado por el clip.
     if ((creceAncho || disponibleDp !== undefined && disponibleDp !== null) &&
         medida.medido && medida.ancho !== null) {
-      const anchoNatural = (medida.ancho + (relleno.izq + relleno.der) * unidad) / unidad;
+      // `huecoMarca` entra en el ancho natural: sin él un Switch `wrap_content` se queda con el
+      // rect estrecho que estima `apkc preview`, la pista se dibuja encima de la etiqueta y el
+      // único sitio libre era recortar «Wi-Fi». Crecer la caja reserva la pista sin mover la tinta.
+      const anchoNatural = (medida.ancho + huecoMarca +
+        (relleno.izq + relleno.der) * unidad) / unidad;
       const tope = disponibleDp !== undefined && disponibleDp !== null && disponibleDp > 0
         ? disponibleDp : Infinity;
       if (anchoNatural > anchoDp + 0.001) {
@@ -2218,7 +2235,13 @@ export function pintarModelo(canvas, modelo, medir) {
       const hueco = Number.isFinite(huecoBase)
         ? Math.max(0, huecoBase - (marca && marca.hueco ? marca.hueco : 0)) : huecoBase;
       xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
-      if (marca && marca.hueco) xTexto += r.boton ? marca.hueco / 2 : marca.hueco;
+      // La casilla, el círculo y la marca van a la IZQUIERDA: su hueco desplaza la etiqueta. La
+      // pista del interruptor va a la DERECHA; sumar su hueco aquí metería el texto dentro de ella.
+      // Para el Switch el hueco se reserva ensanchando el rect en `modeloConLineas` y restando el
+      // ancho disponible aquí arriba, sin tocar la posición de la tinta.
+      if (marca && marca.hueco && marca.forma !== "interruptor") {
+        xTexto += r.boton ? marca.hueco / 2 : marca.hueco;
+      }
       if (!medida || simbolos) {
         // Los símbolos se dibujan con trazos: les corresponde el sp declarado, sin comprimirlo
         // para que quepa como si fuera una cadena de texto.
@@ -2336,8 +2359,7 @@ export function pintarModelo(canvas, modelo, medir) {
     // La marca va dentro del recorte del widget y antes del texto: la tinta del CheckedTextView
     // y la de la etiqueta siguen siendo las que el modelo publica, sin rótulos añadidos.
     if (marca) {
-      pintarMarca(ctx, marca, r.marcado, colorParaPintar(r.colorTexto, tema.texto),
-        colorCampoDe(tema));
+      pintarMarca(ctx, marca, r.marcado, ACENTO_MARCA, colorCampoDe(tema));
     }
     // El nodo pinta **solo su texto**. Antes se dibujaba encima una etiqueta con el tipo y el id
     // (`Button · id/pulsar`); sobre un botón parecía un diálogo pegado y el usuario pidió quitarlo.
