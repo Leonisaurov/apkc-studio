@@ -3687,8 +3687,11 @@ if (!propsImg.ok || propsImg.valores["android:src"] !== "@drawable/retrato") {
   mal("leerPropiedades no lee android:src: " + JSON.stringify(propsImg.valores || propsImg));
 }
 const nombresImg = (propsImg.propiedades || []).map((p) => p.nombre);
-if (nombresImg.indexOf("android:src") < 0 || nombresImg.indexOf("android:contentDescription") < 0) {
-  mal("la ficha de una imagen no ofrece src y contentDescription: " + nombresImg.join(","));
+if (nombresImg.indexOf("android:src") < 0 ||
+  nombresImg.indexOf("android:contentDescription") >= 0) {
+  // contentDescription sigue leyéndose y escribiéndose, pero no se ofrece: no tiene consumidor
+  // en el pintor ni en el modelo (auditoría de la matriz tipo × propiedad, O7).
+  mal("la ficha de una imagen debe ofrecer src y NO contentDescription: " + nombresImg.join(","));
 }
 if ((layoutEditor.leerPropiedades(conProps, [0]).propiedades || [])
   .some((p) => p.nombre === "android:src")) {

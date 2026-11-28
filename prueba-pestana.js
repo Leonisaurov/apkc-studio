@@ -4399,7 +4399,8 @@ async function conductor() {
         anchoBitmap: nodoImagen && nodoImagen.imagen ? nodoImagen.imagen.width : 0,
         canvas: { ancho: canvas.clientWidth, alto: canvas.clientHeight },
       };
-      // contentDescription editable, escapado
+      // contentDescription no se ofrece en la ficha (sin consumidor), pero sigue escribiéndose
+      // desde la API del editor; comprobado en prueba.js.
       PREVIA_PANEL.seleccionar([0]);
       await nav(300);
       const campoDesc = document.querySelector(
@@ -4475,7 +4476,7 @@ async function conductor() {
       editorCapas.importada.bitmap === true && editorCapas.importada.anchoBitmap === 1 &&
       editorCapas.importada.canvas.ancho === editorCapas.medidasImagen.ancho &&
       editorCapas.importada.canvas.alto === editorCapas.medidasImagen.alto &&
-      editorCapas.descripcion.existe === true && editorCapas.descripcion.xml === true &&
+      editorCapas.descripcion.existe === false && editorCapas.descripcion.xml === false &&
       editorCapas.icono.escrito === true &&
       editorCapas.icono.recurso === "@android:drawable/ic_delete" &&
       editorCapas.icono.bitmap === false && editorCapas.iconoDeshecho === true &&
