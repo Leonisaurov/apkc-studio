@@ -149,6 +149,14 @@ async function conectar(objetivoPagina) {
   return { exec, evaluar, cerrar: () => { try { conexion.close(); } catch (e) { /* cerrada */ } } };
 }
 
+function banderasDe(argv) {
+  const salida = [];
+  for (let i = 1; i < ((argv || []).length); i++) {
+    if (argv[i - 1] === "--permiso") salida.push(argv[i]);
+  }
+  return salida;
+}
+
 let fallos = 0, hechos = 0;
 function comprueba(nombre, condicion, detalle) {
   if (condicion) { hechos++; console.log("  ok   " + nombre + (detalle ? " — " + detalle : "")); }
@@ -263,9 +271,11 @@ comprueba("un campo vacío no es una petición", puro.vacio === null);
 const abierto = await evaluar(`
   const vp = await import("/vista-previa.js");
   vp.pintarVistaPrevia(window.__dialogoModelo(false));
-  // el módulo atiende el evento en una microtarea, para que el panel haya fijado antes la identidad
-  await new Promise((resuelve) => setTimeout(resuelve, 0));
+  // el panel mide el hash del build de forma asíncrona; el módulo espera la identidad antes de abrir
   const dlg = document.getElementById("dialogo-peticion-permisos");
+  for (let i = 0; i < 100 && !dlg.open; i++) {
+    await new Promise((resuelve) => setTimeout(resuelve, 25));
+  }
   const aceptar = document.getElementById("permiso-peticion-permitir");
   const rechazar = document.getElementById("permiso-peticion-denegar");
   const caja = (b) => b.getBoundingClientRect();
@@ -342,7 +352,7 @@ const capturaConcedido = await capturar("chatbt-permitido.png");
 const reabrir = await evaluar(`
   const vp = await import("/vista-previa.js");
   vp.pintarVistaPrevia(window.__dialogoModelo(false));
-  await new Promise((resuelve) => setTimeout(resuelve, 80));
+  await new Promise((resuelve) => setTimeout(resuelve, 200));
   return document.getElementById("dialogo-peticion-permisos").open;
 `);
 comprueba("con decisión guardada la misma petición no reabre el diálogo", reabrir === false);
@@ -354,8 +364,11 @@ const reabierto = await evaluar(`
   localStorage.removeItem(permisos.clavePermisos(id));
   const vp = await import("/vista-previa.js");
   vp.pintarVistaPrevia(window.__dialogoModelo(false));
-  await new Promise((resuelve) => setTimeout(resuelve, 0));
-  return document.getElementById("dialogo-peticion-permisos").open;
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  for (let i = 0; i < 100 && !dlg.open; i++) {
+    await new Promise((resuelve) => setTimeout(resuelve, 25));
+  }
+  return dlg.open;
 `);
 comprueba("sin decisión la petición vuelve a abrirse", reabierto === true);
 const eventoEscape = { type: "keyDown", key: "Escape", code: "Escape",
@@ -391,6 +404,119 @@ comprueba("la denegación relanza preview sin banderas de permiso",
 comprueba("la pantalla de chatbt refleja la denegación",
   !!escape && /denegado/.test(escape.estado), escape && escape.estado);
 const capturaDenegado = await capturar("chatbt-denegado.png");
+
+// F1: la relanzada no devuelve modelo. La decisión sembrada (INTERNET) es distinta de la que se
+// pide (BLUETOOTH_CONNECT), así que se puede ver si se escribió la nueva antes de saber si el
+// cambio llegó a la pantalla. Con el arreglo no se escribe, se restauran los concedidos y sigue
+// en pantalla el modelo anterior, con el motivo del fallo en la línea de estado.
+const fallido = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const id = PREVIA_PANEL.identidadPermisos();
+  const centinela = ["android.permission.INTERNET"];
+  permisos.borrarDecision(id);
+  vp.pintarVistaPrevia(window.__dialogoModelo(false));
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  permisos.guardarDecision(id, centinela);
+  const ejecutarReal = window.hospedador.ejecutar;
+  const argvAntes = window.__dialogoArgv.length;
+  // La línea de estado se repinta después por otros observadores: se capturan TODAS las escrituras
+  // para comprobar que el motivo del fallo se enseñó y que no se anunció éxito.
+  window.__lineasVistas = [];
+  const vigilante = new MutationObserver(() => {
+    const estado = document.getElementById("vista-previa-estado");
+    if (estado) window.__lineasVistas.push(estado.textContent || "");
+  });
+  vigilante.observe(document.getElementById("vista-previa-estado"),
+    { childList: true, characterData: true, subtree: true });
+  window.hospedador.ejecutar = async (argv) => {
+    window.__dialogoArgv.push(argv.slice());
+    return { tipo: "terminado", codigo: 1, consola: "[apkc] preview roto\\n" };
+  };
+  document.getElementById("permiso-peticion-permitir").click();
+  for (let i = 0; i < 100; i++) {
+    if (window.__dialogoArgv.length > argvAntes) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  vigilante.disconnect();
+  const resultado = {
+    decision: permisos.leerDecision(id),
+    concedidos: PREVIA_PANEL.permisosConcedidos(),
+    argv: window.__dialogoArgv[window.__dialogoArgv.length - 1] || [],
+    lineas: window.__lineasVistas,
+    abierto: dlg.open,
+  };
+  window.hospedador.ejecutar = ejecutarReal;
+  return resultado;
+`);
+comprueba("F1: la relanzada fallida sí entrega el permiso en el argv",
+  !!fallido && banderasDe(fallido.argv).includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(fallido && fallido.argv));
+comprueba("F1: la decisión anterior NO se sobrescribe cuando falla",
+  !!fallido && !!fallido.decision &&
+  fallido.decision.concedidos.join(",") === "android.permission.INTERNET",
+  JSON.stringify(fallido && fallido.decision));
+comprueba("F1: el conjunto del panel vuelve a la decisión anterior",
+  !!fallido && fallido.concedidos.join(",") === "android.permission.INTERNET",
+  JSON.stringify(fallido && fallido.concedidos));
+comprueba("F1: se muestra el motivo del fallo, no «Permiso actualizado»",
+  !!fallido && fallido.lineas.some((l) => /no devolvió un modelo legible/.test(l)) &&
+  !fallido.lineas.some((l) => /Permiso actualizado/.test(l)),
+  JSON.stringify(fallido && fallido.lineas));
+
+// F1b: sin cajas en los ajustes (manifiesto sin permisos) la petición no puede descartarse en
+// silencio. Debe quedar pendiente, avisar visiblemente y no escribir decisión. Al restaurar el
+// manifiesto, el mismo diálogo debe poder decidirse.
+const sinCajas = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const id = PREVIA_PANEL.identidadPermisos();
+  permisos.borrarDecision(id);
+  vp.pintarVistaPrevia(window.__dialogoModelo(false));
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  for (let i = 0; i < 100 && !dlg.open; i++) await new Promise((r) => setTimeout(r, 25));
+  // Los dos botones de ajustes desaparecen: aplicarDesdeAjustes no encuentra dónde aplicar y
+  // debe devolver false. Es la forma determinista de falsificar el camino silencioso.
+  const ids = ["previa-permisos", "vista-permisos"];
+  const botones = ids.map((id) => document.getElementById(id));
+  botones.forEach((b) => { if (b) b.removeAttribute("id"); });
+  const ordenesAntes = window.__dialogoArgv.length;
+  const permitir = document.getElementById("permiso-peticion-permitir");
+  permitir.click();
+  for (let i = 0; i < 100; i++) {
+    if (document.getElementById("dialogo-peticion-permisos-aviso")) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const aviso = document.getElementById("dialogo-peticion-permisos-aviso");
+  const primero = {
+    aviso: aviso ? aviso.textContent : "",
+    abierto: dlg.open,
+    decision: permisos.leerDecision(id),
+    nuevasOrdenes: window.__dialogoArgv.length - ordenesAntes,
+  };
+  botones.forEach((b, i) => { if (b) b.id = ids[i]; });
+  permitir.click();
+  for (let i = 0; i < 100; i++) {
+    if (permisos.leerDecision(id) && !dlg.open) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return { primero, decision: permisos.leerDecision(id), abierto: dlg.open };
+`);
+comprueba("F1b: sin cajas se avisa en el diálogo en vez de descartar en silencio",
+  !!sinCajas && /No se pudo aplicar la respuesta/.test(sinCajas.primero.aviso),
+  sinCajas && sinCajas.primero.aviso);
+comprueba("F1b: la petición queda pendiente (diálogo abierto y sin decisión)",
+  !!sinCajas && sinCajas.primero.abierto === true && sinCajas.primero.decision === null,
+  JSON.stringify(sinCajas && sinCajas.primero));
+comprueba("F1b: no se relanza preview sin casillas que aplicar",
+  !!sinCajas && sinCajas.primero.nuevasOrdenes === 0,
+  sinCajas && sinCajas.primero.nuevasOrdenes);
+comprueba("F1b: al restaurar las casillas la misma petición se decide",
+  !!sinCajas && !!sinCajas.decision && sinCajas.abierto === false &&
+  sinCajas.decision.concedidos.includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(sinCajas && sinCajas.decision));
 
 console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado].join(", "));
 const origenLimpio = detector.informar();

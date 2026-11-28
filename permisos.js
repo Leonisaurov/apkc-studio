@@ -222,6 +222,17 @@ export function clavePermisos(idApk) {
   return CLAVE_PERMISOS + encodeURIComponent(String(idApk || "sin-apk"));
 }
 
+export function borrarDecision(idApk) {
+  const ssh = almacen();
+  if (!ssh) return false;
+  try {
+    ssh.removeItem(clavePermisos(idApk));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function leerDecision(idApk) {
   const ssh = almacen();
   if (!ssh) return null;
@@ -314,7 +325,28 @@ async function aplicarDesdeAjustes(documento, solicitud, conceder) {
   return tocada;
 }
 
+// Aviso visible cuando la respuesta no se pudo entregar: sin cajas en los ajustes, la petición no
+// puede descartarse en silencio. Se crea aquí para no depender de un id del index.html.
+const AVISO_SIN_CAJAS = "No se pudo aplicar la respuesta: los ajustes de permisos de esta apk " +
+  "no están disponibles. La petición sigue pendiente; inténtalo otra vez.";
+
+function avisarNoAplicado(documento) {
+  const cuerpo = documento.getElementById("dialogo-peticion-permisos-cuerpo");
+  if (!cuerpo) return;
+  let aviso = documento.getElementById("dialogo-peticion-permisos-aviso");
+  if (!aviso) {
+    aviso = documento.createElement("p");
+    aviso.id = "dialogo-peticion-permisos-aviso";
+    aviso.className = "nota";
+    aviso.setAttribute("role", "alert");
+    cuerpo.appendChild(aviso);
+  }
+  aviso.textContent = AVISO_SIN_CAJAS;
+}
+
 function pintarPeticion(documento, solicitud) {
+  const anteriorAviso = documento.getElementById("dialogo-peticion-permisos-aviso");
+  if (anteriorAviso) anteriorAviso.remove();
   const nombre = documento.getElementById("dialogo-peticion-permisos-app");
   if (nombre) nombre.textContent = solicitud.app || "esta app";
   const lista = documento.getElementById("dialogo-peticion-permisos-lista");
@@ -347,13 +379,32 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
   if (!permitir || !denegar) return null;
   const api = () => panel || (typeof window === "undefined" ? null : window.PREVIA_PANEL);
   let pendiente = null;
+  let aplicando = false;
+  let generacion = 0;
 
-  const decidir = (conceder) => {
-    if (!pendiente) return;
+  const decidir = async (conceder) => {
+    if (!pendiente || aplicando) return;
+    aplicando = true;
     const { solicitud, id } = pendiente;
-    pendiente = null;
-    if (dialogo.open) dialogo.close();
-    void aplicarDesdeAjustes(documento, solicitud, conceder);
+    try {
+      // La apertura de los ajustes y la búsqueda de casillas son asíncronas: hasta que termina no
+      // se sabe si la decisión se pudo entregar. `false` significa que no había botón o no apareció
+      // ninguna casilla; en ese caso no se descarta la petición ni se cierra el diálogo sin aviso.
+      const aplicado = await aplicarDesdeAjustes(documento, solicitud, conceder);
+      if (!aplicado) {
+        pendiente = { solicitud, id };
+        avisarNoAplicado(documento);
+        if (!dialogo.open) {
+          if (typeof dialogo.showModal === "function") dialogo.showModal();
+          else dialogo.setAttribute("open", "");
+        }
+        return;
+      }
+      pendiente = null;
+      if (dialogo.open) dialogo.close();
+    } finally {
+      aplicando = false;
+    }
   };
   permitir.addEventListener("click", () => decidir(true));
   denegar.addEventListener("click", () => decidir(false));
@@ -362,14 +413,24 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
     decidir(false);
   });
 
-  const alActualizar = (modelo) => {
+  const alActualizar = async (modelo, mia) => {
     const solicitud = solicitudesDeModelo(modelo);
     if (!solicitud || dialogo.open) return;
     const gestor = api();
-    const id = gestor && typeof gestor.identidadPermisos === "function"
+    const idDe = () => gestor && typeof gestor.identidadPermisos === "function"
       ? gestor.identidadPermisos() : "";
+    // Las vías de build miden el hash de los bytes de forma asíncrona, así que la identidad puede
+    // llegar unos milisegundos DESPUÉS del evento. Se espera solo lo justo para no perder la
+    // petición por una carrera, sin inventar una clave con hash vacío. Un modelo más nuevo descarta
+    // esta espera mediante `generacion`.
+    let id = idDe();
+    for (let i = 0; i < 40 && !id; i++) {
+      await esperar(25);
+      if (mia !== generacion) return;
+      id = idDe();
+    }
+    if (mia !== generacion || dialogo.open || !id || leerDecision(id)) return;
     // Con decisión guardada no se vuelve a preguntar: el cambio se hace desde los ajustes.
-    if (!id || leerDecision(id)) return;
     pendiente = { solicitud, id };
     pintarPeticion(documento, solicitud);
     if (typeof dialogo.showModal === "function") dialogo.showModal();
@@ -382,7 +443,8 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
   // oyentes del evento ya han terminado, sin relanzar `preview` ni tocar el modelo.
   const escuchar = (evento) => {
     const modelo = evento && evento.detail && evento.detail.modelo;
-    queueMicrotask(() => alActualizar(modelo));
+    const mia = ++generacion;
+    queueMicrotask(() => { void alActualizar(modelo, mia); });
   };
   documento.addEventListener(EVENTO_PREVIA, escuchar);
   instalacion = {

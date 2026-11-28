@@ -401,6 +401,135 @@ comprueba("C: no se siembra ni se lee una clave `sin-paquete`",
   despues.claves[0] === antes.clave,
   JSON.stringify(despues && despues.claves));
 
+// D: la ficha de la copia estable puede fallar y `leerUltimaApk` devuelve `hay: true, meta: null`.
+// «Usar última APK» y Reiniciar no pueden fijar `sin-paquete|sin-hash` ni perder la decisión
+// canónica de la apk que ya estaba en pantalla.
+const metaNula = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const pan = window.__idPanel;
+  const leerReal = window.hospedador.leer;
+  window.hospedador.leer = async (ruta) => ruta === "/sdk/ultimo.json"
+    ? { tipo: "ok", bytes: new Uint8Array() } : leerReal(ruta);
+  const idAntes = PREVIA_PANEL.identidadPermisos();
+  const decisionAntes = permisos.leerDecision(idAntes);
+  const despues = [];
+  for (const id of ["vista-usar-ultima", "vista-reiniciar"]) {
+    const n = pan.argv.length;
+    document.getElementById(id).click();
+    for (let i = 0; i < 80 && pan.argv.length === n; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    despues.push({ id: PREVIA_PANEL.identidadPermisos(),
+      decision: permisos.leerDecision(idAntes) });
+  }
+  window.hospedador.leer = leerReal;
+  return { idAntes, decisionAntes, despues,
+    claves: Object.keys(localStorage).filter((c) => c.includes("permisos")) };
+`);
+comprueba("D: con meta nula «Usar última APK» deja la identidad anterior",
+  !!metaNula && metaNula.despues[0].id === metaNula.idAntes &&
+  !/sin-hash/.test(metaNula.despues[0].id),
+  JSON.stringify(metaNula && [metaNula.idAntes, metaNula.despues[0].id]));
+comprueba("D: con meta nula Reiniciar tampoco fija una clave compartida",
+  !!metaNula && metaNula.despues[1].id === metaNula.idAntes &&
+  !/sin-hash/.test(metaNula.despues[1].id),
+  JSON.stringify(metaNula && [metaNula.idAntes, metaNula.despues[1].id]));
+comprueba("D: la decisión canónica sigue intacta y no aparece `sin-paquete`",
+  !!metaNula && !!metaNula.decisionAntes &&
+  metaNula.despues.every((d) => !!d.decision &&
+    d.decision.concedidos.join(",") === metaNula.decisionAntes.concedidos.join(",")) &&
+  metaNula.claves.every((c) => !c.includes("sin-paquete") && !c.includes("sin-hash")),
+  JSON.stringify(metaNula && metaNula.claves));
+
+// E: la misma apk soltada y reabierta desde instaladas tenía dos claves. El arrastre migra la
+// decisión de `sin-paquete|sha` a la clave canónica en cuanto el modelo publica el paquete.
+const arrastre = await evaluar(`
+  localStorage.clear();
+  const pan = window.__idPanel;
+  const permisos = await import("/permisos.js");
+  const sha = "${shaA}";
+  permisos.guardarDecision("sin-paquete|" + sha, ["android.permission.CAMERA"]);
+  const archivo = { name: "mismo.apk", arrayBuffer: async () =>
+    new Uint8Array(${JSON.stringify([...apkA])}).buffer };
+  await PREVIA_PANEL.abrirApkSoltada(archivo);
+  const idArrastre = PREVIA_PANEL.identidadPermisos();
+  const decisionArrastre = permisos.leerDecision(idArrastre);
+  await PREVIA_PANEL.abrirFicha({ ruta: "/fichas/mismo.apk", paquete: "com.ejemplo",
+    sha256: sha, nombre: "mismo.apk" });
+  const idFicha = PREVIA_PANEL.identidadPermisos();
+  return { idArrastre, idFicha, decisionArrastre,
+    decisionFicha: permisos.leerDecision(idFicha),
+    mismaClave: permisos.clavePermisos(idArrastre) === permisos.clavePermisos(idFicha),
+    claves: Object.keys(localStorage).filter((c) => c.includes("permisos")) };
+`);
+comprueba("E: el arrastre migra la decisión a la clave canónica del paquete",
+  !!arrastre && arrastre.idArrastre === "com.ejemplo|" + shaA &&
+  !!arrastre.decisionArrastre &&
+  arrastre.decisionArrastre.concedidos.includes("android.permission.CAMERA"),
+  JSON.stringify(arrastre && [arrastre.idArrastre, arrastre.decisionArrastre]));
+comprueba("E: arrastre y launcher dan la MISMA clave para el mismo SHA",
+  !!arrastre && arrastre.mismaClave === true && arrastre.idFicha === arrastre.idArrastre,
+  JSON.stringify(arrastre && [arrastre.idArrastre, arrastre.idFicha]));
+comprueba("E: la decisión del arrastre se lee al abrir la ficha, sin clave vieja",
+  !!arrastre && !!arrastre.decisionFicha &&
+  arrastre.decisionFicha.concedidos.includes("android.permission.CAMERA") &&
+  arrastre.claves.length === 1 &&
+  !arrastre.claves.some((c) => c.includes("sin-paquete")),
+  JSON.stringify(arrastre && [arrastre.decisionFicha, arrastre.claves]));
+
+// F: las vías de build no traen hash en el modelo. Se mide el SHA de build/app.apk; sin bytes no se
+// fija identidad ni se escribe clave, y dos builds de contenido distinto no comparten decisión.
+await exec("Page.reload", { ignoreCache: true });
+comprueba("F: la página vuelve a cargar para medir el build desde cero", await listo());
+const reinstaladoF = await instalarEstable({}, null);
+comprueba("F: el hospedador falso queda instalado tras la recarga",
+  !!reinstaladoF && reinstaladoF.instalado === true);
+const builds = await evaluar(`
+  localStorage.clear();
+  const pan = window.__idPanel;
+  const permisos = await import("/permisos.js");
+  const vp = await import("/vista-previa.js");
+  const plantilla = ${JSON.stringify(PLANTILLA)};
+  // Sin artefacto legible, abrir el botón de Permisos no puede inventar una clave sin hash.
+  document.getElementById("previa-permisos").click();
+  await new Promise((r) => setTimeout(r, 150));
+  const sinArtefacto = { id: PREVIA_PANEL.identidadPermisos(),
+    claves: Object.keys(localStorage).filter((c) => c.includes("permisos")) };
+  const ajustes = document.getElementById("previa-permisos-dialogo");
+  if (ajustes && ajustes.open) ajustes.close();
+  const mediciones = [];
+  for (const par of [
+    { sha: "${shaA}", bytes: ${JSON.stringify([...apkA])}, permiso: "android.permission.CAMERA" },
+    { sha: "${shaB}", bytes: ${JSON.stringify([...apkB])}, permiso: "android.permission.INTERNET" },
+  ]) {
+    pan.porRuta["build/app.apk"] = new Uint8Array(par.bytes);
+    permisos.guardarDecision("com.ejemplo|" + par.sha, [par.permiso]);
+    vp.pintarVistaPrevia(JSON.parse(JSON.stringify(plantilla)));
+    await new Promise((r) => setTimeout(r, 200));
+    mediciones.push({ id: PREVIA_PANEL.identidadPermisos(),
+      concedidos: PREVIA_PANEL.permisosConcedidos() });
+  }
+  return { sinArtefacto, mediciones,
+    claves: Object.keys(localStorage).filter((c) => c.includes("permisos")) };
+`);
+comprueba("F: sin bytes del build no se fija identidad ni se escribe `sin-hash`",
+  !!builds && builds.sinArtefacto.id === "" &&
+  builds.sinArtefacto.claves.length === 0,
+  JSON.stringify(builds && builds.sinArtefacto));
+comprueba("F: el build mide el hash real del artefacto",
+  !!builds && builds.mediciones[0].id === "com.ejemplo|" + shaA &&
+  builds.mediciones[0].concedidos.join(",") === "android.permission.CAMERA",
+  JSON.stringify(builds && builds.mediciones[0]));
+comprueba("F: dos builds de contenido distinto no comparten clave",
+  !!builds && builds.mediciones[1].id === "com.ejemplo|" + shaB &&
+  builds.mediciones[0].id !== builds.mediciones[1].id &&
+  builds.mediciones[1].concedidos.join(",") === "android.permission.INTERNET",
+  JSON.stringify(builds && builds.mediciones));
+comprueba("F: ninguna clave del panel lleva el sufijo `sin-hash`",
+  !!builds && builds.claves.length === 2 &&
+  builds.claves.every((c) => !c.includes("sin-hash") && !c.includes("sin-paquete")),
+  JSON.stringify(builds && builds.claves));
+
 const origenLimpio = detector.informar();
 console.log("identidad: " + (hechos + fallos) + " comprobaciones, " + fallos + " fallos");
 cdp.cerrar();

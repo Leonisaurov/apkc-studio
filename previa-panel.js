@@ -47,7 +47,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
-import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision,
+import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borrarDecision,
   permisosDeApk, permisosDeManifiesto, rutasPermiso } from "./permisos.js";
 // El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
 // alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
@@ -2621,6 +2621,12 @@ export function crearPreviaPanel({
   // que la decisión persistida viaje en la MISMA orden como `--permiso` y no llegue tarde con el
   // modelo. El paquete puede faltar al abrir; el hash, si se midió, distingue apks con la misma ruta.
   function fijarIdentidadPermisos(paquete, hash) {
+    // Sin SHA medido no se fija nada: `paquete|sin-hash` sería una clave compartida entre builds
+    // de contenido distinto. La comprobación vive aquí para que ninguna puerta pueda escribirla.
+    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
+      idPermisosApk = "";
+      return idPermisosApk;
+    }
     idPermisosApk = identidadPermisos(paquete, hash);
     return idPermisosApk;
   }
@@ -2628,9 +2634,26 @@ export function crearPreviaPanel({
   // La copia estable guarda el paquete en su ficha. Fijar la identidad desde esa ficha —y no con
   // un paquete vacío— es lo que mantiene UNA sola clave `paquete|sha256` entre `abrirFicha` y
   // «Usar última APK» tras recargar. Sin paquete (una apk soltada sin ficha) queda a propósito
-  // `sin-paquete|sha256`; las dos claves nunca se mezclan para el mismo SHA.
+  // `sin-paquete|sha256`; las dos claves nunca se mezclan para el mismo SHA. Si la ficha no se pudo
+  // leer (`leerUltimaApk` devuelve `hay: true` con `meta: null`), no se fija ni se hidrata nada:
+  // inventar `sin-paquete|sin-hash` daría a apks distintas la misma decisión.
   function fijarIdentidadDeUltima(meta) {
-    return fijarIdentidadPermisos(meta && meta.paquete, meta && meta.sha256);
+    if (!meta || typeof meta.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(meta.sha256)) return "";
+    return fijarIdentidadPermisos(meta.paquete, meta.sha256);
+  }
+
+  // Mide el SHA de los bytes de la apk en pantalla y fija la identidad con el paquete conocido.
+  // Es la puerta de las vías de build, que no traen hash en el modelo: sin bytes legibles se deja
+  // la identidad vacía y no se escribe decisión alguna, en vez de usar una clave compartida.
+  async function fijarIdentidadDeApkActual(paquete) {
+    try {
+      const bytes = await hospedador.bytes(apkActual);
+      if (!bytes || !bytes.length) return "";
+      return fijarIdentidadPermisos(paquete, await hashSha256(bytes));
+    } catch (e) {
+      falloSilencioso("medir el hash de " + apkActual, e);
+      return "";
+    }
   }
 
   // Única lectura de la decisión: la clave exacta de la identidad fijada. No se busca por sufijo
@@ -2723,12 +2746,27 @@ export function crearPreviaPanel({
   // Persistir y volver a lanzar `apkc preview` desde cero: el arranque lleva `--permiso` y la
   // máquina ejecuta `onCreate` otra vez, así que la pantalla refleja la decisión y no solo el
   // estado del diálogo. Los pulsos anteriores se descartan, como en un reinicio del dispositivo.
+  // La decisión solo se escribe DESPUÉS de saber que la pantalla cambió: si el relanzamiento falla,
+  // `ejecutarPreviewDe` devuelve null, se restauran los concedidos de la decisión guardada y se
+  // repintan las casillas. Así no se anuncia un permiso que la app no llegó a ver.
   async function aplicarPermisos(mensaje) {
-    guardarDecision(idPermisosApk, permisosConcedidos);
+    const id = idPermisosApk;
+    const comprometido = leerDecision(id);
+    const propuesto = new Set(permisosConcedidos);
     for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
     reiniciarGuion();
-    await ejecutarPreviewDe(apkActual);
-    mensajeEmulador(mensaje);
+    const modelo = await ejecutarPreviewDe(apkActual);
+    if (!modelo) {
+      permisosConcedidos = new Set((comprometido && comprometido.concedidos) || []);
+      for (const superficie of SUPERFICIES) pintarPermisos(el(superficie.permisos.dialogo));
+      return null;
+    }
+    // `pintarVistaPrevia` ya hidrató el conjunto desde la decisión ANTIGUA: se guarda el propuesto
+    // y se devuelve al conjunto en memoria para que la ficha y el estado del panel concuerden.
+    if (id) guardarDecision(id, propuesto);
+    permisosConcedidos = new Set(propuesto);
+    mensajeEmulador(id ? mensaje : "No se pudo guardar la decisión: falta el hash de la apk.");
+    return modelo;
   }
 
   function montarPermisos() {
@@ -2799,11 +2837,12 @@ export function crearPreviaPanel({
         // La decisión se lee con la MISMA identidad que usó el arranque: si el diálogo calculase
         // su propia clave con el paquete del modelo, una ficha con otro paquete mostraría casas
         // denegadas y al conmutar escribiría una clave nueva que el lanzamiento nunca encontraría.
-        // Si todavía no se lanzó nada, se completa con el paquete conocido para no usar la clave
-        // genérica; a partir de ahí esa es la identidad de la apk en pantalla.
+        // Si todavía no se lanzó nada, se mide el SHA de la apk en pantalla y se completa con el
+        // paquete conocido. Sin hash legible no se fija identidad: antes se escribía
+        // `paquete|sin-hash`, una clave que compartían builds de contenido distinto.
         if (!idPermisosApk) {
           const modelo = modeloActual();
-          fijarIdentidadPermisos(modelo && modelo.paquete, "");
+          await fijarIdentidadDeApkActual(modelo && modelo.paquete);
         }
         permisosDeclarados = await declaracionesDeLaApk();
         const decidido = decisionGuardada();
@@ -3285,7 +3324,8 @@ export function crearPreviaPanel({
     // aún no tiene paquete, pero el hash de sus bytes basta para no heredar la decisión de otra
     // app que pasó por la misma ruta de soltado. Hidratar aquí hace que `--permiso` viaje ya en
     // este lanzamiento, no en el modelo que llega después.
-    fijarIdentidadPermisos(paquetePermisos, hashPermisos || await hashSha256(bytes));
+    const hash = hashPermisos || await hashSha256(bytes);
+    fijarIdentidadPermisos(paquetePermisos, hash);
     hidratarPermisos();
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
     mensajeEmulador("Abriendo " + nombre + "…");
@@ -3302,12 +3342,24 @@ export function crearPreviaPanel({
         return fallar("no se pudo abrir " + nombre + ": " + porque);
       }
       const pintado = pintarVistaPrevia(modelo);
+      // El arrastre aún no conocía el paquete y usó `sin-paquete|sha256`. En cuanto el primer modelo
+      // lo publica, se migra la decisión a la clave canónica de la ficha de instaladas: si no, la
+      // misma apk tendría dos claves y el permiso concedido no viajaría al abrirla desde el launcher.
+      if (!paquetePermisos && hash && modelo && modelo.paquete) {
+        const antigua = identidadPermisos(null, hash);
+        const canonica = fijarIdentidadPermisos(modelo.paquete, hash);
+        const migrada = leerDecision(antigua);
+        if (canonica && migrada) {
+          guardarDecision(canonica, migrada.concedidos);
+          borrarDecision(antigua);
+        }
+        hidratarPermisos();
+      }
       if (registrarFicha) {
-        // El hash se mide AQUÍ, en la página: dentro del worker `crypto` es de solo lectura. Un
+        // El hash se midió AQUÍ, en la página: dentro del worker `crypto` es de solo lectura. Un
         // fallo del registro no invalida una preview correcta, pero sí se dice en el registro.
         try {
-          const sha256 = await hashSha256(bytes);
-          await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256, modelo,
+          await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256: hash, modelo,
             archivo: nombre, conBloqueo: conBloqueoInstaladas, fecha: new Date().toISOString() });
           if (typeof document !== "undefined" && typeof CustomEvent === "function") {
             document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
@@ -3410,9 +3462,10 @@ export function crearPreviaPanel({
     mensajeEmulador("Encendiendo desde la última APK guardada…");
     // La ficha de la copia estable trae paquete y SHA-256. Fijar la identidad e hidratar ANTES de
     // la orden es lo que hace que «Usar última APK» arranque con `--permiso` después de recargar:
-    // la hidratación que llega con el modelo es demasiado tarde para el primer lanzamiento.
-    fijarIdentidadDeUltima(ultima.meta);
-    hidratarPermisos();
+    // la hidratación que llega con el modelo es demasiado tarde para el primer lanzamiento. Con
+    // `meta: null` (ficha ilegible) se deja la identidad anterior: ni hidratación ajena ni clave
+    // compartida `sin-paquete|sin-hash`.
+    if (fijarIdentidadDeUltima(ultima.meta)) hidratarPermisos();
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
 
@@ -3457,8 +3510,8 @@ export function crearPreviaPanel({
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
     mensajeEmulador("Reiniciando el emulador desde onCreate…");
     // Igual que al encender: la decisión se lee antes de la orden, con la identidad de la ficha.
-    fijarIdentidadDeUltima(ultima.meta);
-    hidratarPermisos();
+    // Sin ficha verificable no se fija nada, para no heredar la decisión de otra apk.
+    if (fijarIdentidadDeUltima(ultima.meta)) hidratarPermisos();
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
 
@@ -4538,14 +4591,19 @@ export function crearPreviaPanel({
         reiniciarGuion();
         apkActual = origenPrevia === "ultima" ? RUTA_ULTIMA_APK
           : origenPrevia === "soltada" ? rutaApkSoltada : "build/app.apk";
-        // La identidad ya se fijó ANTES de la orden. Aquí solo se completa si una preview que no
-        // pasó por nuestras puertas (la del build) no la fijó: usar `apkActual` sería volver a la
-        // ruta compartida por todas las instaladas.
-        if (!idPermisosApk) {
-          const modelo = modeloActual();
-          fijarIdentidadPermisos(modelo && modelo.paquete, "");
+        // La identidad ya se fijó ANTES de la orden en las puertas que leen bytes. Aquí se completa
+        // si una preview que no pasó por ellas (la del build) no la fijó y, en el build, se mide de
+        // nuevo porque cada compilación cambia el artefacto: quedarse con el hash anterior mezclaba
+        // decisiones de dos builds del mismo paquete. Nunca se usa el sufijo compartido `sin-hash`.
+        // La medición es asíncrona: al resolverse se hidrata solo si sigue siendo la misma apk.
+        const modelo = modeloActual();
+        if (idPermisosApk) hidratarPermisos();
+        if (modelo && modelo.paquete && (!idPermisosApk || apkActual === "build/app.apk")) {
+          const ruta = apkActual;
+          void fijarIdentidadDeApkActual(modelo.paquete).then((id) => {
+            if (id && apkActual === ruta && idPermisosApk === id) hidratarPermisos();
+          });
         }
-        hidratarPermisos();
       }
       // el modelo cambió: el canvas y los dos paneles se pintan ya. Un rAF dejaría la consola con
       // las capturas del build anterior justo cuando el preview falla, que es cuando más importa.
@@ -6503,6 +6561,9 @@ export function crearPreviaPanel({
     modeloCrudo: () => modeloActual(),
     // abre una ficha del registro de instaladas; la usa el launcher desde la vista Aplicaciones
     abrirFicha,
+    // la misma entrada que el evento de arrastre, para que una prueba pueda soltar una apk con un
+    // objeto File falso y comprobar que su decisión se migra a la clave canónica de la ficha
+    abrirApkSoltada,
     // un clic desde fuera (la prueba de chromium): la misma orden que el puntero del canvas
     pulsar,
     // avanzar el reloj a mano sobre la sesión viva, sin tocar el guion de clics
