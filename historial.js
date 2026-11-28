@@ -204,6 +204,8 @@ export const Historial = (() => {
   // ids íntegros, `next` por encima de todos los ids (si no, el próximo `agregar` sobrescribe un
   // nodo vivo), una sola raíz (la declarada) que es checkpoint, padres y hijos recíprocos, todos
   // los nodos alcanzables desde la raíz, sin ciclos en `p` ni en `h` y con el actual dentro.
+  // Además se comprueba la semántica: cada delta debe caber en el texto reconstruido de su padre,
+  // porque un `d.i + d.b` mayor que esa longitud recorta la cola en silencio al restaurar.
   // Ningún bucle sigue un puntero sin controlar: cada recorrido lleva su conjunto de vistos, así
   // que un árbol malformado se rechaza sin lanzar ni colgar.
   function validarArbol(arbol) {
@@ -275,6 +277,38 @@ export const Historial = (() => {
       }
     }
     if (alcanzables.size !== ids.length) return false;
+    if (!alcanzables.has(arbol.actual)) return false;
+
+    // La reciprocidad se exige en los dos sentidos: si un nodo dice `p: padre`, su id tiene que
+    // estar en `h` de ese padre. Sin esto, `rebase` recorre solo `h` y puede borrar el nodo actual
+    // junto con todas sus versiones, dejando `actual` apuntando a un id inexistente.
+    for (const id of ids) {
+      const padre = nodos[id].p;
+      if (padre !== null && !nodos[padre].h.includes(id)) return false;
+    }
+
+    // Coherencia de los deltas. Se baja desde la raíz reconstruyendo el texto de cada nodo: un
+    // checkpoint aporta el suyo, un delta debe reemplazar un tramo que exista en el texto del
+    // padre. `textoDe` usa `slice`, que calla cuando el tramo se pasa de largo, así que sin esta
+    // guarda un `d.b` inflado pierde la cola del documento sin lanzar ni avisar.
+    const textos = new Map([[arbol.raiz, nodos[arbol.raiz].c]]);
+    const pendientes = [arbol.raiz];
+    while (pendientes.length) {
+      const id = pendientes.pop();
+      const texto = textos.get(id);
+      for (const hijo of nodos[id].h) {
+        const nodo = nodos[hijo];
+        if (typeof nodo.c === "string") {
+          textos.set(hijo, nodo.c);
+        } else {
+          const d = nodo.d;
+          if (d.i + d.b > texto.length) return false;
+          textos.set(hijo, texto.slice(0, d.i) + d.s + texto.slice(d.i + d.b));
+        }
+        pendientes.push(hijo);
+      }
+      textos.delete(id);
+    }
     return true;
   }
 
