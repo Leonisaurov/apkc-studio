@@ -2948,6 +2948,9 @@ pre {
   box-shadow: 0 20px 60px rgba(0, 0, 0, .55);
 }
 .dialogo-sdk::backdrop { background: rgba(0, 0, 0, .62); }
+/* El diálogo de permisos se abre SOBRE la app: un backdrop oscuro teñiría la pantalla que se está
+   decidiendo, así que se deja transparente y solo la sombra del recuadro lo separa del lienzo. */
+#dialogo-peticion-permisos::backdrop { background: rgba(0, 0, 0, 0); }
 .dialogo-sdk h2 { margin: 0 0 10px; font-size: 16px; }
 .dialogo-sdk p { margin: 8px 0; color: var(--texto-medio); font-size: 12px; line-height: 1.55; }
 .dialogo-sdk code { color: var(--sintaxis-cadena); }
