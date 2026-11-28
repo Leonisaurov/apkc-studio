@@ -26,6 +26,19 @@ const NODOS_MAXIMOS = 512;
 // `Widget.Material.Button` sale #d6d7d7. Son del tema de la APP, no del editor: el lienzo
 // representa la pantalla del teléfono aunque quien lo mire esté en tema oscuro.
 const TEMA_APARATO = { fondo: "#ffffff", texto: "#30323a", boton: "#d6d7d7" };
+// Paleta de la LISTA del cell, medida en `apkshare-virtual.png`: el renglón del adaptador pinta
+// #333333, la tinta es #eeeeee y la línea entre renglones #3f3f3f (la regla `divisorDe` ya
+// verificada sobre #333333). Es una regla de PINTURA DE LISTA, no del tema de la pantalla: la
+// franja de búsqueda y el resto de la actividad conservan el tema medido del aparato, de modo que
+// Notas, Contador, Termux y el Gestor siguen igual. Solo se aplica cuando el modelo trae filas
+// REALES con icono y etiqueta; no sintetiza ninguna fila.
+const LISTA_FONDO = "#333333";
+const LISTA_TINTA = "#eeeeee";
+// Limitación documentada: `apkc preview` no publica el bitmap del drawable del adaptador, solo el
+// id del ImageView. Para `id/app_icon` sin `imagen`/`recurso` se dibuja el glifo de robot del tema
+// como aproximación; no es el PNG real de la app.
+const ID_APP_ICON = /(?:^|\/)app_icon$/i;
+const TIPOS_LISTA_REAL = /(?:ListView|AdapterView|RecyclerView|GridView)/i;
 // En un tema oscuro el campo de texto no es blanco: en la captura del Gestor, el cubo
 // #ececec del oráculo de paridad mide #ededed de fondo en el filtro. Es una medida del
 // framebuffer, no un color de la app: al revés que `TEMA_APARATO`, se elige por el
@@ -1500,6 +1513,76 @@ function pintarFilasCompuestas(ctx, regiones, marco, paleta, dpr) {
   return filas;
 }
 
+// Filas REALES de una lista con icono y etiqueta. No se inventa contenido: cada fila es un hijo
+// directo del ListView/AdapterView con rect medido, un ImageView `id/app_icon` y un TextView con
+// texto (el adaptador escribe `textoDinamico`). Con menos de dos filas no hay patrón de lista que
+// pintar, así que un ListView vacío —Notas, Termux— no cambia. Es puro y no toca `regionesDeLista`,
+// que sigue sin sintetizar nada.
+function listaDeFilasReales(modelo) {
+  if (!modelo || !modelo.raiz) return null;
+  for (const { nodo } of nodosAplanados(modelo)) {
+    if (!TIPOS_LISTA_REAL.test(String(nodo?.tipo || ""))) continue;
+    const filas = [];
+    for (const hijo of Array.isArray(nodo.hijos) ? nodo.hijos : []) {
+      if (!hijo || hijo.visible === false || hijo.visibilidad === "gone" ||
+          hijo.visibilidad === "invisible") continue;
+      const r = hijo.rect || {};
+      if ([r.x, r.y, r.ancho, r.alto].some((v) => aNumeroOFinito(v) === null)) continue;
+      let icono = false, etiqueta = false;
+      for (const { nodo: nieto } of nodosAplanados({ raiz: hijo })) {
+        if (ID_APP_ICON.test(String(nieto?.id || ""))) icono = true;
+        if (/TextView/i.test(String(nieto?.tipo || "")) && textoDeNodo(nieto)) etiqueta = true;
+      }
+      if (icono && etiqueta) filas.push(hijo);
+    }
+    if (filas.length >= 2) return { contenedor: nodo, filas };
+  }
+  return null;
+}
+
+// El glifo de robot que el drawable del tema pinta en `id/app_icon`. El JSON no trae los píxeles
+// del recurso, así que dentro del rect se compone una cuadrícula y un robot con la tinta de la
+// lista. No se usa para ningún otro id ni cuando el nodo ya trae imagen o recurso declarado.
+function pintarRobotDeLista(ctx, x, y, ancho, alto) {
+  ctx.save();
+  ctx.fillStyle = "#505f81";
+  ctx.fillRect(x, y, ancho, alto);
+  ctx.strokeStyle = "#647096";
+  ctx.lineWidth = Math.max(0.5, Math.min(ancho, alto) / 32);
+  for (let i = 1; i < 8; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x + ancho * i / 8, y);
+    ctx.lineTo(x + ancho * i / 8, y + alto);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, y + alto * i / 8);
+    ctx.lineTo(x + ancho, y + alto * i / 8);
+    ctx.stroke();
+  }
+  const cx = x + ancho / 2, cy = y + alto * 0.38, radio = Math.min(ancho, alto) * 0.22;
+  ctx.strokeStyle = LISTA_TINTA;
+  ctx.lineWidth = Math.max(1, Math.min(ancho, alto) / 12);
+  ctx.beginPath();
+  ctx.moveTo(cx - radio * 0.7, y + alto * 0.14);
+  ctx.lineTo(cx - radio * 0.7, cy - radio * 0.8);
+  ctx.moveTo(cx + radio * 0.7, y + alto * 0.14);
+  ctx.lineTo(cx + radio * 0.7, cy - radio * 0.8);
+  ctx.stroke();
+  ctx.fillStyle = LISTA_TINTA;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radio, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(cx - radio, cy, radio * 2, alto * 0.3);
+  ctx.fillStyle = LISTA_FONDO;
+  ctx.beginPath();
+  ctx.arc(cx - radio * 0.42, cy - radio * 0.45, radio * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx + radio * 0.42, cy - radio * 0.45, radio * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 // El fondo del botón del tema medido: un rectángulo redondeado de 4dp, como el que se mide en la
 // captura de ART. No toca el rect del modelo ni la escala; el recorte a la pantalla lo pone quien
 // llama, antes de pintar cualquier nodo.
@@ -1733,11 +1816,33 @@ export function pintarModelo(canvas, modelo, medir) {
     texto: colorDe("--texto", "#cccccc"),
   };
   const tema = temaEfectivo(modelo, respaldo);
+  // La regla de lista se deriva del modelo YA preparado (con `textoDinamico`), nunca del tema:
+  // no altera `temaEfectivo` ni los colores de la pantalla, solo las vistas de la lista real.
+  const listaReal = listaDeFilasReales(modelo);
 
   // el fondo del panel y el rectángulo de la pantalla, que es el límite de lo que se pinta
   ctx.fillStyle = fondo;
   ctx.fillRect(0, 0, ancho, alto);
   const marcoRect = escalaPara(modelo, ancho, alto);
+  const escalaYMarco = Number.isFinite(marcoRect.escalaY) ? marcoRect.escalaY : marcoRect.escala;
+  const aLienzoLista = (nodo) => {
+    const r = nodo.rect;
+    return {
+      x: marcoRect.x + Number(r.x) * marcoRect.escala,
+      y: marcoRect.y + Number(r.y) * escalaYMarco,
+      ancho: Math.max(1, Number(r.ancho) * marcoRect.escala),
+      alto: Math.max(1, Number(r.alto) * escalaYMarco),
+    };
+  };
+  const listaPintada = listaReal ? {
+    ...aLienzoLista(listaReal.contenedor),
+    filas: listaReal.filas.map(aLienzoLista),
+  } : null;
+  const enListaPintada = (r) => !!listaPintada &&
+    r.x + r.ancho / 2 >= listaPintada.x &&
+    r.x + r.ancho / 2 <= listaPintada.x + listaPintada.ancho &&
+    r.y + r.alto / 2 >= listaPintada.y &&
+    r.y + r.alto / 2 <= listaPintada.y + listaPintada.alto;
   if (!marcoRect.valida) {
     // un modelo sin pantalla medible deja el fondo y lo dice el estado; no se inventan rectángulos
     return { ancho, alto, nodos: 0, escala: 0, valida: false, modelo };
@@ -1776,6 +1881,13 @@ export function pintarModelo(canvas, modelo, medir) {
     Math.max(1, marcoRect.alto - bajada - (decor ? decor.abajo : 0)));
   ctx.clip();
   ctx.translate(0, bajada);
+  // El fondo de la lista va ANTES de las vistas: los renglones reales del adaptador no declaran
+  // `background`, así que el oscuro medido es lo que deja ver ART detrás de la tinta y de los
+  // iconos. Fuera de la lista (la franja de búsqueda) no se pinta nada aquí.
+  if (listaPintada) {
+    ctx.fillStyle = LISTA_FONDO;
+    ctx.fillRect(listaPintada.x, listaPintada.y, listaPintada.ancho, listaPintada.alto);
+  }
   let operacionesPintadas = 0;
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
     elipsizados: 0, minPx: null, maxPx: null };
@@ -1895,6 +2007,11 @@ export function pintarModelo(canvas, modelo, medir) {
     // OPFS del proyecto; las dos formas se pintan aquí, sin URL ni ruta fija.
     const enLinea = esImagenEnLinea(r.imagen);
     const bitmap = enLinea ? imagenDePixeles(r.imagen) : null;
+    // El icono del adaptador no viaja en el JSON: sin drawable declarado se compone el robot del
+    // tema (limitación documentada en `pintarRobotDeLista`). Ningún otro ImageView se inventa.
+    if (enListaPintada(r) && ID_APP_ICON.test(r.id) && !r.imagen && !r.recurso) {
+      pintarRobotDeLista(ctx, r.x, r.y, r.ancho, r.alto);
+    }
     let xTextoFinal = xTexto;
     if (bitmap && typeof ctx.drawImage === "function") {
       const iw = bitmap.width || 1, ih = bitmap.height || 1;
@@ -1950,8 +2067,10 @@ export function pintarModelo(canvas, modelo, medir) {
       // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
       // campo que la contiene y no por la tinta del tema de la app.
       ctx.fillStyle = esPista ? colorPistaSobre(colorCampoDe(tema))
-        : colorParaPintar(r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
-          ? r.colorTexto : tema.texto, tema.texto);
+        : enListaPintada(r) && r.colorTexto === TEMA_APARATO.texto
+          ? LISTA_TINTA
+          : colorParaPintar(r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
+            ? r.colorTexto : tema.texto, tema.texto);
       ctx.textAlign = r.boton ? "center" : "left";
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
@@ -2002,6 +2121,16 @@ export function pintarModelo(canvas, modelo, medir) {
     // del tema no debe convertirse en una línea inventada bajo cada renglón.
     ctx.restore();
   }
+  // Los divisores van entre los renglones REAL medidos; no se sintetiza ninguna fila. Van después
+  // de la tinta pero en el hueco de separación, así que no tapan las etiquetas.
+  if (listaPintada) {
+    ctx.fillStyle = divisorDe(LISTA_FONDO);
+    const grosor = Math.max(1, marcoRect.escala);
+    for (let i = 0; i < listaPintada.filas.length - 1; i++) {
+      const fila = listaPintada.filas[i];
+      ctx.fillRect(fila.x, fila.y + fila.alto - grosor, fila.ancho, grosor);
+    }
+  }
   // Lo que el modelo no pudo medir se compone al final y recortado al marco, como el resto:
   // primero las filas y después la cabecera, que tapa las filas que caen debajo de ella.
   const regionesCompuestas = regionesDeLista(modelo);
@@ -2045,6 +2174,8 @@ export function pintarModelo(canvas, modelo, medir) {
   canvas.__espacio = { ancho, alto };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
     cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
+      texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
 }
 

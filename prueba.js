@@ -1416,6 +1416,98 @@ function estiloAntes(llamadas, indice, propiedad) {
   }
   return null;
 }
+
+// La regla de PINTURA DE LISTA: las seis filas reales de ApkShare se pintan con el fondo
+// #333333, la tinta #eeeeee, divisores #3f3f3f y el robot del tema en id/app_icon. Es una regla
+// de lista, no de tema: `temaEfectivo` sigue devolviendo blanco/#30323a y no se sintetiza fila
+// alguna. Se falsifica con el lienzo falso para no depender de chromium.
+{
+  const modeloLista = {
+    pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 23,
+    raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 64 }, hijos: [
+        { tipo: "EditText", id: "id/searchQuery", pista: "Search. . .",
+          rect: { x: 8, y: 8, ancho: 280, alto: 24 } },
+        { tipo: "Button", id: "id/searchBtn", texto: "Search",
+          rect: { x: 288, y: 8, ancho: 64, alto: 48 } },
+      ] },
+      { tipo: "ListView", id: "id/apps", rect: { x: 0, y: 64, ancho: 360, alto: 336 },
+        hijos: nombresRealesApkShare.map((nombre, i) => ({
+          tipo: "LinearLayout", rect: { x: 0, y: 64 + i * 56, ancho: 360, alto: 56 }, hijos: [
+            { tipo: "ImageView", id: "id/app_icon", rect: { x: 8, y: 72 + i * 56,
+              ancho: 40, alto: 40 } },
+            { tipo: "TextView", id: "id/app_package", textoDinamico: nombre,
+              rect: { x: 48, y: 80 + i * 56, ancho: 240, alto: 24 } },
+          ],
+        })) },
+    ] },
+  };
+  const lienzoLista = lienzoFalso(360, 640);
+  const pintadoLista = vistaPrevia.pintarModelo(lienzoLista.canvas, modeloLista,
+    { ancho: 360, alto: 640 });
+  const llamadas = lienzoLista.llamadas;
+  if (!pintadoLista || !pintadoLista.lista || pintadoLista.lista.filas !== 6 ||
+      pintadoLista.lista.fondo !== "#333333" || pintadoLista.lista.texto !== "#eeeeee" ||
+      pintadoLista.lista.divisor !== "#3f3f3f" || pintadoLista.sintesis.filas !== 0) {
+    mal("la lista real no se pinta con la paleta medida ni conserva síntesis a cero: " +
+      JSON.stringify(pintadoLista && { lista: pintadoLista.lista, sintesis: pintadoLista.sintesis }));
+  }
+  const fondoLista = llamadas.findIndex((c) => c.nombre === "fillRect" &&
+    c.args.join(",") === "0,64,360,336" && estiloAntes(llamadas, llamadas.indexOf(c),
+      "fillStyle") === "#333333");
+  if (fondoLista < 0) mal("el fondo oscuro de la lista real no se pinta en y=64…400");
+  const divisores = llamadas.filter((c) => c.nombre === "fillRect" &&
+    estiloAntes(llamadas, llamadas.indexOf(c), "fillStyle") === "#3f3f3f");
+  if (divisores.length !== 5 || divisores.some((c, i) =>
+      c.args.join(",") !== "0," + (119 + i * 56) + ",360,1")) {
+    mal("los divisores de la lista real no caen entre las seis filas: " +
+      JSON.stringify(divisores.map((c) => c.args)));
+  }
+  const cuadricula = llamadas.filter((c) => c.nombre === "fillRect" &&
+    estiloAntes(llamadas, llamadas.indexOf(c), "fillStyle") === "#505f81");
+  if (cuadricula.length !== 6) {
+    mal("el robot del tema no se compone en los seis id/app_icon sin drawable: " + cuadricula.length);
+  }
+  for (const nombre of nombresRealesApkShare) {
+    const texto = llamadas.find((c) => c.nombre === "fillText" && c.args[0] === nombre);
+    if (!texto || estiloAntes(llamadas, llamadas.indexOf(texto), "fillStyle") !== "#eeeeee") {
+      mal("la fila «" + nombre + "» no se pinta con la tinta de la lista");
+    }
+  }
+  const primeraFila = llamadas.find((c) => c.nombre === "fillText" && c.args[0] === "Search. . .");
+  if (!primeraFila || estiloAntes(llamadas, llamadas.indexOf(primeraFila), "fillStyle") === "#eeeeee") {
+    mal("la franja de búsqueda cambió con la paleta de la lista");
+  }
+  console.log("pintura de lista real (ApkShare): " + JSON.stringify({ lista: pintadoLista.lista,
+    fondo: llamadas[fondoLista].args, divisores: divisores.length, robots: cuadricula.length }));
+
+  // Los modelos sin filas icono+etiqueta no pueden entrar en esta regla: Notas y Termux tienen un
+  // ListView vacío, Contador y el Gestor no tienen lista; el fondo y la tinta medidos se conservan.
+  for (const [nombre, modelo, fondo] of [
+    ["notas", { pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, raiz: { tipo: "LinearLayout",
+      rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [{ tipo: "ListView", id: "id/lista",
+        rect: { x: 0, y: 64, ancho: 360, alto: 576 }, hijos: [] }] } }, "#ffffff"],
+    ["contador", { pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, raiz: { tipo: "LinearLayout",
+      rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [] } }, "#ffffff"],
+    ["termux", { pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, raiz: { tipo: "FrameLayout",
+      fondo: "#000000", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [] } }, "#000000"],
+  ]) {
+    const lienzo = lienzoFalso(360, 640);
+    const pintado = vistaPrevia.pintarModelo(lienzo.canvas, modelo, { ancho: 360, alto: 640 });
+    // La síntesis de un ListView vacío es comportamiento anterior y no se toca aquí: lo que se
+    // prohíbe es que la palette oscura de lista se filtre en estos modelos.
+    if (!pintado || pintado.lista !== null ||
+        lienzo.llamadas.some((c) => c.nombre === "fillRect" &&
+          estiloAntes(lienzo.llamadas, lienzo.llamadas.indexOf(c), "fillStyle") === "#333333")) {
+      mal(nombre + ": la regla de lista oscura se aplicó fuera de una lista con filas reales");
+    }
+    const tema = vistaPrevia.temaEfectivo(modelo, { fondo: "#202020", texto: "#cccccc" });
+    if (tema.fondo !== fondo || (nombre === "notas" || nombre === "contador") &&
+        tema.texto !== "#30323a") {
+      mal(nombre + ": temaEfectivo cambió al añadir la regla de lista: " + JSON.stringify(tema));
+    }
+  }
+}
 const modeloDibujo = {
   pantalla: { x: 0, y: 0, ancho: 100, alto: 100 }, aproximado: true, nodos: 2,
   raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 100, alto: 100 }, hijos: [{
