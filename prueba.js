@@ -1453,9 +1453,9 @@ function estiloAntes(llamadas, indice, propiedad) {
       JSON.stringify(pintadoLista && { lista: pintadoLista.lista, sintesis: pintadoLista.sintesis }));
   }
   const fondoLista = llamadas.findIndex((c) => c.nombre === "fillRect" &&
-    c.args.join(",") === "0,64,360,336" && estiloAntes(llamadas, llamadas.indexOf(c),
+    c.args.join(",") === "0,64,360,576" && estiloAntes(llamadas, llamadas.indexOf(c),
       "fillStyle") === "#333333");
-  if (fondoLista < 0) mal("el fondo oscuro de la lista real no se pinta en y=64…400");
+  if (fondoLista < 0) mal("el fondo oscuro de la lista real no se extiende de y=64 al borde inferior");
   const divisores = llamadas.filter((c) => c.nombre === "fillRect" &&
     estiloAntes(llamadas, llamadas.indexOf(c), "fillStyle") === "#3f3f3f");
   if (divisores.length !== 5 || divisores.some((c, i) =>
@@ -1465,8 +1465,14 @@ function estiloAntes(llamadas, indice, propiedad) {
   }
   const cuadricula = llamadas.filter((c) => c.nombre === "fillRect" &&
     estiloAntes(llamadas, llamadas.indexOf(c), "fillStyle") === "#505f81");
-  if (cuadricula.length !== 6) {
-    mal("el robot del tema no se compone en los seis id/app_icon sin drawable: " + cuadricula.length);
+  if (cuadricula.length !== 6 || cuadricula.some((c) => c.args[1] >= 400)) {
+    mal("el robot del tema no se compone solo en los seis id/app_icon de las filas: " +
+      JSON.stringify(cuadricula.map((c) => c.args)));
+  }
+  const textosFila = llamadas.filter((c) => c.nombre === "fillText" &&
+    nombresRealesApkShare.includes(c.args[0]));
+  if (textosFila.length !== 6 || textosFila.some((c) => c.args[2] >= 400)) {
+    mal("las etiquetas de la lista se extendieron más allá de las seis filas reales");
   }
   for (const nombre of nombresRealesApkShare) {
     const texto = llamadas.find((c) => c.nombre === "fillText" && c.args[0] === nombre);
@@ -1946,6 +1952,54 @@ if (!/^12px\b/.test(String(fuenteAntigua))) {
       JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640,
         vistaPrevia.temaEfectivo(modelo, respaldoEditor)))),
     fondoPintado,
+  }));
+}
+
+// 6b-quater-quater. #00rrggbb es el color heredado del tema: los seis dígitos son el fondo real y
+// el contraste tiene que derivarse de ELLOS, no del blanco por defecto. Se comprueba por la API
+// pública `temaDelModelo(modelo)` (sin segundo argumento) y por `temaEfectivo` con respaldo oscuro.
+{
+  const respaldoEditor = { fondo: "#202020", texto: "#cccccc" };
+  const modeloDeFondo = (fondo) => ({
+    pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, raiz: { tipo: "LinearLayout", fondo,
+      rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+        { tipo: "TextView", texto: "Hola", rect: { x: 8, y: 8, ancho: 64, alto: 24 } },
+      ] },
+  });
+  // `colorParaPintar` sigue cayendo al tema con alfa distinto de 00/ff (contrato anterior), así
+  // que en #eeeeeeee solo se exige el CONTRASTE derivado; en #00000000, alfa heredado, el fondo
+  // efectivo también es el RGB normalizado.
+  const casosARGB = [
+    ["negro heredado", modeloDeFondo("#00000000"), "#000000", "#ffffff", "#000000", "#ffffff"],
+    ["claro heredado", modeloDeFondo("#eeeeeeee"), "#eeeeee", "#30323a", "#ffffff", "#30323a"],
+  ];
+  for (const [nombre, modelo, fondoEsperado, textoEsperado, fondoEfectivo, textoEfectivo]
+       of casosARGB) {
+    const derivado = vistaPrevia.temaDelModelo(modelo);
+    const efectivo = vistaPrevia.temaEfectivo(modelo, respaldoEditor);
+    if (derivado.fondo !== fondoEsperado || derivado.texto !== textoEsperado ||
+        efectivo.fondo !== fondoEfectivo || efectivo.texto !== textoEfectivo) {
+      mal(nombre + ": el alfa heredado rompe el contraste derivado: " +
+        JSON.stringify({ derivado, efectivo }));
+    }
+    if (JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640)) !==
+        JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640, efectivo))) {
+      mal(nombre + ": rectsEscalados diverge con y sin tema efectivo");
+    }
+  }
+  const sinColor = vistaPrevia.temaDelModelo({ raiz: { tipo: "FrameLayout" } });
+  if (sinColor.fondo !== "#ffffff" || sinColor.texto !== "#30323a") {
+    mal("temaDelModelo sin segundo argumento cambió con la normalización ARGB: " +
+      JSON.stringify(sinColor));
+  }
+  console.log("contraste con alfa heredado: " + JSON.stringify({
+    negro: vistaPrevia.temaDelModelo(casosARGB[0][1]),
+    claro: vistaPrevia.temaDelModelo(casosARGB[1][1]),
+    sinColor,
+    rectsIguales: casosARGB.every(([, modelo]) =>
+      JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640)) ===
+      JSON.stringify(vistaPrevia.rectsEscalados(modelo, 360, 640,
+        vistaPrevia.temaEfectivo(modelo, respaldoEditor)))),
   }));
 }
 

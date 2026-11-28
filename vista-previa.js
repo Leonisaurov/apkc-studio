@@ -508,8 +508,13 @@ export function aparienciaDe(nodo, tema) {
 function temaDerivado(modelo) {
   const fondoRaiz = modelo && modelo.raiz && typeof modelo.raiz.fondo === "string"
     ? modelo.raiz.fondo.trim() : "";
-  const fondo = /^#[0-9a-fA-F]{6}$/.test(fondoRaiz)
-    ? fondoRaiz.toLowerCase() : TEMA_APARATO.fondo;
+  // `apkc` publica los colores como #aarrggbb: los seis últimos dígitos son el RGB que ART dejó
+  // ver, incluso cuando el alfa es 00 (color heredado del tema). Se toman antes de medir la
+  // luminancia y se normalizan con la misma regla de `colorParaPintar` que usan `aparienciaDe` y
+  // `temaEfectivo`, sin añadir un segundo argumento a esta API. Sin esto, #00000000 derivaba una
+  // tinta oscura sobre un fondo negro.
+  const rgb = /^#[0-9a-fA-F]{8}$/.test(fondoRaiz) ? "#" + fondoRaiz.slice(-6) : fondoRaiz;
+  const fondo = colorParaPintar(rgb, TEMA_APARATO.fondo);
   const rojo = parseInt(fondo.slice(1, 3), 16);
   const verde = parseInt(fondo.slice(3, 5), 16);
   const azul = parseInt(fondo.slice(5, 7), 16);
@@ -1883,10 +1888,15 @@ export function pintarModelo(canvas, modelo, medir) {
   ctx.translate(0, bajada);
   // El fondo de la lista va ANTES de las vistas: los renglones reales del adaptador no declaran
   // `background`, así que el oscuro medido es lo que deja ver ART detrás de la tinta y de los
-  // iconos. Fuera de la lista (la franja de búsqueda) no se pinta nada aquí.
+  // iconos. El rect medido acaba en la última fila, pero el tema del cell sigue hasta el borde
+  // inferior: se extiende SOLO el relleno, nunca filas, iconos ni divisores. El recorte del marco
+  // (y de la banda inferior del sistema) sigue gobernando; la franja de búsqueda queda por encima
+  // del inicio del rect y no se toca.
   if (listaPintada) {
+    const bordeInferior = marcoRect.y + marcoRect.alto - (decor ? decor.abajo : 0) - bajada;
+    const altoFondo = Math.max(listaPintada.alto, bordeInferior - listaPintada.y);
     ctx.fillStyle = LISTA_FONDO;
-    ctx.fillRect(listaPintada.x, listaPintada.y, listaPintada.ancho, listaPintada.alto);
+    ctx.fillRect(listaPintada.x, listaPintada.y, listaPintada.ancho, altoFondo);
   }
   let operacionesPintadas = 0;
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
