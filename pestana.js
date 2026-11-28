@@ -582,6 +582,56 @@ function nombreDeSubida(archivo) {
   return partes.length ? partes.join("/") : "archivo";
 }
 
+// `apkc preview` decodifica los drawables con `png.Decode`, que rechaza JPG, WebP, GIF y BMP. La
+// subida genérica escribía esos bytes tal cual en `res/drawable` y la imagen no aparecía en el
+// emulador, aunque la ficha de propiedades sí la convirtiera. La ruta se normaliza igual que en
+// `nuevoNombre` (explorador), así que un `..` o una barra repetida no pueden colar un drawable.
+const RASTER_DE_SUBIDA = [".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
+
+function rutaDeSubida(destino, archivo) {
+  return normalizarRuta(destino + "/" + nombreDeSubida(archivo));
+}
+
+function esRasterEnDrawable(ruta) {
+  const carpeta = PROYECTO + "/res/drawable";
+  if (!ruta.startsWith(carpeta + "/") || ruta.indexOf("/", carpeta.length + 1) >= 0) return false;
+  return RASTER_DE_SUBIDA.some((ext) => ruta.toLowerCase().endsWith(ext));
+}
+
+function rutaPngDe(ruta) {
+  const i = ruta.lastIndexOf(".");
+  return (i > ruta.lastIndexOf("/") ? ruta.slice(0, i) : ruta) + ".png";
+}
+
+// Copia mínima de la primitiva pura de `previa-panel.js` (pngDeImagen): canvas + toBlob, sin red
+// y sin dependencias. Se duplica en vez de importarla porque el panel no la exporta y la subida
+// del explorador no pasa por la ficha de propiedades; el nombre del recurso no cambia al convertir.
+async function pngDeImagenSubida(bytes) {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return null;
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(new Blob([bytes]));
+  } catch (e) {
+    return null;
+  }
+  try {
+    const lienzo = document.createElement("canvas");
+    lienzo.width = Math.max(1, bitmap.width || 1);
+    lienzo.height = Math.max(1, bitmap.height || 1);
+    const contexto = lienzo.getContext("2d");
+    if (!contexto) return null;
+    contexto.drawImage(bitmap, 0, 0);
+    const png = await new Promise((resuelve) => lienzo.toBlob(resuelve, "image/png"));
+    if (!png) return null;
+    const convertidos = new Uint8Array(await png.arrayBuffer());
+    return convertidos.length ? convertidos : null;
+  } catch (e) {
+    return null;
+  } finally {
+    if (bitmap && typeof bitmap.close === "function") bitmap.close();
+  }
+}
+
 function pedirSubida(destino, esCarpeta) {
   SUBIDA.destino = destino || carpetaActual();
   const entrada = document.getElementById(esCarpeta ? "subir-carpeta" : "subir-ficheros");
@@ -594,7 +644,14 @@ async function subirSeleccion(entrada) {
   const archivos = [...(entrada.files || [])];
   if (!archivos.length) return;
   const destino = SUBIDA.destino || carpetaActual();
-  const rutas = archivos.map((archivo) => destino + "/" + nombreDeSubida(archivo));
+  // La ruta final se decide antes de escribir: el PNG sustituye la extensión pero conserva el
+  // nombre base, que es lo que resuelve `@drawable/<base>` en el layout.
+  const planes = archivos.map((archivo) => {
+    const origen = rutaDeSubida(destino, archivo);
+    const convertir = esRasterEnDrawable(origen);
+    return { archivo, ruta: convertir ? rutaPngDe(origen) : origen, convertir };
+  });
+  const rutas = planes.map((plan) => plan.ruta);
   const choques = [];
   for (const ruta of rutas) {
     const r = await hospedador.leer(ruta);
@@ -606,11 +663,15 @@ async function subirSeleccion(entrada) {
 
   try {
     await conCarga("Subiendo " + archivos.length + " archivo(s)…", () => conBloqueo(async () => {
-      for (let i = 0; i < archivos.length; i++) {
-        const datos = new Uint8Array(await archivos[i].arrayBuffer());
-        const escrito = await hospedador.escribir(rutas[i], datos);
+      for (const plan of planes) {
+        const datos = new Uint8Array(await plan.archivo.arrayBuffer());
+        const bytes = plan.convertir ? await pngDeImagenSubida(datos) : datos;
+        if (plan.convertir && !bytes) {
+          throw new Error("no se pudo convertir " + plan.archivo.name + " a PNG: el emulador solo lee PNG");
+        }
+        const escrito = await hospedador.escribir(plan.ruta, bytes);
         if (escrito && escrito.tipo === "error") throw new Error(escrito.error);
-        try { localStorage.setItem(claveRevision(rutas[i]), nuevaRevision()); } catch (e) { /* sin revisión */ }
+        try { localStorage.setItem(claveRevision(plan.ruta), nuevaRevision()); } catch (e) { /* sin revisión */ }
       }
     }));
   } finally {
@@ -618,7 +679,12 @@ async function subirSeleccion(entrada) {
   }
   publicar({ tipo: "mutacion", accion: "subir", rutas });
   await refrescarArbol();
-  nota(archivos.length + (archivos.length === 1 ? " archivo subido a " : " archivos subidos a ") + donde);
+  const convertidos = planes.filter((plan) => plan.convertir).length;
+  const aviso = convertidos
+    ? ". " + convertidos + (convertidos === 1 ? " imagen convertida a PNG" : " imágenes convertidas a PNG")
+    : "";
+  nota(archivos.length + (archivos.length === 1 ? " archivo subido a " : " archivos subidos a ") +
+    donde + aviso);
   // con un solo fichero de texto, dejarlo abierto ahorra el paso de buscarlo en el árbol
   if (rutas.length === 1 && !estaSucio()) {
     if (await abrir(rutas[0])) {
