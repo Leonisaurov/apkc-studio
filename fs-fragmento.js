@@ -352,7 +352,16 @@ export function crearFs(carpeta) {
         for await (const [nombre, mango] of d.entries()) {
           if (!nombres.has(nombre)) {
             const hijo = a === "/" ? "/" + nombre : a + "/" + nombre;
-            if (!raiz.get(hijo)) nuevoNodo(hijo, mango.kind === "directory");
+            if (!raiz.get(hijo)) {
+              const esDir = mango.kind === "directory";
+              // Igual que en sincronizar(): un fichero descubierto aquí trae los bytes del
+              // disco al abrirlo, así que hay que marcarlo como descubierto para que `stat`
+              // no mienta con size=0 y `asegurarAcceso` sí lea el contenido (B4). Sin la
+              // fecha del File, el mtime del android.jar cambiaría en cada descubrimiento y
+              // la huella de I5 mandaría recompilar sin que nada hubiera cambiado.
+              const hallado = nuevoNodo(hijo, esDir, esDir ? undefined : await fechaDeDisco(mango));
+              if (!esDir) hallado.descubierto = true;
+            }
             nombres.add(nombre);
           }
         }
