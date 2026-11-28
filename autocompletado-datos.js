@@ -538,7 +538,22 @@ function clasesDeRutas(rutas) {
   return salida;
 }
 
-// Qué se está completando y qué rango se sustituye. `desde`/`hasta` son índices del textarea
+// Superclase declarada de la clase que contiene el caret. El prefijo suelto no trae receptor, así
+// que el tipo en curso se saca de la propia declaración (`class MainActivity extends Activity`):
+// la clase del buffer no está en el android.jar, pero su superclase sí, y `metodosDe` ya recorre
+// esa cadena. Es inferencia de la jerarquía escrita, no una lista de métodos: sin `extends`
+// declarado no se inventa ningún tipo y la rama del prefijo suelto se queda sin contexto.
+function tipoEnCurso(texto, hasta) {
+  const fuente = sinComentariosJava(String(texto || "").slice(0, hasta));
+  const declaracion = /\b(?:class|interface|enum|record)\s+[A-Z][\w$]*(?:\s+extends\s+([A-Z][\w$]*(?:\s*\.\s*[A-Z][\w$]*)*))?/g;
+  let base = null;
+  let m;
+  // La última declaración vista antes del caret es la que contiene el cuerpo que se está editando.
+  while ((m = declaracion.exec(fuente))) base = m[1] ? m[1].replace(/\s*\.\s*/g, ".") : null;
+  return base;
+}
+
+// Lo que se está completando y qué rango se sustituye. `desde`/`hasta` son índices del textarea
 // (unidades UTF-16, como el resto del editor) y `prefijo` es lo ya escrito que hay que filtrar.
 //
 //   R.            -> tipos      (layout, id, string…)
@@ -546,11 +561,23 @@ function clasesDeRutas(rutas) {
 //   View.         -> metodos    (clase=View, prefijo="")
 //   v.            -> metodos    (clase = el tipo declarado de v en el buffer)
 //   Acti          -> clases     (prefijo="Acti")
+//   find          -> metodos    (clase = la superclase declarada del cuerpo en curso)
 //
 // `v.` no se adivina: se busca la declaración de `v` en el propio texto (`TextView v = …`,
 // `private Button b;`, un parámetro o `this.b`). Si el tipo no está declarado en el buffer, la
 // función devuelve `null` y no se ofrece la lista de otra clase; el caso de un campo heredado de
 // otra clase o de otro fichero queda como frontera declarada, no como una sugerencia falsa.
+// Palabras reservadas del lenguaje, no nombres de API: al teclear `return` o `new` no se abre una
+// lista de métodos del tipo en curso.
+const RESERVADAS_JAVA = new Set([
+  "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+  "continue", "default", "do", "double", "else", "enum", "extends", "false", "final", "finally",
+  "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long",
+  "native", "new", "null", "package", "private", "protected", "public", "return", "short",
+  "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient",
+  "true", "try", "void", "volatile", "while", "record", "var", "yield",
+]);
+
 function contextoDeCompletado(texto, cursor) {
   const hasta = Math.max(0, Number(cursor) || 0);
   const antes = String(texto || "").slice(0, hasta);
@@ -586,6 +613,16 @@ function contextoDeCompletado(texto, cursor) {
   m = /(?:^|[^\w$.])([A-Z][\w$]*)$/.exec(antes);
   if (m && m[1].length >= 2) return { modo: "clases", prefijo: m[1], desde: hasta - m[1].length, hasta };
 
+  // Prefijo suelto sin receptor: `find` dentro del cuerpo de `onCreate` antes caía en el `return
+  // null` final y no se ofrecía ningún método. El tipo en curso sale de la jerarquía declarada en
+  // el buffer; las palabras reservadas son sintaxis, no un prefijo de miembro. No se cruzan los
+  // contextos: esta función solo se llama para `.java`, nunca desde la rama XML.
+  m = /(?:^|[^\w$.])([a-z_$][\w$]*)$/.exec(antes);
+  if (m && !RESERVADAS_JAVA.has(m[1])) {
+    const clase = tipoEnCurso(texto, hasta);
+    if (clase) return { modo: "metodos", clase, prefijo: m[1], desde: hasta - m[1].length, hasta };
+  }
+
   return null;
 }
 
@@ -596,5 +633,5 @@ export {
   sinComentariosXml, sinComentariosJava,
   buscarFinDirectorio, leerEntradasDirectorio, clasesDelJar, offsetDeDatosLocales,
   metodosDeClase, infoDeClase, enComentarioOcadena, estadoDeComentario, tipoDeVariable, esRutaXml,
-  clasesDeclaradas, clasesDeRutas, contextoDeCompletado,
+  clasesDeclaradas, clasesDeRutas, tipoEnCurso, contextoDeCompletado,
 };
