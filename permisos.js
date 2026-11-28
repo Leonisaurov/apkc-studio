@@ -297,9 +297,23 @@ export function solicitudesDeModelo(modelo) {
   // gana la petición real para no perder su dedupe y su persistencia.
   const helper = crudo.length > 0 && crudo.every((uno) =>
     uno && typeof uno === "object" && uno.helper === true);
-  const app = (campo && typeof campo === "object" &&
-    (campo.app || campo.paquete || campo.actividad)) ||
-    (modelo && (modelo.paquete || modelo.actividad)) || "";
+  // El nombre de la app se toma de la identidad de la PETICIÓN, no del modelo: el emulador publica
+  // cada entrada con su `paquete`, que puede diferir del `modelo.paquete` que envuelve la pantalla
+  // (en `oracle-chatbt.json` la petición es de `com.hola.reloj` y el modelo dice `com.hola.contador`).
+  // Las entradas helper se omiten: su `paquete` es un marcador del emulador de desarrollo (`"a"` en
+  // `oracle-gestor.json`), no una identidad de app. El modelo solo es respaldo si nadie la trae.
+  let app = "";
+  for (const uno of crudo) {
+    if (uno && typeof uno === "object" && uno.helper === true) continue;
+    if (uno && typeof uno === "object" && (uno.paquete || uno.app || uno.actividad)) {
+      app = uno.paquete || uno.app || uno.actividad;
+      break;
+    }
+  }
+  if (!app && campo && typeof campo === "object") {
+    app = campo.app || campo.paquete || campo.actividad || "";
+  }
+  if (!app) app = (modelo && (modelo.paquete || modelo.actividad)) || "";
   return { app: String(app), permisos, firma: permisos.join("|"), helper };
 }
 

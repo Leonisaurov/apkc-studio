@@ -5,8 +5,8 @@
 // y que la pantalla de `chatbt` se repinta con el permiso concedido o denegado.
 //
 // uso: node prueba-dialogo-permisos.js --directorio=.
-// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/dialogo-helper/ y veredicto
-// `[origen] PASS` cuando ninguna petición ni websocket sale del origen propio.
+// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/nombre-app-dialogo/ y
+// veredicto `[origen] PASS` cuando ninguna petición ni websocket sale del origen propio.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -25,7 +25,7 @@ if (!fs.existsSync(path.join(DIRECTORIO, "index.html"))) {
   console.error("no hay index.html en " + DIRECTORIO);
   process.exit(2);
 }
-const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "dialogo-rom");
+const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "nombre-app-dialogo");
 fs.mkdirSync(CACHE, { recursive: true });
 const PERFIL = path.join(CACHE, "perfil-" + process.pid);
 fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -854,6 +854,7 @@ const reales = await evaluar(`
     abierto: dlg.open,
     ayuda: !!document.getElementById("dialogo-peticion-permisos-helper"),
     descrito: dlg.getAttribute("aria-describedby") || "",
+    app: (document.getElementById("dialogo-peticion-permisos-app") || {}).textContent || "",
     permisos: [...document.querySelectorAll("#dialogo-peticion-permisos-lista code")]
       .map((e) => e.textContent),
   });
@@ -883,6 +884,17 @@ comprueba("R2: el JSON real del Gestor abre el diálogo helper con su texto y su
   /dialogo-peticion-permisos-cuerpo/.test(reales.gestorDialogo.descrito) &&
   reales.gestorDialogo.permisos.join(",") === "android.permission.READ_EXTERNAL_STORAGE",
   JSON.stringify(reales && reales.gestorDialogo));
+// El modelo de chatbt dice `com.hola.contador`, pero su petición real dice `com.hola.reloj`: el
+// diálogo debe nombrar a quien pidió el permiso. La petición helper del Gestor trae `paquete:"a"`
+// como marcador, así que ahí sigue mandando el paquete del modelo.
+comprueba("R3: el diálogo nombra la app de la petición, no la del modelo que envuelve la pantalla",
+  !!reales && reales.chat.app === "com.hola.reloj" &&
+  reales.chatDialogo.app === "com.hola.reloj" &&
+  reales.chatDialogo.app !== "com.hola.contador",
+  JSON.stringify(reales && [reales.chat.app, reales.chatDialogo.app]));
+comprueba("R4: la petición helper sigue nombrando al modelo, no al marcador del emulador",
+  !!reales && reales.gestorDialogo.app === "com.martinmimigames.simplefileexplorer",
+  JSON.stringify(reales && reales.gestorDialogo.app));
 
 console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado, capturaHelper].join(", "));
 const origenLimpio = detector.informar();
