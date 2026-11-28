@@ -181,6 +181,34 @@ export function contextoDeMedida() {
   return contextoMedidaCompartido;
 }
 
+// Medidas ya tomadas en la pasada de pintado actual, por contexto y por (texto, px, peso, familia).
+// Un repintado recorre el mismo texto en los dos lienzos y, dentro de cada uno, vuelve a medir
+// cada línea al terminar el partido. Medir de nuevo no cambia la métrica —solo el coste—, así que
+// se reutiliza la medida mientras dure la pasada. La clave incluye el contexto porque dos canvas
+// pueden tener fuentes cargadas distintas, y se guarda en un WeakMap para no retener lienzos.
+// Se reinicia al empezar cada preparación del modelo: una fuente que se cargara después no puede
+// dejar métricas viejas colgando de una pasada anterior.
+let cacheMedidas = new WeakMap();
+export function reiniciarCacheMedidas() {
+  cacheMedidas = new WeakMap();
+}
+
+// Mide una cadena reutilizando, dentro de la pasada, la última medida del mismo texto con la
+// misma fuente. Llama a `medirTextoNuevo` solo cuando aún no está en la caché.
+export function medirTexto(ctx, texto, px, peso, familia) {
+  if (!ctx || typeof ctx.measureText !== "function") return null;
+  const clave = JSON.stringify([texto, px, peso, familia]);
+  let medidas = cacheMedidas.get(ctx);
+  if (!medidas) {
+    medidas = new Map();
+    cacheMedidas.set(ctx, medidas);
+  }
+  if (medidas.has(clave)) return medidas.get(clave);
+  const resultado = medirTextoNuevo(ctx, texto, px, peso, familia);
+  medidas.set(clave, resultado);
+  return resultado;
+}
+
 // Mide una cadena con la fuente que el canvas va a usar. Devuelve null cuando el contexto no sabe
 // medir: los ctx falsos de las pruebas de node y cualquier navegador sin `measureText` caen al
 // respaldo, sin dejar de pintar. `fontBoundingBox*` es la métrica de la familia; si el navegador
@@ -193,8 +221,7 @@ export function contextoDeMedida() {
 // siempre en "alphabetic", que es la línea base con la que se pinta, y se restaura la anterior en
 // todos los caminos (incluso si `measureText` lanza). El ancho no cambia con la línea base: solo
 // cambian `sube` y `baja`, que son los que centran el renglón.
-export function medirTexto(ctx, texto, px, peso, familia) {
-  if (!ctx || typeof ctx.measureText !== "function") return null;
+function medirTextoNuevo(ctx, texto, px, peso, familia) {
   const baseAnterior = ctx.textBaseline;
   try {
     ctx.font = peso + " " + px + "px " + familia;
@@ -703,20 +730,34 @@ function propagaMinimos(nodo, cambios) {
     [h.rect.x, h.rect.y, h.rect.ancho, h.rect.alto].every((v) => aNumeroOFinito(v) !== null));
   const crecidos = buenos.filter((h) => cambios.has(h));
   if (!crecidos.length) return;
+  // `aparienciaDe` solo lee campos del nodo, nunca su rect: calcularla una vez por hermano
+  // evita reconstruir el objeto por cada par (crecido, hermano), que era lo que encarecía
+  // el producto cruzado cuando partían todos los textos de una fila.
+  const apariencias = new Map();
+  for (const h of buenos) apariencias.set(h, aparienciaDe(h));
   for (const crecido of crecidos) {
-    const textoCrecido = !aparienciaDe(crecido).boton;
-    for (const hermano of buenos) {
-      if (hermano === crecido || aparienciaDe(hermano).boton) continue;
-      const solapaY = hermano.rect.y < crecido.rect.y + crecido.rect.alto &&
-        crecido.rect.y < hermano.rect.y + hermano.rect.alto;
-      const solapaX = hermano.rect.x < crecido.rect.x + crecido.rect.ancho &&
-        crecido.rect.x < hermano.rect.x + hermano.rect.ancho;
+    const textoCrecido = !apariencias.get(crecido).boton;
+    // Solo pueden ceder los hermanos cuya caja toca la del crecido: el texto crecido exige
+    // solape en los dos ejes y el botón, en al menos uno. Se comprueba con los rects vigentes
+    // en este momento, porque un hermano ya desplazado por otro crecido puede entrar o salir
+    // del solape; por eso no se guarda una ventana calculada al empezar la pasada.
+    const vecinos = [];
+    for (const h of buenos) {
+      if (h === crecido || apariencias.get(h).boton) continue;
+      const solapaY = h.rect.y < crecido.rect.y + crecido.rect.alto &&
+        crecido.rect.y < h.rect.y + h.rect.alto;
+      const solapaX = h.rect.x < crecido.rect.x + crecido.rect.ancho &&
+        crecido.rect.x < h.rect.x + h.rect.ancho;
+      if (textoCrecido ? solapaX && solapaY : solapaX || solapaY) {
+        vecinos.push({ hermano: h, solapaX, solapaY });
+      }
+    }
+    for (const { hermano, solapaX, solapaY } of vecinos) {
       if (textoCrecido) {
         // Un TextView `wrap_content` crece por ABAJO: el hermano se desplaza conservando su
         // medida, en vez de recortarse como se recorta un campo a lado de un botón ancho. Sin
         // esto la franja del hermano repintaba encima de la primera línea y la segunda caía
         // fuera de todo rect (el hit-test devolvía la raíz).
-        if (!solapaX || !solapaY) continue;
         if (hermano.rect.y >= crecido.rect.y) {
           hermano.rect.y = crecido.rect.y + crecido.rect.alto;
         } else {
@@ -877,6 +918,8 @@ export function modeloConEjecucion(modelo) {
 // y el modelo se devuelve sin cambios). No inventa elipsis: solo reenvía `singleLine`/`ellipsize`/
 // `maxLines` cuando el modelo ya los publica.
 export function modeloConLineas(ctx, modelo, ancho, alto) {
+  // Cada preparación es una pasada nueva: las fuentes pueden haber cambiado desde la anterior.
+  reiniciarCacheMedidas();
   if (!modelo || typeof modelo !== "object" || !modelo.raiz) return modelo;
   const caja = escalaPara(modelo, ancho, alto);
   if (!caja.valida) return modelo;
