@@ -4003,6 +4003,25 @@ html.modo-telefono #previa-flotante { display: none !important; }
   #previa-flotante .previa-flotante-cab button,
   #previa-flotante-esquina { min-inline-size: 44px; min-block-size: 44px; }
 }
+/* En móvil, al entrar en Pantalla/Emulador el lienzo ocupa casi todo el viewport (a 390×844 va de
+   y=53 a y=835) y la miniatura desplegada tapaba su esquina superior derecha: 36.011 px², el 12 %
+   de la superficie, con opacidad 0,85. `pointer-events:none` dejaba pasar el toque pero no el
+   tapado visual. Se pliega entonces a una mini-barra de 44 px anclada arriba (y=8..52, por encima
+   del lienzo) con el mismo aspecto que el auto-minimizado por altura, sin tocar el canvas ni su
+   hit-test. Fuera de esa vista y en escritorio sigue igual; el alternador sigue abriéndola y
+   cerrándola, y las dos flotantes siguen compitiendo por el z dinámico según el foco. */
+@media (max-width: 600px) {
+  html.pantallas-movil[data-movil-superficie="vista"] #previa-flotante {
+    block-size: 44px;
+    aspect-ratio: auto;
+  }
+  html.pantallas-movil[data-movil-superficie="vista"] #previa-flotante .previa-flotante-lienzo,
+  html.pantallas-movil[data-movil-superficie="vista"] #previa-flotante-esquina,
+  html.pantallas-movil[data-movil-superficie="vista"] .previa-flotante-titulo,
+  html.pantallas-movil[data-movil-superficie="vista"] #previa-flotante-minimizar {
+    display: none !important;
+  }
+}
 /* El aviso de conflicto entre ventanas gana a cualquier flotante (banda 45-90): es una decisión
    del usuario y no puede quedar tapada por una opción de vista previa. La nav móvil sigue en 95
    y los diálogos nativos viven en la capa superior del navegador. */

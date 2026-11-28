@@ -5,11 +5,13 @@
 // aquí se limpian y se leen en ese almacén, se teclean las flechas del asa y de la esquina y se
 // comprueba que otra pestaña no hereda ni pisa el valor. El z de las flotantes es dinámico
 // (banda 45-90, nav 95, aviso 97): se exige que el foco lo reordene, no un literal fijo. También
-// se falsifica el `pointer-events` del canvas y la geometría del auto-minimizado. Usa el mismo
-// detector de origen que `sonda-layout.js`.
+// se falsifica el `pointer-events` del canvas y la geometría del auto-minimizado. Las instantáneas
+// esperan a que el árbol OPFS deje de cambiar antes de comparar (la ROM de instaladas se escribe
+// en diferido), y se añade la geometría flotante∩canvas = 0 en móvil. Usa el mismo detector de
+// origen que `sonda-layout.js`.
 //
 // uso: node prueba-flotante.js [--directorio=<ruta>]
-// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/flotante/ y código de salida
+// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/flotante-movil-fix/ y código de salida
 // 0 solo si todo pasa y ninguna petición o websocket sale del origen.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -28,7 +30,7 @@ if (!fs.existsSync(path.join(DIRECTORIO, "index.html"))) {
   console.error("no hay index.html en " + DIRECTORIO);
   process.exit(2);
 }
-const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "flotante");
+const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "flotante-movil-fix");
 fs.mkdirSync(CACHE, { recursive: true });
 const PERFIL = path.join(CACHE, "perfil-" + process.pid);
 fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -220,6 +222,18 @@ async function recargarLimpio(ancho, alto) {
   `);
   const lista = await recargarConMarca();
   await fijar(ancho, alto);
+  // La migración de instaladas escribe el manifiesto compartido en OPFS de forma asíncrona al
+  // cargar y solo al final fija este puntero: esperarlo deja la escritura terminada antes de que
+  // el arnés tome su primera instantánea. Sin él, rom.json aparecía entre dos lecturas del árbol
+  // y la comparación daba un falso rojo de mtimeMs. Si la migración no corre, tampoco hay escritura
+  // que esperar y el bucle agota el plazo sin cambiar el resultado.
+  for (let i = 0; i < 100; i++) {
+    const migrada = await evaluar(`
+      return localStorage.getItem("apkc-studio/instaladas/sesion") === "v2:compartido";
+    `).catch(() => false);
+    if (migrada) break;
+    await esperar(100);
+  }
   return lista;
 }
 
@@ -312,17 +326,38 @@ async function medir() {
   `);
 }
 
+// La ROM de instaladas se escribe de forma asíncrona al arrancar la sesión (instaladas-sesion.js):
+// su `mtimeMs`, y el de `/tmp`, cambiaban entre dos lecturas del árbol aunque mirar y editar no
+// escribieran nada, y la comparación daba un falso rojo. No se filtra ninguna entrada ni se
+// suaviza la comparación: se espera a que el árbol deje de cambiar y solo entonces se toma la
+// instantánea. Cinco lecturas iguales a 150 ms dan una ventana de quietud de 600 ms, suficiente
+// para la escritura única de la migración sin esperar a un valor fijo de reloj.
+async function arbolEstable() {
+  let anterior = null, seguidas = 0;
+  for (let i = 0; i < 60; i++) {
+    const actual = await evaluar(`
+      const arbol = await window.hospedador.arbol().catch(() => ({ nodos: [] }));
+      return JSON.stringify(arbol && arbol.nodos ? arbol.nodos : arbol);
+    `);
+    seguidas = actual === anterior ? seguidas + 1 : 0;
+    anterior = actual;
+    if (seguidas >= 4) return actual;
+    await esperar(150);
+  }
+  return anterior;
+}
+
 async function instante() {
-  return evaluar(`
+  const arbol = await arbolEstable();
+  const resto = await evaluar(`
     const texto = await window.hospedador.texto("/proyecto/res/layout/main.xml").catch(() => "");
-    const arbol = await window.hospedador.arbol().catch(() => ({ nodos: [] }));
     return {
       codigo: document.getElementById("codigo").value,
       bytes: Array.from(new TextEncoder().encode(texto)),
-      // El sobre del mensaje del worker lleva un contador propio; el árbol es lo que importa.
-      arbol: JSON.stringify(arbol && arbol.nodos ? arbol.nodos : arbol),
     };
   `);
+  // El sobre del mensaje del worker lleva un contador propio; el árbol es lo que importa.
+  return { ...resto, arbol };
 }
 
 function diffInstante(antes, despues) {
@@ -566,21 +601,27 @@ async function gestos(ancho, alto) {
       encendido.minimizar === "false" && encendido.restaurar.expandido === "true",
     JSON.stringify({ pulsado: encendido.pulsado, pref: encendido.preferencia }));
 
+  // Cada comparación toma su propia base justo antes del gesto que falsifica. La base única del
+  // principio de `gestos` abarcaba varios segundos de pruebas y la escritura diferida de la ROM de
+  // instaladas caía en medio: el diff salía en rom.json y /tmp aunque mirar no escribiera nada.
+  // Alejar la base del gesto no relaja la comprobación: sigue exigiendo que ESE clic no muta.
+  const antesMirar = await instante();
   const lienzo = await centro("previa-flotante-canvas");
   await raton("mousePressed", lienzo, "left", 1);
   await raton("mouseReleased", lienzo, "left", 0);
   const trasMirar = await instante();
   comprueba("un clic en modo mirar no muta (" + ancho + ")",
-    JSON.stringify(antes) === JSON.stringify(trasMirar), diffInstante(antes, trasMirar));
+    JSON.stringify(antesMirar) === JSON.stringify(trasMirar), diffInstante(antesMirar, trasMirar));
 
+  const antesEditar = await instante();
   await evaluar('document.getElementById("previa-modo-editar").click(); return true;');
   await raton("mousePressed", lienzo, "left", 1);
   await raton("mouseReleased", lienzo, "left", 0);
   const trasEditar = await instante();
   const estadoEdicion = await medir();
   comprueba("el lápiz usa el mismo camino sin escribir en el documento (" + ancho + ")",
-    JSON.stringify(antes) === JSON.stringify(trasEditar) && estadoEdicion.estado.editando === true,
-    "editando=" + estadoEdicion.estado.editando + "; " + diffInstante(antes, trasEditar));
+    JSON.stringify(antesEditar) === JSON.stringify(trasEditar) && estadoEdicion.estado.editando === true,
+    "editando=" + estadoEdicion.estado.editando + "; " + diffInstante(antesEditar, trasEditar));
   await evaluar('document.getElementById("previa-modo-editar").click(); return true;');
 
   if (ancho === 390) {
@@ -804,6 +845,55 @@ async function comprobarContorno() {
       seleccion: resultado.seleccion, tinta: resultado.tinta }).slice(0, 300));
 }
 
+// Defecto de producto cerrado por la auditoría: a 390×844 la miniatura activa por defecto nacía
+// en (226,8) con caja 156×277 y tapaba el canvas del emulador (9,53) de 372×782 en 36.011 px²,
+// el 12 % de la superficie. No basta con `pointer-events:none`: el toque pasaba, la imagen no.
+// Aquí se entra en Pantalla/Emulador con la flotante encendida y se mide la intersección real de
+// las dos cajas; la reparación la hace el CSS al plegar la miniatura a una mini-barra de 44 px.
+async function comprobarSolapeCanvasMovil(ancho, alto) {
+  await evaluar(`
+    if (document.getElementById("previa-flotante").hidden)
+      document.getElementById("previa-flotante-alternar").click();
+    document.querySelector('.pestana-vista[data-vista="vista"]').click();
+    return true;
+  `);
+  await esperar(280);
+  const geom = await evaluar(`
+    const flotante = document.getElementById("previa-flotante");
+    const caja = (n) => { if (!n) return null; const r = n.getBoundingClientRect();
+      return { x: r.x, y: r.y, ancho: r.width, alto: r.height,
+        derecha: r.right, abajo: r.bottom }; };
+    const dibujado = document.getElementById("vista-layout-canvas");
+    const emulado = document.getElementById("vista-previa");
+    const visible = (n) => !!n && n.getClientRects().length > 0;
+    const lienzo = visible(emulado) ? emulado : (visible(dibujado) ? dibujado : null);
+    return {
+      superficie: document.documentElement.dataset.movilSuperficie,
+      oculto: flotante.hidden,
+      flotante: caja(flotante),
+      lienzo: lienzo ? { id: lienzo.id, ...caja(lienzo) } : null,
+    };
+  `);
+  let area = 0;
+  if (geom.flotante && geom.lienzo) {
+    const anchoSolape = Math.max(0, Math.min(geom.flotante.derecha, geom.lienzo.derecha) -
+      Math.max(geom.flotante.x, geom.lienzo.x));
+    const altoSolape = Math.max(0, Math.min(geom.flotante.abajo, geom.lienzo.abajo) -
+      Math.max(geom.flotante.y, geom.lienzo.y));
+    area = Math.round(anchoSolape * altoSolape);
+  }
+  comprueba("la flotante no tapa el canvas del emulador en móvil (" + ancho + ")",
+    geom.superficie === "vista" && geom.oculto === false &&
+      geom.lienzo !== null && area === 0,
+    JSON.stringify({ ...geom, area }));
+  // Vuelve a la superficie de partida: el arnés sigue midiendo el estado del editor en esta vista.
+  await evaluar(`
+    document.querySelector('.pestana-vista[data-vista="crear"]').click();
+    return true;
+  `);
+  await esperar(150);
+}
+
 async function conflicto() {
   await fijar(1280, 800);
   await evaluar(`
@@ -956,6 +1046,7 @@ async function conflicto() {
       console.log("  captura: " + captura + " | lienzo: " + lienzo);
       await gestos(ancho, alto);
       if (ancho === 390) await comprobarContorno();
+      if (movil) await comprobarSolapeCanvasMovil(ancho, alto);
     }
     await comprobarRegistroAbierto();
     // Preferencia corrupta: con valor heredado no gana y cae al defecto de escritorio. Se siembra
