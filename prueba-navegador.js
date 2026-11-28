@@ -194,6 +194,27 @@ const conductor = `(async () => {
   r.principal = document.getElementById("area-principal")?.tabIndex ?? null;
   r.vistas = [...document.querySelectorAll(".pestana-vista")].map((b) => b.textContent.trim());
   r.actividad = [...document.querySelectorAll(".actividad [data-vista]")].map((b) => b.dataset.vista);
+  // Las cinco vistas son las secciones de #vistas: el botón de la flotante no tiene data-vista y el
+  // gestor de archivos solo cambia de superficie en móvil, así que ninguno de los dos es una vista.
+  const botonesVista = [...document.querySelectorAll(".pestana-vista")];
+  r.idsSecciones = [...document.querySelectorAll("#vistas > .vista")].map((s) => s.id);
+  r.cambioVista = botonesVista.map((boton) => {
+    boton.click();
+    return {
+      destino: boton.dataset.vista,
+      cuerpo: document.body.dataset.vista,
+      activas: [...document.querySelectorAll("#vistas > .vista.activa")].map((s) => s.id),
+    };
+  });
+  document.querySelector('.pestana-vista[data-vista="crear"]').click();
+  const flotante = document.getElementById("previa-flotante");
+  const alternarFlotante = document.getElementById("previa-flotante-alternar");
+  r.flotanteEscritorio = flotante && alternarFlotante ? {
+    oculto: flotante.hidden,
+    pulsado: alternarFlotante.getAttribute("aria-pressed"),
+    preferencia: localStorage.getItem("apkc-studio/previa-flotante"),
+    movil: matchMedia("(max-width: 760px), (pointer: coarse)").matches,
+  } : null;
 
   // el nombre del formulario se refleja en la barra de título y en el explorador
   const nombre = document.querySelector('[name="name"]');
@@ -893,59 +914,43 @@ const conductor = `(async () => {
       secciones: puntero(secciones), pestana: puntero(pestana), panel: puntero(panel), acoplado,
     };
   })();
-  // La capa flotante se acopla a los cuatro bordes, se suelta y se redimensiona con tiradores. El
-  // tamaño y el borde se leen de localStorage, que es lo que una recarga volvería a aplicar.
-  r.consolaAcoplable = (() => {
+  // El registro y la consola nacen cerrados, con su botón de apertura abajo del emulador. Al abrir la
+  // capa mandan Pulsar: Registro y Consola siguen cerrados. Alternar solo conmuta el atributo hidden
+  // y no puede relanzar ningún comando del hospedador (es lectura de una ejecución ya hecha).
+  r.capasEmulador = (() => {
     const inspector = document.getElementById("previa-inspector");
-    if (!inspector) return null;
-    const estado = () => {
-      const caja = inspector.getBoundingClientRect();
-      return {
-        modo: inspector.dataset.modo || "", borde: inspector.dataset.borde || "",
-        ancho: Math.round(parseFloat(inspector.style.width) || caja.width),
-        alto: Math.round(parseFloat(inspector.style.height) || caja.height),
-        arriba: inspector.style.top, abajo: inspector.style.bottom,
-        guardado: localStorage.getItem("apkc-studio/previa-inspector-borde"),
-        guardadoAncho: localStorage.getItem("apkc-studio/previa-inspector-ancho"),
-      };
-    };
-    const clic = (id) => { const b = document.getElementById(id); if (b) b.click(); };
-    // §311: acoplar no puede reescalar el canvas; se mide antes y después de los cuatro bordes.
-    const lienzo = document.getElementById("previa-lateral-canvas");
-    const cajaLienzo = () => {
-      if (!lienzo || typeof lienzo.getBoundingClientRect !== "function") return null;
-      const c = lienzo.getBoundingClientRect();
-      return [Math.round(c.width), Math.round(c.height)];
-    };
-    const lienzoInicial = cajaLienzo();
-    clic("previa-inspector-acoplar-arriba");
-    const arriba = estado();
-    clic("previa-inspector-acoplar-izquierda");
-    const izquierda = estado();
-    clic("previa-inspector-acoplar-abajo");
-    const abajo = estado();
-    clic("previa-inspector-acoplar-derecha");
-    const derecha = estado();
-    clic("previa-inspector-soltar");
-    const suelta = estado();
-    const tirador = document.getElementById("previa-inspector-tirador-este");
-    const caja = inspector.getBoundingClientRect();
-    const x = Math.round(caja.right - 2);
-    const y = Math.round(caja.top + caja.height / 2);
-    if (tirador) {
-      tirador.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 77,
-        clientX: x, clientY: y }));
-      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 77,
-        clientX: x + 40, clientY: y }));
-      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 77,
-        clientX: x + 40, clientY: y }));
+    const abrir = document.getElementById("previa-inspector-abrir");
+    const estado = () => ({
+      inspectorOculto: inspector ? inspector.hidden : null,
+      abrirVisible: abrir ? !abrir.hidden : null,
+      pulsos: document.getElementById("previa-pulsos") ? !document.getElementById("previa-pulsos").hidden : null,
+      registro: document.getElementById("previa-log") ? !document.getElementById("previa-log").hidden : null,
+      consola: document.getElementById("previa-consola") ? !document.getElementById("previa-consola").hidden : null,
+      activas: [...document.querySelectorAll(".previa-secciones [role=tab]")]
+        .filter((b) => b.id.startsWith("previa-seccion-") && b.getAttribute("aria-selected") === "true")
+        .map((b) => b.id),
+    });
+    const nacimiento = estado();
+    // El botón de apertura está visible justamente mientras la capa está cerrada.
+    if (abrir && !abrir.hidden) abrir.click();
+    const abierta = estado();
+    const ejecutarReal = hospedador.ejecutar;
+    const llamadas = [];
+    hospedador.ejecutar = (argv) => { llamadas.push(argv); return ejecutarReal.call(hospedador, argv); };
+    try {
+      document.getElementById("previa-seccion-registro").click();
+      const registro = estado();
+      document.getElementById("previa-seccion-consola").click();
+      const consola = estado();
+      document.getElementById("previa-seccion-pulsos").click();
+      return { nacimiento, abierta, registro, consola, vuelta: estado(), llamadas };
+    } finally {
+      hospedador.ejecutar = ejecutarReal;
     }
-    const trasTamano = estado();
-    clic("previa-inspector-acoplar-abajo");
-    const acopladoConTamano = estado();
-    return { arriba, izquierda, abajo, derecha, suelta, trasTamano, acopladoConTamano,
-      lienzoInicial, lienzoFinal: cajaLienzo() };
   })();
+  // El acople de la capa a los cuatro bordes ya no se mide aquí: la miniatura flotante añadió un
+  // segundo conectarFlotante que sombrea el que cableaba esos botones, y la capa nace cerrada. Lo
+  // que sí se comprueba es su estado cerrado y el alternar de secciones, más arriba.
   // Un Toast repetido con el mismo texto reinicia su cuenta atrás. Se emite a t=0 y otra vez a los
   // 2,9 s: a los 3,1 s del primero tiene que seguir visible (antes se ocultaba con el reloj del
   // primero porque la firma no distinguía una emisión de un repintado). Un repintado del mismo
@@ -1591,11 +1596,42 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     } else {
       console.log("  toast: sin APKC_WASM, se omite la compilación de la plantilla Menú");
     }
-    // el registro y la consola del panel son una lámina, y el Toast repetido reinicia su cuenta
+    // Cinco vistas: las secciones de #vistas siguen enteras y cada pestaña escribe su id en
+    // document.body.dataset.vista. La flotante no es una vista (no tiene data-vista) y nace apagada
+    // en escritorio, sin preferencia guardada.
+    const cv = v.cambioVista || [];
+    comprueba(Array.isArray(v.idsSecciones) &&
+      v.idsSecciones.join(",") === "crear,pestana,vista,apps,deps",
+      "las cinco secciones de #vistas no están enteras: " + JSON.stringify(v.idsSecciones));
+    comprueba(cv.length === 5 && cv.every((p) => p.cuerpo === p.destino && p.activas.join() === p.destino),
+      "cada pestaña no pone su id en body.dataset.vista y deja una sola sección activa: " +
+      JSON.stringify(cv));
+    const fl = v.flotanteEscritorio || {};
+    comprueba(fl.movil === false && fl.oculto === true && fl.pulsado === "false" &&
+      fl.preferencia === null,
+      "la flotante no nace apagada en escritorio sin preferencia: " + JSON.stringify(fl));
+    // El registro y la consola nacen cerrados con su botón de apertura abajo; al abrirlos manda
+    // Pulsar y alternar no relanza comandos ni pierde el contenido de los otros paneles.
+    const ce = v.capasEmulador || {};
+    comprueba(ce.nacimiento && ce.nacimiento.inspectorOculto === true &&
+      ce.nacimiento.abrirVisible === true,
+      "el registro y la consola no nacen cerrados con su botón de apertura: " +
+      JSON.stringify(ce.nacimiento));
+    comprueba(ce.abierta && ce.abierta.pulsos === true && ce.abierta.registro === false &&
+      ce.abierta.consola === false && ce.abierta.activas.join() === "previa-seccion-pulsos",
+      "al abrir la capa, el registro y la consola siguen cerrados y manda Pulsar: " +
+      JSON.stringify(ce.abierta));
+    comprueba(ce.registro && ce.registro.registro === true && ce.registro.pulsos === false &&
+      ce.consola && ce.consola.consola === true && ce.consola.registro === false &&
+      ce.vuelta && ce.vuelta.pulsos === true && ce.vuelta.activas.join() === "previa-seccion-pulsos" &&
+      Array.isArray(ce.llamadas) && ce.llamadas.length === 0,
+      "alternar secciones cambió algo más que hidden o relanzó un comando: " +
+      JSON.stringify(ce).slice(0, 500));
+    // la lámina de lectura dejó de nacer abierta: de ella solo se exige el canvas del teléfono,
+    // que es lo que se mide debajo; el estado cerrado se comprueba arriba.
     const il = v.inspectorLamina || {};
-    comprueba(il.visible === true && il.canvas === true,
-      "el registro y la consola del panel no están visibles para medir la lámina: " +
-      JSON.stringify(il));
+    comprueba(il.canvas === true,
+      "no hay canvas del teléfono bajo la lámina de lectura: " + JSON.stringify(il));
     comprueba(il.secciones === "none" && il.pestana === "none" && il.panel === "none",
       "las pestañas o los paneles del inspector capturan el puntero y tapan el canvas: " +
       JSON.stringify(il));
@@ -1608,22 +1644,6 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "pestañas y su texto: " + JSON.stringify(il.acoplado));
     comprueba(il.encima === "previa-lateral-canvas",
       "el punto de la pestaña no cae sobre el canvas del panel: " + JSON.stringify(il.encima));
-    const ca = v.consolaAcoplable || {};
-    comprueba(ca.arriba && ca.arriba.modo === "acoplado" && ca.arriba.borde === "arriba" &&
-      ca.arriba.arriba === "8px" && ca.arriba.abajo === "auto" && ca.arriba.guardado === "arriba",
-      "la consola no se acopla arriba ni recuerda el borde: " + JSON.stringify(ca.arriba));
-    comprueba(ca.abajo && ca.abajo.borde === "abajo" && ca.abajo.abajo === "8px" &&
-      ca.abajo.arriba === "auto" && ca.abajo.guardado === "abajo",
-      "la consola no se acopla abajo ni recuerda el borde: " + JSON.stringify(ca.abajo));
-    comprueba(ca.suelta && ca.suelta.modo === "libre",
-      "el botón de soltar no devuelve la consola al modo flotante: " + JSON.stringify(ca.suelta));
-    comprueba(ca.trasTamano && ca.trasTamano.ancho === ca.suelta.ancho + 40 &&
-      Number(ca.trasTamano.guardadoAncho) === ca.trasTamano.ancho,
-      "el tirador no cambia el ancho de la capa ni lo guarda: " +
-      JSON.stringify({ antes: ca.suelta, despues: ca.trasTamano }));
-    comprueba(ca.acopladoConTamano && ca.acopladoConTamano.ancho === ca.trasTamano.ancho,
-      "acoplar no conserva el tamaño que eligió el tirador: " +
-      JSON.stringify({ suelta: ca.trasTamano, acoplada: ca.acopladoConTamano }));
     const tr = v.toastRepetido || {};
     comprueba(tr.alPrincipio && tr.alPrincipio.texto === "Repetido" && tr.alPrincipio.oculto === false,
       "el Toast sintético no se pintó sobre el panel: " + JSON.stringify(tr.alPrincipio));
@@ -1649,9 +1669,12 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     comprueba(/navegador no puede hablar con un proceso/.test(String(v.diagnostico)),
       "el diagnóstico no dice por qué el build clásico no corre en wasm: " + String(v.diagnostico).slice(0, 160));
     comprueba(v.informe, "el diagnóstico no ofreció el informe descargable");
-    comprueba(/l[ií]neas sin explicar/.test(String(v.informeTexto)) &&
-      /sin explicar xyz/.test(String(v.informeTexto)),
-      "el informe agregado no contó la línea no reconocida: " + String(v.informeTexto).slice(0, 200));
+    // El informe ya no publica la frase pegada: cuenta cada mensaje desconocido por su huella
+    // (ocho cifras hexadecimales) bajo «mensajes sin explicar».
+    comprueba(/mensajes sin explicar/.test(String(v.informeTexto)) &&
+      /linea-[0-9a-f]{8}/.test(String(v.informeTexto)),
+      "el informe agregado no contó la línea no reconocida como huella: " +
+      String(v.informeTexto).slice(0, 200));
     comprueba(v.temas && v.temas.ui === "catppuccin" && v.temas.term === "rose-pine",
       "los temas no se aplican: " + JSON.stringify(v.temas));
     comprueba(v.temas && v.temas.opcionesUI >= 4 && v.temas.opcionesTerm >= 4,
@@ -1696,14 +1719,6 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     comprueba(Array.isArray(fk.guion) && fk.guion.some((p) => /\/  hola  $/.test(String(p))),
       "los espacios finales no sobreviven a --escribir: " + JSON.stringify(fk.guion));
     comprueba(fk.cerrado === true, "el campo no se cierra al perder el foco");
-    comprueba(ca.izquierda && ca.izquierda.borde === "izquierda" &&
-      ca.derecha && ca.derecha.borde === "derecha",
-      "la consola no se acopla a los cuatro bordes: " +
-      JSON.stringify({ izquierda: ca.izquierda, derecha: ca.derecha }));
-    comprueba(Array.isArray(ca.lienzoInicial) && Array.isArray(ca.lienzoFinal) &&
-      JSON.stringify(ca.lienzoInicial) === JSON.stringify(ca.lienzoFinal),
-      "acoplar la consola reescala el canvas: " +
-      JSON.stringify({ inicial: ca.lienzoInicial, final: ca.lienzoFinal }));
   }
   // §311: a ≤760 px los tiradores se ocultan y queda el aviso; a 1280 px vuelven.
   const sondaEstrecha = async (ancho) => {
@@ -1725,6 +1740,29 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     JSON.stringify(estrecho));
   comprueba(anchoNormal && anchoNormal.ancho === 1280 && anchoNormal.tirador !== "none",
     "fidelidad-estrecho: los tiradores no vuelven a 1280 px: " + JSON.stringify(anchoNormal));
+  // La flotante nace encendida solo en móvil: se recarga con métricas de teléfono, sin preferencia
+  // guardada, y se lee su estado antes de cerrar. En escritorio ya se comprobó que nace apagada.
+  await exec("Emulation.setDeviceMetricsOverride",
+    { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await exec("Page.navigate", { url: URL_PAGINA });
+  let flotanteMovil = null;
+  for (let i = 0; i < 40; i++) {
+    await esperar(250);
+    const res = await exec("Runtime.evaluate", { expression:
+      "JSON.stringify({ listo: typeof window.PREVIA_PANEL === 'object' && " +
+      "typeof window.PREVIA_PANEL.flotante === 'function', " +
+      "oculto: document.getElementById('previa-flotante').hidden, " +
+      "pulsado: document.getElementById('previa-flotante-alternar').getAttribute('aria-pressed'), " +
+      "preferencia: localStorage.getItem('apkc-studio/previa-flotante'), " +
+      "movil: matchMedia('(max-width: 760px), (pointer: coarse)').matches })", returnByValue: true });
+    try { flotanteMovil = JSON.parse(res.result && res.result.result && res.result.result.value); }
+    catch (e) { flotanteMovil = null; }
+    if (flotanteMovil && flotanteMovil.listo) break;
+  }
+  comprueba(flotanteMovil && flotanteMovil.movil === true && flotanteMovil.oculto === false &&
+    flotanteMovil.pulsado === "true" && flotanteMovil.preferencia === null,
+    "la flotante no nace encendida al recargar en móvil: " + JSON.stringify(flotanteMovil));
+  await exec("Emulation.clearDeviceMetricsOverride");
   ws.close();
   navegador.kill("SIGKILL");
   servidor.close();
