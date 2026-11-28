@@ -1232,6 +1232,56 @@ if (modeloApkShare.raiz.hijos[0].rect.ancho !== 360 ||
 const rectsApkShare = vistaPrevia.rectsEscalados(conApkShare, 360, 640);
 console.log("rectsEscalados (ApkShare, EditText + un botón): " + JSON.stringify(
   rectsApkShare.map((r) => ({ id: r.id, tipo: r.tipo, x: r.x, y: r.y, ancho: r.ancho, alto: r.alto }))));
+// Las filas reales de ApkShare son LinearLayout sin texto con un TextView `textoDinamico`
+// dentro. Antes `regionesDeLista` miraba solo a los hijos directos, no encontraba texto y
+// cogía la pista del EditText («Search. . .») como si fuera una fila. Con dos filas reales no
+// debe sintetizarse zona alguna; con una, el texto tiene que ser el del TextView anidado; con
+// ninguna, la zona existe pero su texto queda vacío para que solo se pinten las barras.
+const filaDeListaApkShare = (nombre, y) => ({
+  tipo: "LinearLayout", ancho: "match_parent", alto: "wrap_content",
+  rect: { x: 0, y, ancho: 360, alto: 24 }, hijos: [
+    { tipo: "ImageView", id: "id/app_icon", rect: { x: 8, y, ancho: 40, alto: 40 } },
+    { tipo: "TextView", id: "id/app_package", textoDinamico: nombre,
+      rect: { x: 48, y: y + 6, ancho: 240, alto: 40 } },
+  ],
+});
+const modeloConListaApkShare = (nombres) => ({
+  pantalla: { x: 0, y: 0, ancho: 360, alto: 640 },
+  raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+    { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 64 }, hijos: [
+      { tipo: "EditText", id: "id/searchQuery", pista: "Search. . .",
+        rect: { x: 8, y: 8, ancho: 280, alto: 24 } },
+      { tipo: "Button", id: "id/searchBtn", texto: "Search",
+        rect: { x: 288, y: 8, ancho: 64, alto: 48 } },
+    ] },
+    { tipo: "ListView", id: "id/apps", rect: { x: 0, y: 64, ancho: 360, alto: 336 },
+      hijos: nombres.map((nombre, i) => filaDeListaApkShare(nombre, 70 + i * 48)) },
+  ] },
+});
+const nombresRealesApkShare = ["com.android.cts.priv.ctsshim", "System UWB Resources",
+  "Corner cutout", "Ad Privacy", "Double cutout", "Phone and Messaging Storage"];
+const zonasSeisFilas = vistaPrevia.regionesDeLista(modeloConListaApkShare(nombresRealesApkShare));
+if (zonasSeisFilas.length !== 0) {
+  mal("regionesDeLista sintetizó filas sobre una lista con seis nombres reales: " +
+    JSON.stringify(zonasSeisFilas));
+}
+const zonasUnaFila = vistaPrevia.regionesDeLista(modeloConListaApkShare([nombresRealesApkShare[0]]));
+// El TextView anidado acaba en y=116, por debajo del rect de su contenedor (y=94): `arriba`
+// debe venir del descendiente, no del hijo directo.
+if (zonasUnaFila.length !== 1 || zonasUnaFila[0].texto !== nombresRealesApkShare[0] ||
+    zonasUnaFila[0].y !== 116) {
+  mal("regionesDeLista no leyó el nombre real del TextView anidado ni su rect: " +
+    JSON.stringify(zonasUnaFila));
+}
+const zonasSinFilas = vistaPrevia.regionesDeLista(modeloConListaApkShare([]));
+if (zonasSinFilas.length !== 1 || zonasSinFilas[0].texto !== "") {
+  mal("regionesDeLista inventó texto en una lista vacía: " + JSON.stringify(zonasSinFilas));
+}
+console.log("regionesDeLista (ApkShare, filas anidadas): " + JSON.stringify({
+  conSeis: zonasSeisFilas.length,
+  conUna: zonasUnaFila.map((z) => ({ y: z.y, texto: z.texto })),
+  sinFilas: zonasSinFilas.map((z) => ({ y: z.y, texto: z.texto })),
+}));
 // §337. la pintura sigue recortada al marco y la capa del EditText se recorta al canvas. El
 // `getBoundingClientRect()` real sobre chromium queda en el bloque CDP condicionado.
 const fuenteVistaPrevia = fs.readFileSync(path.join(__dirname, "vista-previa.js"), "utf8");

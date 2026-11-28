@@ -1313,10 +1313,11 @@ function textoVisibleDe(nodo) {
 }
 
 // Las zonas de lista que el modelo dejó vacías. Un ListView/RecyclerView/FragmentContainerView
-// con menos de dos filas con texto, o con una altura menor que una fila, no representa aún lo que
-// la app pintó: se extiende hasta el fondo de la pantalla y se compone con filas del tema. Dos
-// contenedores con el mismo rect son el mismo hueco repetido por el inflater, así que se cuentan
-// una sola vez. Devuelve coordenadas del modelo, en dp.
+// con menos de dos filas con texto no representa aún lo que la app pintó: se extiende hasta el
+// fondo de la pantalla y se compone con filas del tema. El texto de una fila se busca en todo el
+// subárbol de cada hijo directo, porque el adaptador suele poner un TextView dentro de un
+// LinearLayout sin texto propio. Dos contenedores con el mismo rect son el mismo hueco repetido
+// por el inflater, así que se cuentan una sola vez. Devuelve coordenadas del modelo, en dp.
 export function regionesDeLista(modelo) {
   const salida = [];
   const pantalla = (modelo && modelo.pantalla) || PANTALLA_POR_DEFECTO;
@@ -1333,25 +1334,36 @@ export function regionesDeLista(modelo) {
     if (x === null || y === null || ancho === null || alto === null ||
         ancho <= 0 || alto <= 0 || !Number.isFinite(fondo)) continue;
     const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
-    const conTexto = hijos.filter((h) => textoVisibleDe(h));
-    if (conTexto.length >= 2 && alto >= ALTO_FILA_DP) continue;
-    let arriba = y;
-    let texto = "";
-    for (const h of conTexto) {
-      const hr = h.rect || {};
-      const hy = aNumeroOFinito(hr.y), ha = aNumeroOFinito(hr.alto);
-      if (hy !== null && ha !== null && hy + ha > arriba) arriba = hy + ha;
-      if (!texto) texto = textoVisibleDe(h);
-    }
-    if (!texto) texto = textoVisibleDe(nodo);
-    if (!texto) {
-      // El adaptador todavía no ha escrito: se usa el primer texto del modelo, que es dato del
-      // JSON, no una cadena de señuelo. Si no hay ninguno, la fila se pinta solo con barras.
-      for (const { nodo: otro } of nodosAplanados(modelo)) {
-        texto = textoVisibleDe(otro);
-        if (texto) break;
+    // El contenedor que devuelve el adaptador no trae texto: lo lleva un TextView anidado. Se
+    // recorre cada hijo directo por completo y se toma el primer texto escrito de su subárbol.
+    // `textoDeNodo` (sin pistas) evita confundir la pista de un EditText con una fila.
+    const filas = [];
+    for (const hijo of hijos) {
+      let textoFila = "";
+      let abajo = null;
+      for (const { nodo: nieto } of nodosAplanados({ raiz: hijo })) {
+        const t = textoDeNodo(nieto);
+        if (!t) continue;
+        if (!textoFila) textoFila = t;
+        const nr = nieto.rect || {};
+        const ny = aNumeroOFinito(nr.y), na = aNumeroOFinito(nr.alto);
+        if (ny !== null && na !== null && (abajo === null || ny + na > abajo)) abajo = ny + na;
       }
+      if (textoFila) filas.push({ texto: textoFila, abajo });
     }
+    // Con dos filas reales el modelo ya pinta lo que la app dibujó: sintetizar aquí solo
+    // añadiría texto inventado encima de las filas verdaderas.
+    if (filas.length >= 2) continue;
+    // La primera fila sintética empieza por debajo del último texto real, contando los rect de
+    // los descendientes para no tapar una fila que el modelo sí supo medir.
+    let arriba = y;
+    for (const fila of filas) {
+      if (fila.abajo !== null && fila.abajo > arriba) arriba = fila.abajo;
+    }
+    // Nunca se toma una cadena de fuera de la lista: antes el respaldo cogía la pista del
+    // primer EditText del modelo y la repetía en cada fila. Si la lista no trae texto, la fila
+    // se pinta solo con barras.
+    let texto = filas.length ? filas[0].texto : "";
     if (fondo - arriba < ALTO_FILA_DP) continue;
     const clave = [Math.round(x), Math.round(arriba), Math.round(ancho)].join(",");
     if (vistos.has(clave)) continue;
