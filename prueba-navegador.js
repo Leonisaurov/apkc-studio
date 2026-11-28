@@ -1079,6 +1079,8 @@ const conductor = `(async () => {
   arte.pintarModelo(lienzoArte, modeloArte, { ancho: 360, alto: 640 });
   const pixelArte = muestreo(lienzoArte, 360);
   r.temaAparato = { fondo: pixelArte(10, 10), boton: pixelArte(145, 366) };
+  r.lienzoInicial = { ancho: lienzoArte.width, alto: lienzoArte.height,
+    fondo: pixelArte(10, 10) };
 
   // A media pantalla el botón mide 44×20 px: el JSON crudo trae 64×48dp, ART impone 88×40dp
   // centrados y el selector de 180×320 los escala ×0,5. Antes se pintaba el modelo crudo y el
@@ -1700,6 +1702,9 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       api.preferencia === "33",
       "el selector de API no fija el manifiesto ni sincroniza los ocultos: " + JSON.stringify(api));
     console.log("  clic único:", JSON.stringify(cu).slice(0, 500), "| api:", JSON.stringify(api));
+    const li = v.lienzoInicial || {};
+    comprueba(li.ancho === 360 && li.alto === 640 && Array.isArray(li.fondo),
+      "el lienzo inicial no pinta el tema de la app: " + JSON.stringify(li));
     const fd = v.fidelidadDuplicado || {};
     comprueba(fd.antes === 1 && fd.despues === 1 && fd.lineasDespues === fd.lineasAntes &&
       fd.secuenciasDespues === fd.secuenciasAntes,
