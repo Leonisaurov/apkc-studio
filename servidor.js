@@ -114,7 +114,7 @@ const FICHEROS_SERVIBLES = new Set([
   "deps-coordenada.js", "hospedador.js", "fs-fragmento.js", "ultima-apk.js",
   "idioma.js", "tt.js", "reparar.js", "paleta.js", "paneles.js", "permisos.js", "lienzo.js", "red-general.js",
   "instaladas.js", "instaladas-sesion.js", "launcher.js", "cas-wisp.js", "wisp.js",
-  "wisp-gates.js", "wisp-gate-propia.js", "wisp-puente.js",
+  "wisp-gates.js", "wisp-gate-propia.js", "wisp-puente.js", "visor-recurso.js",
   "wisp-relays.json", "muestras.json", "wasm-manifest.json", "apkc.wasm.gz",
   "deps-index.json",
 ]);

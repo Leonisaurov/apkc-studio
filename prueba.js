@@ -8487,6 +8487,38 @@ public final class R {
     }
   }
 
+  // El servidor de desarrollo solo sirve los módulos de su lista blanca. Un módulo nuevo importado
+  // por el grafo ESM que no esté en ella devuelve 403: la página carga pero ningún módulo se
+  // ejecuta y la navegación muere sin excepción visible (§439). Recorrer los imports desde main.js
+  // falsifica esa regresión antes de publicar.
+  {
+    const servidor = fs.readFileSync(path.join(__dirname, "servidor.js"), "utf8");
+    const bloque = servidor.match(/const FICHEROS_SERVIBLES = new Set\(\[([\s\S]*?)\]\);/);
+    if (!bloque) {
+      mal("servidor.js sin lista blanca de ficheros servibles");
+    } else {
+      const permitidos = new Set([...bloque[1].matchAll(/"([\w.-]+\.(?:js|mjs))"/g)].map((m) => m[1]));
+      const visitados = new Set();
+      const explorar = (nombre) => {
+        if (visitados.has(nombre)) return;
+        visitados.add(nombre);
+        const ruta = path.join(__dirname, nombre);
+        if (!fs.existsSync(ruta)) { mal("módulo importado sin fichero: " + nombre); return; }
+        const fuente = fs.readFileSync(ruta, "utf8");
+        for (const coincidencia of fuente.matchAll(/["'](\.\/[\w.-]+\.(?:js|mjs))["']/g)) {
+          explorar(coincidencia[1].slice(2));
+        }
+      };
+      explorar("main.js");
+      for (const nombre of visitados) {
+        if (!permitidos.has(nombre) && !permitidos.has(nombre.replace(/\.mjs$/, ".js"))) {
+          mal("módulo " + nombre + " fuera de la lista blanca de servidor.js");
+        }
+      }
+      console.log("grafo ESM servible: " + visitados.size + " módulos");
+    }
+  }
+
   console.log(fallos ? `PRUEBA FALLA: ${fallos} problemas` : "prueba: todo en orden");
   process.exit(fallos ? 1 : 0);
 })();

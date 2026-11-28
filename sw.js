@@ -64,6 +64,7 @@ function compararVersiones(a, b) {
 const SHELL = [
   "./", "./index.html", "./style.css", "./main.js", "./offline.js",
   "./app.js", "./historial.js", "./fusion.js", "./pestana.js", "./vistas.js",
+  "./visor-recurso.js",
   "./diagnostico.js", "./temas.js", "./vista-previa.js", "./deps.js", "./wisp.js",
   "./instaladas.js",
   "./instaladas-sesion.js",
