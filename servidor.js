@@ -90,6 +90,7 @@ function jarDelStub() {
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
   ".md": "text/markdown; charset=utf-8", ".txt": "text/plain; charset=utf-8",
   ".wasm": "application/wasm", ".apk": "application/vnd.android.package-archive",
@@ -98,6 +99,48 @@ const MIME = {
   ".webmanifest": "application/manifest+json", ".jar": "application/java-archive",
   ".aar": "application/octet-stream", ".pom": "text/xml; charset=utf-8",
 };
+
+// Lista blanca de estáticos. Servir todo el árbol filtraba el `.git`, las pruebas, las sondas,
+// `e2e.sh`, el zip de pruebas y los índices `deps-*` de auditoría; con el enlace 0.0.0.0 eso
+// quedaba a la vista de la LAN. Aquí entra solo lo que la página pide: el shell, los módulos que
+// importa y sus datos. El wasm, `wasm_exec.js` y el jar tienen rutas propias más abajo y no pasan
+// por esta lista.
+const FICHEROS_SERVIBLES = new Set([
+  "index.html", "style.css", "manifest.webmanifest", "main.js", "temas.js", "offline.js",
+  "app.js", "pestana.js", "vistas.js", "diagnostico.js", "diagnostico-vivo.js",
+  "consola.js", "editor.js", "autocompletado.js", "autocompletado-datos.js", "xml-editor.js",
+  "recursos-proyecto.js", "busqueda.js", "ajustes.js", "historial.js", "fusion.js", "proyecto.js",
+  "vista-previa.js", "vista-xml.js", "layout-editor.js", "previa-panel.js", "deps.js",
+  "deps-coordenada.js", "hospedador.js", "fs-fragmento.js", "ultima-apk.js",
+  "idioma.js", "tt.js", "reparar.js", "paleta.js", "paneles.js", "permisos.js", "lienzo.js", "red-general.js",
+  "instaladas.js", "instaladas-sesion.js", "launcher.js", "cas-wisp.js", "wisp.js",
+  "wisp-gates.js", "wisp-gate-propia.js", "wisp-puente.js",
+  "wisp-relays.json", "muestras.json", "wasm-manifest.json", "apkc.wasm.gz",
+  "deps-index.json",
+]);
+// Los módulos de la página pueden llevar .js o .mjs con el mismo contrato ESM; se admiten las dos
+// variantes de los nombres ya listados para que `nosniff` no tumbe un import por la extensión. Ningún
+// fichero interno se cuela: `sonda-*.mjs`, `prueba-*.mjs` y `deps-index-local.mjs` no son variantes
+// de un módulo permitido.
+for (const nombre of [...FICHEROS_SERVIBLES]) {
+  if (nombre.endsWith(".js")) FICHEROS_SERVIBLES.add(nombre.slice(0, -3) + ".mjs");
+}
+// Dos carpetas legítimas: los iconos del manifest y los artefactos que resuelve `deps.js`. Cada una
+// se comprueba contra su propia raíz para que un `deps/../.git/config` no escape del subárbol.
+const CARPETAS_SERVIBLES = new Set(["icons", "deps"]);
+
+function ficheroServible(rel) {
+  if (rel.includes("\\") || rel.includes("\0")) return null;
+  const partes = rel.split("/");
+  if (partes.length === 1) {
+    return FICHEROS_SERVIBLES.has(partes[0]) ? path.join(RAIZ_SITIO, partes[0]) : null;
+  }
+  if (!CARPETAS_SERVIBLES.has(partes[0])) return null;
+  const raiz = path.join(RAIZ_SITIO, partes[0]);
+  const dentro = path.normalize(path.join(raiz, ...partes.slice(1)));
+  if (dentro !== raiz && !dentro.startsWith(raiz + path.sep)) return null;
+  return dentro;
+}
 
 // El service worker de desarrollo. Se genera aquí para no versionar un fichero más ni depender de
 // la sustitución de marcadores de tools/sitio.sh. Mismo contrato que sw.js (shell precacheado,
@@ -357,15 +400,17 @@ const servidor = http.createServer((req, res) => {
     }
     fichero = dentro;
   } else {
-    const dentro = path.normalize(path.join(RAIZ_SITIO, ruta === "/" ? "index.html" : ruta));
-    // startsWith(RAIZ_SITIO) dejaría pasar un hermano como /studio-viejo; con el separador, no
-    if (dentro !== RAIZ_SITIO && !dentro.startsWith(RAIZ_SITIO + path.sep)) {
-      res.writeHead(403); return void res.end("fuera\n");
+    // La barra inicial no cuenta y `/` es el index: la lista blanca trabaja con rutas relativas.
+    const rel = ruta.replace(/^\/+/, "") || "index.html";
+    const permitido = ficheroServible(rel);
+    if (!permitido) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      return void res.end("fuera de la lista blanca\n");
     }
-    if (!fs.existsSync(dentro) || fs.statSync(dentro).isDirectory()) {
+    if (!fs.existsSync(permitido) || fs.statSync(permitido).isDirectory()) {
       res.writeHead(404); return void res.end("no existe\n");
     }
-    fichero = dentro;
+    fichero = permitido;
   }
   try { cuerpo = fs.readFileSync(fichero); }
   catch (e) {
