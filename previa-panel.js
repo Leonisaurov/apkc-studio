@@ -3270,6 +3270,60 @@ export function crearPreviaPanel({
     }
   }
 
+  // `guardarUltimaApk` fecha la copia al terminar el build (ultima-apk.js). Un fichero de fuente
+  // del proyecto con mtime posterior no está en esa apk: «Usar última APK» ejecutaría la copia
+  // vieja sin decirlo. `arbol()` da el mtime de OPFS, así que no hace falta leer todos los bytes.
+  async function proyectoMasRecienteQueUltima(meta) {
+    if (!meta || typeof meta.fecha !== "string") return null;
+    const fecha = new Date(meta.fecha).getTime();
+    if (!Number.isFinite(fecha)) return null;
+    let arbol;
+    try { arbol = await hospedador.arbol(); } catch (e) { return null; }
+    if (!arbol || !Array.isArray(arbol.nodos)) return null;
+    let hallado = null;
+    for (const nodo of arbol.nodos) {
+      if (!nodo || nodo.dir) continue;
+      const ruta = String(nodo.ruta || "");
+      // `build/` lo escribe el propio build y `/sdk` guarda la copia: no cuentan como cambios
+      // del proyecto que la apk no vea.
+      if (!ruta.startsWith("/proyecto/") || ruta.startsWith("/proyecto/build/")) continue;
+      const mtime = Number(nodo.mtimeMs);
+      if (!Number.isFinite(mtime) || mtime <= fecha) continue;
+      if (!hallado || mtime > hallado.mtime) hallado = { ruta, mtime };
+    }
+    return hallado;
+  }
+
+  function textoApkVieja(reciente) {
+    return "El proyecto cambió después de la última compilación (" + reciente.ruta +
+      "): «Usar última APK» ejecutará la copia antigua, sin compilar esos cambios. " +
+      "Pulsa Compilar para verlos.";
+  }
+
+  // El aviso se pone junto al botón en las dos superficies y no lo borra la línea de estado: tiene
+  // que seguir visible después de que el preview pinte la pantalla con la apk antigua.
+  function avisoApkVieja(texto) {
+    for (const id of ["previa-usar-ultima", "vista-usar-ultima"]) {
+      const boton = el(id);
+      if (!boton || !boton.parentElement) continue;
+      let aviso = boton.parentElement.querySelector('[data-aviso-apk-vieja="' + id + '"]');
+      if (!aviso) {
+        aviso = document.createElement("p");
+        aviso.id = id.replace("-usar-ultima", "-aviso-apk-vieja");
+        aviso.dataset.avisoApkVieja = id;
+        aviso.setAttribute("role", "status");
+        aviso.setAttribute("aria-live", "polite");
+        // Los colores salen de las variables del tema: no se mete una paleta nueva en el panel.
+        aviso.style.cssText = "margin:.4rem 0 0;padding:.4rem .55rem;border:1px solid var(--peligro);" +
+          "border-radius:.35rem;background:var(--peligro-fondo);color:var(--peligro);" +
+          "font-size:.85rem;line-height:1.35;";
+        boton.parentElement.appendChild(aviso);
+      }
+      aviso.textContent = texto || "";
+      aviso.hidden = !texto;
+    }
+  }
+
   async function actualizarUltima() {
     let hay = false;
     try {
@@ -3283,6 +3337,8 @@ export function crearPreviaPanel({
     // El build publica la ficha antes de previsualizar: fijar aquí paquete y hash mantiene una
     // sola clave entre el preview del build, `abrirFicha` y «Usar última APK».
     if (hay && ultimaMeta && ultimaMeta.sha256) fijarIdentidadDeUltima(ultimaMeta);
+    const reciente = await proyectoMasRecienteQueUltima(ultimaMeta);
+    avisoApkVieja(hay && reciente ? textoApkVieja(reciente) : "");
     const fecha = fechaDeMeta(ultimaMeta);
     const hash = ultimaMeta && typeof ultimaMeta.sha256 === "string" && ultimaMeta.sha256
       ? ultimaMeta.sha256.slice(0, 12) : "";
@@ -3552,6 +3608,14 @@ export function crearPreviaPanel({
     // `meta: null` (ficha ilegible) se deja la identidad anterior: ni hidratación ajena ni clave
     // compartida `sin-paquete|sin-hash`.
     if (fijarIdentidadDeUltima(ultima.meta)) hidratarPermisos();
+    // Avisar también al ejecutar: el proyecto puede haber cambiado desde que se actualizó el botón.
+    // No se compila automáticamente: el contrato del botón sigue siendo «sin compilar».
+    const reciente = await proyectoMasRecienteQueUltima(ultima.meta);
+    if (reciente) {
+      const aviso = textoApkVieja(reciente);
+      avisoApkVieja(aviso);
+      mensajeEmulador(aviso);
+    }
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
 
@@ -5533,13 +5597,36 @@ export function crearPreviaPanel({
     }
   }
 
-  function extensionDeImagen(nombre, tipo) {
-    const m = /\.(png|jpe?g|webp)$/i.exec(String(nombre || ""));
-    if (m) return "." + m[1].toLowerCase().replace("jpeg", "jpg");
-    const t = String(tipo || "");
-    if (/jpeg/.test(t)) return ".jpg";
-    if (/webp/.test(t)) return ".webp";
-    return ".png";
+  // `apkc preview` decodifica los drawables con `png.Decode`, que rechaza JPG y WebP. La ficha de
+  // importación acepta esos formatos porque el navegador sí los decodifica al dibujarlos, así que
+  // lo que se ve en «Vista previa» no aparecía en «Emulador». Convertir aquí con canvas y
+  // `toBlob("image/png")` deja siempre un PNG estándar en el APK: sin red, sin dependencias y sin
+  // tocar el decodificador de Go. El nombre del recurso no cambia: solo cambian los bytes y la
+  // extensión del fichero escrito.
+  async function pngDeImagen(bytes) {
+    if (typeof createImageBitmap !== "function" || typeof document === "undefined") return null;
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(new Blob([bytes]));
+    } catch (e) {
+      return null;
+    }
+    try {
+      const lienzo = document.createElement("canvas");
+      lienzo.width = Math.max(1, bitmap.width || 1);
+      lienzo.height = Math.max(1, bitmap.height || 1);
+      const contexto = lienzo.getContext("2d");
+      if (!contexto) return null;
+      contexto.drawImage(bitmap, 0, 0);
+      const png = await new Promise((resuelve) => lienzo.toBlob(resuelve, "image/png"));
+      if (!png) return null;
+      const convertidos = new Uint8Array(await png.arrayBuffer());
+      return convertidos.length ? convertidos : null;
+    } catch (e) {
+      return null;
+    } finally {
+      if (bitmap && typeof bitmap.close === "function") bitmap.close();
+    }
   }
 
   function nombreDeDrawable(nombre) {
@@ -5585,12 +5672,19 @@ export function crearPreviaPanel({
       return false;
     }
     if (!bytes.length) { avisarEdicion("La imagen está vacía."); return false; }
-    const extension = extensionDeImagen(archivo.name, archivo.type);
+    // Convertir antes de elegir nombre: el fichero que entra en el proyecto es siempre un PNG
+    // decodificable por el emulador, venga el original en JPG, WebP o PNG.
+    const png = await pngDeImagen(bytes);
+    if (!png) {
+      avisarEdicion("No se pudo convertir la imagen a PNG: el emulador solo lee PNG.");
+      return false;
+    }
+    const extension = ".png";
     // Elegir un nombre libre y escribir la imagen van bajo el mismo bloqueo: dos ventanas que
     // importen a la vez no pueden escoger el mismo `res/drawable/<nombre>` y pisarse el PNG.
     const { libre, escrito } = await bloquear(async () => {
       const elegido = await nombreDrawableLibre(nombreDeDrawable(archivo.name), extension);
-      const r = await hospedador.escribir(elegido.ruta, bytes);
+      const r = await hospedador.escribir(elegido.ruta, png);
       return { libre: elegido, escrito: r };
     });
     if (escrito && escrito.tipo === "error") {
