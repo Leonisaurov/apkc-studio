@@ -96,8 +96,9 @@ const ICONOS_SISTEMA = [
 ];
 
 // Cada tipo entra con atributos válidos para el render en vivo. `id` es la base del
-// `android:id="@+id/…"` que se genera. `aviso` documenta lo que el dibujo no reproduce: la paleta
-// lo enseña y el tipo no se pinta como si funcionara.
+// `android:id="@+id/…"` que se genera. `aviso` documenta lo que NO reproduce el editor de XML:
+// lo devuelve `infoTipo()` y lo vigila `prueba.js`; ningún módulo de la interfaz lo muestra,
+// así que no se da por funcionando lo que solo dibuja el emulador.
 const TIPOS = {
   TextView: { etiqueta: "TextView", id: "texto", texto: "Texto" },
   EditText: {
@@ -115,15 +116,18 @@ const TIPOS = {
   },
   CheckBox: {
     etiqueta: "CheckBox", id: "casilla", texto: "Opcion",
-    aviso: "se dibuja como bloque, sin la casilla; el estado marcado no se edita aquí",
+    aviso: "en el editor de XML no se dibuja la casilla; en el emulador sí se dibuja con el " +
+      "estado `marcado` del modelo, que no se edita aquí",
   },
   RadioButton: {
     etiqueta: "RadioButton", id: "opcion", texto: "Opcion",
-    aviso: "se dibuja como bloque, sin el círculo; el estado marcado no se edita aquí",
+    aviso: "en el editor de XML no se dibuja el círculo; en el emulador sí se dibuja con el " +
+      "estado `marcado` del modelo, que no se edita aquí",
   },
   Switch: {
     etiqueta: "Switch", id: "interruptor", texto: "Ajuste",
-    aviso: "se dibuja como bloque, sin el interruptor; el estado marcado no se edita aquí",
+    aviso: "en el editor de XML no se dibuja el interruptor; en el emulador sí se dibuja con el " +
+      "estado `marcado` del modelo, que no se edita aquí",
   },
   ProgressBar: {
     etiqueta: "ProgressBar", id: "progreso",

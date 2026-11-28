@@ -3689,6 +3689,36 @@ if (desconocida.ok || !/propiedad desconocida/.test(desconocida.error)) {
   mal("escribirPropiedad no rechaza por nombre una propiedad desconocida");
 }
 
+// 6b-sexies. `enabled` se lee y se escribe aunque no se ofrezca en la ficha: es `inactiva`,
+// porque en una vista del layout nadie consume lo que escribe (solo lo consulta el emulador
+// en el manifiesto), pero retirar la lectura o la escritura rompería XML que ya lo trae (O7).
+const conEnabled = `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <Button
+        android:id="@+id/aceptar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:enabled="false"/>
+</LinearLayout>
+`;
+const propsEnabled = layoutEditor.leerPropiedades(conEnabled, [0]);
+if (!propsEnabled.ok || propsEnabled.valores["android:enabled"] !== "false") {
+  mal("leerPropiedades no lee android:enabled: " + JSON.stringify(propsEnabled.valores || propsEnabled));
+}
+if ((propsEnabled.propiedades || []).some((p) => p.nombre === "android:enabled")) {
+  mal("la ficha ofrece android:enabled aunque nadie lo consume en una vista del layout");
+}
+const enabledEscrito = layoutEditor.escribirPropiedad(conEnabled, [0], "android:enabled", "true");
+if (!enabledEscrito.ok || !/android:enabled="true"/.test(enabledEscrito.xml)) {
+  mal("escribirPropiedad no escribe android:enabled: " + (enabledEscrito.error || enabledEscrito.xml));
+}
+if (layoutEditor.escribirPropiedad(conEnabled, [0], "android:enabled", "quizá").ok) {
+  mal("escribirPropiedad acepta un valor no booleano en android:enabled");
+}
+
 // 6b-septies. la imagen de un ImageView: `android:src` se valida (proyecto o framework),
 // `contentDescription` se escribe escapado y la lista de iconos es la de API 34.
 const conImagen = `<?xml version="1.0" encoding="utf-8"?>
@@ -3718,6 +3748,7 @@ if ((layoutEditor.leerPropiedades(conProps, [0]).propiedades || [])
   .some((p) => p.nombre === "android:src")) {
   mal("la ficha de un TextView ofrece android:src");
 }
+
 const srcSistema = layoutEditor.escribirPropiedad(conImagen, [0], "android:src",
   "@android:drawable/ic_delete");
 if (!srcSistema.ok || !/android:src="@android:drawable\/ic_delete"/.test(srcSistema.xml)) {
@@ -3749,6 +3780,33 @@ if (iconos.join(",") !== "ic_delete,ic_info,ic_menu_add,ic_menu_camera,ic_menu_d
 }
 if (!iconos.every((n) => /^ic_[a-z0-9_]+$/.test(n))) {
   mal("la lista de iconos del sistema tiene un nombre que no es un recurso de framework");
+}
+
+// 6b-octies. el filtro `soloPista` se ejecuta en los dos sentidos: un TextView NO ofrece
+// `hint` ni `textColorHint` (no son campos de entrada), y un EditText sí los ofrece. Sin la
+// segunda mitad, quitar el filtro entero dejaría la primera a salvo de la regresión inversa.
+const nombresTexto = (propsTexto.propiedades || []).map((p) => p.nombre);
+if (nombresTexto.some((n) => n === "android:hint" || n === "android:textColorHint")) {
+  mal("la ficha de un TextView ofrece hint/textColorHint: " + nombresTexto.join(","));
+}
+const conPista = `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <EditText
+        android:id="@+id/entrada"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Escribe aquí"/>
+</LinearLayout>
+`;
+const propsPista = layoutEditor.leerPropiedades(conPista, [0]);
+const nombresPista = (propsPista.propiedades || []).map((p) => p.nombre);
+if (!propsPista.ok || !nombresPista.includes("android:hint") ||
+    !nombresPista.includes("android:textColorHint")) {
+  mal("la ficha de un EditText no ofrece hint/textColorHint: " +
+    JSON.stringify(propsPista.valores || propsPista));
 }
 
 // el tipo del layout raíz: se conservan atributos e hijos; RelativeLayout se rechaza por nombre
