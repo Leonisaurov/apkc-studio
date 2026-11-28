@@ -271,7 +271,11 @@ function relayAutorizadoSinPanel(relay) {
 // La llamada al núcleo. Sin él, el error dice exactamente qué falta y no se abre ningún socket:
 // esta página no trae cliente WISP ni cliente TLS en JavaScript (ver DEPS.md).
 export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, wisp, global = globalThis } = {}) {
-  const problema = urlRelayValida(relay);
+  // El relay se reduce a texto inmutable una sola vez, al entrar: la autorización y la petición al
+  // núcleo comparten esta cadena. Si se volviera a convertir al construir la petición, un objeto con
+  // `toString()` mutable podría autorizar un loopback y entregar un relay ajeno sin diálogo.
+  const relayTexto = String(relay == null ? "" : relay).trim();
+  const problema = urlRelayValida(relayTexto);
   if (problema) throw new Error(problema);
   // La puerta vive también en esta ruta, no solo en `deps.js`: se ejecuta antes de cargar CAs,
   // de escribir en OPFS y de tocar el núcleo, así que un rechazo no abre ningún socket. Con panel
@@ -283,12 +287,12 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     const usar = await wisp.asegurarDecision("maven");
     if (!usar) throw new Error("consentimiento Maven rechazado: resolverPorWisp no abre ningún relay");
     const permitido = wisp.relayActual("maven");
-    if (String(relay).trim() !== permitido) {
-      throw new Error("relay WISP no autorizado por el panel: " + JSON.stringify(String(relay).trim()) +
+    if (relayTexto !== permitido) {
+      throw new Error("relay WISP no autorizado por el panel: " + JSON.stringify(relayTexto) +
         "; el panel autoriza " + JSON.stringify(permitido));
     }
-  } else if (!relayAutorizadoSinPanel(relay)) {
-    throw new Error("relay WISP no autorizado sin consentimiento: " + JSON.stringify(String(relay).trim()) +
+  } else if (!relayAutorizadoSinPanel(relayTexto)) {
+    throw new Error("relay WISP no autorizado sin consentimiento: " + JSON.stringify(relayTexto) +
       "; hay que pasar por el aviso del panel antes de abrir un relay");
   }
   const coord = String(coordenada == null ? "" : coordenada).trim();
@@ -319,7 +323,7 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     throw e;
   }
   const peticion = {
-    version: CONTRATO_NUCLEO, relay: String(relay).trim(), coordenada: coord,
+    version: CONTRATO_NUCLEO, relay: relayTexto, coordenada: coord,
     destino: destino || destinoDeCoordenada(coord),
   };
   if (reposo) { peticion.pem = bundle.pem; peticion.huella = bundle.huella; }

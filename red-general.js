@@ -16,12 +16,13 @@ const MARCA_WISP_GET = "APKC_WISP_GET:";
 
 // Ni una IP literal ni un nombre de loopback se piden: ni IPv4, ni IPv6, ni `localhost`, ni
 // cualquier subdominio de `localhost` (que el resolvedor del relay también resuelve a 127.0.0.1).
-// El punto final y las mayúsculas se normalizan igual que `normalizarHost` de Go, para que
-// `127.0.0.1.` y `Foo.LOCALHOST.` no cuelen por una forma escrita de otra manera. El relay general
-// solo autoriza hosts públicos por TLS en el puerto 443, y esto se comprueba antes del consentimiento.
+// Todos los puntos finales y las mayúsculas se normalizan antes de decidir: quitar solo el último
+// punto deja colar `foo.localhost..` y `127.0.0.1..`, que el resolvedor del relay sigue tomando por
+// loopback. El relay general solo autoriza hosts públicos por TLS en el puerto 443, y esto se
+// comprueba antes del consentimiento.
 export function esIpLiteral(hostname) {
   const host = String(hostname == null ? "" : hostname)
-    .trim().replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+    .trim().replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (!host || host === "localhost" || host.endsWith(".localhost")) return true;
   if (IPV4.test(host)) return host.split(".").every((parte) => Number(parte) >= 0 && Number(parte) <= 255);
   return host.includes(":");
@@ -117,6 +118,18 @@ export async function pedirRedGeneral({ url, wisp, nucleo } = {}) {
   return normalizarRespuesta(crudo, destino);
 }
 
+// Copia plana y congelada de la petición. Cada campo se lee y se convierte a texto una sola vez,
+// así que ni un getter ni un `toString()` mutable pueden cambiar lo validado entre la puerta y el
+// `APKC_WISP_REQ` que se entrega al núcleo: la validación y el env comparten esta misma copia.
+function instantaneaGeneral(peticion) {
+  return Object.freeze({
+    version: String(peticion.version),
+    nivel: String(peticion.nivel),
+    relay: String(peticion.relay),
+    url: String(peticion.url),
+  });
+}
+
 // `obtenerGeneral` es una superficie pública: cualquiera podría construir el objeto a mano y
 // pedirle un nivel ajeno, un relay ajeno o una IP literal. El núcleo de Go vuelve a comprobarlo,
 // pero el puente no debe escribir el bundle ni ejecutar el comando con esos datos. Las dos claves
@@ -127,16 +140,17 @@ export function validarPeticionGeneral(peticion) {
   if (!peticion || typeof peticion !== "object" || Array.isArray(peticion)) {
     return "la petición general no es un registro";
   }
-  if (peticion.version !== CONTRATO_NUCLEO) {
-    return "contrato WISP desconocido en la petición general: " + JSON.stringify(peticion.version);
+  const datos = instantaneaGeneral(peticion);
+  if (datos.version !== CONTRATO_NUCLEO) {
+    return "contrato WISP desconocido en la petición general: " + JSON.stringify(datos.version);
   }
-  if (peticion.nivel !== "general") {
-    return "el nivel de la petición general tiene que ser «general»: " + JSON.stringify(peticion.nivel);
+  if (datos.nivel !== "general") {
+    return "el nivel de la petición general tiene que ser «general»: " + JSON.stringify(datos.nivel);
   }
-  if (peticion.relay !== URL_RELAY_GENERAL) {
-    return "el relay general tiene que ser el declarado " + URL_RELAY_GENERAL + ": " + JSON.stringify(peticion.relay);
+  if (datos.relay !== URL_RELAY_GENERAL) {
+    return "el relay general tiene que ser el declarado " + URL_RELAY_GENERAL + ": " + JSON.stringify(datos.relay);
   }
-  return urlGeneralValida(peticion.url);
+  return urlGeneralValida(datos.url);
 }
 
 // Puente con el comando de un solo disparo: `wisp-general-get` lee APKC_WISP_REQ del entorno de
@@ -148,8 +162,12 @@ export function crearNucleoGeneral(hospedador) {
   return {
     async obtenerGeneral(peticion) {
       // La validación va antes de escribir en OPFS y antes de ejecutar: una petición ajena no
-      // deja ni el bundle escrito ni un `wisp-general-get` lanzado.
-      const problema = validarPeticionGeneral(peticion);
+      // deja ni el bundle escrito ni un `wisp-general-get` lanzado. La petición se congela antes
+      // de validar y esa copia es la que viaja en el env: un objeto con getters no puede entregar
+      // al núcleo otros valores que los que pasaron la puerta.
+      const datos = peticion && typeof peticion === "object" && !Array.isArray(peticion)
+        ? instantaneaGeneral(peticion) : peticion;
+      const problema = validarPeticionGeneral(datos);
       if (problema) throw new Error(problema);
       if (!hospedador || typeof hospedador.ejecutar !== "function") {
         throw new Error("no hay hospedador donde ejecutar wisp-general-get");
@@ -165,10 +183,10 @@ export function crearNucleoGeneral(hospedador) {
       }
       const env = {
         APKC_WISP_REQ: JSON.stringify({
-          version: peticion.version,
-          nivel: peticion.nivel,
-          relay: peticion.relay,
-          url: peticion.url,
+          version: datos.version,
+          nivel: datos.nivel,
+          relay: datos.relay,
+          url: datos.url,
           ruta_cas: rutaCAS,
           huella: bundle.huella,
         }),
