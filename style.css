@@ -1829,9 +1829,13 @@ body.arrastrando-paleta { cursor: grabbing; }
 .previa-menu-item {
   width: 100%;
   padding: 5px 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Las etiquetas del menú de la app son completas: antes se recortaban con elipsis en el
+     desplegable estrecho del teléfono. Se ajustan a varias líneas en vez de cortarse. */
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
   text-align: left;
   color: var(--texto-editor);
   background: transparent;
