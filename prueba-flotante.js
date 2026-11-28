@@ -1,8 +1,12 @@
 // Prueba CDP de la vista previa flotante, sin gates y sin binario de wasm: conduce chromium por
 // debugger a 360x640, 390x844 y 1280x800, comprueba el defecto por ancho, el arrastre, el
 // redimensionado, la opacidad, el modo mirar/editar y que ni el editor ni OPFS cambian por mirar.
-// También provoca un conflicto real entre dos ventanas para exigir que `#conflicto-aviso` quede
-// por encima de la flotante. Usa el mismo detector de origen que `sonda-layout.js`.
+// Las preferencias de la miniatura son de ventana (`sessionStorage`, previa-panel.js:887-901):
+// aquí se limpian y se leen en ese almacén, se teclean las flechas del asa y de la esquina y se
+// comprueba que otra pestaña no hereda ni pisa el valor. El z de las flotantes es dinámico
+// (banda 45-90, nav 95, aviso 97): se exige que el foco lo reordene, no un literal fijo. También
+// se falsifica el `pointer-events` del canvas y la geometría del auto-minimizado. Usa el mismo
+// detector de origen que `sonda-layout.js`.
 //
 // uso: node prueba-flotante.js [--directorio=<ruta>]
 // salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/flotante/ y código de salida
@@ -203,7 +207,17 @@ async function recargarLimpio(ancho, alto) {
   // La preferencia por defecto se decide al cargar (`matchMedia`), así que el ancho tiene que
   // estar fijado ANTES de recargar: aplicarlo después deja el estado del tamaño anterior.
   await fijar(ancho, alto);
-  await evaluar("localStorage.clear(); return true;");
+  // Limpiar solo `localStorage` dejaba viva la preferencia de la ventana anterior: el defecto por
+  // ancho se heredaba entre anchos y el arnés daba falsos rojos en escritorio. Las claves flotantes
+  // se escriben en `sessionStorage`; se limpian las de este prefijo sin tocar la identidad de
+  // ventana ni la persistencia del editor.
+  await evaluar(`
+    localStorage.clear();
+    for (const clave of Object.keys(sessionStorage)) {
+      if (clave.startsWith("apkc-studio/previa-flotante")) sessionStorage.removeItem(clave);
+    }
+    return true;
+  `);
   const lista = await recargarConMarca();
   await fijar(ancho, alto);
   return lista;
@@ -235,7 +249,7 @@ const XML = `<?xml version="1.0" encoding="utf-8"?>
     <TextView android:id="@+id/titulo" android:text="Texto bajo la flotante"
         android:textSize="20sp" android:layout_width="200dp" android:layout_height="40dp"
         android:layout_marginLeft="10dp" android:layout_marginTop="100dp" />
-    <Button android:id="@+id/aceptar" android:text="Aceptar"
+    <Button android:id="@+id/aceptar" android:text="Aceptar" android:onClick="pulsar"
         android:layout_width="120dp" android:layout_height="48dp"
         android:layout_marginLeft="10dp" android:layout_marginTop="200dp" />
 </FrameLayout>`;
@@ -268,15 +282,29 @@ async function medir() {
     return {
       oculto: nodo.hidden, visualizacion: estilo.display, opacidad: estilo.opacity,
       capa: estilo.zIndex, pulsado: alternar.getAttribute("aria-pressed"),
-      preferencia: localStorage.getItem("apkc-studio/previa-flotante"),
-      preferenciaModo: localStorage.getItem("apkc-studio/previa-flotante-modo"),
+      // La miniatura guarda sus preferencias en sessionStorage, no en localStorage: leer el
+      // almacén viejo daba pref:null en todos los anchos y hacía verde por construcción la
+      // aserción de persistencia.
+      preferencia: sessionStorage.getItem("apkc-studio/previa-flotante"),
+      preferenciaModo: sessionStorage.getItem("apkc-studio/previa-flotante-modo"),
+      preferenciaPosicion: sessionStorage.getItem("apkc-studio/previa-flotante-posicion"),
+      preferenciaOpacidad: sessionStorage.getItem("apkc-studio/previa-flotante-opacidad"),
+      preferenciaCompartida: localStorage.getItem("apkc-studio/previa-flotante"),
       caja: { x: caja.x, y: caja.y, ancho: caja.width, alto: caja.height },
       minimizar: minimizar.getAttribute("aria-pressed"),
       restaurar: { oculto: restaurar.hidden, expandido: restaurar.getAttribute("aria-expanded"),
         pulsado: restaurar.getAttribute("aria-pressed") },
       lienzo: { ancho: lienzo.clientWidth, alto: lienzo.clientHeight,
-        bits: lienzo.width + "x" + lienzo.height, nodos: lienzo.dataset.nodos || "" },
+        bits: lienzo.width + "x" + lienzo.height, nodos: lienzo.dataset.nodos || "",
+        punteros: getComputedStyle(lienzo).pointerEvents,
+        // El display:none está en el contenedor .previa-flotante-lienzo: el estilo calculado
+        // del canvas sigue siendo block, pero no genera cajas. getClientRects lo falsifica.
+        visible: lienzo.getClientRects().length > 0 },
       estado: typeof window.PREVIA_PANEL === "object" ? window.PREVIA_PANEL.flotante() : null,
+      pulsos: typeof window.PREVIA_PANEL === "object" ? window.PREVIA_PANEL.estado().pulsos.length : 0,
+      editando: nodo.classList.contains("editando"),
+      minimizada: nodo.classList.contains("minimizada"),
+      vvAlto: typeof visualViewport === "undefined" || !visualViewport ? innerHeight : visualViewport.height,
       nav: { capa: getComputedStyle(nav).zIndex, y: nr.y, alto: nr.height },
       pantallasMovil: document.documentElement.classList.contains("pantallas-movil"),
       ancho: innerWidth, desborde: document.documentElement.scrollWidth,
@@ -348,6 +376,159 @@ async function centro(id) {
   `);
 }
 
+// Teclea de verdad por CDP: los atajos viven en listeners de `keydown` y un `setItem` directo no
+// demostraría que el asa o la esquina escriben la preferencia. Los modificadores de CDP son
+// Alt=1, Ctrl=2, Meta=4 y Mayús=8.
+async function tecla(nombre, codigo, codigoVirtual, modificadores) {
+  const comun = { key: nombre, code: codigo, windowsVirtualKeyCode: codigoVirtual,
+    nativeVirtualKeyCode: codigoVirtual, modifiers: modificadores || 0 };
+  await exec("Input.dispatchKeyEvent", { type: "keyDown", ...comun });
+  await exec("Input.dispatchKeyEvent", { type: "keyUp", ...comun });
+}
+
+async function comprobarAtajos(ancho) {
+  const focoAsa = await evaluar(`
+    const asa = document.getElementById("previa-flotante-asa");
+    asa.focus();
+    return document.activeElement === asa;
+  `);
+  const antes = await medir();
+  await tecla("ArrowLeft", "ArrowLeft", 37, 0);
+  const izquierda = await medir();
+  comprueba("la flecha izquierda del asa mueve y persiste en sessionStorage (" + ancho + ")",
+    focoAsa === true && izquierda.estado.desplazamiento === antes.estado.desplazamiento + 8 &&
+      izquierda.preferenciaPosicion === String(izquierda.estado.desplazamiento) &&
+      izquierda.preferenciaCompartida === null,
+    JSON.stringify({ focoAsa, antes: antes.estado.desplazamiento,
+      despues: izquierda.estado.desplazamiento, guardado: izquierda.preferenciaPosicion,
+      compartida: izquierda.preferenciaCompartida }));
+  await tecla("ArrowRight", "ArrowRight", 39, 2);
+  const control = await medir();
+  comprueba("Ctrl+flecha no mueve la miniatura ni escribe (" + ancho + ")",
+    control.estado.desplazamiento === izquierda.estado.desplazamiento &&
+      control.preferenciaPosicion === izquierda.preferenciaPosicion,
+    JSON.stringify({ izquierda: izquierda.estado.desplazamiento,
+      control: control.estado.desplazamiento, guardado: control.preferenciaPosicion }));
+  const focoEsquina = await evaluar(`
+    const esquina = document.getElementById("previa-flotante-esquina");
+    esquina.focus();
+    return document.activeElement === esquina;
+  `);
+  await tecla("ArrowRight", "ArrowRight", 39, 8);
+  const mayus = await medir();
+  comprueba("Mayús+flecha en la esquina cambia la opacidad y la guarda por ventana (" + ancho + ")",
+    focoEsquina === true && mayus.estado.opacidad !== control.estado.opacidad &&
+      mayus.preferenciaOpacidad === mayus.estado.opacidad &&
+      mayus.preferenciaCompartida === null,
+    JSON.stringify({ focoEsquina, antes: control.estado.opacidad,
+      despues: mayus.estado.opacidad, guardado: mayus.preferenciaOpacidad,
+      compartida: mayus.preferenciaCompartida }));
+}
+
+// El centro del botón con `android:onClick`, en coordenadas de pantalla. Se calcula con el mismo
+// espacio lógico que usa `ponerPulsos` (canvas.__espacio), no con el bitmap, para que el clic
+// caiga dentro del rect del oyente también en la miniatura estrecha.
+async function centroBotonFlotante() {
+  return evaluar(`
+    const vp = await import("/vista-previa.js");
+    const modelo = PREVIA_PANEL.modeloVivo();
+    const lienzo = document.getElementById("previa-flotante-canvas");
+    const caja = lienzo.getBoundingClientRect();
+    const espacio = lienzo.__espacio || { ancho: lienzo.clientWidth, alto: lienzo.clientHeight };
+    if (!modelo || !(espacio.ancho > 0) || !(caja.width > 0)) {
+      return { error: "sin modelo o sin caja en la miniatura" };
+    }
+    const rect = vp.rectsEscalados(modelo, espacio.ancho, espacio.alto)
+      .find((r) => r.id === "id/aceptar");
+    if (!rect) return { error: "el botón con onClick no tiene rect" };
+    const pp = await import("/previa-panel.js");
+    const xLogico = rect.x + rect.ancho / 2, yLogico = rect.y + rect.alto / 2;
+    return { x: caja.left + xLogico * (caja.width / espacio.ancho),
+      y: caja.top + yLogico * (caja.height / espacio.alto),
+      rect: { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto },
+      idRef: rect.idRef, oyente: rect.oyente, espacio,
+      encontrado: pp.oyenteEnPunto(modelo, espacio.ancho, espacio.alto, xLogico, yLogico) };
+  `);
+}
+
+// `instante()` y `estado.editando` no saben si el canvas recibe el toque: el botón del lápiz pone
+// el estado aunque CSS deje `pointer-events:none`. Aquí se mide el estilo, se pregunta a
+// `elementFromPoint` y se dispara un clic real que debe añadir un pulso al guion. El hospedador se
+// sustituye por una respuesta con el mismo modelo para que `pulsar` no deshaga el pulso al no haber
+// wasm; es montaje de la prueba, no cambio del producto.
+async function comprobarPunteros(ancho) {
+  await evaluar(`
+    const vp = await import("/vista-previa.js");
+    const modelo = PREVIA_PANEL.modeloVivo();
+    if (!modelo) return false;
+    // El layout dibujado no trae android:onClick de la ejecución: se inyecta en el modelo en vivo
+    // como dato de prueba para que oyenteEnPunto tenga una vista que responder al toque. Es la
+    // misma forma en que la sonda inyecta un nodo oculto, no un cambio del producto.
+    const boton = modelo.raiz.hijos && modelo.raiz.hijos.find((n) => n.id === "id/aceptar");
+    if (!boton) return false;
+    boton.oyente = true;
+    // El layout dibujado tampoco trae el idRef numérico que publica apkc preview; el clic
+    // necesita un idRef no vacío para pedir el pulso, así que se siembra junto al oyente.
+    boton.idRef = "id/aceptar";
+    // ponerPulsos consulta modeloActual(), que solo actualiza pintarVistaPrevia: sin esta
+    // publicación el clic caería sobre el último modelo del emulador, no sobre el sembrado.
+    vp.pintarVistaPrevia(modelo);
+    vp.pintarModelo(document.getElementById("previa-flotante-canvas"), modelo);
+    const hospedador = window.hospedador;
+    hospedador.cwd = async () => ({ tipo: "ok" });
+    hospedador.ejecutar = async () => {
+      const vivo = PREVIA_PANEL.modeloVivo();
+      const salida = vivo ? { raiz: vivo.raiz, pantalla: vivo.pantalla, pulsos: [] } : {};
+      return { tipo: "terminado", codigo: 0, consola: JSON.stringify(salida) + "\\n" };
+    };
+    return true;
+  `);
+  const punto = await centroBotonFlotante();
+  if (punto.error) {
+    comprueba("el canvas entrega el clic cuando el lápiz está encendido (" + ancho + ")", false,
+      punto.error);
+    return;
+  }
+  const mirar = await evaluar(`
+    const lienzo = document.getElementById("previa-flotante-canvas");
+    const x = ${punto.x}, y = ${punto.y};
+    const tocado = document.elementFromPoint(x, y);
+    return { punteros: getComputedStyle(lienzo).pointerEvents,
+      dentro: !!(tocado && (tocado === lienzo || lienzo.contains(tocado))),
+      tocado: tocado ? tocado.id || tocado.tagName.toLowerCase() : null };
+  `);
+  const pulsosMirar = (await medir()).pulsos;
+  await raton("mousePressed", punto, "left", 1);
+  await raton("mouseReleased", punto, "left", 0);
+  await esperar(120);
+  const trasMirar = (await medir()).pulsos;
+  comprueba("en mirar el canvas deja pasar el toque (" + ancho + ")",
+    mirar.punteros === "none" && mirar.dentro === false && trasMirar === pulsosMirar,
+    JSON.stringify({ mirar, antes: pulsosMirar, despues: trasMirar }));
+  await evaluar('document.getElementById("previa-modo-editar").click(); return true;');
+  const editar = await evaluar(`
+    const lienzo = document.getElementById("previa-flotante-canvas");
+    const tocado = document.elementFromPoint(${punto.x}, ${punto.y});
+    return { punteros: getComputedStyle(lienzo).pointerEvents,
+      dentro: !!(tocado && (tocado === lienzo || lienzo.contains(tocado))),
+      tocado: tocado ? tocado.id || tocado.tagName.toLowerCase() : null };
+  `);
+  await raton("mousePressed", punto, "left", 1);
+  await raton("mouseReleased", punto, "left", 0);
+  let trasEditar = (await medir()).pulsos;
+  for (let i = 0; i < 20 && trasEditar <= trasMirar; i++) {
+    await esperar(100);
+    trasEditar = (await medir()).pulsos;
+  }
+  comprueba("el canvas entrega el clic cuando el lápiz está encendido (" + ancho + ")",
+    editar.punteros === "auto" && editar.dentro === true &&
+      trasEditar === trasMirar + 1,
+    JSON.stringify({ editar, antes: trasMirar, despues: trasEditar,
+      punto: { x: punto.x, y: punto.y, idRef: punto.idRef,
+        oyente: punto.oyente, hit: !!punto.encontrado } }));
+  await evaluar('document.getElementById("previa-modo-editar").click(); return true;');
+}
+
 async function gestos(ancho, alto) {
   const antes = await instante();
   const cajaInicial = (await medir()).caja;
@@ -368,6 +549,8 @@ async function gestos(ancho, alto) {
       despuesArrastre.estado.tamano !== cajaInicial.ancho,
     JSON.stringify({ y: despuesArrastre.caja.y, mov: despuesArrastre.estado.desplazamiento,
       tamano: despuesArrastre.estado.tamano, inicial: cajaInicial.ancho }));
+  await comprobarAtajos(ancho);
+  await comprobarPunteros(ancho);
 
   await evaluar('document.getElementById("previa-flotante-alternar").click(); return true;');
   const apagado = await medir();
@@ -404,18 +587,42 @@ async function gestos(ancho, alto) {
     await fijar(ancho, 400);
     await esperar(300);
     const pequeno = await medir();
-    comprueba("bajo 480 px de visualViewport se auto-minimiza",
+    comprueba("bajo 480 px de visualViewport se auto-minimiza y mide 44 px",
       pequeno.estado.minimizado === true && pequeno.restaurar.oculto === false &&
-        pequeno.restaurar.expandido === "false" && pequeno.restaurar.pulsado === "true",
-      JSON.stringify(pequeno.restaurar));
+        pequeno.restaurar.expandido === "false" && pequeno.restaurar.pulsado === "true" &&
+        pequeno.caja.alto <= 48 && pequeno.lienzo.visible === false,
+      JSON.stringify({ aria: pequeno.restaurar, alto: pequeno.caja.alto,
+        vv: pequeno.vvAlto, lienzo: pequeno.lienzo.visible }));
     await evaluar('document.getElementById("previa-flotante-restaurar").click(); return true;');
     await fijar(ancho, alto);
     await esperar(300);
     const restaurado = await medir();
     comprueba("restaurar sincroniza aria-expanded y aria-pressed",
       restaurado.estado.minimizado === false && restaurado.restaurar.oculto === true &&
-        restaurado.restaurar.expandido === "true" && restaurado.minimizar === "false",
-      JSON.stringify(restaurado.restaurar));
+        restaurado.restaurar.expandido === "true" && restaurado.minimizar === "false" &&
+        restaurado.caja.alto > 100 && restaurado.lienzo.visible === true,
+      JSON.stringify({ aria: restaurado.restaurar, alto: restaurado.caja.alto,
+        vv: restaurado.vvAlto, lienzo: restaurado.lienzo.visible }));
+    // El umbral está en `visualViewport.height < 480` (previa-panel.js:6301): sondear 479 y 481
+    // caza un off-by-one que el estado y el aria por sí solos no ven.
+    await fijar(ancho, 481);
+    await esperar(300);
+    const arriba = await medir();
+    comprueba("a 481 px de visualViewport la miniatura sigue desplegada",
+      arriba.vvAlto === 481 && arriba.estado.minimizado === false &&
+        arriba.caja.alto > 100 && arriba.lienzo.visible === true,
+      JSON.stringify({ vv: arriba.vvAlto, minimizado: arriba.estado.minimizado,
+        alto: arriba.caja.alto, lienzo: arriba.lienzo.visible }));
+    await fijar(ancho, 479);
+    await esperar(300);
+    const abajo = await medir();
+    comprueba("a 479 px de visualViewport la miniatura se auto-minimiza",
+      abajo.vvAlto === 479 && abajo.estado.minimizado === true &&
+        abajo.caja.alto <= 48 && abajo.lienzo.visible === false,
+      JSON.stringify({ vv: abajo.vvAlto, minimizado: abajo.estado.minimizado,
+        alto: abajo.caja.alto, lienzo: abajo.lienzo.visible }));
+    await fijar(ancho, alto);
+    await esperar(300);
   }
   return antes;
 }
@@ -433,6 +640,84 @@ async function comprobarRegistro(ancho, alto) {
     JSON.stringify(inicial));
   const captura = await capturar("registro-cerrado-" + ancho + "x" + alto + ".png");
   console.log("  captura registro cerrado: " + captura);
+}
+
+// Las flotantes compiten en la banda 45-90 y el foco reordena los z (paneles.js:187-195 y
+// previa-panel.js:1342-1358). Un literal `45` volvía verde con el foco desconectado: aquí se
+// comparan dos ventanas reales, se toca cada una con el puntero y se les da el foco por teclado,
+// exigiendo que la última enfocada tenga el z estrictamente mayor sin mover ventanas ni documento.
+async function comprobarFocoFlotantes() {
+  const preparado = await evaluar(`
+    const mini = document.getElementById("previa-flotante");
+    const insp = document.getElementById("previa-inspector");
+    if (mini.hidden) document.getElementById("previa-flotante-alternar").click();
+    if (insp.hidden) document.getElementById("previa-inspector-abrir").click();
+    const caja = (n) => { const r = n.getBoundingClientRect();
+      return { x: r.x, y: r.y, ancho: r.width, alto: r.height }; };
+    return { visibles: !mini.hidden && !insp.hidden,
+      mini: Number(getComputedStyle(mini).zIndex), insp: Number(getComputedStyle(insp).zIndex),
+      cajaMini: caja(mini), cajaInsp: caja(insp) };
+  `);
+  const antes = await instante();
+  const asa = await centro("previa-flotante-asa");
+  await raton("mousePressed", asa, "left", 1);
+  await raton("mouseReleased", asa, "left", 0);
+  const tocadaMini = await evaluar(`
+    const mini = document.getElementById("previa-flotante");
+    const insp = document.getElementById("previa-inspector");
+    const tocado = document.elementFromPoint(${asa.x}, ${asa.y});
+    return { mini: Number(getComputedStyle(mini).zIndex),
+      insp: Number(getComputedStyle(insp).zIndex),
+      tocado: tocado ? tocado.id || tocado.tagName.toLowerCase() : null,
+      dentroMini: !!(tocado && mini.contains(tocado)) };
+  `);
+  const enBanda = (n) => n >= 45 && n <= 90;
+  comprueba("el puntero sobre la miniatura la pone por encima del registro",
+    preparado.visibles === true && tocadaMini.mini > tocadaMini.insp &&
+      enBanda(tocadaMini.mini) && enBanda(tocadaMini.insp) &&
+      tocadaMini.dentroMini === true,
+    JSON.stringify({ preparado, tocadaMini }));
+  const focoInsp = await evaluar(`
+    const insp = document.getElementById("previa-inspector");
+    // La capa no es focusable por defecto: el arnés le da un tabindex para disparar el mismo
+    // listener de focus que usa el producto cuando el usuario llega con el teclado.
+    insp.tabIndex = -1;
+    insp.focus();
+    return { activo: document.activeElement === insp };
+  `);
+  const trasInsp = await evaluar(`
+    const mini = document.getElementById("previa-flotante");
+    const insp = document.getElementById("previa-inspector");
+    const caja = (n) => { const r = n.getBoundingClientRect();
+      return { x: r.x, y: r.y, ancho: r.width, alto: r.height }; };
+    return { mini: Number(getComputedStyle(mini).zIndex),
+      insp: Number(getComputedStyle(insp).zIndex),
+      cajaMini: caja(mini), cajaInsp: caja(insp) };
+  `);
+  const despues = await instante();
+  comprueba("el foco del registro intercambia el mayor z sin mover nada",
+    focoInsp.activo === true && trasInsp.insp > trasInsp.mini &&
+      enBanda(trasInsp.insp) && enBanda(trasInsp.mini) &&
+      JSON.stringify(trasInsp.cajaMini) === JSON.stringify(preparado.cajaMini) &&
+      JSON.stringify(trasInsp.cajaInsp) === JSON.stringify(preparado.cajaInsp) &&
+      JSON.stringify(despues) === JSON.stringify(antes),
+    JSON.stringify({ focoInsp, trasInsp, muto: diffInstante(antes, despues) }));
+  const focoMini = await evaluar(`
+    const mini = document.getElementById("previa-flotante");
+    mini.tabIndex = -1;
+    mini.focus();
+    return document.activeElement === mini;
+  `);
+  const trasMini = await evaluar(`
+    const mini = document.getElementById("previa-flotante");
+    const insp = document.getElementById("previa-inspector");
+    return { mini: Number(getComputedStyle(mini).zIndex),
+      insp: Number(getComputedStyle(insp).zIndex) };
+  `);
+  comprueba("el foco de la miniatura recupera el mayor z",
+    focoMini === true && trasMini.mini > trasMini.insp &&
+      enBanda(trasMini.mini) && enBanda(trasMini.insp),
+    JSON.stringify({ focoMini, trasMini }));
 }
 
 // En móvil el diseño a pantalla completa oculta la capa flotante por CSS; la geometría se falsa
@@ -467,6 +752,7 @@ async function comprobarRegistroAbierto() {
     JSON.stringify(medida));
   const captura = await capturar("registro-abierto-1280x800.png");
   console.log("  captura registro abierto: " + captura);
+  await comprobarFocoFlotantes();
   await evaluar('document.getElementById("previa-inspector-cerrar").click(); return true;');
 }
 
@@ -535,6 +821,29 @@ async function conflicto() {
       if (listo) break;
       await esperar(200);
     }
+    // Aislamiento entre ventanas: la preferencia se escribe y se lee en sessionStorage. Cambiar B
+    // no debe tocar A, y ninguna de las dos debe dejar la clave en localStorage (que es lo que
+    // antes hacía que el defecto de una ventana se heredara en otra).
+    const prefA = await evaluar('return sessionStorage.getItem("apkc-studio/previa-flotante");');
+    const prefB = await segunda.evaluar(`
+      sessionStorage.setItem("apkc-studio/previa-flotante", "inactivo");
+      return sessionStorage.getItem("apkc-studio/previa-flotante");
+    `);
+    const almacenA = await evaluar(`
+      return { pref: sessionStorage.getItem("apkc-studio/previa-flotante"),
+        compartida: localStorage.getItem("apkc-studio/previa-flotante"),
+        oculto: document.getElementById("previa-flotante").hidden };
+    `);
+    const almacenB = await segunda.evaluar(`
+      return { pref: sessionStorage.getItem("apkc-studio/previa-flotante"),
+        compartida: localStorage.getItem("apkc-studio/previa-flotante"),
+        oculto: document.getElementById("previa-flotante").hidden };
+    `);
+    comprueba("la preferencia por ventana no se hereda ni se comparte",
+      prefA === "activo" && prefB === "inactivo" && almacenA.pref === "activo" &&
+        almacenB.pref === "inactivo" && almacenA.compartida === null &&
+        almacenB.compartida === null && almacenA.oculto === false && almacenB.oculto === true,
+      JSON.stringify({ prefA, prefB, almacenA, almacenB }));
     await evaluar(`
       await abrir("/proyecto/res/layout/main.xml");
       document.getElementById("codigo").value = "desde A\\n";
@@ -588,8 +897,9 @@ async function conflicto() {
       };
     `);
     comprueba("el conflicto real se ve por encima de la flotante",
-      aviso.visible === true && Number(capas.aviso) === 46 && Number(capas.flotante) === 45 &&
-        capas.dentro === true,
+      aviso.visible === true && Number(capas.aviso) === 97 &&
+        Number(capas.flotante) >= 45 && Number(capas.flotante) <= 90 &&
+        Number(capas.aviso) > Number(capas.flotante) && capas.dentro === true,
       JSON.stringify({ aviso, capas }));
     const resuelto = await evaluar(`
       document.getElementById("conflicto-remoto").click();
@@ -612,7 +922,7 @@ async function conflicto() {
     for (const [ancho, alto] of [[360, 640], [390, 844], [1280, 800]]) {
       console.log("  -- " + ancho + "x" + alto + " --");
       const lista = await recargarLimpio(ancho, alto);
-      comprueba("recarga con localStorage limpio (" + ancho + ")", lista);
+      comprueba("recarga con almacenes limpios (" + ancho + ")", lista);
       await crearProyecto();
       const inicial = await medir();
       const movil = ancho < 760;
@@ -631,9 +941,14 @@ async function conflicto() {
       const medido = await medir();
       comprueba("sin desbordamiento horizontal (" + ancho + ")",
         medido.desborde === medido.ancho, medido.desborde + "/" + medido.ancho);
+      // La banda de flotantes va de 45 a 90 (paneles.js:178-195) y el foco la reordena: exigir el
+      // literal 45 volvía verde con `conectarEnfoqueFlotante` desconectado. La nav móvil está en
+      // 95 y el aviso de conflicto en 97; la miniatura no puede taparlos.
+      const capaEnBanda = Number(medido.capa) >= 45 && Number(medido.capa) <= 90;
       comprueba("opacidad, capa y anclaje superior (" + ancho + ")",
-        medido.opacidad === "0.85" && medido.capa === "45" && medido.caja.y >= 8 &&
-          (!medido.pantallasMovil || (medido.caja.y + medido.caja.alto) < medido.nav.y),
+        medido.opacidad === "0.85" && capaEnBanda && medido.caja.y >= 8 &&
+          (!medido.pantallasMovil || (Number(medido.nav.capa) === 95 &&
+            (medido.caja.y + medido.caja.alto) < medido.nav.y)),
         JSON.stringify({ opacidad: medido.opacidad, capa: medido.capa, caja: medido.caja,
           lienzo: medido.lienzo, nav: medido.nav }));
       const captura = await capturar("flotante-" + ancho + "x" + alto + ".png");
@@ -643,11 +958,12 @@ async function conflicto() {
       if (ancho === 390) await comprobarContorno();
     }
     await comprobarRegistroAbierto();
-    // Preferencia corrupta: con valor heredado no gana y cae al defecto de escritorio.
+    // Preferencia corrupta: con valor heredado no gana y cae al defecto de escritorio. Se siembra
+    // en sessionStorage, que es donde el producto la lee; sembrarla en localStorage no probaba nada.
     await fijar(1280, 800);
     await evaluar(`
-      localStorage.setItem("apkc-studio/previa-flotante", "__proto__");
-      localStorage.setItem("apkc-studio/previa-flotante-modo", "toString");
+      sessionStorage.setItem("apkc-studio/previa-flotante", "__proto__");
+      sessionStorage.setItem("apkc-studio/previa-flotante-modo", "toString");
       return true;
     `);
     const recargada = await recargarConMarca();

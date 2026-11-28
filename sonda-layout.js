@@ -9,7 +9,7 @@
 //
 // Uso:
 //   node sonda-layout.js [--directorio=<ruta>] [--caso=<nombre>]
-//   nombre: texto | seleccion | ocultos | superficies | vistas | ultima. Sin --caso corren los seis.
+//   nombre: texto | seleccion | ocultos | superficies | vistas | apps | ultima. Sin --caso corren los siete.
 //
 // Salida: una línea `PASS`/`FAIL` por caso con el motivo y las medidas reales; las capturas y el
 // perfil se guardan bajo ~/.cache/apkc-web/sonda/, nunca en /tmp. Sale 0 solo si todos los casos
@@ -21,7 +21,7 @@ import http from "node:http";
 import path from "node:path";
 import { crearDetectorOrigen } from "./origen-seguro.js";
 
-const CASOS = ["texto", "seleccion", "ocultos", "superficies", "vistas", "ultima"];
+const CASOS = ["texto", "seleccion", "ocultos", "superficies", "vistas", "apps", "ultima"];
 const MIMOS = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -764,12 +764,109 @@ async function casoVistas() {
     : motivos.slice(0, 8).join("; "), { vistas: resumen, capturas });
 }
 
+// El `<details>` de apps nace plegado también en escritorio (index.html:1157), así que medir la
+// vista `apps` sin abrirlo deja sin ejercitar `flex: 0 0 240px` (style.css:495-496). Aquí se abre
+// de verdad y se espera el evento `toggle`, que es el que sincroniza `apps-abiertas` (main.js:56-60).
+// El canvas del emulador no debe moverse ni un píxel al desplegar el panel: es la causa que el
+// comentario de style.css:491-494 prohíbe y lo que este caso falsifica.
+async function casoApps() {
+  await exec("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+  });
+  await exec("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await marcarYRecargar();
+  if (!(await paginaLista())) {
+    return resultado("apps", false, "la página no cargó a 1280x800");
+  }
+  // `#lado-apps` vive dentro de la vista Pantalla (index.html:1157), no dentro de la vista
+  // Aplicaciones: hay que entrar en `vista` para que el `<details>` tenga caja y medirlo abierto.
+  await evaluar(`
+    const boton = document.querySelector('.pestana-vista[data-vista="vista"]');
+    if (boton) boton.click();
+    return document.body.dataset.vista;
+  `);
+  await esperar(150);
+  const medida = () => evaluar(`
+    const panel = document.getElementById("lado-apps");
+    const resumen = panel.querySelector("summary");
+    const r = panel.getBoundingClientRect();
+    const canvases = {};
+    for (const id of ["vista-previa", "vista-layout-canvas", "previa-lateral-canvas"]) {
+      const c = document.getElementById(id);
+      const q = c ? c.getBoundingClientRect() : null;
+      canvases[id] = q ? { x: q.x, y: q.y, ancho: q.width, alto: q.height } : null;
+    }
+    return {
+      abierto: panel.open, clase: document.documentElement.classList.contains("apps-abiertas"),
+      anchoPanel: r.width, visible: getComputedStyle(panel).display !== "none",
+      resumen: { scrollWidth: resumen.scrollWidth, clientWidth: resumen.clientWidth },
+      vista: document.body.dataset.vista, canvases,
+      desborde: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  `);
+  const cerrada = await medida();
+  const apertura = await evaluar(`
+    const panel = document.getElementById("lado-apps");
+    await new Promise((ok) => {
+      panel.addEventListener("toggle", ok, { once: true });
+      panel.open = true;
+    });
+    await new Promise((ok) => requestAnimationFrame(() => ok()));
+    return panel.open;
+  `);
+  await esperar(120);
+  const abierta = await medida();
+  const captura = await capturar("apps-1280x800.png");
+  const cierre = await evaluar(`
+    const panel = document.getElementById("lado-apps");
+    await new Promise((ok) => {
+      panel.addEventListener("toggle", ok, { once: true });
+      panel.open = false;
+    });
+    await new Promise((ok) => requestAnimationFrame(() => ok()));
+    return panel.open;
+  `);
+  await esperar(120);
+  const vuelta = await medida();
+  const motivos = [];
+  if (!apertura || !abierta.abierto || !abierta.visible) {
+    motivos.push("el panel no se abrió de verdad");
+  }
+  if (Math.abs(abierta.anchoPanel - 240) > 0.5) {
+    motivos.push("panel abierto de " + abierta.anchoPanel + " px en vez de 240 px");
+  }
+  if (abierta.resumen.scrollWidth > abierta.resumen.clientWidth) {
+    motivos.push("el sumario desborda: " + JSON.stringify(abierta.resumen));
+  }
+  if (!abierta.clase || cerrada.clase || vuelta.clase) {
+    motivos.push("apps-abiertas mal sincronizado: " + JSON.stringify({
+      cerrada: cerrada.clase, abierta: abierta.clase, vuelta: vuelta.clase }));
+  }
+  if (abierta.vista !== "vista" || abierta.desborde !== 0) {
+    motivos.push("vista o desborde: " + JSON.stringify({ vista: abierta.vista,
+      desborde: abierta.desborde }));
+  }
+  for (const id of Object.keys(cerrada.canvases)) {
+    const antes = JSON.stringify(cerrada.canvases[id]);
+    if (antes !== JSON.stringify(abierta.canvases[id]) || antes !== JSON.stringify(vuelta.canvases[id])) {
+      motivos.push("el canvas " + id + " se movió al abrir: " + antes + " -> " +
+        JSON.stringify(abierta.canvases[id]) + " -> " + JSON.stringify(vuelta.canvases[id]));
+    }
+  }
+  if (cierre) motivos.push("el panel no se cerró al pedirlo");
+  const correcto = motivos.length === 0;
+  return resultado("apps", correcto, correcto
+    ? "el panel abierto mide 240 px, el sumario cabe y los tres canvas quedan en el mismo sitio"
+    : motivos.slice(0, 6).join("; "),
+  { cerrada, abierta, vuelta, captura });
+}
+
 const ejecutadas = [];
 for (const nombre of CASOS_A_CORRER) {
   try {
     const fn = {
       texto: casoTexto, seleccion: casoSeleccion, ocultos: casoOcultos,
-      superficies: casoSuperficies, vistas: casoVistas, ultima: casoUltima,
+      superficies: casoSuperficies, vistas: casoVistas, apps: casoApps, ultima: casoUltima,
     }[nombre];
     ejecutadas.push(await fn());
   } catch (error) {
