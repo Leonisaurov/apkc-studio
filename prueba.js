@@ -4620,6 +4620,14 @@ public final class R {
       }
     }
     if (tipo("TextView v = null;", "otra")) mal("tipoDeVariable inventa un tipo para una variable que no está");
+    // El paquete se conserva salvo en `android.*`, y una declaración múltiple define todas sus variables.
+    if (tipo("java.util.Date d;", "d") !== "java.util.Date") mal("tipoDeVariable pierde el paquete");
+    if (tipo("TextView a, v;", "v") !== "TextView") {
+      mal("tipoDeVariable no resuelve declaradores múltiples");
+    }
+    if (tipo("TextView a, v; Button b;", "b") !== "Button") {
+      mal("tipoDeVariable roba el tipo de la sentencia siguiente");
+    }
 
     const contextoVariable = (texto) => autocompletado.contextoDeCompletado(texto, texto.length);
     const receptores = [
