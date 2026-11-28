@@ -1,10 +1,12 @@
 // El panel de diagnóstico de Inicio: pega la salida de apkc y la convierte en qué pasó y qué
 // hacer. Las reglas viven en app.js (puras y probadas contra salidas reales en prueba.js); aquí
-// solo se pinta. El texto pegado no sale del navegador: los contadores quedan en localStorage.
+// solo se pinta. El texto pegado no sale del navegador: del registro solo se guarda una huella
+// corta, nunca la frase pegada, y el informe la sanea también si viene de una versión anterior.
 // El diagnóstico en vivo es un módulo hermano (`diagnostico-vivo.js`); la paleta de comandos no
 // cuelga de aquí, porque es de la página entera: la importa `main.js`.
 import "./diagnostico-vivo.js";
-import { analyze, informe, registrar } from "./app.js";
+import { analyze, informe, registrar, huella } from "./app.js";
+import { textoIdioma } from "./idioma.js";
 import { enlaceConfiable } from "./tt.js";
 
 (() => {
@@ -16,6 +18,9 @@ import { enlaceConfiable } from "./tt.js";
   const resultado = document.getElementById("resultado-analisis");
   const enlaceInforme = document.getElementById("descargar-informe");
   if (!entrada || !boton || !resultado) return;
+  // `aplicarIdioma` solo alcanza al HTML estático; lo que pinta este módulo pide cada cadena
+  // por clave, así que el cambio de idioma se nota también en los mensajes del diagnóstico.
+  const t = textoIdioma;
 
   const nodo = (etiqueta, clase, texto) => {
     const n = document.createElement(etiqueta);
@@ -39,23 +44,22 @@ import { enlaceConfiable } from "./tt.js";
     resultado.textContent = "";
     resultado.hidden = false;
     if (!texto.trim()) {
-      resultado.appendChild(nodo("p", "nota",
-        "Pega la salida de apkc (la consola del panel o la de tu terminal) y pulsa Analizar."));
+      resultado.appendChild(nodo("p", "nota", t("diag.vacio")));
       return;
     }
     const { hits, desconocidas } = analyze(texto);
     if (!hits.length && !desconocidas.length) {
-      resultado.appendChild(nodo("p", "nota",
-        "No reconozco ningún mensaje de apkc en lo pegado. Prueba con la salida completa del comando."));
+      resultado.appendChild(nodo("p", "nota", t("diag.noReconozco")));
       return;
     }
     resultado.appendChild(nodo("p", "nota",
-      hits.length + (hits.length === 1 ? " regla reconocida" : " reglas reconocidas") +
-      (desconocidas.length ? " · " + desconocidas.length + " línea(s) sin explicar" : "")));
+      hits.length + (hits.length === 1 ? t("diag.regla") : t("diag.reglas")) +
+      (desconocidas.length ? " · " + desconocidas.length + t("diag.sinExplicar") : "")));
 
-    // Una línea que la página no sabe explicar también es fricción: se cuenta sin pegar el log
-    // completo, para que el informe agregado diga qué mensajes faltan por diagnosticar (§175).
-    for (const linea of desconocidas) registrar("friccion", linea.slice(0, 120));
+    // Una línea que la página no sabe explicar también es fricción: se cuenta por su huella, no
+    // por su texto, para que el informe agregado diga qué mensajes faltan por diagnosticar sin
+    // publicar lo que pegó la persona (§175). `informe()` sanea además los registros antiguos.
+    for (const linea of desconocidas) registrar("friccion", "linea-" + huella(linea));
 
     for (const h of hits) {
       registrar("regla", h.id);
@@ -65,14 +69,14 @@ import { enlaceConfiable } from "./tt.js";
       titulo.appendChild(nodo("code", null, h.id));
       ficha.appendChild(titulo);
       ficha.appendChild(nodo("p", "que", h.que));
-      ficha.appendChild(nodo("p", "hacer", "Qué hacer: " + h.hacer));
+      ficha.appendChild(nodo("p", "hacer", t("diag.queHacer") + h.hacer));
       ficha.appendChild(nodo("pre", "linea", h.linea));
       resultado.appendChild(ficha);
     }
 
     if (desconocidas.length) {
       const bloque = nodo("div", "desconocidas");
-      bloque.appendChild(nodo("h4", null, "Líneas que no conozco"));
+      bloque.appendChild(nodo("h4", null, t("diag.tituloDesconocidas")));
       const lista = nodo("ul");
       for (const linea of desconocidas) {
         const li = nodo("li");
@@ -80,9 +84,7 @@ import { enlaceConfiable } from "./tt.js";
         lista.appendChild(li);
       }
       bloque.appendChild(lista);
-      bloque.appendChild(nodo("p", "nota",
-        "No las invento: este panel solo explica lo que tiene una regla medida. Si el error se " +
-        "repite, ese texto es el que hay que llevar a quien mantiene apkc."));
+      bloque.appendChild(nodo("p", "nota", t("diag.notaDesconocidas")));
       resultado.appendChild(bloque);
     }
     ofrecerInforme();
@@ -93,7 +95,7 @@ import { enlaceConfiable } from "./tt.js";
     try { pintar(); }
     catch (err) {
       resultado.hidden = false;
-      resultado.textContent = "no se pudo analizar: " + (err && err.message ? err.message : err);
+      resultado.textContent = t("diag.error") + (err && err.message ? err.message : err);
     }
   });
 

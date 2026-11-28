@@ -2111,6 +2111,18 @@ function saveLog(l) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(l)); }
   catch (e) { /* sin persistencia, la página sigue */ }
 }
+// Huella corta y estable de una línea desconocida: ocho cifras hexadecimales que permiten contar
+// mensajes repetidos sin guardar ni publicar el texto que pegó la persona (§175).
+function huella(linea) {
+  const s = String(linea == null ? "" : linea);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
 function registrar(tipo, detalle) {
   const l = loadLog();
   l.eventos.push({ t: new Date().toISOString(), tipo, detalle: detalle || null });
@@ -2118,11 +2130,32 @@ function registrar(tipo, detalle) {
   return l;
 }
 
+// El informe es Markdown: escapa los trozos que puedan venir de lo pegado (o de un registro
+// antiguo) para que comillas, corchetes, barras invertidas o saltos de línea no cambien la
+// estructura del documento. Los saltos se colapsan porque cada entrada ocupa una sola línea.
+function escaparMarkdown(s) {
+  return String(s == null ? "" : s)
+    .replace(/[\\`*_\[\]<>|]/g, "\\$&")
+    .replace(/\r\n?|\n/g, " ");
+}
+
+// Las versiones anteriores del registro guardaron frases pegadas como detalle de `friccion`. Al
+// leerlas para el informe se convierten en huella: nunca se publica el texto, aunque el
+// localStorage lo tuviera de antes de este arreglo.
+function detalleSeguro(tipo, detalle) {
+  if (tipo !== "friccion") return detalle;
+  const d = String(detalle == null ? "" : detalle);
+  return /^linea-[0-9a-f]{8}$/.test(d) ? d : "linea-" + huella(d);
+}
+
 function informe() {
   const l = loadLog();
   const cuenta = {};
-  for (const e of l.eventos) cuenta[e.tipo + (e.detalle ? ": " + e.detalle : "")] =
-    (cuenta[e.tipo + (e.detalle ? ": " + e.detalle : "")] || 0) + 1;
+  for (const e of l.eventos) {
+    const detalle = e.detalle ? detalleSeguro(e.tipo, e.detalle) : null;
+    const k = e.tipo + (detalle ? ": " + detalle : "");
+    cuenta[k] = (cuenta[k] || 0) + 1;
+  }
   const porCapa = {};
   for (const [k, n] of Object.entries(cuenta)) if (k.startsWith("regla:")) {
     const regla = RULES.find((r) => r.id === k.split(": ").slice(1).join(": "));
@@ -2133,26 +2166,30 @@ function informe() {
   if (Object.keys(porCapa).length) {
     md += "\n## dónde se atascó, por capa\n\n";
     for (const [c, n] of Object.entries(porCapa).sort((a, b) => b[1] - a[1]))
-      md += `- ${c}: ${n}\n`;
+      md += `- ${escaparMarkdown(c)}: ${n}\n`;
   }
   const friccion = Object.entries(cuenta).filter(([k]) => k.startsWith("friccion: "))
     .sort((a, b) => b[1] - a[1]).slice(0, 10);
   if (friccion.length) {
-    md += "\n## líneas sin explicar (lo que más fricción dio)\n\n";
-    for (const [k, n] of friccion) md += `- ${k.slice("friccion: ".length)} ×${n}\n`;
+    md += "\n## mensajes sin explicar (lo que más fricción dio)\n\n";
+    md += "Cada entrada es una huella del mensaje, nunca el texto pegado.\n\n";
+    for (const [k, n] of friccion) md += `- ${escaparMarkdown(k.slice("friccion: ".length))} ×${n}\n`;
   }
   if (Object.keys(cuenta).length) {
     md += "\n## conteo\n\n";
     for (const [k, n] of Object.entries(cuenta).sort((a, b) => b[1] - a[1]))
-      md += `- \`${k}\` x${n}\n`;
+      md += `- ${escaparMarkdown(k)} x${n}\n`;
   }
-  md += "\n## pasos\n\n" + (l.pasos.map((p) => `- ${p}`).join("\n") || "(ninguno anotado)") + "\n";
-  md += "\nLos logs pegados en la página se quedan en este navegador: aquí solo hay contadores y las líneas que la página reconoció.\n";
+  md += "\n## pasos\n\n" +
+    (l.pasos.map((p) => "- " + escaparMarkdown(p)).join("\n") || "(ninguno anotado)") + "\n";
+  md += "\nLos logs pegados se quedan en este navegador: aquí solo hay contadores, los " +
+    "identificadores de las reglas reconocidas y una huella numérica de los mensajes que la " +
+    "página no supo explicar; nunca el texto pegado.\n";
   return md;
 }
 
 export { buildProject, escaparAtributoXml, makeZip, analyze, crc32, RULES, loadLog, saveLog,
-  registrar, informe, DESCRIPCIONES };
+  registrar, informe, huella, escaparMarkdown, DESCRIPCIONES };
 
 // Puente para las pruebas de navegador que ya existen y para la consola de desarrollo.
 // La página importa este módulo; no hay dependencia de estos globales en el código nuevo.
