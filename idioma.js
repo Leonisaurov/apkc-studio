@@ -4,7 +4,7 @@ const CLAVE = "apkc-studio/idioma";
 
 const TEXTO = {
   es: {
-    "nav.inicio": "Inicio", "nav.editor": "Editor", "nav.explorador": "Explorador",
+    "nav.inicio": "Inicio", "nav.editor": "Editor", "nav.explorador": "Explorador del proyecto",
     "crear.titulo": "Crear un proyecto",
     "crear.sub": "Pon el nombre, el package y, si quieres, un icono. Después editas todos los ficheros generados y compilas la app aquí mismo, sin Gradle y sin salir del navegador.",
     "crear.nombre": "Nombre de la app", "crear.package": "Package",
@@ -15,6 +15,16 @@ const TEXTO = {
     "ayudas.titulo": "Atajos de teclado", "ajustes.idioma": "Idioma",
     "atajo.guardar": "guarda el fichero abierto", "atajo.repetir": "repite el último comando",
     "atajo.panel": "abre o cierra el panel",
+    "flotante.alternar": "Vista previa flotante",
+    "flotante.region": "Vista previa flotante del layout",
+    "flotante.mover": "Mover la vista previa flotante",
+    "flotante.titulo": "Previa",
+    "flotante.restaurar": "Restaurar la vista previa flotante",
+    "flotante.minimizar": "Minimizar la vista previa flotante",
+    "flotante.cerrar": "Ocultar la vista previa flotante",
+    "flotante.canvas": "Dibujo del layout del editor, sin compilar, en miniatura",
+    "flotante.esquina": "Tamaño de la vista previa flotante",
+    "flotante.redimensionar": "Arrastra para redimensionar; Mayús y flechas cambian la opacidad",
     "diag.resumen": "¿Falló un comando? Pega la salida y te la explico",
     "diag.privacidad": "Se queda en este navegador: nada sale de la página. Las reglas solo explican mensajes que apkc imprime de verdad.",
     "diag.etiqueta": "Salida de apkc",
@@ -29,7 +39,7 @@ const TEXTO = {
     "diag.error": "no se pudo analizar: ",
   },
   en: {
-    "nav.inicio": "Start", "nav.editor": "Editor", "nav.explorador": "Explorer",
+    "nav.inicio": "Start", "nav.editor": "Editor", "nav.explorador": "Project explorer",
     "crear.titulo": "Create a project",
     "crear.sub": "Set the name, package and, optionally, an icon. Then edit every generated file and build the app right here, without Gradle and without leaving the browser.",
     "crear.nombre": "App name", "crear.package": "Package",
@@ -40,6 +50,16 @@ const TEXTO = {
     "ayudas.titulo": "Keyboard shortcuts", "ajustes.idioma": "Language",
     "atajo.guardar": "saves the open file", "atajo.repetir": "runs the last command again",
     "atajo.panel": "toggles the panel",
+    "flotante.alternar": "Floating preview",
+    "flotante.region": "Floating layout preview",
+    "flotante.mover": "Move the floating preview",
+    "flotante.titulo": "Preview",
+    "flotante.restaurar": "Restore the floating preview",
+    "flotante.minimizar": "Minimize the floating preview",
+    "flotante.cerrar": "Hide the floating preview",
+    "flotante.canvas": "Drawing of the editor layout, not compiled, as a thumbnail",
+    "flotante.esquina": "Size of the floating preview",
+    "flotante.redimensionar": "Drag to resize; Shift and arrow keys change the opacity",
     "diag.resumen": "Did a command fail? Paste its output and I will explain it",
     "diag.privacidad": "It stays in this browser: nothing leaves the page. The rules only explain messages that apkc really prints.",
     "diag.etiqueta": "apkc output",
@@ -52,6 +72,107 @@ const TEXTO = {
     "diag.tituloDesconocidas": "Lines I do not know",
     "diag.notaDesconocidas": "I do not make them up: this panel only explains what has a measured rule. If the error repeats, that text is what you should send to whoever maintains apkc.",
     "diag.error": "could not analyze: ",
+  },
+};
+
+// Las reglas del diagnóstico viven en app.js en español. Aquí solo se guarda la versión inglesa,
+// indexada por el id de la regla, para no duplicar la fuente ni tocar el modelo puro.
+const REGLAS_EN = {
+  "proyecto-incompleto": {
+    que: "there is no apkc project in the directory where the command ran",
+    hacer: "enter the project folder, or start one with `apkc create .` (or `apkc create <folder>`). apkc does not search upwards: it works where the cwd is. Older versions only said `stat src: no such file or directory`.",
+  },
+  "sdk-java-home": {
+    que: "apkc cannot find the Android SDK or the JDK",
+    hacer: "export ANDROID_HOME (or JAVA_HOME) in the shell that runs the command; in Termux the SDK is usually in ~/Android and the JDK in $PREFIX/lib/jvm. Check with `apkc doctor`, which prints the path it resolved.",
+  },
+  "build-tools-parse": {
+    que: "a folder under build-tools does not look like a version",
+    hacer: "that folder is not from the SDK: move it out of build-tools/.",
+  },
+  "keystore-missing": {
+    que: "the debug keystore does not exist, and without it there is no signed apk",
+    hacer: "let the SDK create it by installing anything, or generate it: keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -dname 'CN=Android Debug,O=Android,C=US'.",
+  },
+  "herramienta-no-arranca": {
+    que: "the SDK tool never started (it did not fail while running)",
+    hacer: "it is a startup problem, not your code: the file does not exist, is not executable, or the binary is for another architecture. `apkc doctor` prints the path it resolved for each tool. In a js/wasm build the reason is that the browser cannot talk to a process: neither aapt2 nor javac nor d8 exist there.",
+  },
+  "keystore-file-missing": {
+    que: "the path passed with --keystore does not point to any file",
+    hacer: "check it with ls: `apkc doctor` prints the path it is using and --keystore takes another one. Before this change Go signing rejected it with its own message, but --signer=jvm let the Java stack of apksigner through; now apkc stops it before choosing a backend.",
+  },
+  "aar-not-read": {
+    que: "the store is not in a format apkc can open",
+    hacer: "convert it: keytool -importkeystore -srckeystore old -destkeystore new -deststoretype PKCS12. If you cannot, build with --signer=jvm.",
+  },
+  "keystore-password": {
+    que: "the keystore password does not open the store",
+    hacer: "pass --storepass with the right one; for the debug store it is android.",
+  },
+  "keystore-alias": {
+    que: "the requested alias is not in the keystore",
+    hacer: "list the names: keytool -list -keystore <path>. With one key and no name, apkc uses it without asking.",
+  },
+  kotlinc: {
+    que: "there are .kt sources but the Kotlin compiler is not installed",
+    hacer: "install kotlinc or remove the .kt files; apkc does not download tools on its own.",
+  },
+  stdlib: {
+    que: "the Kotlin standard library is missing from jar/",
+    hacer: "copy kotlin-stdlib-<version>.jar into jar/: it compiles without it and then fails at startup.",
+  },
+  "duplicate-class": {
+    que: "the same class is provided by the project and by a dependency",
+    hacer: "remove the jar that repeats it or change your own package. It is a hard failure on purpose: two copies of a class are resolved at runtime by picking one.",
+  },
+  "d8-drop": {
+    que: "d8 drops a class because of a type it cannot see",
+    hacer: "usually the jar providing that type is missing; if it is a dependency between buckets, check that the jar is in jar/.",
+  },
+  "d8-bucket": {
+    que: "a dependency bucket could not be dexed",
+    hacer: "the log carries the output of d8 below. If it is memory, retry with APKC_JOBS=1; if it is a specific jar, remove it and try again.",
+  },
+  bundletool: {
+    que: "an .aab was requested and bundletool is nowhere apkc looks",
+    hacer: "download the jar to ~/Android/bundletool or put bundletool on the PATH.",
+  },
+  jarsigner: {
+    que: "a bundle cannot be signed without jarsigner",
+    hacer: "jarsigner comes with the JDK; if apkc resolved another one, check JAVA_HOME.",
+  },
+  "install-signature": {
+    que: "the installed app is signed with a different key",
+    hacer: "uninstall the installed version, or go back to the key it was first installed with.",
+  },
+  "install-other": {
+    que: "the package manager rejected the installation",
+    hacer: "the code says why; the log of apkc prints the line pm returned.",
+  },
+  pid: {
+    que: "the app died before there was a process to read the log from",
+    hacer: "apkc dumps the phone's crash buffer before saying anything: look at the FATAL exception above.",
+  },
+  "native-libs": {
+    que: "notice: the .so files travel compressed because the manifest says nothing",
+    hacer: "it is not an error. If you want the system to map them from the apk, set extractNativeLibs=\"false\" and apkc stores them uncompressed and page aligned.",
+  },
+  "type-changed": {
+    que: "the project type (apk/aab) changed since the last build",
+    hacer: "expected: one full round.",
+  },
+  "constants-moved": {
+    que: "an R.* value or a constant forced a full rebuild",
+    hacer: "expected: javac copies constant values into the .class files, so you cannot invalidate only the code that read them.",
+  },
+  "state-version": {
+    que: "the incremental state was written by another version of apkc",
+    hacer: "normal after an upgrade: one round produces everything again.",
+  },
+  "not-a-class": {
+    que: "something apkc expected to read is not what it claimed to be",
+    hacer: "if it appears in the middle of a successful build, it is a corrupt file in build/: run apkc clean and try another round.",
   },
 };
 
@@ -71,6 +192,16 @@ export function textoIdioma(clave) {
   return texto === undefined ? TEXTO.es[clave] : texto;
 }
 
+// El texto de las reglas lo pinta diagnostico.js desde app.js, en español. Si no hay traducción
+// para un id, se conserva el original en vez de dejar un hueco.
+export function textoRegla(id, campo, original) {
+  if (lee() === "en") {
+    const traduccion = REGLAS_EN[id];
+    if (traduccion && traduccion[campo] !== undefined) return traduccion[campo];
+  }
+  return original;
+}
+
 export function aplicarIdioma(cual) {
   const idioma = cual === "en" ? "en" : "es";
   try { localStorage.setItem(CLAVE, idioma); } catch (e) { /* sin persistencia */ }
@@ -84,8 +215,20 @@ export function aplicarIdioma(cual) {
     const texto = TEXTO[idioma][elemento.dataset.i18nPlaceholder];
     if (texto !== undefined) elemento.placeholder = texto;
   }
+  // Los títulos emergentes y los nombres accesibles también van en atributos. Así se traducen
+  // los controles de la vista previa flotante, que no tienen texto visible que reescribir.
+  for (const elemento of document.querySelectorAll("[data-i18n-title]")) {
+    const texto = TEXTO[idioma][elemento.dataset.i18nTitle];
+    if (texto !== undefined) elemento.title = texto;
+  }
+  for (const elemento of document.querySelectorAll("[data-i18n-aria]")) {
+    const texto = TEXTO[idioma][elemento.dataset.i18nAria];
+    if (texto !== undefined) elemento.setAttribute("aria-label", texto);
+  }
   const selector = document.getElementById("idioma-ui");
   if (selector) selector.value = idioma;
+  // Los módulos que pintan su propio resultado necesitan repintarlo con el idioma nuevo.
+  document.dispatchEvent(new CustomEvent("apkc:idioma", { detail: idioma }));
   return idioma;
 }
 

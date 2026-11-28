@@ -112,17 +112,19 @@
   <div class="cuerpo">
 
     <nav class="actividad" aria-label="Vistas">
-      <button data-vista="crear" class="activo" type="button" title="Inicio" aria-label="Inicio">
+      <button data-vista="crear" class="activo" type="button" title="Inicio" aria-label="Inicio"
+              data-i18n-title="nav.inicio" data-i18n-aria="nav.inicio">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span class="movil-etiqueta" aria-hidden="true">Inicio</span>
+        <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.inicio">Inicio</span>
       </button>
       <button data-movil="archivos" type="button" title="Gestor de archivos" aria-label="Gestor de archivos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/><path d="M3 10h18"/></svg>
         <span class="movil-etiqueta" aria-hidden="true">Archivos</span>
       </button>
-      <button data-vista="pestana" type="button" title="Editor" aria-label="Editor">
+      <button data-vista="pestana" type="button" title="Editor" aria-label="Editor"
+              data-i18n-title="nav.editor" data-i18n-aria="nav.editor">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l2 2h7v14H4z"/><path d="M4 10h16"/></svg>
-        <span class="movil-etiqueta" aria-hidden="true">Editor</span>
+        <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.editor">Editor</span>
       </button>
       <button data-vista="vista" type="button" title="Pantalla" aria-label="Pantalla">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>
@@ -138,13 +140,15 @@
       </button>
       <!-- Sin data-vista: es una opción de la vista previa, no un destino de navegación. -->
       <button id="previa-flotante-alternar" type="button" title="Vista previa flotante"
-              aria-label="Vista previa flotante" aria-pressed="false" aria-controls="previa-flotante">
+              aria-label="Vista previa flotante" aria-pressed="false" aria-controls="previa-flotante"
+              data-i18n-title="flotante.alternar" data-i18n-aria="flotante.alternar">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="13" y="3" width="8" height="13" rx="1"/><path d="M3 5h9v14H3zM5 9h5M5 13h5"/></svg>
         <span class="movil-etiqueta" aria-hidden="true">Flotante</span>
       </button>
     </nav>
 
-    <aside class="lateral modulo" data-modulo="explorador" aria-label="Explorador del proyecto">
+    <aside class="lateral modulo" data-modulo="explorador" aria-label="Explorador del proyecto"
+           data-i18n-aria="nav.explorador">
       <div class="modulo-tiradores" aria-hidden="true">
         <span class="modulo-tirador" data-eje="norte"></span>
         <span class="modulo-tirador" data-eje="sur"></span>
@@ -789,9 +793,9 @@
                     <button id="previa-seccion-pulsos" class="previa-modo activo" type="button" role="tab"
                             aria-selected="true" aria-controls="previa-pulsos" data-seccion="pulsos">Pulsar</button>
                     <button id="previa-seccion-registro" class="previa-modo" type="button" role="tab"
-                            aria-selected="false" aria-controls="previa-log" data-seccion="registro">Registro</button>
+                            aria-selected="false" aria-controls="previa-log-panel" data-seccion="registro">Registro</button>
                     <button id="previa-seccion-consola" class="previa-modo" type="button" role="tab"
-                            aria-selected="false" aria-controls="previa-consola" data-seccion="consola">Consola</button>
+                            aria-selected="false" aria-controls="previa-consola-panel" data-seccion="consola">Consola</button>
                   </div>
                   <section id="previa-pulsos" class="previa-pulsos previa-seccion" role="tabpanel"
                            aria-label="Pulsar en la app" data-seccion="pulsos">
@@ -805,24 +809,28 @@
                   </section>
                   <section id="previa-log" class="previa-log previa-seccion" role="log"
                            aria-label="Registro del emulador" data-seccion="registro" hidden>
-                    <div class="previa-log-cab">
-                      <span class="previa-log-titulo">Registro del emulador</span>
-                      <span id="previa-log-cabecera" class="nota">sin ejecución</span>
+                    <div id="previa-log-panel" role="tabpanel" aria-labelledby="previa-seccion-registro">
+                      <div class="previa-log-cab">
+                        <span class="previa-log-titulo">Registro del emulador</span>
+                        <span id="previa-log-cabecera" class="nota">sin ejecución</span>
+                      </div>
+                      <ol id="previa-log-lista" class="previa-log-lista"></ol>
+                      <p id="previa-log-vacio" class="nota">Compila el proyecto para ver las capturas y los avisos
+                        del intérprete.</p>
                     </div>
-                    <ol id="previa-log-lista" class="previa-log-lista"></ol>
-                    <p id="previa-log-vacio" class="nota">Compila el proyecto para ver las capturas y los avisos
-                      del intérprete.</p>
                   </section>
                   <section id="previa-consola" class="previa-log previa-consola previa-seccion" role="log"
                            aria-label="Consola de la app" data-seccion="consola" hidden>
-                    <div class="previa-log-cab">
-                      <span class="previa-log-titulo">Consola de la app</span>
-                      <span id="previa-consola-cabecera" class="nota">sin salida</span>
+                    <div id="previa-consola-panel" role="tabpanel" aria-labelledby="previa-seccion-consola">
+                      <div class="previa-log-cab">
+                        <span class="previa-log-titulo">Consola de la app</span>
+                        <span id="previa-consola-cabecera" class="nota">sin salida</span>
+                      </div>
+                      <ol id="previa-consola-lista" class="previa-log-lista previa-consola-lista"></ol>
+                      <p id="previa-consola-vacio" class="nota">Aquí sale lo que la app imprime:
+                        <code>System.out.println</code> y <code>Log.*</code>. La consola de los comandos de
+                        compilación es la del panel inferior.</p>
                     </div>
-                    <ol id="previa-consola-lista" class="previa-log-lista previa-consola-lista"></ol>
-                    <p id="previa-consola-vacio" class="nota">Aquí sale lo que la app imprime:
-                      <code>System.out.println</code> y <code>Log.*</code>. La consola de los comandos de
-                      compilación es la del panel inferior.</p>
                   </section>
                 </div>
                 <button id="previa-inspector-abrir" class="previa-inspector-abrir" type="button" hidden
@@ -1234,9 +1242,9 @@
                   <button id="vista-seccion-pulsos" class="previa-modo activo" type="button" role="tab"
                           aria-selected="true" aria-controls="vista-pulsos" data-seccion="pulsos">Pulsar</button>
                   <button id="vista-seccion-registro" class="previa-modo" type="button" role="tab"
-                          aria-selected="false" aria-controls="vista-log" data-seccion="registro">Registro</button>
+                          aria-selected="false" aria-controls="vista-log-panel" data-seccion="registro">Registro</button>
                   <button id="vista-seccion-consola" class="previa-modo" type="button" role="tab"
-                          aria-selected="false" aria-controls="vista-consola" data-seccion="consola">Consola</button>
+                          aria-selected="false" aria-controls="vista-consola-panel" data-seccion="consola">Consola</button>
                 </div>
                 <section id="vista-pulsos" class="previa-pulsos previa-seccion" role="tabpanel"
                          aria-label="Pulsar en la app" data-seccion="pulsos">
@@ -1250,23 +1258,27 @@
                 </section>
                 <section id="vista-log" class="previa-log previa-seccion" role="log"
                          aria-label="Registro del emulador" data-seccion="registro" hidden>
-                  <div class="previa-log-cab">
-                    <span class="previa-log-titulo">Registro del emulador</span>
-                    <span id="vista-log-cabecera" class="nota">sin ejecución</span>
+                  <div id="vista-log-panel" role="tabpanel" aria-labelledby="vista-seccion-registro">
+                    <div class="previa-log-cab">
+                      <span class="previa-log-titulo">Registro del emulador</span>
+                      <span id="vista-log-cabecera" class="nota">sin ejecución</span>
+                    </div>
+                    <ol id="vista-log-lista" class="previa-log-lista"></ol>
+                    <p id="vista-log-vacio" class="nota">Compila el proyecto para ver las capturas y los avisos
+                      del intérprete.</p>
                   </div>
-                  <ol id="vista-log-lista" class="previa-log-lista"></ol>
-                  <p id="vista-log-vacio" class="nota">Compila el proyecto para ver las capturas y los avisos
-                    del intérprete.</p>
                 </section>
                 <section id="vista-consola" class="previa-log previa-consola previa-seccion" role="log"
                          aria-label="Consola de la app" data-seccion="consola" hidden>
-                  <div class="previa-log-cab">
-                    <span class="previa-log-titulo">Consola de la app</span>
-                    <span id="vista-consola-cabecera" class="nota">sin salida</span>
+                  <div id="vista-consola-panel" role="tabpanel" aria-labelledby="vista-seccion-consola">
+                    <div class="previa-log-cab">
+                      <span class="previa-log-titulo">Consola de la app</span>
+                      <span id="vista-consola-cabecera" class="nota">sin salida</span>
+                    </div>
+                    <ol id="vista-consola-lista" class="previa-log-lista previa-consola-lista"></ol>
+                    <p id="vista-consola-vacio" class="nota">Aquí sale lo que la app imprime:
+                      <code>System.out.println</code> y <code>Log.*</code>.</p>
                   </div>
-                  <ol id="vista-consola-lista" class="previa-log-lista previa-consola-lista"></ol>
-                  <p id="vista-consola-vacio" class="nota">Aquí sale lo que la app imprime:
-                    <code>System.out.println</code> y <code>Log.*</code>.</p>
                 </section>
               </div>
             </div>
@@ -1461,34 +1473,40 @@
 <!-- Vista previa flotante: hija directa de body, nunca de #vistas (vistas.js solo mira .vista).
      No sustituye al panel lateral ni a la vista Pantalla: es una opción añadida. -->
 <div id="previa-flotante" class="previa-flotante" role="region"
-     aria-label="Vista previa flotante del layout" hidden>
+     aria-label="Vista previa flotante del layout" data-i18n-aria="flotante.region" hidden>
   <div class="previa-flotante-cab">
     <button id="previa-flotante-asa" type="button" title="Mover la vista previa flotante"
-            aria-label="Mover la vista previa flotante">
+            aria-label="Mover la vista previa flotante"
+            data-i18n-title="flotante.mover" data-i18n-aria="flotante.mover">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 12h16M4 16h16"/></svg>
     </button>
-    <span class="previa-flotante-titulo" aria-hidden="true">Previa</span>
+    <span class="previa-flotante-titulo" aria-hidden="true" data-i18n="flotante.titulo">Previa</span>
     <button id="previa-flotante-restaurar" type="button" title="Restaurar la vista previa flotante"
-            aria-label="Restaurar la vista previa flotante" aria-expanded="false" aria-pressed="true" hidden>
+            aria-label="Restaurar la vista previa flotante" aria-expanded="false" aria-pressed="true" hidden
+            data-i18n-title="flotante.restaurar" data-i18n-aria="flotante.restaurar">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
     <button id="previa-flotante-minimizar" type="button" title="Minimizar la vista previa flotante"
-            aria-label="Minimizar la vista previa flotante" aria-pressed="false">
+            aria-label="Minimizar la vista previa flotante" aria-pressed="false"
+            data-i18n-title="flotante.minimizar" data-i18n-aria="flotante.minimizar">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
     </button>
     <button id="previa-flotante-cerrar" type="button" title="Ocultar la vista previa flotante"
-            aria-label="Ocultar la vista previa flotante">
+            aria-label="Ocultar la vista previa flotante"
+            data-i18n-title="flotante.cerrar" data-i18n-aria="flotante.cerrar">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
   </div>
   <div class="previa-flotante-lienzo">
     <canvas id="previa-flotante-canvas" width="360" height="640" role="img" tabindex="0"
-            aria-label="Dibujo del layout del editor, sin compilar, en miniatura"></canvas>
+            aria-label="Dibujo del layout del editor, sin compilar, en miniatura"
+            data-i18n-aria="flotante.canvas"></canvas>
   </div>
   <div id="previa-flotante-esquina" role="separator" tabindex="0"
        aria-label="Tamaño de la vista previa flotante" aria-orientation="vertical"
        aria-valuemin="110" aria-valuemax="300" aria-valuenow="148"
-       aria-controls="previa-flotante-canvas" title="Arrastra para redimensionar; Mayús y flechas cambian la opacidad"></div>
+       aria-controls="previa-flotante-canvas" title="Arrastra para redimensionar; Mayús y flechas cambian la opacidad"
+       data-i18n-aria="flotante.esquina" data-i18n-title="flotante.redimensionar"></div>
 </div>
 
 <dialog id="dialogo-clave" class="dialogo-sdk" aria-labelledby="dialogo-clave-titulo">
