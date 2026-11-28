@@ -7656,9 +7656,24 @@ public final class R {
       if (!esperadas.has(regla.permiso)) esperadas.set(regla.permiso, []);
       esperadas.get(regla.permiso).push({ prefijo: regla.prefijo, conceder: regla.conceder });
     }
+    if (esperadas.size < 4) {
+      mal("rom.json sin reglas suficientes para la paridad: " + esperadas.size);
+    }
+    // ROM -> UI: cada regla del rom.json debe estar en la UI.
     for (const [nombre, rutas] of esperadas) {
       const leidas = permisosMod.rutasPermiso(nombre);
       if (JSON.stringify(leidas) !== JSON.stringify(rutas)) {
+        mal("rutasPermiso(" + nombre + ") diverge de rom.json: " + JSON.stringify(leidas));
+      }
+    }
+    // UI -> ROM: ninguna ruta declarada en la UI puede quedar sin regla en el rom.json.
+    for (const nombre of permisosMod.clavesRutasRom()) {
+      if (!esperadas.has(nombre)) {
+        mal("rutasPermiso(" + nombre + ") diverge de rom.json: clave sin regla");
+        continue;
+      }
+      const leidas = permisosMod.rutasPermiso(nombre);
+      if (JSON.stringify(leidas) !== JSON.stringify(esperadas.get(nombre))) {
         mal("rutasPermiso(" + nombre + ") diverge de rom.json: " + JSON.stringify(leidas));
       }
     }

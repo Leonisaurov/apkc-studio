@@ -196,6 +196,11 @@ export function rutasPermiso(nombre) {
   return RUTAS_ROM[nombre] || [];
 }
 
+// Solo para la prueba de paridad: expone las claves declaradas en la UI, nunca las reglas mutables.
+export function clavesRutasRom() {
+  return Object.keys(RUTAS_ROM);
+}
+
 // Banderas para el motor. Se ponen delante de la apk, como manda el parser de `apkc preview`.
 export function banderasPermisos(concedidos) {
   const argv = [];
