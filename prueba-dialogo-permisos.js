@@ -1,0 +1,400 @@
+// Prueba CDP del diálogo de permisos pedidos por la app, sin wasm real y sin gates. El disparador
+// es el campo estructurado `ejecucion.solicitudesPermisos`; el texto de `avisos` nunca abre el
+// diálogo. Se conduce chromium por debugger, se falsifica `hospedador` para capturar el argv de
+// `apkc preview` y se comprueba que la decisión se guarda en `localStorage` (clave paquete|sha256)
+// y que la pantalla de `chatbt` se repinta con el permiso concedido o denegado.
+//
+// uso: node prueba-dialogo-permisos.js --directorio=.
+// salida: una línea por comprobación, capturas bajo ~/.cache/apkc-web/dialogo-page/ y veredicto
+// `[origen] PASS` cuando ninguna petición ni websocket sale del origen propio.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { crearDetectorOrigen } from "./origen-seguro.js";
+
+function opcion(nombre, defecto) {
+  const buscado = "--" + nombre + "=";
+  const encontrado = process.argv.find((a) => a.startsWith(buscado));
+  return encontrado ? encontrado.slice(buscado.length) : defecto;
+}
+
+const DIRECTORIO = path.resolve(opcion("directorio", "."));
+if (!fs.existsSync(path.join(DIRECTORIO, "index.html"))) {
+  console.error("no hay index.html en " + DIRECTORIO);
+  process.exit(2);
+}
+const CACHE = path.join(process.env.HOME || "/home/leonisauro", ".cache", "apkc-web", "dialogo-page");
+fs.mkdirSync(CACHE, { recursive: true });
+const PERFIL = path.join(CACHE, "perfil-" + process.pid);
+fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+
+const MIMOS = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json",
+};
+const WASM_EXEC = "globalThis.Go = globalThis.Go || function Go() {};\n";
+const SW_INERTE = "self.addEventListener('install', function (e) { self.skipWaiting(); });\n" +
+  "self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });\n";
+const servidor = http.createServer((peticion, respuesta) => {
+  const url = (peticion.url || "/").split("?")[0];
+  const relativa = decodeURIComponent(url === "/" ? "/index.html" : url);
+  respuesta.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  respuesta.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+  respuesta.setHeader("X-Content-Type-Options", "nosniff");
+  respuesta.setHeader("Cache-Control", "no-store");
+  if (relativa === "/wasm_exec.js") {
+    respuesta.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+    return void respuesta.end(WASM_EXEC);
+  }
+  if (relativa === "/sw.js") {
+    respuesta.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+    return void respuesta.end(SW_INERTE);
+  }
+  const fichero = path.resolve(DIRECTORIO, "." + relativa);
+  if (!fichero.startsWith(DIRECTORIO + path.sep) || !fs.existsSync(fichero) ||
+      fs.statSync(fichero).isDirectory()) {
+    respuesta.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    return void respuesta.end("no existe\n");
+  }
+  respuesta.writeHead(200, { "Content-Type": MIMOS[path.extname(fichero)] || "application/octet-stream" });
+  respuesta.end(fs.readFileSync(fichero));
+});
+servidor.listen(0, "127.0.0.1");
+await new Promise((resuelve) => servidor.once("listening", resuelve));
+const PUERTO = servidor.address().port;
+const ORIGEN = "http://127.0.0.1:" + PUERTO;
+const detector = crearDetectorOrigen(() => ORIGEN);
+
+const CHROME = process.env.CHROME_BIN || "/usr/bin/chromium";
+const LIBS = process.env.LD_LIBRARY_PATH || "";
+const navegador = spawn(CHROME, [
+  "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
+  "--disable-dev-shm-usage", "--remote-allow-origins=*", "--no-first-run",
+  "--disable-extensions", "--disable-sync", "--window-size=1440,900",
+  "--user-data-dir=" + PERFIL, "--remote-debugging-port=0", ORIGEN + "/index.html",
+], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LD_LIBRARY_PATH: LIBS } });
+let salidaNavegador = "";
+navegador.stderr.on("data", (d) => { salidaNavegador += d.toString(); });
+const esperar = (ms) => new Promise((resuelve) => setTimeout(resuelve, ms));
+const conPlazo = (promesa, ms, de) => Promise.race([
+  promesa,
+  esperar(ms).then(() => { throw new Error("plazo de " + ms + " ms agotado en: " + de); }),
+]);
+
+function apagar() {
+  try { navegador.kill("SIGKILL"); } catch (e) { /* ya murió */ }
+  try { servidor.close(); } catch (e) { /* ya cerró */ }
+  try { fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 5 }); } catch (e) { /* en uso */ }
+}
+process.on("exit", apagar);
+
+async function objetivo() {
+  for (let i = 0; i < 80; i++) {
+    if (navegador.exitCode !== null) {
+      throw new Error("chromium cerró antes del debugger:\n" + salidaNavegador.slice(0, 800));
+    }
+    try {
+      const primera = fs.readFileSync(path.join(PERFIL, "DevToolsActivePort"), "utf8").split("\n")[0].trim();
+      const puerto = Number(primera);
+      if (Number.isFinite(puerto) && puerto > 0) {
+        const lista = await (await fetch("http://127.0.0.1:" + puerto + "/json/list")).json();
+        const pagina = lista.find((t) => t.type === "page" && t.url.startsWith(ORIGEN));
+        if (pagina) return pagina;
+      }
+    } catch (e) { /* todavía no escucha */ }
+    await esperar(250);
+  }
+  throw new Error("chromium no subió el debugger:\n" + salidaNavegador.slice(0, 800));
+}
+
+async function conectar(objetivoPagina) {
+  const conexion = new WebSocket(objetivoPagina.webSocketDebuggerUrl);
+  await new Promise((resuelve, rechaza) => {
+    conexion.onopen = resuelve;
+    conexion.onerror = () => rechaza(new Error("websocket de CDP falló"));
+  });
+  let correlativo = 0;
+  const pendientes = new Map();
+  conexion.addEventListener("message", (evento) => {
+    const mensaje = JSON.parse(evento.data);
+    if (mensaje.id && pendientes.has(mensaje.id)) {
+      pendientes.get(mensaje.id)(mensaje);
+      pendientes.delete(mensaje.id);
+    }
+    detector.registrar(mensaje);
+  });
+  const exec = (method, params) => new Promise((resuelve) => {
+    const id = ++correlativo;
+    pendientes.set(id, resuelve);
+    conexion.send(JSON.stringify({ id, method, params: params || {} }));
+  });
+  const evaluar = async (cuerpo) => {
+    const respuesta = await conPlazo(exec("Runtime.evaluate", {
+      expression: "(async () => {" + cuerpo + "})()",
+      awaitPromise: true, returnByValue: true,
+    }), 60000, cuerpo.slice(0, 90).replace(/\s+/g, " "));
+    const excepcion = respuesta.result && respuesta.result.exceptionDetails;
+    if (excepcion) {
+      throw new Error(String((excepcion.exception && excepcion.exception.exception && excepcion.exception.exception.description) ||
+        (excepcion.exception && excepcion.exception.description) || excepcion.text ||
+        "excepción en la página").slice(0, 600));
+    }
+    return respuesta.result && respuesta.result.result ? respuesta.result.result.value : undefined;
+  };
+  await exec("Page.enable");
+  await exec("Network.enable");
+  await exec("Runtime.enable");
+  return { exec, evaluar, cerrar: () => { try { conexion.close(); } catch (e) { /* cerrada */ } } };
+}
+
+let fallos = 0, hechos = 0;
+function comprueba(nombre, condicion, detalle) {
+  if (condicion) { hechos++; console.log("  ok   " + nombre + (detalle ? " — " + detalle : "")); }
+  else { fallos++; console.log("  FALLA " + nombre + (detalle ? " — " + detalle : "")); }
+}
+
+const pagina = await objetivo();
+const cdp = await conectar(pagina);
+const { exec, evaluar } = cdp;
+
+async function capturar(nombre) {
+  const respuesta = await exec("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+  const datos = respuesta.result && respuesta.result.data;
+  if (!datos) return "sin captura";
+  const fichero = path.join(CACHE, nombre);
+  fs.writeFileSync(fichero, Buffer.from(datos, "base64"));
+  return fichero;
+}
+
+// El modelo de `chatbt` que devuelve el `preview` falso: el texto de `id/estado` cambia con el
+// permiso entregado, que es lo que la persona ve en pantalla tras la decisión.
+const PLANTILLA = {
+  paquete: "com.hola.chatbt", version: "0.1", actividad: ".MainActivity",
+  layout: "res/layout/principal.xml",
+  pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 2,
+  ejecucion: {
+    actividad: "com.hola.chatbt.MainActivity", metodo: "onCreate", pasos: 3,
+    solicitudesPermisos: ["android.permission.BLUETOOTH_CONNECT"],
+  },
+  raiz: {
+    tipo: "LinearLayout", ancho: "match_parent", alto: "match_parent",
+    rect: { x: 0, y: 0, ancho: 360, alto: 640 },
+    hijos: [{
+      tipo: "TextView", id: "id/estado", idRef: "0x7f010000", texto: "Bluetooth",
+      textoDinamico: "sin estado", ancho: "match_parent", alto: "wrap_content",
+      rect: { x: 8, y: 8, ancho: 344, alto: 32 },
+    }, {
+      tipo: "TextView", id: "id/mensajes", idRef: "0x7f010001", texto: "Mensajes",
+      textoDinamico: "0 mensajes", ancho: "match_parent", alto: "wrap_content",
+      rect: { x: 8, y: 48, ancho: 344, alto: 32 },
+    }],
+  },
+};
+
+async function listo() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const estado = await evaluar(`
+        return document.readyState === "complete" &&
+          typeof window.PREVIA_PANEL === "object" &&
+          typeof window.PREVIA_PANEL.identidadPermisos === "function" &&
+          !!document.getElementById("dialogo-peticion-permisos");`);
+      if (estado) return true;
+    } catch (e) { /* contexto recién recargado */ }
+    await esperar(200);
+  }
+  return false;
+}
+
+comprueba("la página carga con el panel y el diálogo de permisos", await listo());
+
+// El manifiesto falso declara el permiso pedido y uno más: la decisión no debe tocar el que no
+// se pidió. El `preview` falso devuelve el modelo de `chatbt` con el estado que corresponda.
+const sembrado = await evaluar(`
+  localStorage.clear();
+  // La decisión se toma con el teléfono a la vista: el canvas de vista-previa es el que repinta
+  // el intérprete, y las capturas deben mostrar la pantalla de la app, no la página de Inicio.
+  document.querySelector("[data-vista='vista']").click();
+  document.getElementById("vista-modo-emulador").click();
+  window.__dialogoArgv = [];
+  const plantilla = ${JSON.stringify(PLANTILLA)};
+  window.__dialogoModelo = (concedido) => {
+    const modelo = JSON.parse(JSON.stringify(plantilla));
+    modelo.raiz.hijos[0].textoDinamico = concedido
+      ? "Permiso concedido: chatbt conectado" : "Permiso denegado: chatbt sin Bluetooth";
+    return modelo;
+  };
+  const hosp = window.hospedador;
+  hosp.cwd = async () => ({ tipo: "ok" });
+  hosp.bytes = async () => new TextEncoder().encode(
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' +
+    '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>' +
+    '<uses-permission android:name="android.permission.INTERNET"/></manifest>');
+  hosp.ejecutar = async (argv) => {
+    window.__dialogoArgv.push(argv.slice());
+    const concedido = argv.includes("android.permission.BLUETOOTH_CONNECT");
+    return { tipo: "terminado", codigo: 0,
+      consola: JSON.stringify(window.__dialogoModelo(concedido)) + "\\n[apkc] finished" };
+  };
+  return { sembrado: true };
+`);
+comprueba("el hospedador falso queda instalado", !!sembrado && !!sembrado.sembrado);
+
+const puro = await evaluar(`
+  const permisos = await import("/permisos.js");
+  return {
+    sinCampo: permisos.solicitudesDeModelo({ paquete: "com.hola.chatbt",
+      ejecucion: { avisos: ["permisos-peticion: android.permission.BLUETOOTH_CONNECT"] } }),
+    conCampo: permisos.solicitudesDeModelo({ paquete: "com.hola.chatbt",
+      ejecucion: { solicitudesPermisos: ["android.permission.CAMERA", "android.permission.CAMERA"] } }),
+    vacio: permisos.solicitudesDeModelo({ ejecucion: { solicitudesPermisos: [] } }),
+  };
+`);
+comprueba("sin el campo estructurado no se abre nada, aunque el aviso diga permisos", puro.sinCampo === null);
+comprueba("el campo estructurado se normaliza sin duplicados",
+  !!puro.conCampo && puro.conCampo.app === "com.hola.chatbt" &&
+  puro.conCampo.permisos.length === 1 && puro.conCampo.permisos[0] === "android.permission.CAMERA");
+comprueba("un campo vacío no es una petición", puro.vacio === null);
+
+// Inyectar el modelo por el mismo evento que publica el intérprete: el panel fija la identidad con
+// el paquete y el módulo de permisos abre el diálogo. No se llama a ningún método del panel a mano.
+const abierto = await evaluar(`
+  const vp = await import("/vista-previa.js");
+  vp.pintarVistaPrevia(window.__dialogoModelo(false));
+  // el módulo atiende el evento en una microtarea, para que el panel haya fijado antes la identidad
+  await new Promise((resuelve) => setTimeout(resuelve, 0));
+  const dlg = document.getElementById("dialogo-peticion-permisos");
+  const aceptar = document.getElementById("permiso-peticion-permitir");
+  const rechazar = document.getElementById("permiso-peticion-denegar");
+  const caja = (b) => b.getBoundingClientRect();
+  return {
+    abierto: dlg.open,
+    etiquetado: dlg.getAttribute("aria-labelledby") === "dialogo-peticion-permisos-titulo",
+    descrito: dlg.getAttribute("aria-describedby") === "dialogo-peticion-permisos-cuerpo",
+    foco: document.activeElement && document.activeElement.id,
+    app: document.getElementById("dialogo-peticion-permisos-app").textContent,
+    permisos: [...document.querySelectorAll("#dialogo-peticion-permisos-lista code")]
+      .map((e) => e.textContent),
+    aceptar: { alto: caja(aceptar).height, ancho: caja(aceptar).width },
+    rechazar: { alto: caja(rechazar).height, ancho: caja(rechazar).width },
+    identidad: PREVIA_PANEL.identidadPermisos(),
+  };
+`);
+comprueba("el campo del modelo abre el diálogo", abierto && abierto.abierto === true);
+comprueba("el diálogo nombra la app y el permiso pedido",
+  !!abierto && /chatbt/.test(abierto.app) &&
+  (abierto.permisos || []).includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(abierto && abierto.permisos));
+comprueba("aria-labelledby y aria-describedby apuntan a los textos",
+  !!abierto && abierto.etiquetado && abierto.descrito);
+comprueba("el foco inicial está en Permitir", !!abierto && abierto.foco === "permiso-peticion-permitir");
+comprueba("los dos botones miden al menos 44 px",
+  !!abierto && abierto.aceptar.alto >= 44 && abierto.aceptar.ancho >= 44 &&
+  abierto.rechazar.alto >= 44 && abierto.rechazar.ancho >= 44,
+  JSON.stringify(abierto && { a: abierto.aceptar, d: abierto.rechazar }));
+comprueba("la identidad de la decisión es paquete|sha256",
+  !!abierto && /^com\.hola\.chatbt\|/.test(abierto.identidad), abierto && abierto.identidad);
+const capturaDialogo = await capturar("dialogo-abierto.png");
+
+await evaluar(`document.getElementById("permiso-peticion-permitir").click(); return true;`);
+let concedido = null;
+for (let i = 0; i < 100; i++) {
+  concedido = await evaluar(`
+    const permisos = await import("/permisos.js");
+    const id = PREVIA_PANEL.identidadPermisos();
+    const decision = permisos.leerDecision(id);
+    return { argv: window.__dialogoArgv.length ? window.__dialogoArgv[window.__dialogoArgv.length - 1] : null,
+      decision, id, clave: permisos.clavePermisos(id),
+      abierto: document.getElementById("dialogo-peticion-permisos").open,
+      sesion: Object.keys(sessionStorage).filter((c) => /permiso/i.test(c)),
+      estado: (() => { const m = PREVIA_PANEL.modeloCrudo();
+        const n = m && m.raiz && m.raiz.hijos && m.raiz.hijos[0];
+        return n ? n.textoDinamico : ""; })(),
+      injected: PREVIA_PANEL.modeloCrudo() && PREVIA_PANEL.modeloCrudo().ejecucion &&
+        PREVIA_PANEL.modeloCrudo().ejecucion.solicitudesPermisos || [],
+    };
+  `);
+  if (concedido && concedido.argv && concedido.decision) break;
+  await esperar(100);
+}
+const banderas = [];
+for (let i = 1; i < ((concedido && concedido.argv) || []).length; i++) {
+  if (concedido.argv[i - 1] === "--permiso") banderas.push(concedido.argv[i]);
+}
+comprueba("«Permitir» relanza preview con el permiso en el argv",
+  !!concedido && concedido.argv && concedido.argv[0] === "preview" &&
+  banderas.includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(concedido && concedido.argv));
+comprueba("la decisión se guarda en localStorage con la clave de la apk",
+  !!concedido && !!concedido.decision && !!concedido.clave &&
+  concedido.clave.startsWith("apkc-studio/permisos/v1/") &&
+  (concedido.decision.concedidos || []).includes("android.permission.BLUETOOTH_CONNECT"),
+  JSON.stringify(concedido && concedido.decision));
+comprueba("no se escribe ningún permiso en sessionStorage",
+  !!concedido && concedido.sesion.length === 0, JSON.stringify(concedido && concedido.sesion));
+comprueba("el diálogo se cierra al decidir", !!concedido && concedido.abierto === false);
+comprueba("la pantalla de chatbt refleja el permiso concedido",
+  !!concedido && /concedido/.test(concedido.estado), concedido && concedido.estado);
+const capturaConcedido = await capturar("chatbt-permitido.png");
+
+const reabrir = await evaluar(`
+  const vp = await import("/vista-previa.js");
+  vp.pintarVistaPrevia(window.__dialogoModelo(false));
+  await new Promise((resuelve) => setTimeout(resuelve, 80));
+  return document.getElementById("dialogo-peticion-permisos").open;
+`);
+comprueba("con decisión guardada la misma petición no reabre el diálogo", reabrir === false);
+
+// Segunda ronda: se borra la decisión (como haría un cambio desde los ajustes) y Escape deniega.
+const reabierto = await evaluar(`
+  const permisos = await import("/permisos.js");
+  const id = PREVIA_PANEL.identidadPermisos();
+  localStorage.removeItem(permisos.clavePermisos(id));
+  const vp = await import("/vista-previa.js");
+  vp.pintarVistaPrevia(window.__dialogoModelo(false));
+  await new Promise((resuelve) => setTimeout(resuelve, 0));
+  return document.getElementById("dialogo-peticion-permisos").open;
+`);
+comprueba("sin decisión la petición vuelve a abrirse", reabierto === true);
+const eventoEscape = { type: "keyDown", key: "Escape", code: "Escape",
+  windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
+await exec("Input.dispatchKeyEvent", eventoEscape);
+await exec("Input.dispatchKeyEvent", { ...eventoEscape, type: "keyUp" });
+let escape = null;
+for (let i = 0; i < 100; i++) {
+  escape = await evaluar(`
+    const permisos = await import("/permisos.js");
+    const id = PREVIA_PANEL.identidadPermisos();
+    return { abierto: document.getElementById("dialogo-peticion-permisos").open,
+      decision: permisos.leerDecision(id),
+      argv: window.__dialogoArgv.length ? window.__dialogoArgv[window.__dialogoArgv.length - 1] : null,
+      estado: (() => { const m = PREVIA_PANEL.modeloCrudo();
+        const n = m && m.raiz && m.raiz.hijos && m.raiz.hijos[0];
+        return n ? n.textoDinamico : ""; })() };
+  `);
+  if (escape && escape.decision && !escape.abierto) break;
+  await esperar(100);
+}
+const banderasDenegadas = [];
+for (let i = 1; i < ((escape && escape.argv) || []).length; i++) {
+  if (escape.argv[i - 1] === "--permiso") banderasDenegadas.push(escape.argv[i]);
+}
+comprueba("Escape cierra el diálogo y guarda la denegación",
+  !!escape && escape.abierto === false && !!escape.decision &&
+  (escape.decision.concedidos || []).length === 0,
+  JSON.stringify(escape && escape.decision));
+comprueba("la denegación relanza preview sin banderas de permiso",
+  !!escape && !!escape.argv && escape.argv[0] === "preview" && banderasDenegadas.length === 0,
+  JSON.stringify(escape && escape.argv));
+comprueba("la pantalla de chatbt refleja la denegación",
+  !!escape && /denegado/.test(escape.estado), escape && escape.estado);
+const capturaDenegado = await capturar("chatbt-denegado.png");
+
+console.log("  capturas: " + [capturaDialogo, capturaConcedido, capturaDenegado].join(", "));
+const origenLimpio = detector.informar();
+console.log("dialogo: " + (hechos + fallos) + " comprobaciones, " + fallos + " fallos");
+cdp.cerrar();
+apagar();
+process.exit(fallos === 0 && origenLimpio ? 0 : 1);

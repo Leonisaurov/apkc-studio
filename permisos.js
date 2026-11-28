@@ -5,9 +5,11 @@
 // para el intérprete. Las etiquetas y las rutas son solo presentación; el nombre que viaja al motor
 // es siempre el que estaba escrito en el manifiesto.
 import { leerZip } from "./proyecto.js";
+import { EVENTO_PREVIA } from "./vista-previa.js";
 
 const CLAVE_PERMISOS = "apkc-studio/permisos/v1/";
 const SIN_VALOR = 0xffffffff;
+const DIALOGO_PETICION = "dialogo-peticion-permisos";
 
 // Los nombres legibles son display, no una decisión: un permiso que no esté aquí se muestra con su
 // sufijo separado en palabras. No se añade ningún permiso que no viniera del manifiesto.
@@ -221,4 +223,155 @@ export function guardarDecision(idApk, concedidos) {
   } catch (e) {
     return false;
   }
+}
+
+// --- la petición que publica el emulador ---------------------------------------------------------
+// El disparador es el CAMPO ESTRUCTURADO `ejecucion.solicitudesPermisos`. Mientras el campo no
+// exista no se abre nada: el texto de `ejecucion.avisos` (por ejemplo «permisos-peticion:…») es
+// información para la consola, NO una orden para la interfaz. Se acepta una lista de nombres o un
+// objeto con `permisos` para no depender del orden de los campos que elija el intérprete.
+export function solicitudesDeModelo(modelo) {
+  const ejecucion = modelo && typeof modelo === "object" ? modelo.ejecucion : null;
+  if (!ejecucion || typeof ejecucion !== "object" ||
+      !Object.hasOwn(ejecucion, "solicitudesPermisos")) return null;
+  const campo = ejecucion.solicitudesPermisos;
+  const crudo = Array.isArray(campo) ? campo
+    : campo && typeof campo === "object" && Array.isArray(campo.permisos) ? campo.permisos : null;
+  if (!crudo) return null;
+  const permisos = unicos(crudo.map((uno) => {
+    if (typeof uno === "string") return uno;
+    if (!uno || typeof uno !== "object") return "";
+    return uno.permiso || uno.nombre || uno.name || "";
+  }));
+  if (!permisos.length) return null;
+  const app = (campo && typeof campo === "object" &&
+    (campo.app || campo.paquete || campo.actividad)) ||
+    (modelo && (modelo.paquete || modelo.actividad)) || "";
+  return { app: String(app), permisos, firma: permisos.join("|") };
+}
+
+function nombreDeCaja(caja) {
+  const codigo = caja && caja.parentElement && caja.parentElement.querySelector("code");
+  return codigo ? codigo.textContent.trim() : "";
+}
+
+function esperar(ms) {
+  return new Promise((resuelve) => setTimeout(resuelve, ms));
+}
+
+// La decisión se entrega al intérprete por el camino que ya existe: los ajustes de permisos de la
+// apk pintan una casilla por permiso declarado y su evento `change` llama a `aplicarPermisos`, que
+// guarda, reinicia el guion y vuelve a lanzar `preview` con `--permiso`. No se promete repetir el
+// callback que pedía el permiso (D1): la PANTALLA se repinta con la nueva ejecución. Tocar los
+// ajustes es también la única forma de cambiar la respuesta después; el aviso no se repite.
+async function aplicarDesdeAjustes(documento, solicitud, conceder) {
+  const botonAjustes = documento.getElementById("previa-permisos") ||
+    documento.getElementById("vista-permisos");
+  if (!botonAjustes) return false;
+  const ajustes = documento.getElementById("previa-permisos-dialogo") ||
+    documento.getElementById("vista-permisos-dialogo");
+  botonAjustes.click();
+  // La apertura del diálogo de ajustes es asíncrona: relee el manifiesto antes de pintar casillas.
+  let cajas = [];
+  for (let i = 0; i < 40; i++) {
+    cajas = ajustes ? [...ajustes.querySelectorAll(".previa-permisos-caja")] : [];
+    if (cajas.length) break;
+    await esperar(25);
+  }
+  let tocada = false;
+  for (const caja of cajas) {
+    if (!solicitud.permisos.includes(nombreDeCaja(caja))) continue;
+    if (caja.checked !== conceder) caja.checked = conceder;
+    caja.dispatchEvent(new Event("change", { bubbles: true }));
+    tocada = true;
+    await esperar(0);
+  }
+  if (ajustes && ajustes.open) ajustes.close();
+  return tocada;
+}
+
+function pintarPeticion(documento, solicitud) {
+  const nombre = documento.getElementById("dialogo-peticion-permisos-app");
+  if (nombre) nombre.textContent = solicitud.app || "esta app";
+  const lista = documento.getElementById("dialogo-peticion-permisos-lista");
+  if (lista) {
+    lista.replaceChildren();
+    for (const permiso of solicitud.permisos) {
+      const fila = documento.createElement("li");
+      const etiqueta = documento.createElement("strong");
+      etiqueta.textContent = etiquetaPermiso(permiso);
+      const codigo = documento.createElement("code");
+      codigo.textContent = permiso;
+      fila.append(etiqueta, codigo);
+      lista.appendChild(fila);
+    }
+  }
+}
+
+// Una sola instalación por documento. La decisión pendiente se guarda en una variable: el botón
+// Permitir y el Denegar (y Escape, que deniega como en Android) llaman a la MISMA función, sin
+// acumular manejadores al volver a abrir el diálogo.
+let instalacion = null;
+
+export function instalarDialogoPeticiones({ documento = typeof document === "undefined" ? null : document,
+  panel = null } = {}) {
+  if (!documento || (instalacion && instalacion.documento === documento)) return instalacion;
+  const dialogo = documento.getElementById(DIALOGO_PETICION);
+  if (!dialogo) return null;
+  const permitir = documento.getElementById("permiso-peticion-permitir");
+  const denegar = documento.getElementById("permiso-peticion-denegar");
+  if (!permitir || !denegar) return null;
+  const api = () => panel || (typeof window === "undefined" ? null : window.PREVIA_PANEL);
+  let pendiente = null;
+
+  const decidir = (conceder) => {
+    if (!pendiente) return;
+    const { solicitud, id } = pendiente;
+    pendiente = null;
+    if (dialogo.open) dialogo.close();
+    void aplicarDesdeAjustes(documento, solicitud, conceder);
+  };
+  permitir.addEventListener("click", () => decidir(true));
+  denegar.addEventListener("click", () => decidir(false));
+  dialogo.addEventListener("cancel", (evento) => {
+    evento.preventDefault();
+    decidir(false);
+  });
+
+  const alActualizar = (modelo) => {
+    const solicitud = solicitudesDeModelo(modelo);
+    if (!solicitud || dialogo.open) return;
+    const gestor = api();
+    const id = gestor && typeof gestor.identidadPermisos === "function"
+      ? gestor.identidadPermisos() : "";
+    // Con decisión guardada no se vuelve a preguntar: el cambio se hace desde los ajustes.
+    if (!id || leerDecision(id)) return;
+    pendiente = { solicitud, id };
+    pintarPeticion(documento, solicitud);
+    if (typeof dialogo.showModal === "function") dialogo.showModal();
+    else dialogo.setAttribute("open", "");
+    permitir.focus();
+  };
+  // El panel fija la identidad paquete|sha256 en su propio oyente de ESTE MISMO evento. Este módulo
+  // se importa antes de que el panel instale el suyo, así que procesar en la misma dispatcher leía
+  // una identidad todavía vacía y perdía la primera petición. La microtarea corre cuando todos los
+  // oyentes del evento ya han terminado, sin relanzar `preview` ni tocar el modelo.
+  const escuchar = (evento) => {
+    const modelo = evento && evento.detail && evento.detail.modelo;
+    queueMicrotask(() => alActualizar(modelo));
+  };
+  documento.addEventListener(EVENTO_PREVIA, escuchar);
+  instalacion = {
+    documento,
+    cerrar: () => {
+      documento.removeEventListener(EVENTO_PREVIA, escuchar);
+      if (dialogo.open) dialogo.close();
+      instalacion = null;
+    },
+  };
+  return instalacion;
+}
+
+if (typeof document !== "undefined" && document.getElementById(DIALOGO_PETICION)) {
+  instalarDialogoPeticiones();
 }

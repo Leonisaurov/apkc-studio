@@ -1632,6 +1632,24 @@
   <p class="nota">Rechazar deja cerrado el acceso general; el permiso Maven sigue limitado a sus dos hosts.</p>
 </dialog>
 
+<dialog id="dialogo-peticion-permisos" class="dialogo-sdk"
+        aria-labelledby="dialogo-peticion-permisos-titulo"
+        aria-describedby="dialogo-peticion-permisos-cuerpo">
+  <h2 id="dialogo-peticion-permisos-titulo">La app pide permisos</h2>
+  <div id="dialogo-peticion-permisos-cuerpo">
+    <p><strong id="dialogo-peticion-permisos-app">esta app</strong> pide acceso a:</p>
+    <ul id="dialogo-peticion-permisos-lista"></ul>
+    <p class="nota">La respuesta se guarda para esta apk y se aplica al volver a ejecutarla. Para
+      cambiarla después, usa el botón Permisos de los ajustes del emulador.</p>
+  </div>
+  <div class="acciones">
+    <button id="permiso-peticion-permitir" class="primario" type="button" autofocus
+            style="min-height:44px;min-width:44px">Permitir</button>
+    <button id="permiso-peticion-denegar" type="button"
+            style="min-height:44px;min-width:44px">Denegar</button>
+  </div>
+</dialog>
+
 <div id="paleta" class="paleta" hidden role="dialog" aria-modal="true" aria-label="Paleta de comandos">
   <div class="paleta-caja">
     <input id="paleta-buscar" type="search" placeholder="Escribe un comando…" autocomplete="off"
