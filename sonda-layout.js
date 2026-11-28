@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { crearDetectorOrigen } from "./origen-seguro.js";
 
 const CASOS = ["texto", "seleccion", "ocultos", "superficies", "vistas"];
 const MIMOS = {
@@ -61,7 +62,6 @@ fs.cpSync(DIRECTORIO, SITIO, {
 
 const esperar = (ms) => new Promise((resuelve) => setTimeout(resuelve, ms));
 const CHROME = process.env.CHROME_BIN || "/usr/bin/chromium";
-const peticiones = [];
 
 // En este escritorio el chromium del sistema pide libsimdutf.so.36 y no está en ldconfig; el
 // repositorio guarda el shimlib en la caché (tools/entorno.sh:95-105). La sonda lo añade sola para
@@ -113,6 +113,9 @@ await new Promise((resuelve) => servidor.once("listening", resuelve));
 const PUERTO = servidor.address().port;
 const ORIGEN = "http://127.0.0.1:" + PUERTO;
 const URL_PAGINA = ORIGEN + "/index.html";
+// El detector es el mismo que usa la prueba de la flotante: registrar mensajes del socket de CDP
+// e imprimir al final el veredicto, sin duplicar aquí la regla de peticiones ajenas.
+const detectorOrigen = crearDetectorOrigen(() => ORIGEN);
 
 const navegador = spawn(CHROME, [
   "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
@@ -172,30 +175,13 @@ async function conductor() {
   });
   let correlativo = 0;
   const pendientes = new Map();
-  const socketsCreados = new Set();
   conexion.addEventListener("message", (evento) => {
     const mensaje = JSON.parse(evento.data);
     if (mensaje.id && pendientes.has(mensaje.id)) {
       pendientes.get(mensaje.id)(mensaje);
       pendientes.delete(mensaje.id);
     }
-    if (mensaje.method === "Network.requestWillBeSent") {
-      peticiones.push(mensaje.params && mensaje.params.request ? mensaje.params.request.url : "");
-    }
-    // Un `wss://` no aparece en requestWillBeSent: antes el veredicto [origen] daba PASS con un
-    // socket ajeno abierto. El handshake se suma solo si no vimos su `Created`, para no contar
-    // dos veces el mismo socket (misma regla que prueba-sitio.js:104-115).
-    if (mensaje.method === "Network.webSocketCreated") {
-      const idSocket = mensaje.params && mensaje.params.requestId;
-      const url = mensaje.params && mensaje.params.url;
-      if (idSocket) socketsCreados.add(idSocket);
-      if (url != null) peticiones.push(String(url));
-    }
-    if (mensaje.method === "Network.webSocketWillSendHandshakeRequest") {
-      const idSocket = mensaje.params && mensaje.params.requestId;
-      const url = mensaje.params && mensaje.params.request && mensaje.params.request.url;
-      if (url != null && !(idSocket && socketsCreados.has(idSocket))) peticiones.push(String(url));
-    }
+    detectorOrigen.registrar(mensaje);
   });
   const exec = (method, params) => new Promise((resuelve) => {
     const id = ++correlativo;
@@ -693,11 +679,7 @@ for (const nombre of CASOS_A_CORRER) {
   }
 }
 
-const ajenas = peticiones.filter((u) => u && !u.startsWith(ORIGEN));
-const origenLimpio = ajenas.length === 0;
-console.log("[origen] " + (origenLimpio ? "PASS" : "FAIL") + " — " +
-  (origenLimpio ? "ninguna petición ni websocket fuera del propio origen (" + peticiones.length + " observadas)" :
-    "peticiones o websockets fuera del origen: " + JSON.stringify([...new Set(ajenas)].slice(0, 4))));
+const origenLimpio = detectorOrigen.informar();
 console.log("[sonda] " + ejecutadas.filter((r) => r.pasa).length + "/" + ejecutadas.length +
   " casos en PASS; capturas en " + CACHE);
 process.exitCode = ejecutadas.every((r) => r.pasa) && origenLimpio ? 0 : 1;

@@ -3850,3 +3850,128 @@ pre {
     justify-content: center;
   }
 }
+
+/* ---- vista previa flotante -------------------------------------------------
+   Bloque nuevo, al final: no toca las reglas de las dos superficies existentes. La miniatura es
+   una opción añadida, con capa por debajo de la nav móvil (95), de `.cargando` (60) y de los
+   diálogos nativos. Se ancla arriba con la safe-area, así que el arrastre es solo horizontal y
+   no necesita `--movil-nav-alto` ni un clamp vertical que rompería el escritorio. */
+#previa-flotante[hidden] { display: none !important; }
+#previa-flotante {
+  position: fixed;
+  inset-block-start: calc(env(safe-area-inset-top, 0px) + 8px);
+  inset-inline-end: calc(env(safe-area-inset-right, 0px) + 8px);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(180px, calc(100vw - 24px));
+  aspect-ratio: 9 / 16;
+  max-inline-size: min(40vw, 300px);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--borde2);
+  border-radius: 10px;
+  background: var(--superficie2);
+  color: var(--texto);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 30%);
+  opacity: var(--previa-flotante-opacidad, .85);
+  transition: opacity 120ms ease;
+}
+#previa-flotante:hover,
+#previa-flotante:focus-within { opacity: 1; }
+.previa-flotante-cab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-block-size: 32px;
+  padding: 2px 4px;
+  border-block-end: 1px solid var(--borde2);
+}
+.previa-flotante-titulo {
+  flex: 1 1 auto;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#previa-flotante .previa-flotante-cab button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+#previa-flotante .previa-flotante-cab button svg {
+  inline-size: 15px;
+  block-size: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#previa-flotante .previa-flotante-cab button:hover { background: var(--activo); }
+#previa-flotante-asa {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#previa-flotante-asa.dragging { cursor: grabbing; }
+#previa-flotante-esquina { touch-action: none; -webkit-user-select: none; user-select: none; }
+.previa-flotante-lienzo {
+  flex: 1 1 auto;
+  display: flex;
+  min-block-size: 0;
+}
+#previa-flotante-canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  background: var(--superficie);
+  /* En modo mirar el canvas no toca el documento; el contenedor sigue recibiendo los gestos
+     de asa, minimizar, cerrar y esquina. */
+  pointer-events: none;
+}
+#previa-flotante.editando #previa-flotante-canvas { pointer-events: auto; cursor: crosshair; }
+#previa-flotante-esquina {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: 14px;
+  block-size: 14px;
+  background: var(--borde2);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  cursor: nwse-resize;
+}
+#previa-flotante-esquina:focus-visible { outline: 2px solid var(--blanco); outline-offset: -2px; }
+#previa-flotante.minimizada {
+  inline-size: auto;
+  min-inline-size: 44px;
+  block-size: 44px;
+  aspect-ratio: auto;
+}
+#previa-flotante.minimizada .previa-flotante-lienzo,
+#previa-flotante.minimizada #previa-flotante-esquina,
+#previa-flotante.minimizada .previa-flotante-titulo,
+#previa-flotante.minimizada #previa-flotante-minimizar { display: none !important; }
+html.modo-telefono #previa-flotante { display: none !important; }
+@media (pointer: coarse) {
+  #previa-flotante { inline-size: min(196px, calc(100vw - 24px)); }
+  #previa-flotante .previa-flotante-titulo { display: none; }
+  #previa-flotante .previa-flotante-cab { min-block-size: 44px; padding: 0; gap: 0; }
+  #previa-flotante-alternar,
+  #previa-flotante .previa-flotante-cab button,
+  #previa-flotante-esquina { min-inline-size: 44px; min-block-size: 44px; }
+}
+/* El aviso de conflicto entre ventanas gana a la flotante: es una decisión del usuario y no
+   puede quedar tapada por una opción de vista previa. */
+#conflicto-aviso { position: relative; z-index: 46; }

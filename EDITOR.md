@@ -239,6 +239,37 @@ del panel, que a su vez contiene los ocho tiradores y el `<aside>`:
 | `#previa-modo-vivo`/`-render` y los ids `vista-*` | las dos superficies: Editor y Pantalla comparten modelo y consola |
 | `#consola-pestana` | la consola de los **comandos** de compilación; no es la de la app |
 
+### La vista previa flotante
+
+Es una **opción añadida**: el panel lateral (`#marco-previa`, `#previa-lateral`) y la vista Pantalla
+se quedan como están. El nodo `#previa-flotante` es hijo directo de `<body>`, fuera de `#vistas`
+(`vistas.js` solo conmuta `#vistas > .vista`). Ocho ids nuevos, sin colisión con los anteriores:
+
+| Id | Qué es |
+| --- | --- |
+| `#previa-flotante` | el contenedor `role="region"`; `hidden` cuando está apagada; `z-index: 45` y opacidad 0,85 |
+| `#previa-flotante-alternar` | el interruptor de la barra `.actividad` (sin `data-vista`); `aria-pressed` y `aria-controls="previa-flotante"` |
+| `#previa-flotante-asa` | el asa: arrastre **solo horizontal**, anclada arriba con `env(safe-area-inset-top)` |
+| `#previa-flotante-cerrar` | apaga la flotante y guarda la preferencia; no secuestra `Escape` |
+| `#previa-flotante-minimizar` | deja una píldora de 44 px; `aria-pressed` |
+| `#previa-flotante-restaurar` | vuelve a desplegar; `aria-expanded` y `aria-pressed` coherentes con el estado guardado |
+| `#previa-flotante-canvas` | la miniatura: la pinta el **mismo** `pintarVivo()` con `modeloVivo`, sin otro modelo ni comando; en modo mirar tiene `pointer-events: none` |
+| `#previa-flotante-esquina` | `role="separator"`: arrastre horizontal para el ancho (110-300 px) y `Mayús+←/→` para la opacidad (0,7 / 0,85 / 1) |
+
+La capa de **Registro y consola** del emulador nace cerrada y, si se abre sin posición escrita,
+se coloca abajo (`borde` `"abajo"`), sin tapar la barra de controles; las claves
+`apkc-studio/previa-inspector` y `apkc-studio/vista-inspector` (`"1"`/`"0"`) ganan cuando el usuario
+las ha escrito. Alternar de sección sigue cambiando solo `hidden`, sin relanzar comandos.
+
+Preferencias de la ventana, con un solo formato y validadas con lista blanca y `Object.hasOwn`
+(como `temas.js`): `apkc-studio/previa-flotante` (`"activo"`/`"inactivo"`) y
+`apkc-studio/previa-flotante-modo` (`"adicional"`/`"en-vez"`). Sin clave, nace activada en móvil o
+puntero grueso y apagada en escritorio; un valor corrupto cae a ese defecto. La escritura válida
+gana siempre, también al rotar. El modo `"en-vez"` oculta el panel lateral en escritorio sin borrarlo
+del DOM; `#previa-alternar` recupera el modo `"adicional"`. La flotante se auto-minimiza si
+`visualViewport` baja de 480 px y se oculta en `html.modo-telefono`. El aviso de conflicto
+(`#conflicto-aviso`) queda por encima (`z-index: 46`) y la nav móvil (`95`) por encima de la flotante.
+
 `previa-panel.js` es dueño de esta pieza y no importa `pestana.js`: recibe `hospedador`, la carpeta
 del proyecto, `estadoPestana` y `EDITOR` desde `pestana.js` (`crearPreviaPanel`). Así el editor no
 gana una copia del estado y la prueba de node puede importar las funciones puras. `vista-xml.js`

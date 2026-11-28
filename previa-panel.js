@@ -68,6 +68,22 @@ const CLAVE_ALTO = "apkc-studio/previa-alto";
 const CLAVE_ARRIBA = "apkc-studio/previa-arriba";
 const CLAVE_VISIBLE = "apkc-studio/previa-visible";
 const CLAVE_MODO = "apkc-studio/previa-modo";
+// La miniatura flotante es una opción añadida. Cada clave tiene un solo formato y se valida con
+// lista blanca y `Object.hasOwn`, como `temas.js`: un valor heredado o corrupto cae al defecto.
+const CLAVE_FLOTANTE = "apkc-studio/previa-flotante";
+const CLAVE_FLOTANTE_MODO = "apkc-studio/previa-flotante-modo";
+const CLAVE_FLOTANTE_OPACIDAD = "apkc-studio/previa-flotante-opacidad";
+const CLAVE_FLOTANTE_TAMANO = "apkc-studio/previa-flotante-tamano";
+const CLAVE_FLOTANTE_POSICION = "apkc-studio/previa-flotante-posicion";
+const VALORES_FLOTANTE = { activo: 1, inactivo: 1 };
+const VALORES_MODO_FLOTANTE = { adicional: 1, "en-vez": 1 };
+const OPACIDADES_FLOTANTES = { "0.7": 1, "0.85": 1, "1": 1 };
+const OPACIDAD_FLOTANTE_DEFECTO = "0.85";
+const TAMANO_FLOTANTE_MIN = 110;
+const TAMANO_FLOTANTE_MAX = 300;
+// Entra en el MISMO bucle de pintado que las dos superficies: no es una superficie completa (no
+// tiene consola, pulsos ni intercambio) y no duplica el contorno de selección.
+const PINTURAS_EXTRA = [{ canvasVivo: "previa-flotante-canvas" }];
 // la columna de estado y consola de la vista Pantalla se mide aparte
 const CLAVE_LADO = "apkc-studio/previa-lado";
 const CLAVE_LADO_ALTO = "apkc-studio/previa-lado-alto";
@@ -1092,6 +1108,14 @@ export function crearPreviaPanel({
   const queridaLado = { ancho: LADO_POR_DEFECTO, alto: null, arriba: 0 };
   let visible = true;
   let modo = "vivo";
+  let flotanteActivo = false;
+  let flotanteModo = "adicional";
+  let flotanteMinimizado = false;
+  let flotantePorAltura = false;
+  let flotanteOpacidad = OPACIDAD_FLOTANTE_DEFECTO;
+  let flotanteTamano = 180;
+  let flotanteDesplazamiento = 0;
+  let arrastreFlotante = null;
   let arrastre = null;
   let temporizadorVivo = 0;
   let turnoVivo = 0;
@@ -1195,16 +1219,19 @@ export function crearPreviaPanel({
       return true;
     },
   });
+  // La capa de Registro y consola nace CERRADA: en móvil, abierta y arriba, tapaba los botones
+  // del emulador. Una preferencia escrita y válida gana siempre; un valor corrupto cae al defecto.
+  const VALORES_APERTURA = { "0": 1, "1": 1 };
   let inspectorAbierto = {
-    panel: leerClave(CLAVE_INSPECTOR_PANEL, "1") !== "0",
-    vista: leerClave(CLAVE_INSPECTOR_VISTA, "1") !== "0",
+    panel: leerDeLista(CLAVE_INSPECTOR_PANEL, VALORES_APERTURA, "0") === "1",
+    vista: leerDeLista(CLAVE_INSPECTOR_VISTA, VALORES_APERTURA, "0") === "1",
   };
   // La consola de la vista Pantalla, desprendida de la página. `modo` es libre, acoplado o
   // minimizado; `x`/`y` son la posición libre en coordenadas de la ventana; `anterior` recuerda a
   // qué modo volver al restaurar una pastilla. El tamaño sigue en `queridaLado`/`cajaLado`.
   const lado = {
     modo: MODO_LIBRE,
-    borde: BORDE_POR_DEFECTO,
+    borde: "abajo",
     x: null,
     y: null,
     anterior: MODO_LIBRE,
@@ -1213,7 +1240,7 @@ export function crearPreviaPanel({
   // ahora se ajusta con sus ocho tiradores y se guarda en sus propias claves.
   const inspector = {
     modo: MODO_LIBRE,
-    borde: BORDE_POR_DEFECTO,
+    borde: "abajo",
     x: null,
     y: null,
     anterior: MODO_LIBRE,
@@ -1471,7 +1498,8 @@ export function crearPreviaPanel({
       if (valor !== null) pref[campo] = valor;
     }
     if (pref.modo === undefined) pref.modo = leerClave(f.claves.modo, MODO_LIBRE);
-    if (pref.borde === undefined) pref.borde = leerClave(f.claves.borde, BORDE_POR_DEFECTO);
+    // Sin preferencia escrita, la consola se acopla abajo: nunca nace sobre la barra de controles.
+    if (pref.borde === undefined) pref.borde = bordeValido(leerClave(f.claves.borde, "abajo"));
     if (pref.x === undefined) pref.x = leerClave(f.claves.x, "");
     if (pref.y === undefined) pref.y = leerClave(f.claves.y, "");
     if (pref.ancho === undefined && f.claves.ancho) pref.ancho = leerClave(f.claves.ancho, "");
@@ -1592,10 +1620,7 @@ export function crearPreviaPanel({
         if (f.altoPropio && !Number.isFinite(estado.alto)) estado.alto = altoLibreFlotante(nombre);
         // La vista Pantalla sí toma la posición del marco: su columna ya está a la derecha del
         // dibujo. El panel del editor deja `x`/`y` sin fijar y cae en el default de abajo.
-        if (faltaPosicion && nombre === "vista") {
-          estado.x = Math.round(caja.left);
-          estado.y = Math.round(caja.top);
-        }
+        if (faltaPosicion && nombre === "vista") estado.x = Math.round(caja.left);
       } else if (f.esperarCaja && faltaPosicion) {
         return;
       }
@@ -1633,7 +1658,15 @@ export function crearPreviaPanel({
       const alto = altoLibreFlotante(nombre);
       const x = acotar(Number.isFinite(estado.x) ? estado.x : medidas.ancho - ancho - 16, 0,
         Math.max(0, medidas.ancho - ancho));
-      const y = acotar(Number.isFinite(estado.y) ? estado.y : 96, 0, Math.max(0, medidas.alto - alto));
+      // Sin posición escrita nace ABAJO, nunca sobre la barra de controles: en móvil se deja
+      // sitio para la navegación y, en Pantalla, para la barra de once controles del emulador.
+      const movil = typeof matchMedia === "function" && matchMedia(ESTRECHO).matches;
+      const enVistaMovil = movil && document.documentElement &&
+        document.documentElement.dataset.movilSuperficie === "vista";
+      const reserva = enVistaMovil ? 128 : movil ? 72 : 16;
+      const abajo = Math.max(0, medidas.alto - alto - reserva);
+      const y = acotar(Number.isFinite(estado.y) ? estado.y : abajo, 0,
+        Math.max(0, medidas.alto - alto));
       estado.x = Math.round(x);
       estado.y = Math.round(y);
       contenedor.style.width = ancho + "px";
@@ -1918,6 +1951,8 @@ export function crearPreviaPanel({
       boton.classList.toggle("activo", visible);
     }
     if (persistir) guardarClave(CLAVE_VISIBLE, visible ? "1" : "0");
+    // el modo «en vez de» de la flotante puede dejar el panel oculto sin borrarlo del DOM
+    sincronizarPanelConFlotante();
     // la capa del registro vuelve con el panel: si estaba oculta, su caja era cero y se coloca ahora
     if (visible && modo === "render") aplicarModoFlotante("panel", false);
     if (!visible && !vistaActiva()) return;
@@ -3950,38 +3985,42 @@ export function crearPreviaPanel({
   // Un clic en el canvas se traduce a la vista que hay debajo, en las coordenadas lógicas del
   // panel. Si esa vista no tiene listener, el clic no hace nada (y no se inventa un aviso). Los dos
   // canvas —el del panel de la vista dividida y el de Pantalla— se conectan igual.
+  // Un clic en un canvas se traduce a la vista que hay debajo, en las coordenadas lógicas del
+  // panel. Es la misma orden para el panel, Pantalla y la miniatura flotante: no hay un segundo
+  // camino de selección y ningún gesto de mirar escribe en el documento ni en OPFS.
+  function ponerPulsos(canvas, e) {
+    // el espacio de la pintura manda: con él se midió el modelo y con él se pinta
+    const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
+    const ancho = espacio.ancho;
+    const alto = espacio.alto;
+    const caja = typeof canvas.getBoundingClientRect === "function" ? canvas.getBoundingClientRect() : null;
+    if (!(ancho > 0) || !(alto > 0) || !caja || !(caja.width > 0) || !(caja.height > 0)) return;
+    const x = (e.clientX - caja.left) * (ancho / caja.width);
+    const y = (e.clientY - caja.top) * (alto / caja.height);
+    // Un solo espacio de escalado para el toque: el del lienzo. El modelo se reescala aquí con
+    // las medidas del canvas, las mismas con que se convirtieron x e y; usar el tamaño de pantalla
+    // elegido mezclaba dos cajas y el toque caía en el EditText anterior.
+    if (apagado) return;
+    const modelo = modeloParaFramebuffer(modeloActual(), ancho, alto);
+    // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
+    // contenedor que pueda tener listener, igual que en el framework.
+    const editable = editableEnPunto(modelo, ancho, alto, x, y);
+    if (editable) {
+      e.preventDefault();
+      abrirCampoTexto(canvas, editable, e);
+      return;
+    }
+    cerrarCampoTexto();
+    const nodo = oyenteEnPunto(modelo, ancho, alto, x, y);
+    if (!nodo) return;
+    e.preventDefault();
+    pulsar(nodo.idRef);
+  }
+
   function conectarCanvas(idCanvas) {
     const canvas = document.getElementById(idCanvas || "previa-lateral-canvas");
     if (!canvas) return;
-    const alPulsar = (e) => {
-      // el espacio de la pintura manda: con él se midió el modelo y con él se pinta
-      const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
-      const ancho = espacio.ancho;
-      const alto = espacio.alto;
-      const caja = typeof canvas.getBoundingClientRect === "function" ? canvas.getBoundingClientRect() : null;
-      if (!(ancho > 0) || !(alto > 0) || !caja || !(caja.width > 0) || !(caja.height > 0)) return;
-      const x = (e.clientX - caja.left) * (ancho / caja.width);
-      const y = (e.clientY - caja.top) * (alto / caja.height);
-      // Un solo espacio de escalado para el toque: el del lienzo. El modelo se reescala aquí con
-      // las medidas del canvas, las mismas con que se convirtieron x e y; usar el tamaño de pantalla
-      // elegido mezclaba dos cajas y el toque caía en el EditText anterior.
-      if (apagado) return;
-      const modelo = modeloParaFramebuffer(modeloActual(), ancho, alto);
-      // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
-      // contenedor que pueda tener listener, igual que en el framework.
-      const editable = editableEnPunto(modelo, ancho, alto, x, y);
-      if (editable) {
-        e.preventDefault();
-        abrirCampoTexto(canvas, editable, e);
-        return;
-      }
-      cerrarCampoTexto();
-      const nodo = oyenteEnPunto(modelo, ancho, alto, x, y);
-      if (!nodo) return;
-      e.preventDefault();
-      pulsar(nodo.idRef);
-    };
-    canvas.addEventListener("pointerdown", alPulsar);
+    canvas.addEventListener("pointerdown", (e) => ponerPulsos(canvas, e));
     // el teclado también puede pulsar la primera vista que responde: es la misma orden, sin puntero
     canvas.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
@@ -4013,9 +4052,16 @@ export function crearPreviaPanel({
   function pintarVivo() {
     if (!conDocumento()) return null;
     let primero = null;
-    for (const superficie of SUPERFICIES) {
+    // La miniatura flotante entra en ESTE MISMO bucle: mismo `modeloVivo` y mismo contorno de
+    // selección, sin entrar en SUPERFICIES (sus consumidores esperan los doce ids de consola,
+    // pulsos, permisos e intercambio) y sin duplicar `dibujarContorno`.
+    for (const superficie of [...SUPERFICIES, ...PINTURAS_EXTRA]) {
       const canvas = el(superficie.canvasVivo);
       if (!canvas) continue;
+      if (superficie.canvasVivo === "previa-flotante-canvas") {
+        const flotante = el("previa-flotante");
+        if (!flotante || flotante.hidden || flotanteMinimizado) continue;
+      }
       if (!modeloVivo) {
         limpiarCanvas(canvas);
         const estado = el(superficie.estadoVivo);
@@ -5792,6 +5838,8 @@ export function crearPreviaPanel({
     }
     const canvas = canvasVivo();
     if (canvas) canvas.classList.toggle("editable", editando);
+    const flotante = el("previa-flotante");
+    if (flotante) flotante.classList.toggle("editando", editando);
     ocultarDestino();
     actualizarPaleta();
     actualizarEstadoEdicion();
@@ -5953,6 +6001,244 @@ export function crearPreviaPanel({
     });
   }
 
+  // --- miniatura flotante ---------------------------------------------------------------------
+  function esMovilPrevia() {
+    return !!(typeof matchMedia === "function" &&
+      matchMedia("(max-width: 760px), (pointer: coarse)").matches);
+  }
+
+  // Lista blanca con `Object.hasOwn`: una preferencia sembrada (`__proto__`, `constructor`) o
+  // corrupta no gana; cae al defecto igual que en `temas.js`.
+  function leerDeLista(clave, permitidos, defecto) {
+    try {
+      const valor = localStorage.getItem(clave);
+      return valor !== null && Object.hasOwn(permitidos, valor) ? valor : defecto;
+    } catch (e) {
+      return defecto;
+    }
+  }
+
+  function numeroFlotante(valor, defecto, minimo, maximo) {
+    const numero = Number(valor);
+    return Number.isFinite(numero) && numero >= minimo && numero <= maximo
+      ? Math.round(numero) : defecto;
+  }
+
+  function anchoVisibleFlotante() {
+    if (typeof visualViewport !== "undefined" && visualViewport && visualViewport.width > 0) {
+      return visualViewport.width;
+    }
+    return typeof innerWidth === "number" ? innerWidth : 0;
+  }
+
+  function aplicarTamanoFlotante(persistir) {
+    const nodo = el("previa-flotante");
+    if (!nodo) return;
+    nodo.style.inlineSize = flotanteTamano + "px";
+    const esquina = el("previa-flotante-esquina");
+    if (esquina) esquina.setAttribute("aria-valuenow", String(flotanteTamano));
+    if (persistir) guardarClave(CLAVE_FLOTANTE_TAMANO, String(flotanteTamano));
+  }
+
+  function aplicarPosicionFlotante(persistir) {
+    const nodo = el("previa-flotante");
+    if (!nodo) return;
+    nodo.style.insetInlineEnd = "calc(env(safe-area-inset-right, 0px) + " +
+      (8 + flotanteDesplazamiento) + "px)";
+    if (persistir) guardarClave(CLAVE_FLOTANTE_POSICION, String(flotanteDesplazamiento));
+  }
+
+  // El nodo va anclado arriba: solo se recorta el eje horizontal contra el ancho visible, sin
+  // clamp vertical ni `--movil-nav-alto` (esa variable no existe en escritorio).
+  function reclampFlotante() {
+    const ancho = anchoVisibleFlotante();
+    if (!ancho) return;
+    const maximo = Math.max(0, Math.floor(ancho - flotanteTamano - 16));
+    flotanteDesplazamiento = Math.min(maximo, Math.max(0, flotanteDesplazamiento));
+    aplicarPosicionFlotante(false);
+  }
+
+  function sincronizarPanelConFlotante() {
+    // «En vez de» es una opción de escritorio: el panel se oculta sin borrarse del DOM y el
+    // botón de siempre refleja que no está desplegado.
+    const enVez = flotanteModo === "en-vez" && !esMovilPrevia() && flotanteActivo;
+    const oculto = !visible || enVez;
+    const marco = marcoPanel();
+    const panel = el("previa-lateral");
+    const separador = el("separador-previa");
+    if (marco) marco.hidden = oculto;
+    if (panel) panel.hidden = oculto;
+    if (separador) separador.hidden = oculto;
+    const boton = el("previa-alternar");
+    if (boton) boton.setAttribute("aria-expanded", String(!oculto));
+  }
+
+  function aplicarFlotante(persistir) {
+    const nodo = el("previa-flotante");
+    const alternar = el("previa-flotante-alternar");
+    const minimizar = el("previa-flotante-minimizar");
+    const restaurar = el("previa-flotante-restaurar");
+    if (nodo) {
+      nodo.hidden = !flotanteActivo;
+      nodo.classList.toggle("minimizada", !!flotanteMinimizado);
+      nodo.classList.toggle("editando", !!editando);
+      nodo.style.setProperty("--previa-flotante-opacidad", flotanteOpacidad);
+    }
+    if (alternar) {
+      alternar.setAttribute("aria-pressed", String(!!flotanteActivo));
+      alternar.classList.toggle("activo", !!flotanteActivo);
+    }
+    if (minimizar) minimizar.setAttribute("aria-pressed", String(!!flotanteMinimizado));
+    if (restaurar) {
+      restaurar.hidden = !flotanteMinimizado;
+      restaurar.setAttribute("aria-expanded", String(!!flotanteActivo && !flotanteMinimizado));
+      restaurar.setAttribute("aria-pressed", String(!!flotanteMinimizado));
+    }
+    aplicarTamanoFlotante(false);
+    aplicarPosicionFlotante(false);
+    sincronizarPanelConFlotante();
+    if (persistir) {
+      guardarClave(CLAVE_FLOTANTE, flotanteActivo ? "activo" : "inactivo");
+      guardarClave(CLAVE_FLOTANTE_MODO, flotanteModo);
+    }
+    if (flotanteActivo && !flotanteMinimizado) pintarVivo();
+  }
+
+  function conectarFlotante() {
+    const alternar = el("previa-flotante-alternar");
+    if (alternar) alternar.addEventListener("click", () => {
+      flotanteActivo = !flotanteActivo;
+      if (!flotanteActivo) { flotanteMinimizado = false; flotantePorAltura = false; }
+      aplicarFlotante(true);
+    });
+    const cerrar = el("previa-flotante-cerrar");
+    if (cerrar) cerrar.addEventListener("click", () => {
+      flotanteActivo = false;
+      flotanteMinimizado = false;
+      flotantePorAltura = false;
+      aplicarFlotante(true);
+    });
+    const minimizar = el("previa-flotante-minimizar");
+    if (minimizar) minimizar.addEventListener("click", () => {
+      flotanteMinimizado = !flotanteMinimizado;
+      flotantePorAltura = false;
+      aplicarFlotante(false);
+    });
+    const restaurar = el("previa-flotante-restaurar");
+    if (restaurar) restaurar.addEventListener("click", () => {
+      flotanteMinimizado = false;
+      flotantePorAltura = false;
+      aplicarFlotante(false);
+    });
+    const canvas = el("previa-flotante-canvas");
+    if (canvas) {
+      canvas.addEventListener("pointerdown", (e) => {
+        // En modo mirar el canvas no recibe el toque (CSS), y aquí se falsifica de nuevo:
+        // solo el lápiz del panel puede entregar un clic al modelo.
+        if (!flotanteActivo || flotanteMinimizado || !editando) return;
+        ponerPulsos(canvas, e);
+      });
+      canvas.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        if (!flotanteActivo || !editando) return;
+        const primero = oyentesDeModelo(modeloActual())[0];
+        if (!primero) return;
+        e.preventDefault();
+        pulsar(primero.idRef);
+      });
+    }
+    const asa = el("previa-flotante-asa");
+    if (asa) {
+      asa.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        arrastreFlotante = { tipo: "mover", puntero: e.pointerId, x: e.clientX, inicio: flotanteDesplazamiento };
+        asa.classList.add("dragging");
+        try { asa.setPointerCapture(e.pointerId); } catch (error) { /* sin captura */ }
+        e.preventDefault();
+      });
+      // El asa también es un botón: con el foco, las flechas mueven la miniatura por el mismo
+      // helper acotado que el puntero, sin exigir arrastrar.
+      asa.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        flotanteDesplazamiento += e.key === "ArrowLeft" ? 8 : -8;
+        reclampFlotante();
+        aplicarPosicionFlotante(true);
+      });
+    }
+    const esquina = el("previa-flotante-esquina");
+    if (esquina) {
+      esquina.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        arrastreFlotante = { tipo: "tamano", puntero: e.pointerId, x: e.clientX, inicio: flotanteTamano };
+        esquina.classList.add("dragging");
+        try { esquina.setPointerCapture(e.pointerId); } catch (error) { /* sin captura */ }
+        e.preventDefault();
+      });
+      esquina.addEventListener("keydown", (e) => {
+        if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          e.preventDefault();
+          const claves = Object.keys(OPACIDADES_FLOTANTES);
+          const actual = claves.indexOf(flotanteOpacidad);
+          const paso = e.key === "ArrowRight" ? 1 : -1;
+          flotanteOpacidad = claves[(actual + paso + claves.length) % claves.length];
+          guardarClave(CLAVE_FLOTANTE_OPACIDAD, flotanteOpacidad);
+          aplicarFlotante(false);
+          return;
+        }
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        e.preventDefault();
+        flotanteTamano = e.key === "Home" ? TAMANO_FLOTANTE_MIN
+          : e.key === "End" ? TAMANO_FLOTANTE_MAX
+            : Math.min(TAMANO_FLOTANTE_MAX, Math.max(TAMANO_FLOTANTE_MIN,
+              flotanteTamano + (e.key === "ArrowRight" ? 8 : -8)));
+        aplicarTamanoFlotante(true);
+        reclampFlotante();
+      });
+    }
+    document.addEventListener("pointermove", (e) => {
+      if (!arrastreFlotante || e.pointerId !== arrastreFlotante.puntero) return;
+      const dx = e.clientX - arrastreFlotante.x;
+      if (arrastreFlotante.tipo === "mover") {
+        flotanteDesplazamiento = arrastreFlotante.inicio - dx;
+        reclampFlotante();
+      } else {
+        flotanteTamano = numeroFlotante(arrastreFlotante.inicio - dx, flotanteTamano,
+          TAMANO_FLOTANTE_MIN, TAMANO_FLOTANTE_MAX);
+        aplicarTamanoFlotante(false);
+        reclampFlotante();
+      }
+      e.preventDefault();
+    });
+    const soltarFlotante = (e) => {
+      if (!arrastreFlotante || e.pointerId !== arrastreFlotante.puntero) return;
+      const tipo = arrastreFlotante.tipo;
+      arrastreFlotante = null;
+      const tirador = el(tipo === "mover" ? "previa-flotante-asa" : "previa-flotante-esquina");
+      if (tirador) tirador.classList.remove("dragging");
+      // Guardar solo al soltar: arrastrar no escribe en la preferencia ni en el documento.
+      if (tipo === "mover") aplicarPosicionFlotante(true);
+      else { guardarClave(CLAVE_FLOTANTE_TAMANO, String(flotanteTamano)); pintarVivo(); }
+    };
+    document.addEventListener("pointerup", soltarFlotante);
+    document.addEventListener("pointercancel", soltarFlotante);
+    if (typeof visualViewport !== "undefined" && visualViewport && visualViewport.addEventListener) {
+      visualViewport.addEventListener("resize", () => {
+        reclampFlotante();
+        const bajo = visualViewport.height > 0 && visualViewport.height < 480;
+        if (bajo && !flotanteMinimizado) {
+          flotantePorAltura = true;
+          flotanteMinimizado = true;
+          aplicarFlotante(false);
+        } else if (!bajo && flotantePorAltura) {
+          flotantePorAltura = false;
+          flotanteMinimizado = false;
+          aplicarFlotante(false);
+        }
+      });
+    }
+  }
+
   function iniciar() {
     if (iniciado || !conDocumento()) return false;
     const marco = marcoPanel();
@@ -5967,6 +6253,15 @@ export function crearPreviaPanel({
     queridaLado.arriba = numeroOpcional(leerClave(CLAVE_LADO_ARRIBA, "0"), 0, LADO_ALTO_MINIMO * 8) || 0;
     visible = leerClave(CLAVE_VISIBLE, "1") !== "0";
     modo = leerClave(CLAVE_MODO, "vivo") === "render" ? "render" : "vivo";
+    flotanteActivo = leerDeLista(CLAVE_FLOTANTE, VALORES_FLOTANTE,
+      esMovilPrevia() ? "activo" : "inactivo") === "activo";
+    flotanteModo = leerDeLista(CLAVE_FLOTANTE_MODO, VALORES_MODO_FLOTANTE, "adicional");
+    flotanteOpacidad = leerDeLista(CLAVE_FLOTANTE_OPACIDAD, OPACIDADES_FLOTANTES,
+      OPACIDAD_FLOTANTE_DEFECTO);
+    flotanteTamano = numeroFlotante(leerClave(CLAVE_FLOTANTE_TAMANO, ""),
+      esMovilPrevia() ? 196 : 180, TAMANO_FLOTANTE_MIN, TAMANO_FLOTANTE_MAX);
+    flotanteDesplazamiento = numeroFlotante(leerClave(CLAVE_FLOTANTE_POSICION, "0"),
+      0, 0, 10000);
     leerFlotantes();
 
     montarMarco(marco, {
@@ -6009,6 +6304,7 @@ export function crearPreviaPanel({
     conectarEntrada();
     conectarCanvas("previa-lateral-canvas");
     conectarCanvas("vista-previa");
+    conectarFlotante();
     montarCampoTexto();
     conectarEditable();
     conectarControles();
@@ -6049,7 +6345,18 @@ export function crearPreviaPanel({
     // Antes de pintar: una recarga arranca con la decisión persistida, no con un conjunto vacío.
     hidratarPermisos();
     const alternar = el("previa-alternar");
-    if (alternar) alternar.addEventListener("click", () => aplicarVisible(!visible, true));
+    if (alternar) alternar.addEventListener("click", () => {
+      // En «en vez de» el botón de la vista previa grande recupera el panel: vuelve al modo
+      // adicional en vez de dejar dos opciones que se pisan sin que el usuario lo sepa.
+      if (flotanteActivo && flotanteModo === "en-vez" && !esMovilPrevia()) {
+        flotanteModo = "adicional";
+        guardarClave(CLAVE_FLOTANTE_MODO, flotanteModo);
+        aplicarVisible(true, true);
+        aplicarFlotante(false);
+        return;
+      }
+      aplicarVisible(!visible, true);
+    });
     const cerrar = el("previa-cerrar");
     if (cerrar) cerrar.addEventListener("click", () => aplicarVisible(false, true));
 
@@ -6077,6 +6384,8 @@ export function crearPreviaPanel({
     aplicarLado(false);
     aplicarVisible(visible, false);
     aplicarModo(modo, false);
+    reclampFlotante();
+    aplicarFlotante(false);
     pintarRender();
     pintarVivo();
     programarVivo(0);
@@ -6175,5 +6484,16 @@ export function crearPreviaPanel({
       },
       seleccion: seleccion ? seleccion.slice() : null,
     }),
+    // Lectura para las pruebas CDP de la miniatura: preferencias resueltas y la caja con la que
+    // se dibujó el contorno, que debe ser la misma que calcula `cajaDeCanvas`.
+    flotante: () => {
+      const canvas = el("previa-flotante-canvas");
+      return {
+        activo: flotanteActivo, minimizado: flotanteMinimizado, modo: flotanteModo,
+        opacidad: flotanteOpacidad, tamano: flotanteTamano,
+        desplazamiento: flotanteDesplazamiento, editando,
+        caja: canvas && modeloVivo ? cajaDeCanvas(canvas, modeloVivo) : null,
+      };
+    },
   };
 }

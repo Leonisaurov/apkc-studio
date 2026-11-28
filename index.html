@@ -136,6 +136,12 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
         <span class="movil-etiqueta" aria-hidden="true">Deps</span>
       </button>
+      <!-- Sin data-vista: es una opción de la vista previa, no un destino de navegación. -->
+      <button id="previa-flotante-alternar" type="button" title="Vista previa flotante"
+              aria-label="Vista previa flotante" aria-pressed="false" aria-controls="previa-flotante">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="13" y="3" width="8" height="13" rx="1"/><path d="M3 5h9v14H3zM5 9h5M5 13h5"/></svg>
+        <span class="movil-etiqueta" aria-hidden="true">Flotante</span>
+      </button>
     </nav>
 
     <aside class="lateral modulo" data-modulo="explorador" aria-label="Explorador del proyecto">
@@ -261,17 +267,18 @@
           </div>
 
           <details id="detalle-diagnostico" class="diagnostico">
-            <summary>¿Falló un comando? Pega la salida y te la explico</summary>
-            <p class="nota">Se queda en este navegador: nada sale de la página. Las reglas solo
+            <summary data-i18n="diag.resumen">¿Falló un comando? Pega la salida y te la explico</summary>
+            <p class="nota" data-i18n="diag.privacidad">Se queda en este navegador: nada sale de la página. Las reglas solo
               explican mensajes que apkc imprime de verdad.</p>
-            <label class="diagnostico-entrada">Salida de apkc
+            <label class="diagnostico-entrada"><span data-i18n="diag.etiqueta">Salida de apkc</span>
               <textarea id="salida-apkc" rows="7" spellcheck="false"
+                data-i18n-placeholder="diag.placeholder"
                 placeholder="Pega aquí la salida de apkc, por ejemplo:&#10;[build] aapt2 compile never started: pipe: not implemented on js"></textarea>
             </label>
             <div class="acciones">
-              <button id="analizar-salida" class="primario" type="button">Analizar</button>
-              <button id="limpiar-salida" type="button">Limpiar</button>
-              <a id="descargar-informe" class="boton-enlace" href="#" download="informe-apkc.md" hidden>Descargar informe</a>
+              <button id="analizar-salida" class="primario" type="button" data-i18n="diag.analizar">Analizar</button>
+              <button id="limpiar-salida" type="button" data-i18n="diag.limpiar">Limpiar</button>
+              <a id="descargar-informe" class="boton-enlace" href="#" download="informe-apkc.md" hidden data-i18n="diag.descargar">Descargar informe</a>
             </div>
             <div id="resultado-analisis" class="resultado-analisis" role="status" aria-live="polite" hidden></div>
           </details>
@@ -1450,6 +1457,39 @@
 <input type="file" id="importar-archivo" accept=".zip,application/zip,application/x-zip-compressed" hidden aria-label="Importar un proyecto desde un zip">
 
 <div id="menu-archivo" class="menu-archivo" role="menu" aria-label="Acciones del fichero" hidden></div>
+
+<!-- Vista previa flotante: hija directa de body, nunca de #vistas (vistas.js solo mira .vista).
+     No sustituye al panel lateral ni a la vista Pantalla: es una opción añadida. -->
+<div id="previa-flotante" class="previa-flotante" role="region"
+     aria-label="Vista previa flotante del layout" hidden>
+  <div class="previa-flotante-cab">
+    <button id="previa-flotante-asa" type="button" title="Mover la vista previa flotante"
+            aria-label="Mover la vista previa flotante">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 12h16M4 16h16"/></svg>
+    </button>
+    <span class="previa-flotante-titulo" aria-hidden="true">Previa</span>
+    <button id="previa-flotante-restaurar" type="button" title="Restaurar la vista previa flotante"
+            aria-label="Restaurar la vista previa flotante" aria-expanded="false" aria-pressed="true" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button id="previa-flotante-minimizar" type="button" title="Minimizar la vista previa flotante"
+            aria-label="Minimizar la vista previa flotante" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+    </button>
+    <button id="previa-flotante-cerrar" type="button" title="Ocultar la vista previa flotante"
+            aria-label="Ocultar la vista previa flotante">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="previa-flotante-lienzo">
+    <canvas id="previa-flotante-canvas" width="360" height="640" role="img" tabindex="0"
+            aria-label="Dibujo del layout del editor, sin compilar, en miniatura"></canvas>
+  </div>
+  <div id="previa-flotante-esquina" role="separator" tabindex="0"
+       aria-label="Tamaño de la vista previa flotante" aria-orientation="vertical"
+       aria-valuemin="110" aria-valuemax="300" aria-valuenow="148"
+       aria-controls="previa-flotante-canvas" title="Arrastra para redimensionar; Mayús y flechas cambian la opacidad"></div>
+</div>
 
 <dialog id="dialogo-clave" class="dialogo-sdk" aria-labelledby="dialogo-clave-titulo">
   <div id="clave-paso-form">
