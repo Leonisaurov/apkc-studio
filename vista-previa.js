@@ -57,6 +57,104 @@ const ID_BARRA = /(?:^|\/)(?:toolbar|actionbar|appbar|header|statusbar|navigatio
 const TIPOS_CON_TECLADO = new Set([
   "EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView", "TextInputEditText",
 ]);
+// El modelo publica el estado de los widgets marcables como `marcado` (en Go es `marcaVista`,
+// pero el JSON solo trae el campo serializado). Son los tipos de `esTipoMarcable` de preview.go;
+// se admiten también los alias de AndroidX/Material que el editor conoce como hojas para que el
+// mismo estado pinte igual en los dos caminos. La forma se traza con el pincel del lienzo: no se
+// carga ningún drawable y el tipo del nodo sigue solo en el modelo y en `data-nodos`.
+const FORMAS_MARCA = [
+  [/CheckBox$/, "casilla"],
+  [/RadioButton$/, "circulo"],
+  [/^Switch(?:Compat|Material)?$|^MaterialSwitch$/, "interruptor"],
+  [/^ToggleButton$/, "conmutador"],
+  [/^CheckedTextView$/, "marca"],
+];
+
+function formaDeMarca(tipo) {
+  const nombre = String(tipo || "").replace(/^.*\./, "");
+  for (const [expresion, forma] of FORMAS_MARCA) {
+    if (expresion.test(nombre)) return forma;
+  }
+  return "";
+}
+
+// La geometría de la marca se decide ANTES de medir el texto para reservar el mismo hueco en los
+// dos estados: si el texto se moviera al conmutar, la captura cambiaría fuera del widget. `null`
+// deja el dibujo intacto cuando el nodo no trae estado o es demasiado pequeño para alojarlo.
+function geometriaMarca(r, escala) {
+  if (typeof r.marcado !== "boolean") return null;
+  const forma = formaDeMarca(r.tipo);
+  if (!forma || r.alto < 10 * escala || r.ancho < 14 * escala) return null;
+  const borde = Math.max(1, escala);
+  const alto = Math.max(6, Math.min(18 * escala, r.alto - 2 * borde));
+  const y = r.y + (r.alto - alto) / 2;
+  if (forma === "interruptor") {
+    const ancho = Math.min(34 * escala, r.ancho - r.relleno.der * escala - 2 * borde);
+    if (ancho < alto) return null;
+    const x = r.x + r.ancho - r.relleno.der * escala - ancho - borde;
+    // El interruptor va a la derecha, como en un Switch del framework: la etiqueta conserva su
+    // posición y la pista no roba sitio al texto.
+    return { forma, x, y, ancho, alto, borde, hueco: 0 };
+  }
+  const ancho = Math.min((forma === "marca" ? 14 : 18) * escala, r.ancho - 2 * borde);
+  const x = r.x + r.relleno.izq * escala + borde;
+  return { forma, x, y, ancho, alto, borde, hueco: ancho + (forma === "marca" ? 4 : 6) * escala };
+}
+
+function pintarGancho(ctx, x, y, ancho, alto, tinta, grosor) {
+  ctx.beginPath();
+  ctx.moveTo(x + ancho * 0.16, y + alto * 0.52);
+  ctx.lineTo(x + ancho * 0.42, y + alto * 0.78);
+  ctx.lineTo(x + ancho * 0.86, y + alto * 0.18);
+  ctx.lineWidth = grosor;
+  ctx.strokeStyle = tinta;
+  ctx.stroke();
+}
+
+// Casilla, círculo, interruptor o marca de CheckedTextView. Todo sale de la tinta y del campo
+// que el tema ya entrega al nodo; no hay colores nuevos ni imágenes inventadas.
+function pintarMarca(ctx, marca, marcado, tinta, campo) {
+  const { forma, x, y, ancho, alto, borde } = marca;
+  ctx.save();
+  ctx.lineWidth = borde;
+  ctx.strokeStyle = tinta;
+  ctx.fillStyle = campo;
+  if (forma === "interruptor") {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, ancho, alto, alto / 2);
+    else ctx.rect(x, y, ancho, alto);
+    ctx.fillStyle = marcado ? tinta : campo;
+    ctx.fill();
+    ctx.stroke();
+    const radio = Math.max(1, (alto - 2 * borde) / 2);
+    const centroX = marcado ? x + ancho - borde - radio : x + borde + radio;
+    ctx.beginPath();
+    ctx.arc(centroX, y + alto / 2, radio, 0, Math.PI * 2);
+    ctx.fillStyle = marcado ? campo : tinta;
+    ctx.fill();
+  } else if (forma === "circulo") {
+    const radio = (Math.min(ancho, alto) - borde) / 2;
+    ctx.beginPath();
+    ctx.arc(x + ancho / 2, y + alto / 2, radio, 0, Math.PI * 2);
+    ctx.fillStyle = campo;
+    ctx.fill();
+    ctx.stroke();
+    if (marcado) {
+      ctx.beginPath();
+      ctx.arc(x + ancho / 2, y + alto / 2, radio / 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = tinta;
+      ctx.fill();
+    }
+  } else if (forma === "marca") {
+    if (marcado) pintarGancho(ctx, x, y, ancho, alto, tinta, Math.max(1, borde * 1.4));
+  } else {
+    ctx.fillRect(x, y, ancho, alto);
+    ctx.strokeRect(x + borde / 2, y + borde / 2,
+      Math.max(1, ancho - borde), Math.max(1, alto - borde));
+    if (marcado) pintarGancho(ctx, x, y, ancho, alto, tinta, Math.max(1, borde * 1.4));
+  }
+  ctx.restore();
+}
 // Widget.Material.Button (android.jar 34) declara minWidth=88dp; el minHeight declarado es 48dp,
 // pero el gris que ART pinta en el aparato mide 40dp: en la captura de Contador.apk en Droidloom
 // (1920×1080, density 213) el relleno va de y=408 a y=460, es decir 52 px × 160/213 ≈ 39dp.
@@ -1378,6 +1476,10 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
       // que `textoDeNodo` siga sin confundirla con lo que la app escribió.
       pista: typeof nodo.pista === "string" ? nodo.pista : "",
+      // Estado de ejecución del widget (`marcaVista` en Go, `marcado` en el JSON). Solo los tipos
+      // marcables lo publican; `null` dice «esta vista no se marca» y no dibuja ninguna forma.
+      // Viaja aparte del texto: ni `textoDeNodo` ni `data-nodos` se rotulan con él.
+      marcado: typeof nodo.marcado === "boolean" ? nodo.marcado : null,
       // colores y letra del layout o, si no los declara, los del tema medido del aparato
       fondo: apariencia.fondo,
       colorTexto: apariencia.colorTexto,
@@ -2083,6 +2185,9 @@ export function pintarModelo(canvas, modelo, medir) {
     // Se mide aquí, antes del relleno, en vez de achicar la fuente hasta un piso y recortar la cola.
     const visibleTexto = r.texto || r.pista;
     const escalaTexto = marcoRect.escala;
+    // La marca se reserva antes de medir para que su hueco no dependa del estado: el texto no se
+    // desplaza al marcar y la captura solo cambia dentro de la caja del widget.
+    const marca = geometriaMarca(r, escalaTexto);
     const sinAltura = !!visibleTexto && r.alto < 8 && r.ancho >= 8;
     // La medida preparada en el modelo gana: es la que fijó `rect.alto` y la que consumen los
     // rects del hit-test. Si el modelo se preparó para otra caja (`originalPx` distinto), se
@@ -2103,6 +2208,7 @@ export function pintarModelo(canvas, modelo, medir) {
       const hueco = r.creceAncho ? Infinity
         : Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
+      if (marca && marca.hueco) xTexto += r.boton ? marca.hueco / 2 : marca.hueco;
       if (!medida || simbolos) {
         // Los símbolos se dibujan con trazos: les corresponde el sp declarado, sin comprimirlo
         // para que quepa como si fuera una cadena de texto.
@@ -2217,6 +2323,12 @@ export function pintarModelo(canvas, modelo, medir) {
     // El `onDraw` de una vista propia va antes que el texto del nodo: su `drawColor` no debe
     // tapar el texto, y una vista propia no suele traer `texto` del layout.
     operacionesPintadas += pintarOperaciones(ctx, r, marcoRect.escala, tinta);
+    // La marca va dentro del recorte del widget y antes del texto: la tinta del CheckedTextView
+    // y la de la etiqueta siguen siendo las que el modelo publica, sin rótulos añadidos.
+    if (marca) {
+      pintarMarca(ctx, marca, r.marcado, colorParaPintar(r.colorTexto, tema.texto),
+        colorCampoDe(tema));
+    }
     // El nodo pinta **solo su texto**. Antes se dibujaba encima una etiqueta con el tipo y el id
     // (`Button · id/pulsar`); sobre un botón parecía un diálogo pegado y el usuario pidió quitarlo.
     // El tipo y el id no se pierden: siguen en el modelo, en `rectsEscalados`, en el `resumen` que
