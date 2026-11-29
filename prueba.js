@@ -3103,6 +3103,30 @@ if (!/box-shadow/.test(reglaCssModelo(fuenteEstilo, ".modulo")) ||
   mal("los módulos no tienen sombra, estado .seleccionado ni arrastre con pointermove");
 }
 
+// Correcciones medidas en chromium con la sonda de organización: los tiradores tapados por el
+// contenido del panel, la arista de enfrente que se movía, el asa que sacaba el módulo de la
+// ventana, la altura cortada por `max-height` y la geometría que se perdía al recargar.
+if (!/\.modulo-tiradores\s*\{[^}]*z-index:\s*1\b/.test(fuenteEstilo)) {
+  mal("los tiradores de los módulos no están por encima del contenido del panel");
+}
+const bloqueAsaArreglado = (pestana.match(/function conectarAsaModulo\(nodo, instancia\)[\s\S]*?\n\}/) || [])[0] || "";
+if (!/arrastre\.rect\.width/.test(bloqueAsaArreglado) ||
+    !/guardarModulo\(instancia, \["x", "y"\]\)/.test(bloqueAsaArreglado)) {
+  mal("el asa no recorta el arrastre a la ventana ni persiste la posición");
+}
+const bloqueMontarArreglado = (pestana.match(/function montarModulosBasicos\(\)[\s\S]*?\n\}/) || [])[0] || "";
+if (!/caja\.izquierda - base\.izquierda/.test(bloqueMontarArreglado) ||
+    !/nodo\.style\.maxHeight = caja\.alto/.test(bloqueMontarArreglado) ||
+    !/guardarModulo\(instancia, \["ancho", "alto", "x", "y"\]\)/.test(bloqueMontarArreglado)) {
+  mal("el tirador no conserva la arista de enfrente, no levanta max-height ni persiste el tamaño");
+}
+if (!/dato\.estado\.modo === "acoplado"[\s\S]{0,240}removeProperty/.test(pestana)) {
+  mal("un módulo acoplado no cede su geometría en línea al CSS");
+}
+if (!/modo === "libre" && tieneGeometriaGuardada\(dato\)/.test(pestana)) {
+  mal("al soltar sin geometría guardada se aplican 340×240 y se encoge el panel");
+}
+
 // En las capas flotantes, traer al frente no es solo cosa del asa: botones, teclado y primera
 // carga pasan por la misma función (el hit-test en navegador se marca incierto aparte).
 const bloqueConexion = (fuentePreviaEstado.match(/function conectarFlotante\(nombre\)[\s\S]*?\n  \}/) || [])[0] || "";

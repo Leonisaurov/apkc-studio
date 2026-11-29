@@ -2800,7 +2800,11 @@ pre {
   opacity: .55;
 }
 .modulo-asa-flotante:hover { opacity: 1; }
-.modulo-tiradores { position: absolute; inset: 0; pointer-events: none; }
+/* Los tiradores van por encima del contenido del módulo: sin este nivel, el último párrafo del
+   panel de compilación (`#hotswap-ayuda`) tapa el tirador sur y el ratón nunca llega a él, aunque
+   el manejador esté conectado. `pointer-events:none` del contenedor sigue dejando pasar el clic
+   salvo en los ocho tiradores, y el nivel 1 queda por debajo del asa flotante (nivel 2). */
+.modulo-tiradores { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .modulo-tirador { position: absolute; pointer-events: auto; }
 .modulo-tirador[data-eje="norte"] { top: 0; left: 7px; right: 7px; height: 6px; cursor: ns-resize; }
 .modulo-tirador[data-eje="sur"] { bottom: 0; left: 7px; right: 7px; height: 6px; cursor: ns-resize; }

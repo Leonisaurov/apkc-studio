@@ -16,7 +16,8 @@ import { guardarUltimaApk, EVENTO_ULTIMA_APK } from "./ultima-apk.js";
 import { SESION_INSTALADAS } from "./instaladas-sesion.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
-import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ } from "./paneles.js";
+import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
+  clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -2602,7 +2603,89 @@ export function accionModulo(nodo, accion, instancia) {
   if (nodo.style && typeof nodo.style.setProperty === "function") {
     nodo.style.setProperty("--z", String(dato.estado.z));
   }
+  // La geometría libre se guarda en línea, pero un módulo acoplado la cede al CSS: si `left`,
+  // `top`, `height` o `max-height` siguen en línea, el panel acoplado a abajo nace en (0,0) con
+  // la altura vieja en vez de pegarse al borde con `position:fixed` (medido en chromium).
+  if (nodo.style && typeof nodo.style.removeProperty === "function") {
+    if (dato.estado.modo === "acoplado") {
+      for (const p of ["left", "top", "width", "height", "max-height"]) nodo.style.removeProperty(p);
+    } else if (dato.estado.modo === "libre" && tieneGeometriaGuardada(dato) && !esMovil()) {
+      // Solo se restaura lo que el usuario guardó: aplicar los valores por defecto del estado
+      // (340×240) encogería la consola o el explorador al soltarlos sin haberlos redimensionado.
+      // En móvil manda la media query: la geometría de escritorio no debe romper la pantalla.
+      if (Number.isFinite(dato.estado.x)) nodo.style.setProperty("left", dato.estado.x + "px");
+      if (Number.isFinite(dato.estado.y)) nodo.style.setProperty("top", dato.estado.y + "px");
+      if (Number.isFinite(dato.estado.ancho)) nodo.style.setProperty("width", dato.estado.ancho + "px");
+      if (Number.isFinite(dato.estado.alto)) {
+        nodo.style.setProperty("height", dato.estado.alto + "px");
+        nodo.style.setProperty("max-height", dato.estado.alto + "px");
+      }
+    }
+  }
+  if (["acoplar", "desacoplar", "minimizar", "restaurar", "cerrar"].includes(accion.tipo)) {
+    guardarModulo(dato, ["modo", "borde", "z"]);
+  }
   return dato.estado;
+}
+
+// Persistencia de los cinco módulos declarados en el DOM con las mismas claves versionadas que
+// usan las dos capas flotantes. Solo se escribe el campo que el usuario cambió: guardar todos los
+// campos haría que el ancho por defecto (340 px) se aplicara al explorador o al editor al recargar
+// y rompiera la cuadrícula. `leerModulo` devuelve qué claves existían para que quien aplica el
+// estado sepa qué campos puede tocar sin inventar geometría.
+function esMovil() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 760px)").matches;
+}
+
+function idDeModulo(instancia) {
+  return instancia.id + (instancia.nombre ? "/" + instancia.nombre : "");
+}
+
+function limitesDeModulo(instancia) {
+  const def = MODULOS[instancia.tipo] || MODULOS.compilacion;
+  const anchoVentana = typeof window !== "undefined" ? window.innerWidth : 1024;
+  const altoVentana = typeof window !== "undefined" ? window.innerHeight : 768;
+  return {
+    anchoMin: def.min.ancho,
+    anchoMax: Math.max(def.min.ancho, anchoVentana - 16),
+    altoMin: def.min.alto,
+    altoMax: Math.max(def.min.alto, altoVentana - 16),
+  };
+}
+
+function leerModulo(instancia) {
+  if (!instancia) return {};
+  const cv = clavesDePanel(idDeModulo(instancia));
+  const raw = {};
+  for (const campo of Object.keys(cv)) {
+    try {
+      const valor = localStorage.getItem(cv[campo]);
+      if (valor !== null) raw[campo] = valor;
+    } catch (e) { /* sin almacén: vale el estado base */ }
+  }
+  if (Object.keys(raw).length) {
+    instancia.estado = estadoDePreferencia(raw, instancia.estado, limitesDeModulo(instancia));
+  }
+  return raw;
+}
+
+function tieneGeometriaGuardada(instancia) {
+  if (!instancia) return false;
+  const cv = clavesDePanel(idDeModulo(instancia));
+  try {
+    return ["ancho", "alto", "x", "y"].some((campo) => localStorage.getItem(cv[campo]) !== null);
+  } catch (e) { return false; }
+}
+
+function guardarModulo(instancia, campos) {
+  if (!instancia) return;
+  const pref = preferenciaDeEstado(instancia.estado);
+  const cv = clavesDePanel(idDeModulo(instancia));
+  for (const campo of campos) {
+    if (!Object.hasOwn(cv, campo) || pref[campo] === null || pref[campo] === undefined) continue;
+    try { localStorage.setItem(cv[campo], String(pref[campo])); } catch (e) { /* sin almacén */ }
+  }
 }
 
 // Un solo sistema de asa para todos los módulos: trae al frente, marca `.seleccionado`, mueve con
@@ -2641,6 +2724,7 @@ export function conectarAsaModulo(nodo, instancia) {
       x: e.clientX, y: e.clientY,
       izquierda: parseFloat(nodo.style.left) || 0,
       arriba: parseFloat(nodo.style.top) || 0,
+      rect: typeof nodo.getBoundingClientRect === "function" ? nodo.getBoundingClientRect() : null,
     };
     if (typeof asa.setPointerCapture === "function") {
       try { asa.setPointerCapture(e.pointerId); } catch (err) { /* puntero sintético */ }
@@ -2649,11 +2733,31 @@ export function conectarAsaModulo(nodo, instancia) {
   });
   const mover = (ev) => {
     if (!arrastre) return;
-    nodo.style.left = (arrastre.izquierda + ev.clientX - arrastre.x) + "px";
-    nodo.style.top = (arrastre.arriba + ev.clientY - arrastre.y) + "px";
+    let dx = ev.clientX - arrastre.x;
+    let dy = ev.clientY - arrastre.y;
+    // El asa mueve módulos que viven en una rejilla o en flex con `position:relative`: sin este
+    // recorte se pueden sacar de la ventana (medido: el explorador llegaba a y=808 en 800 px).
+    if (arrastre.rect && typeof window !== "undefined") {
+      const minDx = 8 - arrastre.rect.left;
+      const maxDx = Math.max(minDx, window.innerWidth - arrastre.rect.width - 8 - arrastre.rect.left);
+      const minDy = 8 - arrastre.rect.top;
+      const maxDy = Math.max(minDy, window.innerHeight - arrastre.rect.height - 8 - arrastre.rect.top);
+      dx = Math.min(Math.max(dx, minDx), maxDx);
+      dy = Math.min(Math.max(dy, minDy), maxDy);
+    }
+    nodo.style.left = (arrastre.izquierda + dx) + "px";
+    nodo.style.top = (arrastre.arriba + dy) + "px";
     if (ev.preventDefault) ev.preventDefault();
   };
-  const soltar = () => { arrastre = null; };
+  const soltar = () => {
+    if (!arrastre) return;
+    arrastre = null;
+    if (instancia) {
+      instancia.estado.x = parseFloat(nodo.style.left) || 0;
+      instancia.estado.y = parseFloat(nodo.style.top) || 0;
+      guardarModulo(instancia, ["x", "y"]);
+    }
+  };
   if (typeof window !== "undefined") {
     window.addEventListener("pointermove", mover);
     window.addEventListener("pointerup", soltar);
@@ -2669,6 +2773,11 @@ export function conectarAsaModulo(nodo, instancia) {
     if (dx || dy) {
       nodo.style.left = ((parseFloat(nodo.style.left) || 0) + dx) + "px";
       nodo.style.top = ((parseFloat(nodo.style.top) || 0) + dy) + "px";
+      if (instancia) {
+        instancia.estado.x = parseFloat(nodo.style.left) || 0;
+        instancia.estado.y = parseFloat(nodo.style.top) || 0;
+        guardarModulo(instancia, ["x", "y"]);
+      }
     }
     if (e.preventDefault) e.preventDefault();
   });
@@ -2743,7 +2852,25 @@ function montarModulosBasicos() {
     const instancia = nodo.id === "panel-inferior" ? moduloCompilacion :
       instanciaModulo(nodo.dataset.modulo, nodo.id || "", { contenedor: () => nodo });
     MODULOS_DOM.set(nodo, instancia);
-    nodo.style.setProperty("--z", String(instancia.estado.z));
+    const raw = leerModulo(instancia);
+    const estado = instancia.estado;
+    nodo.style.setProperty("--z", String(estado.z));
+    if (Object.hasOwn(raw, "modo") && estado.modo) nodo.dataset.modo = estado.modo;
+    if (Object.hasOwn(raw, "borde") && estado.borde) nodo.dataset.borde = estado.borde;
+    // Si el módulo se guardó acoplado, su caja la manda el CSS: aplicar aquí la geometría libre
+    // en línea dejaría el panel fijo en (0,0) con la altura antigua.
+    if (estado.modo !== "acoplado" && !esMovil()) {
+      if (Object.hasOwn(raw, "x") && Number.isFinite(estado.x)) nodo.style.left = estado.x + "px";
+      if (Object.hasOwn(raw, "y") && Number.isFinite(estado.y)) nodo.style.top = estado.y + "px";
+      if (Object.hasOwn(raw, "ancho") && Number.isFinite(estado.ancho)) {
+        nodo.style.flex = "0 0 auto";
+        nodo.style.width = estado.ancho + "px";
+      }
+      if (Object.hasOwn(raw, "alto") && Number.isFinite(estado.alto)) {
+        nodo.style.height = estado.alto + "px";
+        nodo.style.maxHeight = estado.alto + "px";
+      }
+    }
     conectarAsaModulo(nodo, instancia);
     for (const tirador of nodo.querySelectorAll(".modulo-tirador")) {
       tirador.addEventListener("pointerdown", (e) => {
@@ -2767,13 +2894,31 @@ function montarModulosBasicos() {
           nodo.style.flex = "0 0 auto";
           nodo.style.width = caja.ancho + "px";
           nodo.style.height = caja.alto + "px";
+          // La arista de enfrente sigue quieta: el ajuste que calcula `cajaRedimensionada` se
+          // aplica como `left`/`top`, porque estos módulos son `position:relative` dentro de una
+          // rejilla o de un flex y no pueden moverse cambiando su casilla.
+          nodo.style.left = ((parseFloat(nodo.style.left) || 0) + caja.izquierda - base.izquierda) + "px";
+          nodo.style.top = ((parseFloat(nodo.style.top) || 0) + caja.arriba - base.arriba) + "px";
+          // `max-height` del panel inferior es un tope de rejilla, no la altura que eligió el
+          // usuario: sin levantarlo, arrastrar hacia abajo no cambia lo que se ve aunque `height`
+          // crezca (272 px de tope frente a los 480 px que manda el módulo).
+          nodo.style.maxHeight = caja.alto + "px";
         };
         const soltar = () => {
           window.removeEventListener("pointermove", mover);
           window.removeEventListener("pointerup", soltar);
+          window.removeEventListener("pointercancel", soltar);
+          if (instancia) {
+            instancia.estado.ancho = parseFloat(nodo.style.width) || instancia.estado.ancho;
+            instancia.estado.alto = parseFloat(nodo.style.height) || instancia.estado.alto;
+            instancia.estado.x = parseFloat(nodo.style.left) || 0;
+            instancia.estado.y = parseFloat(nodo.style.top) || 0;
+            guardarModulo(instancia, ["ancho", "alto", "x", "y"]);
+          }
         };
         window.addEventListener("pointermove", mover);
         window.addEventListener("pointerup", soltar);
+        window.addEventListener("pointercancel", soltar);
       });
     }
   }
