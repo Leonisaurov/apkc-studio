@@ -2473,6 +2473,15 @@ if (vistaPrevia.textoDeNodo(raizTexto) !== "orientation" ||
     vistaPrevia.textoDeNodo(prestadoTexto) !== "orientation") {
   mal("textoDeNodo dejó de preferir los campos `texto*` (se rompería la pintura)");
 }
+// El hit-test del modo editar y de la miniatura consume el MISMO modelo preparado que se pinta:
+// sin decor ni líneas medidas, el centro pintado de un botón seleccionaba la raíz.
+const fuentePanelHit = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
+if (!/const modelo = canvas\.__modeloPintado \|\| modeloVivo;/.test(fuentePanelHit) ||
+    !/golpeEn\(modelo, p\.x, p\.y - bajadaDe\(canvas\)\)/.test(fuentePanelHit) ||
+    !/dibujarContorno\(canvas, cajaDeCanvas\(canvas, preparado \|\| modeloVivo\)/.test(fuentePanelHit) ||
+    !/cajaDeCanvas\(canvas, canvas\.__modeloPintado \|\| modeloVivo\)/.test(fuentePanelHit)) {
+  mal("el modo editar hit-testean un modelo distinto del pintado");
+}
 if (!/textoInicialDe\(canvas, rect\)/.test(fuentePreviaEstado) ||
     !/setSelectionRange\(0, campoTexto\.value\.length\)/.test(fuentePreviaEstado)) {
   mal("el campo del emulador no siembra desde el rect ni selecciona todo para sustituir al teclear");

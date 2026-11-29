@@ -4491,7 +4491,9 @@ export function crearPreviaPanel({
     // El pintor baja la actividad `decor.arriba` píxeles para dejar la banda del sistema. El dedo
     // toca lo que VE, así que esa bajada se resta antes de preguntar por el nodo: sin ella, el
     //EditText pintado caía sobre la primera fila de la lista y los ítems del menú sobre el siguiente.
-    const bajada = bajadaDe(canvas);
+    // En los dos canvas del emulador se resta la bajada del decor; la miniatura del editor pinta
+    // el layout dibujado, sin bandas del sistema, y mide sobre el modelo del editor.
+    const bajada = esEmulador ? bajadaDe(canvas) : 0;
     const yVisible = y - bajada;
     const bandaAbajo = Number.isFinite(canvas.__decorAbajo) ? canvas.__decorAbajo : 0;
     if (bandaAbajo > 0 && y > alto - bandaAbajo) return;
@@ -4607,8 +4609,15 @@ export function crearPreviaPanel({
       // el nodo seleccionado se marca en las dos superficies: el modelo es uno y el dibujo tiene
       // que contarlo igual en el panel del editor y en Pantalla
       if (editando && seleccion) {
-        const nodo = nodoPorRuta(modeloVivo.raiz, seleccion);
-        if (nodo && nodo.rect) dibujarContorno(canvas, cajaDeCanvas(canvas, modeloVivo), nodo.rect, false);
+        // El contorno se dibuja sobre lo que ve el usuario: modelo preparado y rect ya bajado por
+        // la banda del sistema, igual que el hit-test de `conectarCanvasEditable`.
+        const preparado = pintado && pintado.modelo;
+        const nodo = nodoPorRuta((preparado || modeloVivo).raiz, seleccion);
+        if (nodo && nodo.rect) {
+          const bajada = bajadaDe(canvas);
+          const rect = bajada ? { ...nodo.rect, y: nodo.rect.y + bajada } : nodo.rect;
+          dibujarContorno(canvas, cajaDeCanvas(canvas, preparado || modeloVivo), rect, false);
+        }
       }
       const estado = el(superficie.estadoVivo);
       if (estado && pintado && pintado.valida === false) {
@@ -6291,11 +6300,14 @@ export function crearPreviaPanel({
     if (!canvas) return;
     canvas.addEventListener("pointerdown", (e) => {
       if (!editando || (typeof e.button === "number" && e.button !== 0)) return;
-      const modelo = modeloVivo;
+      // El pintor trabaja sobre una copia preparada (lineas medidas) y traslada el dibujo la
+      // bajada del decor. Seleccionar sobre el modelo crudo hacía que el centro pintado de un
+      // boton seleccionara la raiz y que la ultima linea de un TextView partido quedaria fuera.
+      const modelo = canvas.__modeloPintado || modeloVivo;
       if (!modelo) { avisarEdicion(motivoNoEditable()); return; }
       const p = puntoModelo(canvas, modelo, e);
       if (!p) return;
-      const golpe = golpeEn(modelo, p.x, p.y);
+      const golpe = golpeEn(modelo, p.x, p.y - bajadaDe(canvas));
       seleccionar(golpe ? golpe.ruta : null);
       if (typeof canvas.focus === "function") canvas.focus();
       e.preventDefault();
@@ -6312,7 +6324,7 @@ export function crearPreviaPanel({
       if (!arrastreNodo.movido && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
       arrastreNodo.movido = true;
       if (!modeloVivo) return;
-      const caja = cajaDeCanvas(canvas, modeloVivo);
+      const caja = cajaDeCanvas(canvas, canvas.__modeloPintado || modeloVivo);
       if (!caja.valida) return;
       const r = canvas.getBoundingClientRect();
       const factor = r.width > 0 && canvas.clientWidth ? canvas.clientWidth / r.width : 1;
