@@ -435,6 +435,71 @@ async function ejecutar(argv, env, idSesion) {
     consola: sistema.consola.volcar(), instanciasWasm };
 }
 
+// `wisp-get` lee `APKC_WISP_REQ` como JSON y `Decision` como uint64: un número de JavaScript
+// redondearía los tokens grandes. Se escribe el decimal como literal JSON, sin pasar por Number.
+export function jsonWispGet(payload) {
+  const datos = { ...(payload || {}) };
+  const texto = datos.decision == null ? "0" : String(datos.decision);
+  delete datos.decision;
+  const decimal = /^\d+$/.test(texto) ? texto : "0";
+  const base = JSON.stringify(datos);
+  return base === "{}" ? '{"decision":' + decimal + "}"
+    : base.slice(0, -1) + ',"decision":' + decimal + "}";
+}
+
+// La rama WISP se saca aparte para poder falsificar el router sin levantar wasm ni OPFS: la cola
+// sigue siendo la misma, solo cambia quién recibe el `postMessage`.
+export async function responderWisp(m, post = postMessage, opciones = {}) {
+  const nucleo = opciones.nucleo !== undefined ? opciones.nucleo : globalThis.apkcWisp;
+  const decision = opciones.decision !== undefined ? opciones.decision : globalThis.apkcWispDecision;
+  const vivo = opciones.activo !== undefined ? opciones.activo : nucleoWispActivo;
+  // La decisión de consentimiento también vive en el worker: el wasm registra
+  // `apkcWispDecision` junto a `apkcWisp` (puente_wisp_js.go, commit cf4a385). Se enruta por
+  // aquí, con el mismo id y la misma cola, para que la página pueda autorizar y revocar.
+  const esDecision = m.metodo === "autorizar" || m.metodo === "revocar";
+  if (m.metodo !== "obtener" && m.metodo !== "cargarCAs" && !esDecision) {
+    post({ id: m.id, tipo: "error", error: "método WISP desconocido: " + m.metodo });
+    return;
+  }
+  if (esDecision && (!m.payload || typeof m.payload.relay !== "string" || !m.payload.relay.trim())) {
+    post({ id: m.id, tipo: "error", error: "WISP: autorizar y revocar exigen relay" });
+    return;
+  }
+  const funcion = esDecision
+    ? (decision && typeof decision[m.metodo] === "function" ? decision[m.metodo] : null)
+    : (nucleo && typeof nucleo[m.metodo] === "function" ? nucleo[m.metodo] :
+      (m.metodo === "cargarCAs" ? globalThis.apkcWispCargarCAs : null));
+  if (!vivo || typeof funcion !== "function") {
+    const motivo = vivo
+      ? "núcleo WISP no activo en el hospedador"
+      : "núcleo WISP sin instancia viva: el último comando terminó";
+    post({ id: m.id, tipo: "error", error: motivo });
+    return;
+  }
+  try {
+    const r = await funcion(m.payload);
+    // `autorizar` devuelve un uint64 suelto y `revocar`, nada: se envuelven en un registro para
+    // que la respuesta siga teniendo la misma forma que `obtener`/`cargarCAs`. El token se
+    // pasa como decimal texto: un `Number` redondearía las generaciones por encima de 2^53.
+    const token = r == null ? "0" : String(r);
+    let respuesta = esDecision
+      ? (m.metodo === "autorizar"
+        ? { decision: /^\d+$/.test(token) ? token : "0" } : { ok: true })
+      : { ...r };
+    // El núcleo entrega un Uint8Array. Cambiar el dueño del buffer y transferirlo evita copiar
+    // un artefacto de decenas de megabytes al cruzar al hilo principal.
+    if (r && r.bytes instanceof Uint8Array) {
+      const u8 = r.bytes;
+      const buffer = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+      respuesta = { ...respuesta, bytes: buffer };
+    }
+    const transferencia = respuesta.bytes instanceof ArrayBuffer ? [respuesta.bytes] : [];
+    post({ id: m.id, tipo: "wisp", respuesta }, transferencia);
+  } catch (e) {
+    post({ id: m.id, tipo: "error", error: String((e && e.message) || e) });
+  }
+}
+
 self.onmessage = async (evento) => {
   const m = evento.data || {};
   try {
@@ -532,7 +597,7 @@ self.onmessage = async (evento) => {
         const r = await enCola(async () => {
           silenciarSalida = true;
           try {
-            return await ejecutar(["wisp-get"], { APKC_WISP_REQ: JSON.stringify(m.payload || {}) });
+            return await ejecutar(["wisp-get"], { APKC_WISP_REQ: jsonWispGet(m.payload) });
           } finally {
             silenciarSalida = false;
           }
@@ -560,48 +625,7 @@ self.onmessage = async (evento) => {
       }
     }
     if (m.tipo === "wisp") {
-      // La decisión de consentimiento también vive en el worker: el wasm registra
-      // `apkcWispDecision` junto a `apkcWisp` (puente_wisp_js.go, commit cf4a385). Se enruta por
-      // aquí, con el mismo id y la misma cola, para que la página pueda autorizar y revocar sin
-      // que el núcleo pierda la generación vigente al terminar la instancia.
-      const esDecision = m.metodo === "autorizar" || m.metodo === "revocar";
-      if (m.metodo !== "obtener" && m.metodo !== "cargarCAs" && !esDecision) {
-        return void postMessage({ id: m.id, tipo: "error", error: "método WISP desconocido: " + m.metodo });
-      }
-      const nucleo = globalThis.apkcWisp;
-      const decision = globalThis.apkcWispDecision;
-      const funcion = esDecision
-        ? (decision && typeof decision[m.metodo] === "function" ? decision[m.metodo] : null)
-        : (nucleo && typeof nucleo[m.metodo] === "function" ? nucleo[m.metodo] :
-          (m.metodo === "cargarCAs" ? globalThis.apkcWispCargarCAs : null));
-      if (!nucleoWispActivo || typeof funcion !== "function") {
-        // go.run terminó y con él el js.Func que el wasm registró: aunque la página haya dejado
-        // el puente pegado, aquí no queda instancia viva a la que llamar. Falla cerrado con el
-        // motivo, sin abrir socket desde un núcleo ya muerto.
-        const motivo = nucleoWispActivo
-          ? "núcleo WISP no activo en el hospedador"
-          : "núcleo WISP sin instancia viva: el último comando terminó";
-        return void postMessage({ id: m.id, tipo: "error", error: motivo });
-      }
-      try {
-        const r = await funcion(m.payload);
-        // `autorizar` devuelve un uint64 suelto y `revocar`, nada: se envuelven en un registro para
-        // que la respuesta siga teniendo la misma forma que `obtener`/`cargarCAs`.
-        let respuesta = esDecision
-          ? (m.metodo === "autorizar" ? { decision: Number(r) || 0 } : { ok: true })
-          : { ...r };
-        // El núcleo entrega un Uint8Array. Cambiar el dueño del buffer y transferirlo evita copiar
-        // un artefacto de decenas de megabytes al cruzar al hilo principal.
-        if (r && r.bytes instanceof Uint8Array) {
-          const u8 = r.bytes;
-          const buffer = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
-          respuesta = { ...respuesta, bytes: buffer };
-        }
-        const transferencia = respuesta.bytes instanceof ArrayBuffer ? [respuesta.bytes] : [];
-        return void postMessage({ id: m.id, tipo: "wisp", respuesta }, transferencia);
-      } catch (e) {
-        return void postMessage({ id: m.id, tipo: "error", error: String((e && e.message) || e) });
-      }
+      return void responderWisp(m, postMessage);
     }
     if (m.tipo === "sondeo") {
       const nucleo = globalThis.apkcWisp;

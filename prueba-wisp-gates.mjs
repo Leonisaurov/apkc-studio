@@ -21,6 +21,8 @@ import { instalarPuenteWisp } from "./wisp-puente.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUERTO = 8791;
 let fallos = 0;
+let responderWispRouter = null;
+let jsonWispGetRouter = null;
 function comprueba(nombre, cond, detalle) {
   if (cond) console.log("  ok   " + nombre + (detalle ? " — " + detalle : ""));
   else { fallos++; console.log("  FALLA " + nombre + (detalle ? " — " + detalle : "")); }
@@ -651,8 +653,9 @@ const hosts = gates.hostsDeRelays(leidos.relays);
       autorizar({ relay: autorizado }) {
         autorizaciones++;
         secuencia++;
-        vigente.set(autorizado, secuencia);
-        return secuencia;
+        const token = String(secuencia);
+        vigente.set(autorizado, token);
+        return token;
       },
       revocar({ relay: revocado }) {
         revocaciones++;
@@ -697,8 +700,8 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo, wisp: panel,
   });
   comprueba("decisión: la petición envía el token y el núcleo abre un socket",
-    peticiones.length === 1 && typeof peticiones[0].decision === "number" &&
-    peticiones[0].decision === 1 && sockets === 1 && resuelta.ruta === destino + "prueba-1.0.jar",
+    peticiones.length === 1 && typeof peticiones[0].decision === "string" &&
+    peticiones[0].decision === "1" && sockets === 1 && resuelta.ruta === destino + "prueba-1.0.jar",
     JSON.stringify({ decision: peticiones[0] && peticiones[0].decision, sockets }));
 
   const tokenViejo = peticiones[0].decision;
@@ -735,8 +738,9 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     apkcWispDecision: {
       autorizar({ relay: autorizado }) {
         secuencia++;
-        vigente.set(autorizado, secuencia);
-        return secuencia;
+        const token = String(secuencia);
+        vigente.set(autorizado, token);
+        return token;
       },
       revocar({ relay: revocado }) {
         vigente.delete(revocado);
@@ -802,8 +806,8 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   });
   comprueba("puente: wisp.js envía la decisión que autorizó el worker",
     mensajes.some((m) => m.metodo === "autorizar") &&
-    peticionObtener && typeof peticionObtener.decision === "number" &&
-    peticionObtener.decision === 1 && sockets === 1 && respuesta.ruta === destino + "prueba-1.0.jar",
+    peticionObtener && typeof peticionObtener.decision === "string" &&
+    peticionObtener.decision === "1" && sockets === 1 && respuesta.ruta === destino + "prueba-1.0.jar",
     JSON.stringify({ decision: peticionObtener && peticionObtener.decision, sockets }));
 
   panel.desactivar();
@@ -818,6 +822,182 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   comprueba("puente: la revocación del panel llega al worker y cierra el socket",
     revocoPorPuente && /ErrDecisionRevocada/.test(trasRevocarPuente) && sockets === 1,
     JSON.stringify({ revocoPorPuente, sockets, motivo: trasRevocarPuente.slice(0, 90) }));
+}
+
+// El router del worker se importa con dos globales mínimos: `hospedador.js` solo asigna
+// `self.onmessage` y avisa `listo` al cargarse; las pruebas llaman a `responderWisp` en directo.
+{
+  const selfAnterior = globalThis.self;
+  const postAnterior = globalThis.postMessage;
+  globalThis.self = {};
+  globalThis.postMessage = () => {};
+  try {
+    ({ responderWisp: responderWispRouter, jsonWispGet: jsonWispGetRouter } = await import("./hospedador.js"));
+  } finally {
+    globalThis.self = selfAnterior;
+    globalThis.postMessage = postAnterior;
+  }
+}
+
+// --- falsificación 12: token mayor que 2^53 llega intacto al mensaje ----------------------------
+{
+  const TOKEN = "9007199254740993";
+  const relay = "wss://big.wisp.local/wisp/";
+  const bytes = new TextEncoder().encode("token exacto\n");
+  const hash = await sha256Hex(bytes);
+  let peticionObtener = null;
+  const nucleo = {
+    version: CONTRATO_NUCLEO,
+    obtener: async (peticion) => {
+      peticionObtener = peticion;
+      return { bytes, sha256: hash, ruta: peticion.destino + "prueba-1.0.jar" };
+    },
+    cargarCAs: async () => ({ ok: true }),
+  };
+  const decisionWorker = { autorizar: () => TOKEN, revocar() {} };
+  const enviar = async (mensaje) => {
+    let salida = null;
+    await responderWispRouter(mensaje, (r) => { salida = r; },
+      { nucleo, decision: decisionWorker, activo: true });
+    if (!salida) throw new Error("el worker no respondió");
+    return salida;
+  };
+  const pagina = {};
+  const puente = instalarPuenteWisp({ global: pagina, enviar, contrato: CONTRATO_NUCLEO });
+  puente.activar({ contrato: CONTRATO_NUCLEO, activo: true });
+  const nodo = (extra) => Object.assign({
+    textContent: "", value: "", hidden: false, children: [],
+    classList: { toggle() {}, remove() {}, add() {} },
+    addEventListener() {}, appendChild() {},
+  }, extra || {});
+  const aviso = nodo({ open: false });
+  const documento = {
+    getElementById: (id) => (id === "wisp-url" ? nodo({ value: relay }) : id === "wisp-aviso" ? aviso : null),
+    createElement: () => nodo(),
+  };
+  const panel = crearPanelWisp({
+    documento, global: pagina,
+    almacen: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    fetchImpl: async () => { throw new Error("sin red en la falsificación"); },
+  });
+  panel.decidir(true);
+  panel.relayActual();
+  await resolverPorWisp({
+    relay, coordenada: "com.example:prueba:1.0", global: pagina, wisp: panel,
+    hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+  });
+  comprueba("token grande: la decisión llega intacta al mensaje del núcleo",
+    peticionObtener && peticionObtener.decision === TOKEN &&
+    typeof peticionObtener.decision === "string",
+    JSON.stringify({ decision: peticionObtener && peticionObtener.decision }));
+  const jsonReposo = jsonWispGetRouter({ decision: TOKEN, version: CONTRATO_NUCLEO });
+  comprueba("token grande: el JSON de wisp-get mantiene el uint64 sin redondear",
+    jsonReposo.includes('"decision":' + TOKEN) && !jsonReposo.includes('"' + TOKEN + '"'),
+    jsonReposo.slice(0, 160));
+}
+
+// --- falsificación 13: el router falla con id correlacionado y no cuelga la cola ----------------
+{
+  const posts = [];
+  const post = (respuesta) => posts.push(respuesta);
+  await responderWispRouter({ id: 701, tipo: "wisp", metodo: "autorizar", payload: {} }, post,
+    { decision: null, activo: true });
+  await responderWispRouter({ id: 702, tipo: "wisp", metodo: "autorizar",
+    payload: { relay: "wss://sin-decision.example/wisp/" } }, post,
+  { decision: null, activo: true });
+  await responderWispRouter({ id: 703, tipo: "wisp", metodo: "autorizar",
+    payload: { relay: "wss://con-decision.example/wisp/" } }, post,
+  { decision: { autorizar: () => "5", revocar() {} }, activo: true });
+  comprueba("router: sin relay y sin decisión devuelve error con id; la cola sigue viva",
+    posts.length === 3 &&
+    posts[0].id === 701 && posts[0].tipo === "error" && /relay/.test(posts[0].error) &&
+    posts[1].id === 702 && posts[1].tipo === "error" &&
+    posts[2].id === 703 && posts[2].tipo === "wisp" && posts[2].respuesta.decision === "5",
+    JSON.stringify(posts.map((p) => [p.id, p.tipo])));
+}
+
+// --- falsificación 14: un autorizar que lanza no deja decision:0 silencioso ---------------------
+{
+  const relay = "wss://roto.example/wisp/";
+  const peticiones = [];
+  const globalRoto = {
+    apkcWispDecision: {
+      autorizar() { throw new Error("boom-autorizar"); },
+      revocar() {},
+    },
+    apkcWispEnReposo: {
+      obtener: async (peticion) => {
+        peticiones.push(peticion);
+        throw new Error("no se abre socket en la falsificación");
+      },
+    },
+  };
+  const nodo = (extra) => Object.assign({
+    textContent: "", value: "", hidden: false, children: [],
+    classList: { toggle() {}, remove() {}, add() {} },
+    addEventListener() {}, appendChild() {},
+  }, extra || {});
+  const aviso = nodo({ open: false });
+  const documento = {
+    getElementById: (id) => (id === "wisp-url" ? nodo({ value: relay }) : id === "wisp-aviso" ? aviso : null),
+    createElement: () => nodo(),
+  };
+  const panel = crearPanelWisp({
+    documento, global: globalRoto,
+    almacen: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    fetchImpl: async () => { throw new Error("sin red en la falsificación"); },
+  });
+  panel.decidir(true);
+  let falloRelay = "";
+  try { panel.relayActual(); } catch (e) { falloRelay = String((e && e.message) || e); }
+  let falloResolver = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", global: globalRoto, wisp: panel,
+      hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+    });
+  } catch (e) { falloResolver = String((e && e.message) || e); }
+  let sinConsentimiento = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", global: globalRoto,
+      hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+    });
+  } catch (e) { sinConsentimiento = String((e && e.message) || e); }
+  comprueba("sync: autorizar que lanza aborta sin socket ni decision:0",
+    /boom-autorizar/.test(falloRelay) && /boom-autorizar/.test(falloResolver) &&
+    /relay WISP no autorizado sin consentimiento/.test(sinConsentimiento) &&
+    peticiones.length === 0,
+    JSON.stringify({ peticiones: peticiones.length, falloResolver: falloResolver.slice(0, 60) }));
+}
+
+// --- falsificación 15: dos instancias del puente sobre el mismo global --------------------------
+{
+  const globalDos = {};
+  let envios = 0;
+  const enviar = async () => {
+    envios++;
+    return { tipo: "wisp", respuesta: { decision: "1", ok: true } };
+  };
+  const uno = instalarPuenteWisp({ global: globalDos, enviar, contrato: CONTRATO_NUCLEO });
+  const dos = instalarPuenteWisp({ global: globalDos, enviar, contrato: CONTRATO_NUCLEO });
+  uno.activar({ contrato: CONTRATO_NUCLEO, activo: true });
+  dos.activar({ contrato: CONTRATO_NUCLEO, activo: true });
+  await globalDos.apkcWispDecision.autorizar({ relay: "wss://dos.example/wisp/" });
+  const trasUna = envios;
+  uno.desactivar();
+  dos.desactivar();
+  comprueba("puentes: dos instancias no duplican llamadas y no dejan globales",
+    trasUna === 1 && !globalDos.apkcWisp && !globalDos.apkcWispCargarCAs &&
+    !globalDos.apkcWispDecision,
+    JSON.stringify({ envios: trasUna, globales: Object.keys(globalDos) }));
+  dos.activar({ contrato: CONTRATO_NUCLEO, activo: true });
+  await globalDos.apkcWispDecision.autorizar({ relay: "wss://dos.example/wisp/" });
+  dos.desactivar();
+  comprueba("puentes: reactivar tras la retirada no duplica ni deja colgante",
+    envios === trasUna + 1 && !globalDos.apkcWispDecision &&
+    !globalDos.apkcWisp && !globalDos.apkcWispCargarCAs,
+    JSON.stringify({ envios, globales: Object.keys(globalDos) }));
 }
 
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :

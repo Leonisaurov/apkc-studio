@@ -59,7 +59,9 @@ export function instalarPuenteWisp({ global, enviar, contrato } = {}) {
     if (mensaje != null && (mensaje.contrato !== CONTRATO_NUCLEO || mensaje.activo === false)) {
       throw new Error("el worker no anunció el contrato WISP " + CONTRATO_NUCLEO);
     }
-    if (activo) return;
+    // Otra instancia sobre el mismo `global` podría haber retirado los objetos al desactivarse;
+    // si faltan, se vuelven a instalar aunque esta instancia se considerara activa.
+    if (activo && global.apkcWisp && global.apkcWispCargarCAs && global.apkcWispDecision) return;
     global.apkcWisp = {
       version: contrato,
       obtener: (payload) => llamar("obtener", payload),
@@ -69,7 +71,8 @@ export function instalarPuenteWisp({ global, enviar, contrato } = {}) {
     // worker es asíncrona, así que se devuelve la Promise y `wisp.js` la espera antes de enviar
     // `decision`. `revocar` se dispara y no bloquea: el núcleo retira la generación en cuanto llega.
     global.apkcWispDecision = {
-      autorizar: (payload) => llamar("autorizar", payload).then((r) => Number(r && r.decision) || 0),
+      autorizar: (payload) => llamar("autorizar", payload)
+        .then((r) => (r && r.decision == null ? "0" : String(r.decision))),
       revocar: (payload) => llamar("revocar", payload).then(() => undefined),
     };
     activo = true;

@@ -366,18 +366,24 @@ function decisionDelNucleo(global) {
     ? decision : null;
 }
 
+// El token viaja como decimal en texto: `campoUintPuente` lo analiza con ParseUint base 10 de 64
+// bits y un `uint64` no cabe en el número de JavaScript. `BigInt` solo se usa para quitar ceros a
+// la izquierda; nunca se convierte a `Number` en el camino de ida y vuelta.
 function tokenDecision(valor) {
-  const numero = Number(valor);
-  return Number.isSafeInteger(numero) && numero >= 0 ? numero : 0;
+  if (valor == null || valor === "") return "0";
+  const texto = String(valor).trim();
+  if (!/^\d+$/.test(texto)) return "0";
+  try { return BigInt(texto).toString(10); }
+  catch (e) { return "0"; }
 }
 
 function autorizarRelayEnNucleo(relay, global) {
   const decision = decisionDelNucleo(global);
-  if (!decision) return 0;
+  if (!decision) return "0";
   // En la página el global del puente devuelve una Promise (la llamada cruza al worker); en las
-  // pruebas de node el doble responde un número. Se guarda tal cual y `resolverPorWisp` lo espera.
-  try { return decision.autorizar({ relay }); }
-  catch (e) { return 0; }
+  // pruebas de node el doble responde decimal texto. No se disfraza un fallo como token 0: un
+  // `autorizar` que lanza tiene que abortar la resolución antes de tocar el núcleo.
+  return decision.autorizar({ relay });
 }
 
 function revocarRelayEnNucleo(relay, token, global) {
@@ -399,10 +405,11 @@ function revocarRelaysConsentidos(global = globalThis) {
 
 function recordarRelayConsentido(relay, global = globalThis) {
   const texto = String(relay).trim();
-  RELAYS_CONSENTIDOS.add(texto);
   // No se re-autoriza en cada lectura del selector: eso cambiaría la generación vigente mientras
-  // otra resolución ya viaja con el token anterior. Si no hay token guardado, se pide uno nuevo.
+  // otra resolución ya viaja con el token anterior. Si no hay token guardado, se pide uno nuevo,
+  // y solo se marca el relay como consentido cuando esa autorización ha cuajado.
   if (!DECISIONES_WISP.has(texto)) DECISIONES_WISP.set(texto, autorizarRelayEnNucleo(texto, global));
+  RELAYS_CONSENTIDOS.add(texto);
 }
 
 // Sin panel, solo se autorizan los relays locales (loopback o `.local`, que no alcanzan internet
