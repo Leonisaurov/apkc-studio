@@ -86,7 +86,9 @@ falla() { FALLOS=$((FALLOS + 1)); avisa "FALLO: $*"; }
 # Un único preflight para las cuatro ramas de omisión que permitían decir «todo en orden» sin
 # pestaña. Con EXIGIR_PESTANA=0 se conserva el comportamiento antiguo para corridas parciales.
 EXIGIR_PESTANA=${EXIGIR_PESTANA:-1}
-APK_FIXTURE=${APK_FIXTURE:-$(find "$TMP/studio-e2e-java" -name app.apk -path "*/build/*" 2>/dev/null | head -1)}
+# Solo se toma aquí el valor del entorno: con PREFIX nuevo el apk aún no existe y se busca
+# después de sembrar y compilar los fixtures, justo antes del preflight.
+APK_FIXTURE=${APK_FIXTURE:-}
 preflight_pestana() {
   [ "$EXIGIR_PESTANA" = 1 ] || return 0
   faltan=""
@@ -441,6 +443,12 @@ variancia() { # $1 nombre, $2 kotlin (0/1)
 
 variancia java 0
 variancia kotlin 1
+
+# Los fixtures ya están sembrados y compilados: ahora sí aparece el apk aunque el PREFIX sea
+# nuevo. Si el usuario fijó APK_FIXTURE, su valor manda y no se sobrescribe.
+if [ -z "$APK_FIXTURE" ]; then
+  APK_FIXTURE=$(find "$TMP/studio-e2e-java" -name app.apk -path "*/build/*" 2>/dev/null | head -1)
+fi
 
 preflight_pestana
 
