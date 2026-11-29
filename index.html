@@ -517,16 +517,9 @@
             </div>
 
             <div id="marco-previa" class="marco-previa" data-modulo="previa">
-              <div class="modulo-tiradores" aria-hidden="true">
-                <span class="modulo-tirador" data-eje="norte"></span>
-                <span class="modulo-tirador" data-eje="sur"></span>
-                <span class="modulo-tirador" data-eje="este"></span>
-                <span class="modulo-tirador" data-eje="oeste"></span>
-                <span class="modulo-tirador" data-eje="noreste"></span>
-                <span class="modulo-tirador" data-eje="noroeste"></span>
-                <span class="modulo-tirador" data-eje="sureste"></span>
-                <span class="modulo-tirador" data-eje="suroeste"></span>
-              </div>
+              <!-- El marco lo redimensionan sus ocho `.tirador-previa` con ARIA, gobernados por
+                   `PREVIA_PANEL`; duplicar aquí los `.modulo-tirador` genéricos daba dos juegos de
+                   tiradores en los mismos bordes y los genéricos nunca recibían el puntero. -->
               <button class="modulo-asa modulo-asa-flotante" type="button" tabindex="-1"
                       title="Mover el teléfono" aria-label="Mover el teléfono"></button>
               <div id="separador-previa" class="tirador-previa tirador-oeste" data-eje="oeste"
@@ -1266,6 +1259,8 @@
                 </div>
                 <p id="vista-red-estado" class="nota" role="status" aria-live="polite"></p>
                 <div class="previa-marco previa-marco-vista" data-modulo="previa">
+                  <!-- A diferencia del marco del editor, aquí no hay `.tirador-previa`: estos ocho
+                       son el único medio de redimensionar el canvas de la vista Pantalla. -->
                   <div class="modulo-tiradores" aria-hidden="true">
                     <span class="modulo-tirador" data-eje="norte"></span>
                     <span class="modulo-tirador" data-eje="sur"></span>
@@ -1639,6 +1634,11 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 12h16M4 16h16"/></svg>
     </button>
     <span class="previa-flotante-titulo" aria-hidden="true" data-i18n="flotante.titulo">Previa</span>
+    <button id="previa-flotante-en-vez" type="button" title="Usar la miniatura en vez del panel lateral"
+            aria-label="Usar la miniatura en vez del panel lateral" aria-pressed="false"
+            data-i18n-title="flotante.enVez" data-i18n-aria="flotante.enVez">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M14 5v14"/></svg>
+    </button>
     <button id="previa-flotante-restaurar" type="button" title="Restaurar la vista previa flotante"
             aria-label="Restaurar la vista previa flotante" aria-expanded="false" aria-pressed="true" hidden
             data-i18n-title="flotante.restaurar" data-i18n-aria="flotante.restaurar">

@@ -118,34 +118,37 @@ export function cajaRedimensionada(caja, eje, dx, dy, limites) {
 const VISTA_MINIMO = 280;
 
 // Registro de los cinco módulos del editor. Cada entrada describe el contenido existente (que se
-// envuelve, no se clona ni se renombra) y su geometría preferida. No hay dependencias de DOM aquí:
-// `raiz` es un selector guardado como dato, no un `querySelector` ejecutado al importar.
+// envuelve, no se clona ni se renombra) y su geometría preferida. `anchoPropio`/`altoPropio` dicen
+// si el módulo manda su medida (el explorador y las capas flotantes) o si la manda el reparto
+// (el editor y el teléfono, en manos de `PREVIA_PANEL`). `modos` enumera los estados que el CSS
+// implementa de verdad: escribir `data-modo` donde no hay regla es una promesa falsa. Las claves
+// de persistencia y `esperarCaja` no son config del registro: los pasa `previa-panel.js` en `extra`.
 export const MODULOS = {
   explorador: {
     id: "explorador", titulo: "Archivos", raiz: ".lateral",
     anchoPref: 260, altoPref: 240, min: { ancho: 180, alto: 160 },
-    claves: {}, esperarCaja: false,
+    anchoPropio: true, altoPropio: false, modos: [],
   },
   editor: {
     id: "editor", titulo: "Editor", raiz: ".editor",
     anchoPref: 640, altoPref: 420, min: { ancho: 280, alto: 280 },
-    claves: {}, esperarCaja: false,
+    anchoPropio: false, altoPropio: false, modos: [],
   },
   previa: {
     id: "previa", titulo: "Teléfono", raiz: "#marco-previa",
     anchoPref: LADO_POR_DEFECTO, altoPref: 640, min: { ancho: VISTA_MINIMO, alto: 240 },
-    claves: {}, esperarCaja: false,
+    anchoPropio: false, altoPropio: false, modos: [],
   },
   "consola-telefono": {
     id: "consola-telefono", titulo: "Registro y consola del teléfono", raiz: "#previa-inspector",
     anchoPref: ANCHO_POR_DEFECTO, altoPref: LADO_ALTO_MINIMO,
     min: { ancho: LADO_MINIMO, alto: LADO_ALTO_MINIMO },
-    claves: {}, esperarCaja: true,
+    anchoPropio: true, altoPropio: true, modos: MODOS_PANEL,
   },
   compilacion: {
     id: "compilacion", titulo: "Consola de compilación", raiz: "#panel-inferior",
     anchoPref: 640, altoPref: LADO_ALTO_MINIMO * 2, min: { ancho: 280, alto: LADO_ALTO_MINIMO },
-    claves: {}, esperarCaja: false,
+    anchoPropio: false, altoPropio: true, modos: ["libre", "acoplado"],
   },
 };
 
@@ -159,7 +162,11 @@ export function instanciaModulo(tipo, nombre, extra = {}) {
     ...def,
     tipo,
     nombre,
-    estado: extra.estado || estadoInicial(def.id + (nombre ? "/" + nombre : ""), def.z || 40),
+    // `def.z` no está definido en ningún módulo: el respaldo tiene que ser 1, no 40. Con 40 el
+    // CSS ponía los módulos en z-index 80 (banda de diálogos) y el primer `siguienteZ` los bajaba
+    // a 19; con 1 nacen en 41 y solo suben.
+    estado: extra.estado || estadoInicial(def.id + (nombre ? "/" + nombre : ""), def.z || 1,
+      def.anchoPref, def.altoPref),
     ...extra,
   };
 }
@@ -177,10 +184,6 @@ export function siguienteZ(z) {
 // viven en la capa superior del navegador. A diferencia de los módulos, aquí el foco reordena.
 export const Z_FLOTANTE_MIN = 45;
 export const Z_FLOTANTE_MAX = 90;
-export function siguienteZFlotante(z) {
-  const n = Number.isFinite(z) ? Math.round(z) : Z_FLOTANTE_MIN - 1;
-  return n >= Z_FLOTANTE_MAX ? Z_FLOTANTE_MIN : n + 1;
-}
 // Mapa `nombre -> z` con `enfocado` arriba del todo. Reordenar en vez de dejar crecer un
 // contador suelto evita que, al llegar al tope y dar la vuelta, una ventana antigua se quede
 // por encima de la que acaba de recibir el foco. Solo calcula números: no toca el DOM.
@@ -195,14 +198,15 @@ export function ordenZFlotantes(nombres, enfocado) {
 }
 
 // Estado inicial de un módulo. La geometría preferida es pequeña y el modo es flotante.
-export function estadoInicial(id = "", z = 1) {
+export function estadoInicial(id = "", z = 1, ancho = TAMANO_POR_DEFECTO.ancho,
+  alto = TAMANO_POR_DEFECTO.alto) {
   return {
     id,
     modo: "libre",
     borde: BORDE_POR_DEFECTO,
     x: 0, y: 0,
-    ancho: TAMANO_POR_DEFECTO.ancho,
-    alto: TAMANO_POR_DEFECTO.alto,
+    ancho: medidaValida(ancho, ANCHO_MINIMO, ANCHO_MAXIMO, ANCHO_POR_DEFECTO),
+    alto: medidaValida(alto, LADO_ALTO_MINIMO, LADO_ALTO_MINIMO * 4, LADO_ALTO_MINIMO),
     z: Number.isFinite(z) ? Math.round(z) : 1,
     visible: true,
   };

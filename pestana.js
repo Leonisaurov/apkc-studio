@@ -2596,17 +2596,23 @@ export function accionModulo(nodo, accion, instancia) {
   const dato = instancia || MODULOS_DOM.get(nodo) ||
     instanciaModulo(nodo.dataset.modulo, nodo.id || "", { contenedor: () => nodo });
   dato.estado = reducirPanel(dato.estado, accion);
-  if (["acoplado", "libre", "minimizado", "cerrado"].includes(dato.estado.modo)) {
+  // Solo los módulos cuyo CSS implementa el estado escriben `data-modo`/`data-borde`: antes se
+  // escribía en los cinco y en el explorador, el editor y el teléfono no había ninguna regla que
+  // reaccionara, así que la API parecía acoplarlos cuando no pasaba nada.
+  const def = MODULOS[nodo.dataset.modulo];
+  const modos = def && Array.isArray(def.modos) ? def.modos : [];
+  const soporta = modos.includes(dato.estado.modo);
+  if (soporta && ["acoplado", "libre", "minimizado", "cerrado"].includes(dato.estado.modo)) {
     nodo.dataset.modo = dato.estado.modo;
   }
-  if (dato.estado.borde) nodo.dataset.borde = dato.estado.borde;
+  if (soporta && dato.estado.borde) nodo.dataset.borde = dato.estado.borde;
   if (nodo.style && typeof nodo.style.setProperty === "function") {
     nodo.style.setProperty("--z", String(dato.estado.z));
   }
   // La geometría libre se guarda en línea, pero un módulo acoplado la cede al CSS: si `left`,
   // `top`, `height` o `max-height` siguen en línea, el panel acoplado a abajo nace en (0,0) con
   // la altura vieja en vez de pegarse al borde con `position:fixed` (medido en chromium).
-  if (nodo.style && typeof nodo.style.removeProperty === "function") {
+  if (soporta && nodo.style && typeof nodo.style.removeProperty === "function") {
     if (dato.estado.modo === "acoplado") {
       for (const p of ["left", "top", "width", "height", "max-height"]) nodo.style.removeProperty(p);
     } else if (dato.estado.modo === "libre" && tieneGeometriaGuardada(dato) && !esMovil()) {
@@ -2622,7 +2628,7 @@ export function accionModulo(nodo, accion, instancia) {
       }
     }
   }
-  if (["acoplar", "desacoplar", "minimizar", "restaurar", "cerrar"].includes(accion.tipo)) {
+  if (soporta && ["acoplar", "desacoplar", "minimizar", "restaurar", "cerrar"].includes(accion.tipo)) {
     guardarModulo(dato, ["modo", "borde", "z"]);
   }
   return dato.estado;
@@ -2729,6 +2735,13 @@ export function conectarAsaModulo(nodo, instancia) {
     if (typeof asa.setPointerCapture === "function") {
       try { asa.setPointerCapture(e.pointerId); } catch (err) { /* puntero sintético */ }
     }
+    // Los tres listeners se registran al empezar el arrastre y se retiran al soltar: dejarlos
+    // colgados de `window` para toda la sesión era un closure vivo por cada módulo.
+    if (typeof window !== "undefined") {
+      window.addEventListener("pointermove", mover);
+      window.addEventListener("pointerup", soltar);
+      window.addEventListener("pointercancel", soltar);
+    }
     if (e.preventDefault) e.preventDefault();
   });
   const mover = (ev) => {
@@ -2750,6 +2763,11 @@ export function conectarAsaModulo(nodo, instancia) {
     if (ev.preventDefault) ev.preventDefault();
   };
   const soltar = () => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointermove", mover);
+      window.removeEventListener("pointerup", soltar);
+      window.removeEventListener("pointercancel", soltar);
+    }
     if (!arrastre) return;
     arrastre = null;
     if (instancia) {
@@ -2758,11 +2776,6 @@ export function conectarAsaModulo(nodo, instancia) {
       guardarModulo(instancia, ["x", "y"]);
     }
   };
-  if (typeof window !== "undefined") {
-    window.addEventListener("pointermove", mover);
-    window.addEventListener("pointerup", soltar);
-    window.addEventListener("pointercancel", soltar);
-  }
   asa.addEventListener("keydown", (e) => {
     if (!e || typeof e.key !== "string" || e.altKey || e.ctrlKey || e.metaKey) return;
     if (!["Enter", " ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
@@ -2855,8 +2868,9 @@ function montarModulosBasicos() {
     const raw = leerModulo(instancia);
     const estado = instancia.estado;
     nodo.style.setProperty("--z", String(estado.z));
-    if (Object.hasOwn(raw, "modo") && estado.modo) nodo.dataset.modo = estado.modo;
-    if (Object.hasOwn(raw, "borde") && estado.borde) nodo.dataset.borde = estado.borde;
+    const modos = Array.isArray(def.modos) ? def.modos : [];
+    if (Object.hasOwn(raw, "modo") && modos.includes(estado.modo)) nodo.dataset.modo = estado.modo;
+    if (Object.hasOwn(raw, "borde") && modos.includes(estado.modo)) nodo.dataset.borde = estado.borde;
     // Si el módulo se guardó acoplado, su caja la manda el CSS: aplicar aquí la geometría libre
     // en línea dejaría el panel fijo en (0,0) con la altura antigua.
     if (estado.modo !== "acoplado" && !esMovil()) {
@@ -2865,6 +2879,11 @@ function montarModulosBasicos() {
       if (Object.hasOwn(raw, "ancho") && Number.isFinite(estado.ancho)) {
         nodo.style.flex = "0 0 auto";
         nodo.style.width = estado.ancho + "px";
+      } else if (def.anchoPropio) {
+        // El registro deja de ser decoración: el ancho preferido se aplica cuando el módulo es
+        // dueño de su medida (el explorador), no cuando la manda el reparto (editor o teléfono).
+        nodo.style.flex = "0 0 auto";
+        nodo.style.width = def.anchoPref + "px";
       }
       if (Object.hasOwn(raw, "alto") && Number.isFinite(estado.alto)) {
         nodo.style.height = estado.alto + "px";

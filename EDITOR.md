@@ -265,10 +265,11 @@ Preferencias de la ventana, con un solo formato y validadas con lista blanca y `
 (como `temas.js`): `apkc-studio/previa-flotante` (`"activo"`/`"inactivo"`) y
 `apkc-studio/previa-flotante-modo` (`"adicional"`/`"en-vez"`). Sin clave, nace activada en móvil o
 puntero grueso y apagada en escritorio; un valor corrupto cae a ese defecto. La escritura válida
-gana siempre, también al rotar. El modo `"en-vez"` oculta el panel lateral en escritorio sin borrarlo
-del DOM; `#previa-alternar` recupera el modo `"adicional"`. La flotante se auto-minimiza si
-`visualViewport` baja de 480 px y se oculta en `html.modo-telefono`. El aviso de conflicto
-(`#conflicto-aviso`) queda por encima (`z-index: 46`) y la nav móvil (`95`) por encima de la flotante.
+gana siempre, también al rotar. El botón `#previa-flotante-en-vez` conmuta el modo `"en-vez"`, que
+oculta el panel lateral en escritorio sin borrarlo del DOM; en móvil vuelve a `"adicional"` y
+`#previa-alternar` también lo recupera. La flotante se auto-minimiza si `visualViewport` baja de
+480 px y se oculta en `html.modo-telefono`. El aviso de conflicto (`#conflicto-aviso`) queda por
+encima (`z-index: 97`) y la nav móvil (`95`) por encima de la flotante.
 
 `previa-panel.js` es dueño de esta pieza y no importa `pestana.js`: recibe `hospedador`, la carpeta
 del proyecto, `estadoPestana` y `EDITOR` desde `pestana.js` (`crearPreviaPanel`). Así el editor no

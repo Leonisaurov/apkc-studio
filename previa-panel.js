@@ -1635,20 +1635,9 @@ export function crearPreviaPanel({
       if (valor === null || valor === undefined) borrarClave(cv[campo]);
       else guardarClave(cv[campo], valor);
     }
-    // Las claves antiguas se siguen escribiendo: una versión anterior de la página puede leerlas y
-    // la migración queda comprobada en los dos sentidos.
-    guardarClave(f.claves.modo, estado.modo);
-    guardarClave(f.claves.borde, estado.borde);
-    if (Number.isFinite(estado.x)) guardarClave(f.claves.x, estado.x);
-    if (Number.isFinite(estado.y)) guardarClave(f.claves.y, estado.y);
-    if (f.claves.ancho) {
-      if (Number.isFinite(estado.ancho)) guardarClave(f.claves.ancho, estado.ancho);
-      else borrarClave(f.claves.ancho);
-    }
-    if (f.claves.alto) {
-      if (Number.isFinite(estado.alto)) guardarClave(f.claves.alto, estado.alto);
-      else borrarClave(f.claves.alto);
-    }
+    // Solo se escribe la serie versionada, igual que los cinco módulos de `pestana.js`. Las claves
+    // antiguas se leen en `leerFlotante` como migración de un solo uso, pero ya no se escriben:
+    // mantener las dos series era un contrato distinto para la misma idea.
   }
 
   // El alto de la capa libre: el que eligió el usuario o el mínimo (240 px). Antes se caía a
@@ -6650,6 +6639,7 @@ export function crearPreviaPanel({
   function aplicarFlotante(persistir) {
     const nodo = el("previa-flotante");
     const alternar = el("previa-flotante-alternar");
+    const enVez = el("previa-flotante-en-vez");
     const minimizar = el("previa-flotante-minimizar");
     const restaurar = el("previa-flotante-restaurar");
     if (nodo) {
@@ -6662,6 +6652,7 @@ export function crearPreviaPanel({
       alternar.setAttribute("aria-pressed", String(!!flotanteActivo));
       alternar.classList.toggle("activo", !!flotanteActivo);
     }
+    if (enVez) enVez.setAttribute("aria-pressed", String(flotanteModo === "en-vez"));
     if (minimizar) minimizar.setAttribute("aria-pressed", String(!!flotanteMinimizado));
     if (restaurar) {
       restaurar.hidden = !flotanteMinimizado;
@@ -6684,6 +6675,17 @@ export function crearPreviaPanel({
     if (alternar) alternar.addEventListener("click", () => {
       flotanteActivo = !flotanteActivo;
       if (!flotanteActivo) { flotanteMinimizado = false; flotantePorAltura = false; }
+      aplicarFlotante(true);
+    });
+    // El modo «en vez del panel» estaba documentado y persistido pero no tenía control: solo se
+    // podía activar escribiendo la clave a mano. El botón lo conmuta y en móvil vuelve a
+    // «adicional», que es el único modo con sentido cuando no hay panel lateral que ocultar.
+    const enVez = el("previa-flotante-en-vez");
+    if (enVez) enVez.addEventListener("click", () => {
+      flotanteActivo = true;
+      flotanteMinimizado = false;
+      flotantePorAltura = false;
+      flotanteModo = flotanteModo === "en-vez" || esMovilPrevia() ? "adicional" : "en-vez";
       aplicarFlotante(true);
     });
     const cerrar = el("previa-flotante-cerrar");

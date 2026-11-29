@@ -2819,12 +2819,12 @@ pre {
 
 .panel-inferior {
   flex: 0 0 auto;
-  /* §343: antes `34vh` fijo; ahora manda la geometría del módulo `compilacion` (480 px). El tope
-     deja alto al editor en ventanas bajas: con 55dvh a 1000x520 el render caía a 73 px y el canvas
-     se dibujaba fuera de la caja recortada. El cuerpo ya tiene su propio desplazamiento. */
-  height: var(--modulo-alto, 480px);
+  /* §343: antes `34vh` fijo; ahora manda la geometría del módulo `compilacion`, pero el mismo
+     `min()` limita `height` y `max-height`: declarar 480 px y dejar un `max-height` de 272 px era
+     contradecirse. El tope deja alto al editor en ventanas bajas y el cuerpo ya se desplaza. */
+  height: min(var(--modulo-alto, 480px), 34dvh);
   min-height: 11rem;
-  max-height: min(34dvh, 300px);
+  max-height: min(var(--modulo-alto, 480px), 34dvh);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -3167,7 +3167,8 @@ pre {
   .area { grid-column: 2; grid-row: 2; }
   .vista:not(.vista-editor) { padding: 16px 16px 44px; }
   .editor-tab { max-width: 22ch; }
-  .panel-inferior { height: var(--modulo-alto, 42dvh); }
+  /* En móvil el módulo no puede imponer sus 480 px de escritorio: el tope de la pantalla gana. */
+  .panel-inferior { height: min(var(--modulo-alto, 42dvh), 42dvh); max-height: 42dvh; }
   /* en táctil la vista previa pasa debajo del editor: sin tiradores que arrastrar y con aviso */
   .editor-fila { flex-direction: column; }
   .tirador-previa { display: none; }

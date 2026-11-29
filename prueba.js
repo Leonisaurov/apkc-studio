@@ -3080,17 +3080,21 @@ if (instanciaZ.estado.z !== 19 || nodoPanel.style.getPropertyValue("--z") !== "1
   mal("subirModulo no topa en 19 ni persiste --z: " + JSON.stringify(instanciaZ.estado));
 }
 
-// Acoplar/Soltar y la zona destino usan el reducer con los cinco ids de MODULOS.
+// Acoplar/Soltar usa el reducer con los cinco ids, pero `data-modo` solo se escribe donde el CSS
+// implementa el estado: el explorador, el editor y el teléfono no tienen regla que reaccione.
 for (const id of Object.keys(paneles.MODULOS)) {
   const nodo = nodoDomFalso({ id, datos: { modulo: id } });
   const instancia = paneles.instanciaModulo(id, "");
+  const soporta = Array.isArray(paneles.MODULOS[id].modos) && paneles.MODULOS[id].modos.length > 0;
   const acoplado = pestanaMod.accionModulo(nodo, { tipo: "acoplar", borde: "abajo" }, instancia);
-  if (!acoplado || acoplado.modo !== "acoplado" || nodo.dataset.modo !== "acoplado") {
-    mal(`acoplar no aplica el reducer al módulo ${id}`);
+  if (!acoplado || acoplado.modo !== "acoplado" ||
+      (soporta ? nodo.dataset.modo !== "acoplado" : nodo.dataset.modo === "acoplado")) {
+    mal(`acoplar no aplica el reducer al módulo ${id} (soporta CSS: ${soporta})`);
   }
   const suelto = pestanaMod.accionModulo(nodo, { tipo: "desacoplar" }, instancia);
-  if (!suelto || suelto.modo !== "libre" || nodo.dataset.modo !== "libre") {
-    mal(`desacoplar no aplica el reducer al módulo ${id}`);
+  if (!suelto || suelto.modo !== "libre" ||
+      (soporta ? nodo.dataset.modo !== "libre" : nodo.dataset.modo === "libre")) {
+    mal(`desacoplar no aplica el reducer al módulo ${id} (soporta CSS: ${soporta})`);
   }
 }
 if (!/id="panel-inferior-acoplar"/.test(html) || !/data-destino-acople="abajo"/.test(html)) {
@@ -3125,6 +3129,55 @@ if (!/dato\.estado\.modo === "acoplado"[\s\S]{0,240}removeProperty/.test(pestana
 }
 if (!/modo === "libre" && tieneGeometriaGuardada\(dato\)/.test(pestana)) {
   mal("al soltar sin geometría guardada se aplican 340×240 y se encoge el panel");
+}
+
+// Segunda pasada: lo que funcionaba pero estaba mal configurado o era configuración muerta.
+const instanciaExplorador = paneles.instanciaModulo("explorador", "");
+if (instanciaExplorador.estado.z !== 1 || instanciaExplorador.estado.ancho !== 260 ||
+    instanciaExplorador.estado.alto !== 240) {
+  mal("los módulos no nacen en z 1 ni con el ancho/alto que declara el registro: " +
+    JSON.stringify(instanciaExplorador.estado));
+}
+if (/def\.z \|\| 40/.test(fuentePaneles)) {
+  mal("el inicializador sigue poniendo z 40 y los módulos arrancan en la banda de diálogos");
+}
+if (typeof paneles.siguienteZFlotante === "function" || /siguienteZFlotante/.test(fuentePaneles)) {
+  mal("siguienteZFlotante sigue exportada sin que nadie la llame");
+}
+for (const id of Object.keys(paneles.MODULOS)) {
+  const def = paneles.MODULOS[id];
+  if (Object.hasOwn(def, "claves") || Object.hasOwn(def, "esperarCaja")) {
+    mal(`el registro ${id} sigue declarando claves/esperarCaja que solo usa previa-panel.js`);
+  }
+  if (!Array.isArray(def.modos) || typeof def.anchoPropio !== "boolean" ||
+      typeof def.altoPropio !== "boolean") {
+    mal(`el registro ${id} no declara los modos ni la propiedad de sus medidas`);
+  }
+}
+if (paneles.MODULOS.explorador.modos.length || !paneles.MODULOS.compilacion.modos.includes("acoplado")) {
+  mal("los modos declarados no distinguen el panel acoplable del explorador");
+}
+if (!/def\.anchoPropio/.test(pestana) || !/def\.anchoPref/.test(pestana)) {
+  mal("el ancho preferido del registro no se aplica al módulo que es dueño de su medida");
+}
+if (!/removeEventListener\("pointermove", mover\)/.test(bloqueAsaArreglado)) {
+  mal("el asa deja los listeners de window colgados toda la sesión");
+}
+const bloqueMarco = (html.match(/<div id="marco-previa"[\s\S]*?separador-previa/) || [])[0] || "";
+if (/<span class="modulo-tirador"/.test(bloqueMarco)) {
+  mal("#marco-previa repite los tiradores genéricos sobre los ocho .tirador-previa con ARIA");
+}
+if (!/id="previa-flotante-en-vez"/.test(html) ||
+    !/flotanteModo === "en-vez"/.test(fuentePreviaEstado)) {
+  mal("el modo en-vez sigue documentado y persistido pero sin control en la página");
+}
+if (/guardarClave\(f\.claves\.(modo|borde|x|y)/.test(fuentePreviaEstado)) {
+  mal("las capas flotantes siguen escribiendo las claves antiguas además de las versionadas");
+}
+const fuenteIdioma = fs.readFileSync(path.join(__dirname, "idioma.js"), "utf8");
+if (!/id="previa-flotante-en-vez"[^>]*data-i18n-title="flotante.enVez"[^>]*data-i18n-aria="flotante.enVez"/.test(html) ||
+    (fuenteIdioma.match(/"flotante\.enVez"/g) || []).length < 2) {
+  mal("el botón en-vez no está traducido en los dos diccionarios de idioma");
 }
 
 // En las capas flotantes, traer al frente no es solo cosa del asa: botones, teclado y primera
@@ -4695,8 +4748,10 @@ const ejesModulo = [...html.matchAll(/data-eje="([^"]+)"/g)].map((m) => m[1]);
 for (const eje of ["norte", "sur", "este", "oeste", "noreste", "noroeste", "sureste", "suroeste"]) {
   if (!ejesModulo.includes(eje)) mal(`falta el tirador ${eje} del módulo compilacion`);
 }
-if (/height: 34vh/.test(fuenteEstilo) || !/height: var\(--modulo-alto/.test(fuenteEstilo)) {
-  mal("style.css no sustituye el alto fijo del panel inferior por la geometría del módulo");
+if (/height: 34vh/.test(fuenteEstilo) ||
+    !/height:\s*min\(var\(--modulo-alto[^;]*\).*?\);/s.test(fuenteEstilo) ||
+    !/max-height:\s*min\(var\(--modulo-alto[^;]*\).*?\);/s.test(fuenteEstilo)) {
+  mal("style.css no alinea el alto del panel inferior con la geometría del módulo");
 }
 if (!/aplicarModuloCompilacion/.test(pestana)) {
   mal("pestana.js no aplica la geometría del módulo al panel inferior");
