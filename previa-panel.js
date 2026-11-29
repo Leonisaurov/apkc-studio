@@ -4341,14 +4341,16 @@ export function crearPreviaPanel({
   // Cerrar es perder el foco, no descartar lo tecleado: si quedaba una escritura aplazada se entrega
   // antes. El campo se oculta y se le quita el foco; `focoTexto` se limpia ANTES del `blur` para que
   // el manejador no vuelva a entrar aquí.
-  function cerrarCampoTexto(entregar = true) {
+  async function cerrarCampoTexto(entregar = true) {
     if (!campoTexto || !focoTexto) return;
     if (temporizadorEscritura) {
       clearTimeout(temporizadorEscritura);
       temporizadorEscritura = 0;
       // un reinicio o un apagado descarta la escritura pendiente: entregarla ejecutaría `--escribir`
-      // sobre una apk que ya no es la que hay en pantalla
-      if (entregar) escribirAhora();
+      // sobre una apk que ya no es la que hay en pantalla. La escritura es asíncrona: hay que
+      // esperar a que el intérprete publique el modelo con `textoDinamico` antes de repintar,
+      // porque si no el canvas se queda con el modelo anterior y muestra solo la pista.
+      if (entregar) await escribirAhora();
     }
     const activo = typeof document !== "undefined" && document.activeElement === campoTexto;
     campoTexto.hidden = true;
@@ -4431,12 +4433,14 @@ export function crearPreviaPanel({
       focoTexto.valor = campo.value;
       programarEscritura();
     });
-    campo.addEventListener("keydown", (e) => {
+    campo.addEventListener("keydown", async (e) => {
       if (!focoTexto) return;
       if (e.key === "Enter") {
         e.preventDefault();
         if (temporizadorEscritura) { clearTimeout(temporizadorEscritura); temporizadorEscritura = 0; }
-        escribirAhora();
+        // Enter entrega el texto pendiente y espera al modelo nuevo antes de seguir: en la app
+        // real Enter abre el menú de desbordamiento, así que no se modela `onEditorAction`.
+        await escribirAhora();
       } else if (e.key === "Escape") {
         e.preventDefault();
         cerrarCampoTexto();
@@ -4781,22 +4785,43 @@ export function crearPreviaPanel({
     return espacio && espacio.alto > 0 && altoDp > 0 ? espacio.alto / altoDp : 1;
   }
 
+  // Copia de cada nodo (con `hijos` propio) para apartar el texto del `<input>` sin tocar la copia
+  // escalada que `modeloParaFramebuffer` reutiliza en el repintado siguiente. Los objetos que no
+  // son hijos se comparten: solo se quita la clave `textoDinamico` del nodo copiado.
+  function clonarArbolParaTexto(nodo) {
+    if (!nodo || typeof nodo !== "object") return nodo;
+    const copia = { ...nodo };
+    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(clonarArbolParaTexto);
+    return copia;
+  }
+
+  // `pintarModelo` vuelve a aplicar las capturas `TextView.setText` sobre `textoDinamico`. La del
+  // EditText es anterior al tecleo: si se reaplica, el pintor ve cadena vacía y dibuja la pista en
+  // vez de lo escrito. Se aparta SOLO en la copia que se entrega al pintor, nunca en el modelo
+  // publicado por el intérprete, que conserva la captura del usuario como evidencia.
+  function capturasSinTecleo(modelo) {
+    if (!modelo || !modelo.ejecucion || !Array.isArray(modelo.ejecucion.capturas) ||
+        !textosEscritos.size) return modelo;
+    return { ...modelo, ejecucion: { ...modelo.ejecucion,
+      capturas: modelo.ejecucion.capturas.filter((c) =>
+        !(c && c.origen === "TextView.setText" && textosEscritos.has(String(c.idRef || "")))) } };
+  }
+
   function modeloDelEmulador() {
     const modelo = modeloActual();
     if (!modelo) return null;
     const escalado = modeloParaFramebuffer(modelo, pantalla.ancho, pantalla.alto);
-    // Mientras el `<input>` tiene el foco, el `textoDinamico` del nodo enfocado se vería dos veces:
-    // una en el canvas y otra dentro del campo. Se quita SOLO en esta copia escalada (en memoria),
-    // nunca en el modelo de la ejecución: al cerrar el campo el siguiente pintado lo vuelve a leer
-    // de ahí. Sin Editor.cambiar() ni OPFS.
+    // El `textoDinamico` es estado de la ejecución: al cerrar el campo el pintor lo necesita para
+    // dibujar lo tecleado. La copia escalada se comparte con el hit-test, así que se clona antes
+    // de apartar el texto del `<input>` que tiene el foco.
     if (focoTexto && escalado) {
-      for (const { nodo } of nodosAplanados(escalado)) {
-        if (nodo && nodo.idRef === focoTexto.idRef && esEditableTexto(nodo.tipo)) {
-          delete nodo.textoDinamico;
-        }
+      const copia = clonarArbolParaTexto(escalado);
+      for (const { nodo } of nodosAplanados(copia)) {
+        if (nodo && nodo.idRef === focoTexto.idRef && esEditableTexto(nodo.tipo)) delete nodo.textoDinamico;
       }
+      return capturasSinTecleo(copia);
     }
-    return escalado;
+    return capturasSinTecleo(escalado);
   }
 
   function pintarRender(motivo) {
