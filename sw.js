@@ -21,9 +21,13 @@ const CABECERAS = {
 // Las respuestas que vienen de Cache no traen las cabeceras que pusimos al guardarlas: se añaden
 // siempre al servir, no al cachear. Las peticiones de otro origen se descartan antes (no se pueden
 // reescribir respuestas opacas), y la página no hace ninguna (regla 4 del repo).
+// El host puede servir `/apkc.wasm.gz` con `content-encoding: gzip`: si esa cabecera se copia a una
+// respuesta ya descomprimida al guardarla, el navegador intenta descomprimir dos veces y el wasm
+// llega truncado. `content-length` y `etag` describen el fichero del host, no la copia de Cache.
 function conCabeceras(respuesta) {
   if (!respuesta) return respuesta;
   const cabeceras = new Headers(respuesta.headers);
+  for (const nombre of ["content-encoding", "content-length", "etag"]) cabeceras.delete(nombre);
   for (const [nombre, valor] of Object.entries(CABECERAS)) cabeceras.set(nombre, valor);
   return new Response(respuesta.body, {
     status: respuesta.status, statusText: respuesta.statusText, headers: cabeceras,
@@ -34,6 +38,50 @@ function conCabeceras(respuesta) {
 // Antes el `.catch(() => {})` se lo tragaba sin dejar rastro; ahora queda en la consola del SW.
 function falloSilencioso(contexto, e) {
   console.warn("[apkc-sw] " + contexto + ": " + (e && e.message ? e.message : e));
+}
+
+// Integridad del par wasm/gz ANTES de meterlo en Cache. Sin manifiesto no se cachea: una copia
+// truncada servida por cache-first es peor que no tener copia, porque el worker la descarta y
+// tiene que bajar de la red de todos modos. La huella se calcula en un clon para no consumir el
+// cuerpo que se entrega al navegador ni el que se guarda.
+let promesaManifiesto = null;
+function leerManifiesto() {
+  if (!promesaManifiesto) {
+    promesaManifiesto = fetch(new URL("./wasm-manifest.json", self.location.href).href,
+      { cache: "no-store" })
+      .then((r) => r.ok ? r.json() : null)
+      .catch((e) => { falloSilencioso("leer wasm-manifest.json", e); return null; });
+  }
+  return promesaManifiesto;
+}
+async function huella256(bytes) {
+  if (!self.crypto || !self.crypto.subtle) return null;
+  const resumen = await self.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(resumen)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function tipoWasm(ruta) {
+  if (/\/apkc\.wasm\.gz$/.test(ruta)) return "gz";
+  if (/\/apkc\.wasm$/.test(ruta)) return "plano";
+  return null;
+}
+async function cacheable(respuesta, ruta) {
+  const tipo = tipoWasm(ruta);
+  if (!tipo) return true;
+  const manifiesto = await leerManifiesto();
+  if (!manifiesto) return false;
+  const bytes = tipo === "gz" ? manifiesto.gzBytes : manifiesto.bytes;
+  const sha = tipo === "gz" ? manifiesto.gzSha256 : manifiesto.sha256;
+  if (!Number.isInteger(bytes) || !sha) return false;
+  try {
+    const paraMedir = respuesta.clone();
+    const contenido = await paraMedir.arrayBuffer();
+    if (contenido.byteLength !== bytes) return false;
+    const huella = await huella256(contenido);
+    return !!huella && huella === sha;
+  } catch (e) {
+    falloSilencioso("validar " + ruta, e);
+    return false;
+  }
 }
 
 // La versión del cache lleva fecha (apkc-studio-2026-11-22-...). Compararlas como texto pone
@@ -103,7 +151,7 @@ self.addEventListener("install", (evento) => {
       // estático que falte no rompe la instalación: solo se guarda si la red respondió bien.
       try {
         const respuesta = await fetch(ruta);
-        if (respuesta.ok) await cache.put(ruta, respuesta);
+        if (respuesta.ok && await cacheable(respuesta, ruta)) await cache.put(ruta, respuesta);
       } catch (e) {
         falloSilencioso("precachear " + ruta, e);
       }
@@ -169,8 +217,8 @@ self.addEventListener("fetch", (evento) => {
   evento.respondWith(
     caches.match(peticion, { ignoreSearch: true }).then((cacheada) => {
       if (cacheada) return conCabeceras(cacheada);
-      return fetch(peticion).then((respuesta) => {
-        if (respuesta && respuesta.ok) {
+      return fetch(peticion).then(async (respuesta) => {
+        if (respuesta && respuesta.ok && await cacheable(respuesta, url.pathname)) {
           const copia = respuesta.clone();
           caches.open(CACHE).then((cache) => cache.put(peticion, copia))
             .catch((e) => falloSilencioso("guardar en caché una respuesta de la red", e));

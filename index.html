@@ -54,29 +54,57 @@
     // Marca alternativa: si el SW no llega a controlar antes del tope, se recarga igual (una sola
     // vez) pero la segunda carga puede decir por qué sigue sin aislarse, sin volver a recargar.
     var CLAVE_CONTROL = "apkc-coi-sin-controlador";
+    // Segunda marca, versionada: un despliegue nuevo puede recuperar una pestaña que arrastra la
+    // marca del sitio anterior, porque la navegación intermedia se sirve sin COOP/COEP. Solo se
+    // pone una vez por versión, así que una segunda recarga nunca entra en bucle.
+    var CLAVE_VERSION = "apkc-coi-reintento-2-__APKC_VERSION__";
     var TOPE_CONTROL = 5000;
     var yaRecargo = false;
-    try { yaRecargo = sessionStorage.getItem(CLAVE) === "1"; } catch (e) { /* */ }
+    var reintentoVersion = false;
+    try {
+      yaRecargo = sessionStorage.getItem(CLAVE) === "1";
+      reintentoVersion = sessionStorage.getItem(CLAVE_VERSION) === "1";
+    } catch (e) { /* */ }
+    function retirarVelo() { document.documentElement.classList.remove("apkc-aislando"); }
+    function mostrarReintento() {
+      document.documentElement.style.setProperty("--texto-preparacion", '"Reintentando aislamiento…"');
+    }
+    var avisoPuesto = false;
+    function mostrarAviso(detalle) {
+      if (avisoPuesto) return;
+      avisoPuesto = true;
+      clearTimeout(temporizadorSeguridad);
+      clearInterval(contador);
+      retirarVelo();
+      function pintar() {
+        var aviso = document.createElement("p");
+        aviso.className = "sin-js";
+        aviso.textContent = "Este navegador no consiguió aislar el origen (COOP/COEP): apkc necesita crossOriginIsolated para usar OPFS." +
+          (detalle ? " " + detalle : "") +
+          " Prueba con Chromium o sirve la página con esas cabeceras.";
+        document.body.prepend(aviso);
+      }
+      if (document.body) pintar();
+      else document.addEventListener("DOMContentLoaded", pintar);
+    }
+    // Ninguna página se queda invisible sin explicación: si el aislamiento no llega, el velo se
+    // retira solo y se dice por qué. Las recargas cortas conservan el velo para no destellar una
+    // interfaz que todavía no puede abrir OPFS.
+    var temporizadorSeguridad = setTimeout(function () {
+      var sinControl = false;
+      try { sinControl = sessionStorage.getItem(CLAVE_CONTROL) === "1"; } catch (e) { /* */ }
+      mostrarAviso(sinControl
+        ? "El service worker no llegó a controlar la página antes de la recarga."
+        : "El service worker no controló la página a tiempo.");
+    }, 8000);
     // No se borra la marca al recargar: es la prueba de que este origen ya pasó por el SW. Si el
     // navegador no la respetara, el aviso de abajo lo dice en vez de recargar en bucle. La marca
     // alternativa sí se limpia cuando el origen ya está aislado: ya no describe este arranque.
     if (crossOriginIsolated) {
+      clearTimeout(temporizadorSeguridad);
+      clearInterval(contador);
       try { sessionStorage.removeItem(CLAVE_CONTROL); } catch (e) { /* */ }
-      document.documentElement.classList.remove("apkc-aislando");
-      return;
-    }
-    if (yaRecargo) {
-      document.addEventListener("DOMContentLoaded", function () {
-        document.documentElement.classList.remove("apkc-aislando");
-        var sinControl = false;
-        try { sinControl = sessionStorage.getItem(CLAVE_CONTROL) === "1"; } catch (e) { /* */ }
-        var aviso = document.createElement("p");
-        aviso.className = "sin-js";
-        aviso.textContent = "Este navegador no consiguió aislar el origen (COOP/COEP): apkc necesita crossOriginIsolated para usar OPFS." +
-          (sinControl ? " El service worker no llegó a controlar la página antes de la recarga." : "") +
-          " Prueba con Chromium o sirve la página con esas cabeceras.";
-        document.body.prepend(aviso);
-      });
+      retirarVelo();
       return;
     }
     // El meta CSP ya aplica en esta primera carga y `register` exige TrustedScriptURL. Esta
@@ -115,21 +143,40 @@
         navigator.serviceWorker.addEventListener("controllerchange", alCambiar);
       });
     }
-    navigator.serviceWorker
-      .register(urlSw, { scope: "./", updateViaCache: "none" })
-      .then(function () { return navigator.serviceWorker.ready; })
-      .then(esperarControlador)
-      .then(function (conControlador) {
-        try {
-          sessionStorage.setItem(CLAVE, "1");
-          if (!conControlador) sessionStorage.setItem(CLAVE_CONTROL, "1");
-        } catch (e) { /* */ }
-        location.reload();
-      })
-      .catch(function (e) {
-        document.documentElement.classList.remove("apkc-aislando");
-        console.warn("no se pudo aislar el origen:", e && e.message ? e.message : e);
-      });
+    function registrarYRecargar() {
+      mostrarReintento();
+      navigator.serviceWorker
+        .register(urlSw, { scope: "./", updateViaCache: "none" })
+        .then(function () { return navigator.serviceWorker.ready; })
+        .then(esperarControlador)
+        .then(function (conControlador) {
+          try {
+            sessionStorage.setItem(CLAVE, "1");
+            sessionStorage.setItem(CLAVE_VERSION, "1");
+            if (!conControlador) sessionStorage.setItem(CLAVE_CONTROL, "1");
+          } catch (e) { /* */ }
+          location.reload();
+        })
+        .catch(function (e) {
+          mostrarAviso("No se pudo registrar el service worker: " + (e && e.message ? e.message : e));
+          console.warn("no se pudo aislar el origen:", e && e.message ? e.message : e);
+        });
+    }
+    if (yaRecargo) {
+      if (!reintentoVersion) {
+        // Marca vieja de otra versión: una recarga más con el SW de esta. La marca versionada se
+        // escribe ANTES de recargar para que la carga siguiente no repita el reintento.
+        try { sessionStorage.setItem(CLAVE_VERSION, "1"); } catch (e) { /* */ }
+        registrarYRecargar();
+        return;
+      }
+      var sinControl = false;
+      try { sinControl = sessionStorage.getItem(CLAVE_CONTROL) === "1"; } catch (e) { /* */ }
+      mostrarAviso(sinControl
+        ? "El service worker no llegó a controlar la página antes de la recarga." : "");
+      return;
+    }
+    registrarYRecargar();
   })();
 </script>
 <link rel="stylesheet" href="style.css">

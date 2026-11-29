@@ -320,6 +320,30 @@ async function ejecutar(argv, env, idSesion) {
       }
       return true;
     };
+    // Una copia no íntegra se borra de TODAS las cachés, no solo de la activa: `caches.match`
+    // busca en todas y una versión anterior podría seguir sirviendo los mismos bytes malos.
+    // En node no hay `caches`; el reintento directo sigue disponible aunque no haya borrado.
+    const borrarCopia = async (ruta) => {
+      if (typeof caches === "undefined" || !caches || typeof caches.keys !== "function") return;
+      try {
+        const base = typeof self !== "undefined" && self.location ? self.location.href
+          : (typeof location !== "undefined" ? location.href : null);
+        if (!base) return;
+        const objetivo = new URL(ruta, base).pathname;
+        const claves = await caches.keys();
+        for (const clave of claves) {
+          try {
+            const c = await caches.open(clave);
+            const entradas = await c.keys();
+            for (const req of entradas) {
+              try {
+                if (new URL(req.url).pathname === objetivo) await c.delete(req);
+              } catch (e) { /* entrada no legible */ }
+            }
+          } catch (e) { /* caché inaccesible */ }
+        }
+      } catch (e) { /* sin cachés en este contexto */ }
+    };
     const descomprime = async (gz) => {
       if (typeof DecompressionStream !== "function") return null;
       const llano = new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -331,14 +355,21 @@ async function ejecutar(argv, env, idSesion) {
       bytesModule = c;
       return true;
     };
-    const entero = async (ruta, comprimido) => {
+    const entero = async (ruta, comprimido, directo) => {
       try {
-        const r = await fetch(ruta);
+        // `?directo=` obliga al SW a ir a la red: la copia cacheada puede estar truncada y un
+        // `caches.match(..., { ignoreSearch: true })` la devolvería aunque la URL lleve otra query.
+        const url = directo ? ruta + "?directo=" + Date.now() : ruta;
+        const r = await fetch(url);
         if (!r.ok) return false;
         const b = new Uint8Array(await r.arrayBuffer());
-        const cl = Number(r.headers.get("content-length") || 0);
-        if (cl && b.length !== cl) return false;
-        return comprimido ? pruebaGz(b) : (await íntegro(b) ? (bytesModule = b, true) : false);
+        const bien = comprimido ? await pruebaGz(b) : await íntegro(b);
+        if (!bien) {
+          await borrarCopia(ruta);
+          return false;
+        }
+        if (!comprimido) bytesModule = b;
+        return true;
       } catch (e) {
         console.warn("no se pudo cargar", ruta + ":", e && e.message ? e.message : e);
         return false;
@@ -374,14 +405,19 @@ async function ejecutar(argv, env, idSesion) {
       return true;
     };
 
-    if (!await entero("/apkc.wasm.gz", true)) {
-      if (!manifest || !manifest.gzBytes || !await porRangos("/apkc.wasm.gz", manifest.gzBytes, true)) {
-        if (!await entero("/apkc.wasm", false)) {
-          if (!manifest || !manifest.bytes || !await porRangos("/apkc.wasm", manifest.bytes, false)) {
-            throw new Error("no se pudo bajar un apkc.wasm íntegro: usa Reparar caché en Ajustes o recarga con Ctrl+Mayús+R");
-          }
-        }
-      }
+    // Orden: copia normal, descarga COMPLETA forzando la red, reconstrucción por trozos; primero el
+    // gz y después el sin comprimir. El mensaje final se conserva como último recurso.
+    const caminos = [
+      { ruta: "/apkc.wasm.gz", comprimido: true, total: manifest && manifest.gzBytes },
+      { ruta: "/apkc.wasm", comprimido: false, total: manifest && manifest.bytes },
+    ];
+    for (const camino of caminos) {
+      if (await entero(camino.ruta, camino.comprimido)) break;
+      if (await entero(camino.ruta, camino.comprimido, true)) break;
+      if (camino.total && await porRangos(camino.ruta, camino.total, camino.comprimido)) break;
+    }
+    if (!bytesModule) {
+      throw new Error("no se pudo bajar un apkc.wasm íntegro: usa Reparar caché en Ajustes o recarga con Ctrl+Mayús+R");
     }
     if (recuperadoPorTrozos) {
       postMessage({ tipo: "aviso", texto: "apkc.wasm se reconstruyó por trozos: la copia guardada estaba incompleta." });

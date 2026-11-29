@@ -245,6 +245,9 @@ const CABECERAS = {
 function conCabeceras(respuesta) {
   if (!respuesta) return respuesta;
   const cabeceras = new Headers(respuesta.headers);
+  // Mismo recorte que sw.js: una cabecera content-encoding: gzip en una copia ya descomprimida
+  // haría que el navegador volviera a descomprimir el wasm y lo diera por truncado.
+  for (const nombre of ["content-encoding", "content-length", "etag"]) cabeceras.delete(nombre);
   for (const nombre of Object.keys(CABECERAS)) cabeceras.set(nombre, CABECERAS[nombre]);
   return new Response(respuesta.body, {
     status: respuesta.status, statusText: respuesta.statusText, headers: cabeceras,

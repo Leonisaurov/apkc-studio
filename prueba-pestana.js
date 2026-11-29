@@ -11,6 +11,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import * as gates from "./wisp-gates.js";
 import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 
@@ -86,6 +87,18 @@ if (await puertoOcupado(Number(CDP))) falta("el puerto CDP " + CDP + " ya está 
   const SITIO_PRUEBA = path.join(TMP, "pestana-sitio");
   fs.rmSync(SITIO_PRUEBA, { recursive: true, force: true });
   fs.cpSync(__dirname, SITIO_PRUEBA, { recursive: true });
+  // El gz y su manifiesto se generan como los genera tools/sitio.sh al publicar. Sin esta copia el
+  // worker nunca guardaría un gz en Cache y las dos pruebas nuevas de abajo no tendrían nada que
+  // falsar: el binario stdin es el mismo que se sirve en /apkc.wasm.
+  const bytesWasm = fs.readFileSync(WASM);
+  const bytesGz = gzipSync(bytesWasm, { level: 9 });
+  fs.writeFileSync(path.join(SITIO_PRUEBA, "apkc.wasm.gz"), bytesGz);
+  fs.writeFileSync(path.join(SITIO_PRUEBA, "wasm-manifest.json"), JSON.stringify({
+    bytes: bytesWasm.length,
+    sha256: createHash("sha256").update(bytesWasm).digest("hex"),
+    gzBytes: bytesGz.length,
+    gzSha256: createHash("sha256").update(bytesGz).digest("hex"),
+  }));
   const depFalso = Buffer.concat([Buffer.from("PK\u0003\u0004", "binary"), Buffer.alloc(2048, 0x41)]);
   depFalso.write("prueba de dependencias de apkc studio", 4, "utf8");
   const hashDepFalso = createHash("sha256").update(depFalso).digest("hex");
@@ -289,7 +302,12 @@ async function conductor() {
   sesiones.set("", { tipo: "page", red: redPagina && redPagina.error ? "no" : "sí" });
   await exec("Runtime.enable");
   for (let i = 0; i < 60; i++) {
-    try { if (await evaluar("!!document.getElementById('codigo') && typeof correr === 'function'")) break; } catch (e) { /* */ }
+    // En modo host estático (SIN_CABECERAS) el módulo carga antes de que el SW aísle: esperar al
+    // aislamiento aquí evita medir la primera navegación, que todavía no tiene COOP/COEP.
+    const listo = process.env.SIN_CABECERAS
+      ? "!!document.getElementById('codigo') && typeof correr === 'function' && crossOriginIsolated === true"
+      : "!!document.getElementById('codigo') && typeof correr === 'function'";
+    try { if (await evaluar(listo)) break; } catch (e) { /* */ }
     await esperar(300);
   }
   return { exec, evaluar, ws, peticiones, webSockets, cobertura };
@@ -6979,6 +6997,63 @@ async function conductor() {
   } catch (e) {
     console.log("  incierto: z calculado y caja del inspector requieren CDP: " +
       (e && e.message || e));
+  }
+
+  // El worker sirve el gz desde Cache sin las cabeceras del host: `content-encoding: gzip` en una
+  // copia ya descomprimida era lo que hacía llegar el wasm truncado al compilador.
+  const gzServido = await evaluar(`(async () => {
+    const r = await fetch("/apkc.wasm.gz");
+    const b = new Uint8Array(await r.arrayBuffer());
+    const h = await crypto.subtle.digest("SHA-256", b);
+    const sha = Array.from(new Uint8Array(h)).map((x) => x.toString(16).padStart(2, "0")).join("");
+    const m = await fetch("/wasm-manifest.json").then((x) => x.json());
+    return { estado: r.status, codificacion: r.headers.get("content-encoding"),
+      longitud: r.headers.get("content-length"), bytes: b.length, sha, m };
+  })()`);
+  comprueba("el SW sirve /apkc.wasm.gz sin content-encoding y con el SHA del manifiesto",
+    gzServido.estado === 200 && gzServido.codificacion === null &&
+      gzServido.longitud === null && gzServido.bytes === gzServido.m.gzBytes &&
+      gzServido.sha === gzServido.m.gzSha256,
+    JSON.stringify(gzServido).slice(0, 240));
+
+  // Solo con SIN_CABECERAS=1 el servidor se comporta como el host publicado: una recarga que salta
+  // el SW deja la página sin COOP/COEP. Con una copia del gz envenenada, el velo no puede quedarse
+  // para siempre: tiene que retirarse y explicar por qué, incluso aunque falte el aislamiento.
+  if (process.env.SIN_CABECERAS) {
+    const envenenado = await evaluar(`(async () => {
+      for (const clave of await caches.keys()) {
+        const cache = await caches.open(clave);
+        for (const req of await cache.keys()) {
+          if (new URL(req.url).pathname !== "/apkc.wasm.gz") continue;
+          const guardada = await cache.match(req);
+          const b = new Uint8Array(await guardada.arrayBuffer());
+          for (let i = 0; i < 3; i++) b[b.length - 1 - i] ^= 0xff;
+          await cache.put(req, new Response(b, { headers: { "Content-Type": "application/octet-stream" } }));
+          return true;
+        }
+      }
+      return false;
+    })()`);
+    comprueba("se envenenó la copia del gz guardada por el SW", envenenado === true,
+      String(envenenado));
+    await exec("Page.reload", { ignoreCache: true });
+    let velo = null;
+    for (let i = 0; i < 40; i++) {
+      await esperar(300);
+      const sondeo = await exec("Runtime.evaluate", {
+        expression: `JSON.stringify({
+          aislada: crossOriginIsolated,
+          aviso: (document.body && document.body.textContent || "").indexOf("no consiguió aislar") >= 0,
+          visible: document.body ? getComputedStyle(document.body).visibility : null
+        })`,
+        returnByValue: true,
+      });
+      try { velo = JSON.parse(sondeo.result.result.value); } catch (e) { /* */ }
+      if (velo && velo.aviso === true && velo.visible !== "hidden") break;
+    }
+    comprueba("gz corrupto sin SW: aviso de COI visible y página no invisible",
+      !!velo && velo.aislada === false && velo.aviso === true && velo.visible !== "hidden",
+      JSON.stringify(velo));
   }
 
   ws.close();

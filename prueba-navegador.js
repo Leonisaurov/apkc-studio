@@ -1355,6 +1355,17 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
   });
 
   await exec("Runtime.enable");
+  // Diagnóstico del reintento de aislamiento: qué cabeceras trajo cada navegación del documento.
+  await exec("Network.enable");
+  const documentosReintento = [];
+  ws.addEventListener("message", (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.method !== "Network.responseReceived" || m.params.type !== "Document") return;
+    const h = m.params.response.headers;
+    documentosReintento.push({ url: m.params.response.url, estado: m.params.response.status,
+      coop: h["cross-origin-opener-policy"] || h["Cross-Origin-Opener-Policy"] || null,
+      coep: h["cross-origin-embedder-policy"] || h["Cross-Origin-Embedder-Policy"] || null });
+  });
   for (let i = 0; i < 20; i++) {
     const probe = await exec("Runtime.evaluate", { expression: "typeof buildProject === 'function' && typeof RULES === 'object'" });
     if (probe.result && probe.result.value === true) break;
@@ -1862,6 +1873,70 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     JSON.stringify(estrecho));
   comprueba(anchoNormal && anchoNormal.ancho === 1280 && anchoNormal.tirador !== "none",
     "fidelidad-estrecho: los tiradores no vuelven a 1280 px: " + JSON.stringify(anchoNormal));
+  // Una pestaña que arrastra la marca del sitio anterior no se queda trabada en el aviso: la
+  // segunda marca, versionada, permite UNA recarga más con el SW nuevo. Sin ella la navegación
+  // intermedia se sirve sin COOP/COEP y el aviso aparecía aunque el despliegue ya estuviera bueno.
+  await exec("Emulation.clearDeviceMetricsOverride");
+  const sembrado = await exec("Runtime.evaluate", {
+    expression: `(async () => {
+      const texto = await fetch("/index.html").then((r) => r.text());
+      const coincidencia = /apkc-coi-reintento-2-([^"\\s]+)/.exec(texto);
+      const version = coincidencia ? coincidencia[1] : null;
+      sessionStorage.setItem("apkc-coi-reintento", "1");
+      sessionStorage.removeItem("apkc-coi-sin-controlador");
+      if (version) sessionStorage.removeItem("apkc-coi-reintento-2-" + version);
+      let registros = 0, error = null;
+      try {
+        const rs = await navigator.serviceWorker.getRegistrations();
+        registros = rs.length;
+        await Promise.all(rs.map((r) => r.unregister().catch(() => {})));
+      } catch (e) { error = String(e && e.message ? e.message : e); }
+      return { version, registros, error,
+        puesta: sessionStorage.getItem("apkc-coi-reintento"),
+        versionLeida: version ? sessionStorage.getItem("apkc-coi-reintento-2-" + version) : null };
+    })()`,
+    awaitPromise: true, returnByValue: true,
+  });
+  const sembradoValor = sembrado.result && sembrado.result.result && sembrado.result.result.value;
+  const versionMarca = sembradoValor && sembradoValor.version;
+  comprueba(!!versionMarca && sembradoValor.versionLeida === null &&
+    sembradoValor.puesta === "1",
+    "no se pudo sembrar la marca vieja sin la versionada: " + JSON.stringify(sembradoValor));
+  const documentosAntes = documentosReintento.length;
+  await exec("Page.navigate", { url: URL_PAGINA });
+  let marcaRecuperada = null;
+  let reforzado = false;
+  const pasosMarca = [];
+  for (let i = 0; i < 60; i++) {
+    await esperar(400);
+    const sondeo = await exec("Runtime.evaluate", {
+      expression: `JSON.stringify({
+        aislada: crossOriginIsolated,
+        controlado: !!navigator.serviceWorker.controller,
+        vieja: sessionStorage.getItem("apkc-coi-reintento"),
+        version: sessionStorage.getItem(${JSON.stringify("apkc-coi-reintento-2-" + versionMarca)}),
+        aviso: (document.body && document.body.textContent || "").indexOf("no consiguió aislar") >= 0,
+        visible: document.body ? getComputedStyle(document.body).visibility : null
+      })`,
+      returnByValue: true,
+    });
+    try { marcaRecuperada = JSON.parse(sondeo.result.result.value); } catch (e) { /* */ }
+    if (pasosMarca.length < 6 || (marcaRecuperada && marcaRecuperada.aislada)) pasosMarca.push(marcaRecuperada);
+    if (marcaRecuperada && marcaRecuperada.aislada && marcaRecuperada.controlado) break;
+    if (!reforzado && marcaRecuperada && marcaRecuperada.controlado === true &&
+        marcaRecuperada.aislada === false) {
+      reforzado = true;
+      await exec("Page.navigate", { url: URL_PAGINA });
+    }
+  }
+  // La marca vieja NO se limpia (la exigen cuatro pruebas); lo que se comprueba es que una pestaña
+  // con esa marca y sin la versionada recupera el aislamiento y no muestra el aviso. La navegación
+  // de refuerzo cubre el caso en que la recarga automática se sirve antes de que el SW controle.
+  comprueba(!!versionMarca && !!marcaRecuperada && marcaRecuperada.aislada === true &&
+    marcaRecuperada.controlado === true && marcaRecuperada.vieja === "1" &&
+    marcaRecuperada.aviso === false && marcaRecuperada.visible !== "hidden",
+    "marca vieja con versión nueva: el aislamiento no se recuperó sin aviso: " +
+      JSON.stringify({ pasos: pasosMarca, documentos: documentosReintento.slice(documentosAntes) }));
   // La flotante nace apagada en móvil y en escritorio: se recarga con métricas de teléfono, sin
   // preferencia guardada, y se lee su estado. Antes nacía tapando el código del editor.
   await exec("Emulation.setDeviceMetricsOverride",
