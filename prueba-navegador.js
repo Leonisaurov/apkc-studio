@@ -556,7 +556,7 @@ const conductor = `(async () => {
     // método que la plantilla Menú ya ejecutó. El modelo tiene que publicar el intercambio en
     // ejecucion.intercambios y el registro pintarlo, sin recompilar y sin perder la sesión. El
     // dex no viaja como binario versionado: se saca del apk que acaba de compilar la pestaña.
-    const dexSwap = await (async () => {
+    const dexCrudo = await (async () => {
       try {
         const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
         const entradas = await leerZip(apk);
@@ -566,6 +566,81 @@ const conductor = `(async () => {
     const manifiestoSwap = new TextDecoder().decode(
       await hospedador.bytes(PROYECTO + "/AndroidManifest.xml"));
     const paqueteSwap = (/package="([^"]+)"/.exec(manifiestoSwap) || [])[1] || "";
+    // El dex del apk es byte a byte el que ya ejecuta la sesión: un delta vacío no publica ningún
+    // intercambio y la aserción de los cuatro campos quedaría sin probar nada. Se cambia una
+    // palabra de la última instrucción de los métodos elegidos de MainActivity (se conservan la
+    // estructura y el tamaño del fichero) para que el delta tenga un cuerpo nuevo que instalar.
+    // El primer swap cambia onCreate; el del proto cambia además onCreateOptionsMenu, que es el
+    // último cambio del delta y por tanto el que llega a la línea «aplicado desde proto.dex».
+    const dexConCambios = (bytes, nombres) => {
+      const d = new Uint8Array(bytes);
+      const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+      const u4 = (o) => dv.getUint32(o, true);
+      const u2 = (o) => dv.getUint16(o, true);
+      const uleb = (o) => {
+        let n = 0, turno = 0, b;
+        do { b = d[o++]; n += (b & 127) * 2 ** turno; turno += 7; } while (b & 128);
+        return [n, o];
+      };
+      const cadena = (i) => {
+        const p0 = u4(u4(60) + 4 * i);
+        const [, ini] = uleb(p0); // el dato de cadena empieza por su longitud en MUTF-8
+        let p = ini;
+        while (p < d.length && d[p] !== 0) p++;
+        return new TextDecoder().decode(d.subarray(ini, p));
+      };
+      const nombreMetodo = (i) => cadena(u2(u4(92) + 8 * i + 4));
+      const buscados = new Set(nombres);
+      const diana = "L" + paqueteSwap.split(".").join("/") + "/MainActivity;";
+      const saltarCampos = (p, cant) => {
+        for (let f = 0; f < cant; f++) { [, p] = uleb(p); [, p] = uleb(p); }
+        return p;
+      };
+      const parchearMetodos = (p, cant, idxInicial) => {
+        let idx = idxInicial;
+        for (let m = 0; m < cant; m++) {
+          let salto, codigo;
+          [salto, p] = uleb(p); idx += salto;
+          [, p] = uleb(p);
+          [codigo, p] = uleb(p);
+          if (codigo && buscados.has(nombreMetodo(idx))) {
+            const insns = u4(codigo + 12);
+            const ini = codigo + 16;
+            // Un nop exacto sigue siendo nop al cambiar su bit bajo; si no hay nop, se intercambian
+            // las dos primeras palabras (dos opcodes válidos, otro cuerpo para la firma del delta).
+            const nop = Array.from({ length: insns }, (k) => ini + 2 * k)
+              .find((o) => u2(o) === 0);
+            if (nop !== undefined) dv.setUint16(nop, 1, true);
+            else if (insns > 1) {
+              const a = u2(ini);
+              dv.setUint16(ini, u2(ini + 2), true);
+              dv.setUint16(ini + 2, a, true);
+            }
+          }
+        }
+        return p;
+      };
+      for (let c = 0; c < u4(96); c++) {
+        const def = u4(100) + 32 * c;
+        if (cadena(u4(u4(68) + 4 * u4(def))) !== diana) continue;
+        if (!u4(def + 24)) break;
+        let cant, p, directas, virtuales;
+        [cant, p] = uleb(u4(def + 24));
+        p = saltarCampos(p, cant);                     // campos estáticos
+        [cant, p] = uleb(p);
+        p = saltarCampos(p, cant);                     // campos de instancia
+        [directas, p] = uleb(p);                       // los cuatro tamaños van juntos
+        [virtuales, p] = uleb(p);
+        p = parchearMetodos(p, directas, 0);           // métodos directos
+        parchearMetodos(p, virtuales, 0);              // métodos virtuales
+        break;
+      }
+      return d;
+    };
+    const conDex = (nombres) => (typeof dexCrudo === "string" || !dexCrudo
+      ? dexCrudo : dexConCambios(dexCrudo, nombres));
+    const dexSwap = conDex(["onCreate"]);
+    const dexProto = conDex(["onCreate", "onCreateOptionsMenu"]);
     // la primera firma cambia la clase entera, sin «/metodo». El troceo de la firma lo hace
     // parteFirmaDeIntercambio (apkc/preview.go): corta la clase por su PRIMER «;» con
     // strings.IndexByte, así que un proto con tipos de referencia conserva sus «;». Más abajo
@@ -630,7 +705,7 @@ const conductor = `(async () => {
       // final, cuando la guarda ya se soltó); si no, el segundo drop se rechaza por serialización
       await esperarSwap("aplicado desde nuevo.dex");
       campoSwap.value = firmaProtoSwap;
-      soltarEn(canvasSwap, new File([dexSwap], "proto.dex", { type: "application/x-dex" }));
+      soltarEn(canvasSwap, new File([dexProto], "proto.dex", { type: "application/x-dex" }));
       await esperarSwap("proto.dex");
       const estadoProtoSwap = PREVIA_PANEL.estado();
       r.swap.proto = {
@@ -886,35 +961,59 @@ const conductor = `(async () => {
   // modelo y la pestaña lo volvió a tapar). Acoplada al borde, la capa sí responde entera.
   r.inspectorLamina = (() => {
     const inspector = document.getElementById("previa-inspector");
+    // Tras compilar, el panel inferior queda abierto y tapa el teléfono: se cierra para que el
+    // muestreo del canvas mida la lámina del inspector, no la consola de compilación.
+    const cerrarPanel = document.getElementById("cerrar-panel");
+    if (cerrarPanel) cerrarPanel.click();
+    // La capa nace cerrada: se abre aquí, antes de medir el punto, porque un elemento oculto no
+    // devuelve franja donde hacer elementFromPoint. Se vuelve a cerrar al terminar para que la
+    // comprobación siguiente pueda medir el estado de nacimiento.
+    const abrir = document.getElementById("previa-inspector-abrir");
+    if (abrir && !abrir.hidden) abrir.click();
     const secciones = inspector ? inspector.querySelector(".previa-secciones") : null;
     const pestana = document.getElementById("previa-seccion-registro");
     const panel = document.getElementById("previa-consola");
     const canvas = document.getElementById("previa-lateral-canvas");
     const puntero = (n) => (n ? getComputedStyle(n).pointerEvents : "falta");
     const visible = !!(inspector && !inspector.hidden && inspector.getClientRects().length);
-    // El punto se busca en la franja de pestañas, no en la cabecera: la sonda CDP mostró que la
-    // cabecera ocupa los primeros 29 px de la capa y su botón #previa-inspector-minimizar captura
-    // el clic a 14 px del borde, mientras que desde la franja de pestañas en adelante
-    // elementFromPoint devuelve #previa-lateral-canvas. Lo que se comprueba es que la lámina de
-    // lectura (pestañas y paneles) deja pasar el clic al teléfono, no que lo haga un botón real.
+    // En modo libre la lámina deja pasar el clic; acoplada al borde recupera el puntero. Se mide
+    // primero lo que hay al abrir y después lo que hay acoplada arriba, sobre el teléfono.
+    const libre = { secciones: puntero(secciones), pestana: puntero(pestana), panel: puntero(panel) };
+    const acoplar = document.getElementById("previa-inspector-acoplar-arriba");
+    if (acoplar) acoplar.click();
+    // Se muestrea dentro del canvas, no en la cabecera: la sonda CDP mostró que el botón
+    // #previa-inspector-minimizar captura el clic a 14 px del borde de la capa. Lo que se comprueba
+    // es que la lámina de lectura deja pasar el clic al teléfono, no que lo haga un botón real.
     const cajaCanvas = canvas ? canvas.getBoundingClientRect() : null;
     const franja = secciones ? secciones.getBoundingClientRect() : null;
-    let el = null;
-    if (franja && cajaCanvas) {
-      const x = (Math.max(franja.left, cajaCanvas.left) + Math.min(franja.right, cajaCanvas.right)) / 2;
-      const y = (Math.max(franja.top, cajaCanvas.top) + Math.min(franja.bottom, cajaCanvas.bottom)) / 2;
-      if (x > Math.max(franja.left, cajaCanvas.left) && y > Math.max(franja.top, cajaCanvas.top)) {
-        el = document.elementFromPoint(x, y);
+    const puntos = [];
+    let punto = null;
+    let dentro = false;
+    if (cajaCanvas) {
+      // La capa abierta desplaza su franja fuera del teléfono: se muestrea una rejilla dentro del
+      // canvas y se exige que todos sus puntos sigan entregando el clic al canvas. Si la lámina o
+      // un panel lo cubriera, el muestreo lo diría con su id.
+      for (const fx of [0.25, 0.5, 0.75]) {
+        for (const fy of [0.25, 0.5, 0.75]) {
+          const x = cajaCanvas.left + cajaCanvas.width * fx;
+          const y = cajaCanvas.top + cajaCanvas.height * fy;
+          const e = document.elementFromPoint(x, y);
+          puntos.push(e ? (e.id || e.tagName) : null);
+          if (e && inspector && inspector.contains(e)) dentro = true;
+        }
       }
+      punto = [franja ? franja.top : null, franja ? franja.bottom : null,
+        cajaCanvas.left, cajaCanvas.top, cajaCanvas.right, cajaCanvas.bottom];
     }
     const modo = inspector ? inspector.dataset.modo : "";
     if (inspector) inspector.dataset.modo = "acoplado";
     const acoplado = { secciones: puntero(secciones), pestana: puntero(pestana), panel: puntero(panel) };
     if (inspector) { if (modo) inspector.dataset.modo = modo; else delete inspector.dataset.modo; }
+    const cerrar = document.getElementById("previa-inspector-cerrar");
+    if (cerrar) cerrar.click();
     return {
-      visible, canvas: !!canvas, encima: el ? (el.id || el.tagName) : null,
-      dentroDelInspector: !!(el && inspector && inspector.contains(el)),
-      secciones: puntero(secciones), pestana: puntero(pestana), panel: puntero(panel), acoplado,
+      visible, canvas: !!canvas, puntos, punto, dentroDelInspector: dentro,
+      secciones: libre.secciones, pestana: libre.pestana, panel: libre.panel, acoplado,
     };
   })();
   // El registro y la consola nacen cerrados, con su botón de apertura abajo del emulador. Al abrir la
@@ -960,21 +1059,24 @@ const conductor = `(async () => {
   // modelo, en cambio, no lo reinicia.
   r.toastRepetido = await (async () => {
     const modulo = await import("./vista-previa.js");
-    const modelo = (toast) => ({ pantalla: { ancho: 360, alto: 640 },
+    // La firma del Toast cuenta las líneas de consola con origen "Toast": sin ellas un repintado
+    // y una emisión nueva son indistinguibles. El modelo sintético las trae como el intérprete.
+    const modelo = (toast, avisos) => ({ pantalla: { ancho: 360, alto: 640 },
       layout: "res/layout/main.xml", nodos: 1,
       raiz: { tipo: "LinearLayout", hijos: [] }, ejecucion: { actividad: "MainActivity",
-        toast, pasos: 1 } });
+        toast, pasos: 1, consola: Array.from({ length: avisos }, (k) => ({
+          origen: "Toast", texto: toast, secuencia: k + 1 })) } });
     const capa = () => document.getElementById("previa-toast");
-    const a = modelo("Repetido");
+    const a = modelo("Repetido", 1);
     modulo.pintarVistaPrevia(a);
     const alPrincipio = { texto: capa() ? capa().textContent : "", oculto: capa() ? capa().hidden : null };
     await new Promise((ok) => setTimeout(ok, 2900));
     modulo.pintarVistaPrevia(a);
     const trasRepintado = !(capa() && capa().hidden);
-    // la repetición llega con el MISMO objeto de ejecución (una sesión que vuelve a avisar) pero
-    // en un modelo nuevo: la firma por identidad de la ejecución no la distingue y se ocultaba a los
-    // 3 s del primer aviso
-    modulo.pintarVistaPrevia({ ...a, ejecucion: a.ejecucion });
+    // la repetición llega en un modelo nuevo y con una línea de consola más (una sesión que vuelve
+    // a avisar): la firma por identidad del modelo no la distinguía y se ocultaba a los 3 s del
+    // primero. El repintado anterior, con la misma firma, no debió rearmar el reloj.
+    modulo.pintarVistaPrevia(modelo("Repetido", 2));
     await new Promise((ok) => setTimeout(ok, 200));
     const aLosTres = { oculto: capa() ? capa().hidden : null, texto: capa() ? capa().textContent : "" };
     await new Promise((ok) => setTimeout(ok, 3000));
@@ -1272,10 +1374,12 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     comprueba(v.lang === "es" && /Saltar/.test(v.salto) && v.principal === -1,
       "falta el enlace de salto o el destino con foco programable: " +
         JSON.stringify({ lang: v.lang, salto: v.salto, principal: v.principal }));
-    comprueba(v.vistas.join(",") === "Inicio,Editor,Pantalla,Dependencias",
-      "las pestañas no son las cuatro medidas: " + v.vistas);
-    comprueba(v.actividad.join(",") === "crear,pestana,vista,deps",
-      "la barra de actividad no tiene las cuatro vistas: " + v.actividad);
+    // Aplicaciones es la quinta sección desde que el Gestor entró en la barra; abajo se comprueba
+    // además que cada pestaña conmuta `body.dataset.vista` y deja una sola sección activa.
+    comprueba(v.vistas.join(",") === "Inicio,Editor,Pantalla,Aplicaciones,Dependencias",
+      "las pestañas no son las cinco medidas: " + v.vistas);
+    comprueba(v.actividad.join(",") === "crear,pestana,vista,apps,deps",
+      "la barra de actividad no tiene las cinco vistas: " + v.actividad);
     comprueba(v.tituloTrasNombre === "Prueba", "el nombre no llegó a la barra de título: " + v.tituloTrasNombre);
     comprueba(v.paqueteLateral === "com.prueba.app", "el package no llegó al explorador: " + v.paqueteLateral);
     comprueba(v.editorVisible, "la pestaña Editor no se abrió");
@@ -1647,8 +1751,9 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       il.acoplado.panel === "auto",
       "acoplado al borde (data-modo=acoplado), el inspector no recupera el puntero para sus " +
       "pestañas y su texto: " + JSON.stringify(il.acoplado));
-    comprueba(il.encima === "previa-lateral-canvas",
-      "el punto de la pestaña no cae sobre el canvas del panel: " + JSON.stringify(il.encima));
+    comprueba(Array.isArray(il.puntos) && il.puntos.length === 9 &&
+      il.puntos.every((id) => id === "previa-lateral-canvas"),
+      "la capa abierta tapa parte del canvas del panel: " + JSON.stringify(il.puntos));
     const tr = v.toastRepetido || {};
     comprueba(tr.alPrincipio && tr.alPrincipio.texto === "Repetido" && tr.alPrincipio.oculto === false,
       "el Toast sintético no se pintó sobre el panel: " + JSON.stringify(tr.alPrincipio));
@@ -1724,8 +1829,17 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       cj.campo.y + cj.campo.alto <= cj.lienzo.y + cj.lienzo.alto + 1,
       "el campo del EditText se ve fuera del canvas: " + JSON.stringify(fk.caja));
     comprueba(fk.valor === "  hola  ", "el campo no conserva lo tecleado: " + JSON.stringify(fk.valor));
-    comprueba(Array.isArray(fk.guion) && fk.guion.some((p) => /\/  hola  $/.test(String(p))),
-      "los espacios finales no sobreviven a --escribir: " + JSON.stringify(fk.guion));
+    // `--escribir` es un paso del intérprete: sin APKC_WASM no hay sesión viva y el campo se mide
+    // solo en el DOM, así que exigir el paso aquí sería una aserción obsoleta de esa ruta. Con
+    // wasm se exige el texto con sus espacios finales; sin él se exige que no se invente el paso.
+    if (WASM) {
+      comprueba(Array.isArray(fk.guion) && fk.guion.some((p) => /\/  hola  $/.test(String(p))),
+        "los espacios finales no sobreviven a --escribir: " + JSON.stringify(fk.guion));
+    } else {
+      comprueba(Array.isArray(fk.guion) && fk.guion.length === 0,
+        "sin wasm no hay sesión que registre --escribir, pero el guion no está vacío: " +
+        JSON.stringify(fk.guion));
+    }
     comprueba(fk.cerrado === true, "el campo no se cierra al perder el foco");
   }
   // §311: a ≤760 px los tiradores se ocultan y queda el aviso; a 1280 px vuelven.
