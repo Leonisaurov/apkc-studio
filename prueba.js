@@ -4508,7 +4508,7 @@ for (const [id, donde] of [
   ["previa-lateral", "el panel de la vista previa"],
   ["previa-alternar", "el botón que lo muestra y lo oculta"],
   ["previa-modo-vivo", "la pestaña Vista previa"],
-  ["previa-modo-render", "la pestaña Emulador"],
+  ["previa-modo-emulador", "la pestaña Emulador"],
   ["previa-vivo-canvas", "el canvas del layout en vivo"],
   ["previa-vivo-estado", "la línea de estado del layout en vivo"],
   ["previa-lateral-canvas", "el canvas del emulador"],
@@ -4777,7 +4777,7 @@ if (!/<div[^>]*id="separador-previa"[^>]*role="separator"/.test(html) &&
 if (!/id="separador-previa"[^>]*tabindex="0"|tabindex="0"[^>]*id="separador-previa"/.test(html)) {
   mal("el separador no es enfocable por teclado");
 }
-if (!/id="previa-modo-vivo"[^>]*role="tab"/.test(html) || !/id="previa-modo-render"[^>]*role="tab"/.test(html)) {
+if (!/id="previa-modo-vivo"[^>]*role="tab"/.test(html) || !/id="previa-modo-emulador"[^>]*role="tab"/.test(html)) {
   mal("los dos modos de la previa no son role=tab");
 }
 if (!/id="previa-log"[^>]*role="log"/.test(html)) mal("el registro del emulador no es role=log");
@@ -4866,7 +4866,7 @@ if (/Render \(eventos\)|En vivo<|>En vivo/.test(html)) {
 if (!/>Vista previa<\/button>/.test(html) || !/>Emulador<\/button>/.test(html)) {
   mal("las pestañas de modo no se llaman Vista previa y Emulador");
 }
-if (!/id="previa-modo-vivo"[^>]*>Vista previa</.test(html) || !/id="previa-modo-render"[^>]*>Emulador</.test(html)) {
+if (!/id="previa-modo-vivo"[^>]*>Vista previa</.test(html) || !/id="previa-modo-emulador"[^>]*>Emulador</.test(html)) {
   mal("los ids de modo no llevan el nombre nuevo en su texto");
 }
 // el nombre viejo tampoco vale en un `aria-label`: el mismo control —el canvas del emulador— decía

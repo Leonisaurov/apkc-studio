@@ -177,7 +177,7 @@ try {
 
   const sembrado = await evaluar(`
     document.querySelector('.pestana-vista[data-vista="pestana"]').click();
-    document.getElementById("previa-modo-render").click();
+    document.getElementById("previa-modo-emulador").click();
     const vp = await import("/vista-previa.js");
     const filas = Array.from({ length: 20 }, (_, i) => ({
       tipo: "c.b", texto: "fila " + i, rect: { x: 0, y: i * 48, ancho: 360, alto: 48 },

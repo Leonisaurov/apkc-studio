@@ -766,7 +766,7 @@ async function comprobarFocoFlotantes() {
 async function comprobarRegistroAbierto() {
   await evaluar(`
     document.querySelector('.pestana-vista[data-vista="pestana"]').click();
-    document.getElementById("previa-modo-render").click();
+    document.getElementById("previa-modo-emulador").click();
     document.getElementById("previa-inspector-abrir").click();
     document.getElementById("previa-seccion-registro").click();
     return true;

@@ -2102,7 +2102,7 @@ export function crearPreviaPanel({
     // grupos van en ese orden (botón y sección). No inverterlos: el botón «Vista previa» llama a
     // `aplicarModo("vivo")` y el «Emulador» a `aplicarModo("render")`, igual que el modo editar.
     const grupos = [
-      { botones: ["previa-modo-vivo", "previa-modo-render"], secciones: ["previa-vivo", "previa-render"] },
+      { botones: ["previa-modo-vivo", "previa-modo-emulador"], secciones: ["previa-vivo", "previa-render"] },
       { botones: ["vista-modo-previa", "vista-modo-emulador"], secciones: ["vista-layout", "vista-emulador"] },
     ];
     for (const grupo of grupos) {
@@ -2129,8 +2129,8 @@ export function crearPreviaPanel({
 
   function conectarModos() {
     const grupos = [
-      { botones: [["previa-modo-vivo", "vivo"], ["previa-modo-render", "render"]],
-        destinos: { vivo: "previa-modo-vivo", render: "previa-modo-render" } },
+      { botones: [["previa-modo-vivo", "vivo"], ["previa-modo-emulador", "render"]],
+        destinos: { vivo: "previa-modo-vivo", render: "previa-modo-emulador" } },
       { botones: [["vista-modo-previa", "vivo"], ["vista-modo-emulador", "render"]],
         destinos: { vivo: "vista-modo-previa", render: "vista-modo-emulador" } },
     ];
@@ -3928,7 +3928,7 @@ export function crearPreviaPanel({
   function activarTelefono(superficie) {
     if (typeof document === "undefined" || !document.documentElement) return;
     // modo teléfono es el emulador: si estaba delante la otra pestaña, se trae esta
-    const modo = el(superficie === "panel" ? "previa-modo-render" : "vista-modo-emulador");
+    const modo = el(superficie === "panel" ? "previa-modo-emulador" : "vista-modo-emulador");
     if (modo && modo.getAttribute("aria-selected") !== "true") modo.click();
     telefono.activo = true;
     telefono.superficie = superficie;

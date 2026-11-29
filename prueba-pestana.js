@@ -1469,7 +1469,7 @@ async function conductor() {
       document.getElementById("storepass-compilar").value = "android";
       // la vista dividida, en modo Emulador, y el cursor del editor en una posición conocida: compilar
       // no puede cambiar ni una cosa ni la otra
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       const area = document.getElementById("codigo");
       area.focus();
       area.setSelectionRange(12, 12);
@@ -1940,7 +1940,7 @@ async function conductor() {
       await hospedador.escribir("/proyecto/src/com/myapp/MainActivity.java", new TextEncoder().encode(${JSON.stringify(fuenteClic)}));
       await hospedador.limpiar("/proyecto/build");
       document.getElementById("storepass-compilar").value = "android";
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       await compilarDelTodo();
       const vp = await import("/vista-previa.js");
       const modelo = vp.modeloActual();
@@ -2258,7 +2258,7 @@ async function conductor() {
       await hospedador.escribir("/proyecto/src/com/myapp/MainActivity.java", new TextEncoder().encode(${JSON.stringify(fuenteEditText)}));
       await hospedador.limpiar("/proyecto/build");
       document.getElementById("storepass-compilar").value = "android";
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       await compilarDelTodo();
       const vp = await import("/vista-previa.js");
       const modelo = vp.modeloActual();
@@ -2461,7 +2461,7 @@ async function conductor() {
       await hospedador.escribir("/proyecto/src/com/myapp/MainActivity.java", new TextEncoder().encode(${JSON.stringify(fuenteDeclarativa)}));
       await hospedador.limpiar("/proyecto/build");
       document.getElementById("storepass-compilar").value = "android";
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       await compilarDelTodo();
       await new Promise((ok) => setTimeout(ok, 200));
       const vp = await import("/vista-previa.js");
@@ -2550,7 +2550,7 @@ async function conductor() {
       await esperar(300);
     }
     const trasRecargaSeccion = await evaluar(`(async () => {
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       document.querySelector('nav.actividad [data-vista="vista"]').click();
       document.getElementById("vista-modo-emulador").click();
       await new Promise((ok) => setTimeout(ok, 150));
@@ -2784,7 +2784,7 @@ async function conductor() {
       await refrescarArbol();
       document.querySelector('nav.actividad [data-vista="pestana"]').click();
       if (!PREVIA_PANEL.estado().visible) document.getElementById("previa-alternar").click();
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       // build completo: la app estrena manifiesto, layout y clase, y el incremental no tiene por
       // qué ver un fichero nuevo como cambio de entrada
       const k = await asegurarDebugKeystore();
@@ -2904,7 +2904,7 @@ async function conductor() {
       await hospedador.limpiar("/proyecto/build");
       await refrescarArbol();
       document.querySelector('nav.actividad [data-vista="pestana"]').click();
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       const k = await asegurarDebugKeystore();
       const build = await compilarCon(k, "debug", { incremental: false });
       await new Promise((ok) => setTimeout(ok, 250));
@@ -3096,7 +3096,7 @@ async function conductor() {
       // Contador en reposo puede estar vacío, porque ya no se pulsa solo) y la consola también
       const logAntes = document.getElementById("previa-log-lista").children.length;
       const consolaAppAntes = document.getElementById("previa-consola-lista").children.length;
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       await new Promise((ok) => setTimeout(ok, 300));
       const enRender = {
         vivo: document.getElementById("previa-vivo").hidden,
@@ -3106,7 +3106,7 @@ async function conductor() {
         consolaAppAntes,
         consola: document.getElementById("previa-consola-lista").children.length,
         seleccion: [document.getElementById("previa-modo-vivo").getAttribute("aria-selected"),
-          document.getElementById("previa-modo-render").getAttribute("aria-selected")],
+          document.getElementById("previa-modo-emulador").getAttribute("aria-selected")],
       };
       document.getElementById("previa-modo-vivo").click();
       await new Promise((ok) => setTimeout(ok, 300));
@@ -3159,7 +3159,7 @@ async function conductor() {
     const vivoFuera = await evaluar(`(async () => {
       marcarSucio(false);
       await abrir("/proyecto/src/com/myapp/MainActivity.java");
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       document.getElementById("previa-modo-vivo").click();
       await new Promise((ok) => setTimeout(ok, 900));
       const m = PREVIA_PANEL.modeloVivo();
@@ -3182,7 +3182,7 @@ async function conductor() {
     const vivoVacio = await evaluar(`(async () => {
       const sano = await hospedador.texto("/proyecto/res/layout/main.xml");
       await hospedador.limpiar("/proyecto/res/layout/main.xml");
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       document.getElementById("previa-modo-vivo").click();
       await new Promise((ok) => setTimeout(ok, 900));
       const canvas = document.getElementById("previa-vivo-canvas");
@@ -3195,7 +3195,7 @@ async function conductor() {
         modelo: PREVIA_PANEL.modeloVivo() === null,
       };
       await hospedador.escribir("/proyecto/res/layout/main.xml", new TextEncoder().encode(sano));
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       document.getElementById("previa-modo-vivo").click();
       await new Promise((ok) => setTimeout(ok, 900));
       r.restaurado = PREVIA_PANEL.modeloVivo() !== null;
@@ -3525,7 +3525,7 @@ async function conductor() {
         textoSeleccion,
       };
       // salir del lápiz deja la vista como estaba y el Emulador sigue siendo suyo
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       await new Promise((ok) => setTimeout(ok, 120));
       const enRender = {
         editando: PREVIA_PANEL.estado().editando,
@@ -3817,7 +3817,7 @@ async function conductor() {
         sucio: !document.getElementById("marca-sucio").hidden,
       };
       // 8. Vista previa y Emulador siguen midiendo lo mismo; el lápiz no los toca
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       await nav(200);
       const enRender = { editando: PREVIA_PANEL.estado().editando, paleta: paleta.hidden };
       document.getElementById("previa-modo-vivo").click();
@@ -5088,7 +5088,7 @@ async function conductor() {
       const sinTexto = pintar([{ ...boton(true), texto: "" }], false);
       // el modelo del emulador, por la misma entrada que un build correcto: el panel y la vista
       vp.pintarVistaPrevia(modelo([boton(true)]));
-      document.getElementById("previa-modo-render").click();
+      document.getElementById("previa-modo-emulador").click();
       document.getElementById("vista-modo-emulador").click();
       await new Promise((ok) => setTimeout(ok, 80));
       return {
@@ -6838,7 +6838,7 @@ async function conductor() {
       document.getElementById("previa-energia").click();
     }
     if (!PREVIA_PANEL.estado().visible) document.getElementById("previa-alternar").click();
-    document.getElementById("previa-modo-render").click();
+    document.getElementById("previa-modo-emulador").click();
     const vp = await import("/vista-previa.js");
     const pp = await import("/previa-panel.js");
     const foto = () => {

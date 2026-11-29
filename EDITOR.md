@@ -189,7 +189,7 @@ del panel, que a su vez contiene los ocho tiradores y el `<aside>`:
     <div id="separador-previa" class="tirador-previa tirador-oeste" data-eje="oeste" role="separator" …></div>
     … #tirador-previa-este | -norte | -sur | -noroeste | -noreste | -suroeste | -sureste …
     <aside id="previa-lateral">
-      … #previa-modo-vivo (Vista previa) | #previa-modo-render (Emulador) | #previa-modo-editar …
+      … #previa-modo-vivo (Vista previa) | #previa-modo-emulador (Emulador) | #previa-modo-editar …
       <div id="previa-vivo">…#previa-vivo-canvas … #previa-paleta (capa) … #previa-propiedades (capa) … #previa-editar-estado</div>
       <div id="previa-render">…#previa-lateral-canvas … #previa-pulsos … #previa-log … #previa-consola</div>
     </aside>
@@ -207,7 +207,7 @@ del panel, que a su vez contiene los ocho tiradores y el `<aside>`:
 | `#previa-lateral` | el panel; `hidden` cuando se oculta |
 | `#previa-alternar` | el botón **Previa** de la barra del fichero; `aria-expanded` |
 | `#previa-cerrar` | la × de la cabecera del panel |
-| `#previa-modo-vivo`, `#previa-modo-render` | las dos pestañas (**Vista previa** y **Emulador**; `role="tab"`, `aria-selected`) |
+| `#previa-modo-vivo`, `#previa-modo-emulador` | las dos pestañas (**Vista previa** y **Emulador**; `role="tab"`, `aria-selected`) |
 | `#previa-modo-editar` | el **lápiz** del modo editar: interruptor con `aria-pressed`, `aria-label="Editar layout"` y `aria-controls="previa-paleta"` |
 | `#previa-vivo`, `#previa-render` | los paneles (`role="tabpanel"`) |
 | `#previa-vivo-canvas`, `#previa-vivo-estado` | el canvas del layout dibujado (enfocable: `tabindex="0"`) y su línea de estado |

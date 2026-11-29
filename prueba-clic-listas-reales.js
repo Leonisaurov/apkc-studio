@@ -198,7 +198,7 @@ try {
 
   const sembrado = await evaluar(`
     document.querySelector('.pestana-vista[data-vista="pestana"]').click();
-    document.getElementById("previa-modo-render").click();
+    document.getElementById("previa-modo-emulador").click();
     const vp = await import("/vista-previa.js");
     const modelo = await (await fetch("/modelo-real.json")).json();
     window.__modeloReal = modelo;

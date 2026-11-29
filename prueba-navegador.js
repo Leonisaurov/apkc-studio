@@ -259,7 +259,7 @@ const conductor = `(async () => {
     const fila = document.getElementById("editor-fila");
     const boton = document.getElementById("previa-alternar");
     const modoVivo = document.getElementById("previa-modo-vivo");
-    const modoRender = document.getElementById("previa-modo-render");
+    const modoRender = document.getElementById("previa-modo-emulador");
     if (!separador || !panel || !fila || !boton || !modoVivo || !modoRender) return null;
     const anchoInicial = separador.getAttribute("aria-valuenow");
     separador.focus();
@@ -315,7 +315,7 @@ const conductor = `(async () => {
   // otros ocho con la misma clase para redimensionarse a sí mismo, no la vista dividida.
   r.tiradoresPrevia = document.querySelectorAll("#marco-previa > .tirador-previa").length;
   r.modosPrevia = [document.getElementById("previa-modo-vivo").textContent,
-    document.getElementById("previa-modo-render").textContent];
+    document.getElementById("previa-modo-emulador").textContent];
   // el menú de opciones: las dos superficies montan el botón de tres puntos y su desplegable. Sin
   // compilar no hay ejecución, así que pulsarlo pide compilar en vez de inventar un menú; el enganche
   // se comprueba aquí, y los ítems reales en las pruebas de apkc y de la pestaña.
@@ -522,7 +522,7 @@ const conductor = `(async () => {
     r.canvasToastDespues = canvasVista ? [canvasVista.width, canvasVista.height] : null;
     // el emulador del panel dividido
     document.querySelector('.pestana-vista[data-vista="pestana"]').click();
-    document.getElementById("previa-modo-render").click();
+    document.getElementById("previa-modo-emulador").click();
     await new Promise((ok) => setTimeout(ok, 700));
     const canvasPanel = document.getElementById("previa-lateral-canvas");
     r.canvasPanelAntes = canvasPanel ? [canvasPanel.width, canvasPanel.height] : null;
@@ -546,7 +546,7 @@ const conductor = `(async () => {
     };
     // y un repintado del MISMO modelo no lo resucita: cambiar de modo y volver no lo enseña otra vez
     document.getElementById("previa-modo-vivo").click();
-    document.getElementById("previa-modo-render").click();
+    document.getElementById("previa-modo-emulador").click();
     await new Promise((ok) => setTimeout(ok, 500));
     r.toastTardeRepintado = {
       pantalla: (document.getElementById("vista-toast") || {}).hidden,
@@ -953,8 +953,8 @@ const conductor = `(async () => {
   // su caja mide cero y no hay nada que medir. Se enciende el emulador aquí, sin depender de haber
   // compilado: sin wasm no hay modelo, pero el panel y la lámina existen igual y son medibles.
   // (Sin este clic, la corrida sin APKC_WASM medía una caja oculta y daba dos falsos negativos.)
-  if (document.getElementById("previa-modo-render")) {
-    document.getElementById("previa-modo-render").click();
+  if (document.getElementById("previa-modo-emulador")) {
+    document.getElementById("previa-modo-emulador").click();
   }
   // Las pestañas y los paneles del inspector son una lámina de lectura: si capturaran el puntero, el
   // clic del modelo que cae bajo ellos no llegaría al canvas (f2710a1 dejó fuera solo el detalle del
