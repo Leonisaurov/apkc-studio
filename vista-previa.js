@@ -1517,11 +1517,34 @@ export function maxDesplazamiento(modelo) {
   return Math.max(0, Math.round(tope));
 }
 
+// El piso de altura de los botones se ancla AQUÍ, en la capa que comparten la pintura y el
+// hit-test, sin tocar el rect publicado: `modeloConMinimos` devuelve el centro (lo exige
+// prueba.js:1070) y, cuando el rect crudo medía 0 o 1 dp, ese centro deja media caja por encima
+// del borde del lienzo —«New session» entraba en y=-20dp, con media caja fuera del canvas—. Solo se
+// corrige la firma exacta del piso centrado desde 0/1 dp; un botón con altura declarada y y
+// negativa conserva su sitio. Fail-closed: cualquier otra caja viaja intacta al pintor.
+function anclarPisoBoton(r, apariencia) {
+  if (!apariencia.boton) return r;
+  const alto = aNumeroOFinito(r.alto), y = aNumeroOFinito(r.y);
+  if (alto === null || y === null) return r;
+  // Modelo crudo: ART le da al Button wrap_content los 40dp medidos del relleno gris; antes se
+  // reducía a 1 px y el texto se pintaba en una rendija.
+  if (alto <= 1) return { ...r, alto: ALTO_BOTON_DP };
+  // Modelo ya preparado: y=-20/-19.5 es el resultado de centrar un piso desde alto 0/1. El
+  // origen del nodo era y=0, así que se restituye sin desplazar la caja hacia arriba.
+  if (alto === ALTO_BOTON_DP &&
+      (y === -ALTO_BOTON_DP / 2 || y === -(ALTO_BOTON_DP - 1) / 2)) {
+    return { ...r, y: 0, alto: ALTO_BOTON_DP };
+  }
+  return r;
+}
+
 // Los rectángulos ya escalados, en el orden de pintado. Un nodo sin `rect` numérico se omite en
 // lugar de pintarse en (0,0): un rectángulo inventado miente más que un hueco. Nunca devuelve un
-// ancho o alto menor que 1 px, para que una view diminuta siga viéndose. Los mínimos se aplican en
-// `modeloConMinimos`, antes de llegar aquí: reaplicarlos sobre píxeles ya reducidos era lo que
-// dejaba el botón en 88×48 px a media pantalla. El desplazamiento, opcional y en dp, corre la
+// ancho o alto menor que 1 px, para que una view diminuta siga viéndose. Los mínimos de ancho y
+// de las cajas declaradas se aplican en `modeloConMinimos`, antes de llegar aquí; el piso de
+// altura de los botones sin altura se ancla en `anclarPisoBoton`, sobre la misma cuenta que
+// consume el hit-test, sin reescribir el modelo. El desplazamiento, opcional y en dp, corre la
 // pintura y el hit-test con la MISMA cuenta: los dos consumen esta función. El desplazamiento X
 // es la palanca horizontal del desplegable del Gestor: corre SOLO las rectas del menú, en la
 // pintura, sin escribir nunca en el `rect` del JSON ni en `modelo.raiz`.
@@ -1601,11 +1624,13 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     // ocultan también a los descendientes, que el marcado de arriba ya incluyó.
     if (ocultos.has(nodo) || bajoInvisible(nodo, hermanos)) continue;
     // las cuatro medidas se leen con la misma regla que la pantalla: `null` o una cadena vacía
-    // no valen cero, valen «este nodo no se puede situar»
-    const x = aNumeroOFinito(r.x), y = aNumeroOFinito(r.y);
-    let ancho = aNumeroOFinito(r.ancho), alto = aNumeroOFinito(r.alto);
-    if ([x, y, ancho, alto].some((v) => v === null)) continue;
+    // no valen cero, valen «este nodo no se puede situar». El piso anclado se aplica ANTES de
+    // escalar para que la caja pintada y el hit-test caigan en el mismo sitio.
     const apariencia = aparienciaDe(nodo, temaRects);
+    const anclado = anclarPisoBoton(r, apariencia);
+    const x = aNumeroOFinito(anclado.x), y = aNumeroOFinito(anclado.y);
+    let ancho = aNumeroOFinito(anclado.ancho), alto = aNumeroOFinito(anclado.alto);
+    if ([x, y, ancho, alto].some((v) => v === null)) continue;
     // Se valida antes de reenviarlo al pintor: el canvas solo acepta un bitmap real, y un campo
     // con otro tipo lanzaba al llamar a `drawImage`, abortando el pintado completo del modelo.
     const imagen = imagenParaPintar(nodo.imagen);
