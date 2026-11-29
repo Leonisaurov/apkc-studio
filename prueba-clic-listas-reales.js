@@ -214,9 +214,16 @@ try {
     vp.pintarVistaPrevia(modelo);
     await new Promise((resuelve) => setTimeout(resuelve, 350));
     const lienzo = document.getElementById("previa-lateral-canvas");
+    // pintarVistaPrevia pinta directamente; la página real pasa por pintarRender, que publica
+    // en el lienzo la bajada del decor del sistema. Repetir aquí esa publicación es lo que hace
+    // que el clic se mida sobre lo que el usuario VE, no sobre el marco crudo del modelo.
+    const pintado = vp.pintarModelo(lienzo, modelo, { desplazamiento: 0 });
+    lienzo.__espacio = { ancho: pintado.ancho, alto: pintado.alto };
+    lienzo.__bajada = pintado.decor && Number.isFinite(pintado.decor.arriba) ? pintado.decor.arriba : 0;
+    lienzo.__modeloPintado = pintado.modelo || null;
     const caja = lienzo.getBoundingClientRect();
     return { ancho: caja.width, alto: caja.height, x: caja.left + caja.width / 2,
-      y: caja.top + caja.height / 2, espacio: lienzo.__espacio,
+      y: caja.top + caja.height / 2, espacio: lienzo.__espacio, bajada: lienzo.__bajada,
       nodos: modelo.nodos, tope: vp.maxDesplazamiento(modelo) };
   `);
   comprueba("el modelo real se sirvió y el canvas mide",
@@ -245,8 +252,9 @@ try {
     const r = vp.rectsEscalados(pintado, lienzo.__espacio.ancho, lienzo.__espacio.alto, null,
       Number(lienzo.dataset.desplazamiento || 0)).find((x) => x.idRef === "id/list:${FILA}");
     if (!r) throw new Error("sin id/list:${FILA} en la geometría pintada");
+    const bajada = Number.isFinite(lienzo.__bajada) ? lienzo.__bajada : 0;
     return { x: caja.left + (r.x + r.ancho / 2) * caja.width / lienzo.__espacio.ancho,
-      y: caja.top + (r.y + r.alto / 2) * caja.height / lienzo.__espacio.alto,
+      y: caja.top + (r.y + bajada + r.alto / 2) * caja.height / lienzo.__espacio.alto,
       idRef: r.idRef, oyente: r.oyente, desplazamiento: lienzo.dataset.desplazamiento };
   `);
   comprueba("la fila pintada responde al toque", punto.idRef === "id/list:" + FILA && punto.oyente,
@@ -291,8 +299,9 @@ try {
     const r = vp.rectsEscalados(pintado, lienzo.__espacio.ancho, lienzo.__espacio.alto, null,
       Number(lienzo.dataset.desplazamiento || 0)).find((x) => x.idRef === "id/list:1");
     if (!r) throw new Error("sin id/list:1 en el modelo repintado");
+    const bajada = Number.isFinite(lienzo.__bajada) ? lienzo.__bajada : 0;
     return { x: caja.left + (r.x + r.ancho / 2) * caja.width / lienzo.__espacio.ancho,
-      y: caja.top + (r.y + r.alto / 2) * caja.height / lienzo.__espacio.alto };
+      y: caja.top + (r.y + bajada + r.alto / 2) * caja.height / lienzo.__espacio.alto };
   `);
   await exec("Input.dispatchMouseEvent", {
     type: "mousePressed", x: punto2.x, y: punto2.y, button: "left", buttons: 1, clickCount: 1,
@@ -305,6 +314,53 @@ try {
     .map((a) => a[a.indexOf("--pulsar") + 1]);`);
   comprueba("el segundo clic entrega --pulsar id/list:1", argv2.includes("id/list:1"),
     JSON.stringify(argv2));
+
+  // El EditText de filtro pintado cae 48 px por debajo del marco del modelo. Un clic en su punto
+  // VISIBLE no debe entregar --pulsar a la primera fila: debe abrir el campo y escribir con
+  // --escribir sobre su idRef real.
+  const filtro = await evaluar(`
+    const pp = await import("/previa-panel.js");
+    const vp = await import("/vista-previa.js");
+    const lienzo = document.getElementById("previa-lateral-canvas");
+    const caja = lienzo.getBoundingClientRect();
+    const escalado = pp.modeloParaFramebuffer(vp.modeloActual(), 360, 640);
+    const ctx = document.createElement("canvas").getContext("2d");
+    const pintado = vp.modeloConLineas(ctx, vp.modeloConEjecucion(escalado), lienzo.__espacio.ancho, lienzo.__espacio.alto);
+    const rect = vp.rectsEscalados(pintado, lienzo.__espacio.ancho, lienzo.__espacio.alto, null, 0)
+      .find((x) => x.id === "id/filter");
+    if (!rect) return null;
+    const bajada = Number.isFinite(lienzo.__bajada) ? lienzo.__bajada : 0;
+    return { x: caja.left + (rect.x + rect.ancho / 2) * caja.width / lienzo.__espacio.ancho,
+      y: caja.top + (rect.y + bajada + rect.alto / 2) * caja.height / lienzo.__espacio.alto,
+      idRef: rect.idRef, bajada };
+  `);
+  if (!filtro) {
+    comprueba("el EditText de filtro existe en el modelo real", false);
+  } else {
+    await evaluar("window.__argvReal=[]; return true;");
+    await exec("Input.dispatchMouseEvent", { type: "mousePressed", x: filtro.x, y: filtro.y,
+      button: "left", buttons: 1, clickCount: 1 });
+    await exec("Input.dispatchMouseEvent", { type: "mouseReleased", x: filtro.x, y: filtro.y,
+      button: "left", buttons: 0, clickCount: 1 });
+    await esperar(350);
+    const abierto = await evaluar(`
+      const campo=document.querySelector(".previa-campo-texto");
+      return {pulsados:window.__argvReal.filter((a)=>a.includes("--pulsar")).map((a)=>a[a.indexOf("--pulsar")+1]),
+        visible:!!(campo&&!campo.hidden),activo:document.activeElement===campo};`);
+    comprueba("el clic en el filtro pintado no cae en la primera fila",
+      abierto.visible && abierto.activo && !abierto.pulsados.includes("id/list:0"),
+      JSON.stringify({ ...abierto, bajada: filtro.bajada }));
+    await evaluar(`
+      const campo=document.querySelector(".previa-campo-texto");
+      campo.value="hola"; campo.dispatchEvent(new Event("input",{bubbles:true}));
+      campo.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+      return true;`);
+    await esperar(500);
+    const escrito = await evaluar(`
+      return window.__argvReal.filter((a)=>a.includes("--escribir")).map((a)=>a[a.indexOf("--escribir")+1]);`);
+    comprueba("el filtro entrega --escribir sobre su idRef", escrito.includes(filtro.idRef + "/hola"),
+      JSON.stringify({ escrito, esperado: filtro.idRef + "/hola" }));
+  }
   const origenInfo = detector.informe();
   comprueba("ninguna petición sale del origen", origenInfo.limpio,
     JSON.stringify({ observadas: origenInfo.observadas, ajenas: origenInfo.ajenas }));

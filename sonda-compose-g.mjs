@@ -202,8 +202,19 @@ async function principal() {
       const escalado = pp.modeloParaEmulador(modelo, modelo.pantalla.ancho, modelo.pantalla.alto);
       const resumen = pv.pintarModelo(lienzo, escalado,
         { ancho: modelo.pantalla.ancho, alto: modelo.pantalla.alto });
+      // H1: las tres cabeceras medidas del cell tienen que leerse en UNA línea. El pintor
+      // prepara lineas en el modelo devuelto por pintarModelo, así que se cuenta aquí,
+      // con la fuente real del lienzo, no a ojo sobre la captura.
+      const etiquetas = [];
+      for (const { nodo } of pv.nodosAplanados(resumen.modelo || escalado)) {
+        const texto = nodo.texto || nodo.textoDinamico;
+        if (!["F-Droid", "New apps", "Recently updated"].includes(texto)) continue;
+        etiquetas.push({ texto, lineas: (nodo.lineas || []).length,
+          ancho: nodo.rect ? nodo.rect.ancho : null });
+      }
       return {
         resumen,
+        etiquetas,
         textoDelModelo: pv.textoDelModelo(escalado),
         dataUrl: lienzo.toDataURL("image/png"),
         ancho: lienzo.width, alto: lienzo.height,
@@ -235,6 +246,13 @@ async function principal() {
     console.log("[origen] " + (informeOrigen.limpio ? "PASS" : "FAIL") + " — " +
       JSON.stringify(informeOrigen));
     console.log("PNG: " + resultado.png);
+    const partidas = (pintado.etiquetas || []).filter((e) => e.lineas !== 1);
+    if (partidas.length) {
+      console.log("FALLO etiquetas de Compose partidas: " + JSON.stringify(partidas));
+      codigo = 1;
+    } else {
+      console.log("ok etiquetas de Compose en una línea: " + JSON.stringify(pintado.etiquetas));
+    }
     if (!informeOrigen.limpio) codigo = 1;
   } catch (error) {
     codigo = 1;

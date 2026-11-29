@@ -4256,22 +4256,44 @@ export function crearPreviaPanel({
   // teclado del dispositivo funcione se abre un `<input>` real, oculto el resto del tiempo, sobre
   // la caja del nodo. Lo que teclea el usuario NO toca el XML: es estado de la ejecución y se
   // entrega a `apkc preview` con `--escribir`, que también lo publica en `textoDinamico`.
+  // Geometría publicada por el pintor. `rectsEscalados` da rects SIN la banda de decoración del
+  // sistema, pero `pintarModelo` traslada todo el dibujo `decor.arriba` píxeles hacia abajo: el
+  // `<input>` y el hit-test tenían que usar la misma caja que se ve, no la del marco crudo.
+  function publicarGeometriaPintada(canvas, pintado) {
+    if (!canvas || !pintado || !(pintado.ancho > 0) || !(pintado.alto > 0)) return;
+    canvas.__espacio = { ancho: pintado.ancho, alto: pintado.alto };
+    canvas.__bajada = pintado.decor && Number.isFinite(pintado.decor.arriba) ? pintado.decor.arriba : 0;
+    canvas.__decorAbajo = pintado.decor && Number.isFinite(pintado.decor.abajo) ? pintado.decor.abajo : 0;
+    canvas.__modeloPintado = pintado.modelo || null;
+  }
+
+  function bajadaDe(canvas) {
+    return canvas && Number.isFinite(canvas.__bajada) ? canvas.__bajada : 0;
+  }
+
   function rectDeIdRef(canvas, idRef) {
     if (!canvas || !idRef) return null;
     const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
     if (!(espacio.ancho > 0) || !(espacio.alto > 0)) return null;
-    const modelo = modeloDelEmulador();
+    const modelo = canvas.__modeloPintado || modeloDelEmulador();
     if (!modelo) return null;
-    return rectsEscalados(modelo, espacio.ancho, espacio.alto).find((r) => r.idRef === idRef) || null;
+    const r = rectsEscalados(modelo, espacio.ancho, espacio.alto, null,
+      desplazamientoDe(canvas)).find((x) => x.idRef === idRef);
+    if (!r) return null;
+    const bajada = bajadaDe(canvas);
+    return bajada ? { ...r, y: r.y + bajada } : r;
   }
 
   // El texto con el que se abre el campo: lo ya tecleado en esta ejecución, o el texto del EditText
   // que entregó el rect. Se lee del MISMO modelo escalado que se pintó (el del emulador), no del
   // modelo dibujado, y se exige que el nodo sea editable y coincida con el tipo y el id del rect.
-  function textoInicialDe(rect) {
+  function textoInicialDe(canvas, rect) {
     if (!rect || !rect.idRef) return "";
     if (textosEscritos.has(rect.idRef)) return textosEscritos.get(rect.idRef);
-    for (const { nodo } of nodosAplanados(modeloDelEmulador())) {
+    // El MISMO modelo con el que se pintó el rect y se abrió el campo: si se releyera el crudo,
+    // un nodo transitorio de `modeloConEjecucion` podría no coincidir con el rect tocado.
+    const modelo = (canvas && canvas.__modeloPintado) || modeloDelEmulador();
+    for (const { nodo } of nodosAplanados(modelo)) {
       if (!nodo || nodo.idRef !== rect.idRef || !esEditableTexto(nodo.tipo)) continue;
       if (rect.tipo && nodo.tipo !== rect.tipo) continue;
       if (rect.id && nodo.id !== rect.id) continue;
@@ -4363,7 +4385,7 @@ export function crearPreviaPanel({
   function abrirCampoTexto(canvas, rect, evento) {
     if (!campoTexto || apagado || pulsando || !rect || !rect.idRef) return;
     if (focoTexto && focoTexto.idRef !== rect.idRef) cerrarCampoTexto();
-    focoTexto = { canvas, idRef: rect.idRef, valor: textoInicialDe(rect) };
+    focoTexto = { canvas, idRef: rect.idRef, valor: textoInicialDe(canvas, rect) };
     campoTexto.value = focoTexto.valor;
     campoTexto.hidden = false;
     campoTexto.setAttribute("aria-label", "Texto del EditText " + rect.idRef + " del emulador");
@@ -4461,21 +4483,28 @@ export function crearPreviaPanel({
     // aplicaría dos veces y el clic caería en la fila de al lado. La miniatura del editor sigue
     // midiendo sobre el modelo del layout, que es otro camino.
     const esEmulador = canvas && (canvas.id === "previa-lateral-canvas" || canvas.id === "vista-previa");
-    const modelo = esEmulador ? modeloDelEmulador()
+    const modelo = esEmulador ? (canvas.__modeloPintado || modeloDelEmulador())
       : modeloParaFramebuffer(modeloActual(), ancho, alto);
     // El MISMO desplazamiento con el que se pintó: sin él el clic caería en la fila que estaba
     // debajo del dedo antes de desplazar, no en la que ve el usuario.
     const corre = desplazamientoDe(canvas);
+    // El pintor baja la actividad `decor.arriba` píxeles para dejar la banda del sistema. El dedo
+    // toca lo que VE, así que esa bajada se resta antes de preguntar por el nodo: sin ella, el
+    //EditText pintado caía sobre la primera fila de la lista y los ítems del menú sobre el siguiente.
+    const bajada = bajadaDe(canvas);
+    const yVisible = y - bajada;
+    const bandaAbajo = Number.isFinite(canvas.__decorAbajo) ? canvas.__decorAbajo : 0;
+    if (bandaAbajo > 0 && y > alto - bandaAbajo) return;
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
     // contenedor que pueda tener listener, igual que en el framework.
-    const editable = editableEnPunto(modelo, ancho, alto, x, y, corre);
+    const editable = editableEnPunto(modelo, ancho, alto, x, yVisible, corre);
     if (editable) {
       e.preventDefault();
       abrirCampoTexto(canvas, editable, e);
       return;
     }
     cerrarCampoTexto();
-    const nodo = oyenteEnPunto(modelo, ancho, alto, x, y, corre);
+    const nodo = oyenteEnPunto(modelo, ancho, alto, x, yVisible, corre);
     if (!nodo) return;
     e.preventDefault();
     pulsar(nodo.idRef);
@@ -4574,6 +4603,7 @@ export function crearPreviaPanel({
         continue;
       }
       const pintado = pintarModelo(canvas, modeloVivo);
+      publicarGeometriaPintada(canvas, pintado);
       // el nodo seleccionado se marca en las dos superficies: el modelo es uno y el dibujo tiene
       // que contarlo igual en el panel del editor y en Pantalla
       if (editando && seleccion) {
@@ -4761,9 +4791,7 @@ export function crearPreviaPanel({
       if (canvas.dataset) canvas.dataset.desplazamiento = String(desplazamientoDe(canvas));
       // El clic mide en el espacio con el que se pintó, no en el clientWidth del momento: si el panel
       // cambió de tamaño entre pintar y pulsar, el punto se desalinearía con los píxeles visibles.
-      if (pintado && pintado.ancho > 0 && pintado.alto > 0) {
-        canvas.__espacio = { ancho: pintado.ancho, alto: pintado.alto };
-      }
+      publicarGeometriaPintada(canvas, pintado);
       if (estado) {
         // la misma línea que escribe `vista-previa.js` para Pantalla, más el recordatorio del clic:
         // las dos superficies dicen lo mismo del mismo modelo. Este párrafo está fuera del flujo
