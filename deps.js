@@ -17,7 +17,10 @@
 // núcleo de `apkc/`. Sin aceptar el aviso no se toca nada de eso; sin núcleo, el error lo dice.
 
 import { leerZip } from "./proyecto.js";
-import { crearPanelWisp, destinoDeCoordenada, hostDeRelay, leerTextoAcotado, resolverPorWisp } from "./wisp.js";
+import {
+  crearPanelWisp, destinoDeCoordenada, hostDeRelay, leerBytesAcotado, leerTextoAcotado,
+  resolverPorWisp,
+} from "./wisp.js";
 import { parsearCoordenada } from "./deps-coordenada.js";
 import { conCarga } from "./consola.js";
 
@@ -40,7 +43,7 @@ export const RUTA_IMPORTADO = "/proyecto/deps.importado.json";
 export const DESTINO_IMPORTADO = "/proyecto/";
 // Las mismas cotas que `leerZip` aplica al zip del proyecto: un artefacto no puede traer un
 // fichero de más de 64 MiB ni pasar de 256 MiB en total.
-const MAX_ARTEFACTO = 64 * 1024 * 1024;
+export const MAX_ARTEFACTO = 64 * 1024 * 1024;
 const MAX_TOTAL = 256 * 1024 * 1024;
 const ABIS = new Set(["armeabi", "armeabi-v7a", "arm64-v8a", "x86", "x86_64", "mips", "mips64", "riscv64"]);
 const ISLA = /^[0-9a-f]{8,40}$/;
@@ -177,7 +180,9 @@ export async function resolverDependencia({ coord, hospedador, fetchImpl, rutaIn
   if (!respuesta.ok) throw new Error("el artefacto respondió " + respuesta.status + ": " + entrada.fichero);
   const tipo = String(respuesta.headers.get("content-type") || "application/octet-stream");
   if (/text\/html/i.test(tipo)) throw new Error("el origen devolvió HTML, no el artefacto");
-  const bytes = new Uint8Array(await respuesta.arrayBuffer());
+  // El tope se aplica mientras llegan los bytes, antes de cualquier `Uint8Array`: si el cuerpo
+  // viniera con 2 GiB, la cota del índice no serviría de nada si se leyera entero primero.
+  const bytes = await leerBytesAcotado(respuesta, MAX_ARTEFACTO);
   if (bytes.length !== entrada.bytes) {
     throw new Error("el tamaño no coincide con el índice: " + bytes.length + " y " + entrada.bytes);
   }

@@ -11,9 +11,11 @@ import * as gates from "./wisp-gates.js";
 import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 import {
   resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO, crearEleccion, crearPanelWisp,
-  cargarRelays, MAX_RELAYS_BYTES,
+  cargarRelays, leerBytesAcotado, MAX_RELAYS_BYTES,
 } from "./wisp.js";
-import { validarEntrada, leerIndice, resolverDependencia, sha256Hex, MAX_INDICE_BYTES } from "./deps.js";
+import {
+  validarEntrada, leerIndice, resolverDependencia, sha256Hex, MAX_ARTEFACTO, MAX_INDICE_BYTES,
+} from "./deps.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -295,6 +297,7 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   const pagina = {};
   const escritos = [];
   let llamadas = 0;
+  let rutaNucleo = "/deps/com/example/prueba/1.0/prueba-1.0.jar";
   const puente = instalarPuenteWisp({
     global: pagina, contrato: CONTRATO_NUCLEO,
     enviar: (mensaje) => {
@@ -303,8 +306,7 @@ const hosts = gates.hostsDeRelays(leidos.relays);
       return Promise.resolve({
         id: llamadas, tipo: "wisp",
         respuesta: {
-          ok: true, bytes: buffer, sha256: huella,
-          ruta: "/deps/com/example/prueba/1.0/prueba-1.0.jar",
+          ok: true, bytes: buffer, sha256: huella, ruta: rutaNucleo,
         },
       });
     },
@@ -367,12 +369,25 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     /no está bajo el destino pedido/.test(destinoAjeno) && escritos.length === 1,
     destinoAjeno.slice(0, 160));
 
+  // Y sin pasar `destino`: la coordenada pide /deps/com/example/prueba/1.0/, así que el prefijo
+  // se deriva de `peticion.destino`. Un núcleo que devuelva /deps/otro/... no se pinta ni se escribe.
+  rutaNucleo = "/deps/otro/1.0/otro.jar";
+  const destinoDerivado = await resolverPorWisp({
+    relay: "wss://wisp.local/wisp/", coordenada: "com.example:prueba:1.0",
+    hospedador: { escribir: async () => { escritos.push({ ruta: "AJENA" }); return { tipo: "escrito" }; } },
+    global: pagina,
+  }).then(() => "escribió", (e) => String(e.message));
+  comprueba("destino: sin argumento se deriva de la coordenada y se rechaza /deps/otro/",
+    /no está bajo el destino pedido/.test(destinoDerivado) && escritos.length === 1,
+    destinoDerivado.slice(0, 160));
+  rutaNucleo = "/deps/com/example/prueba/1.0/prueba-1.0.jar";
+
   puente.desactivar();
   let sinNucleoDespues = "";
   try { await consultar(); } catch (e) { sinNucleoDespues = String(e.message); }
   comprueba("puente WISP: desactivar retira el núcleo y vuelve al error de sin núcleo",
     nucleoDisponible(pagina) === false && !pagina.apkcWispCargarCAs &&
-    /núcleo WISP no disponible/.test(sinNucleoDespues) && llamadas === 2,
+    /núcleo WISP no disponible/.test(sinNucleoDespues) && llamadas === 3,
     sinNucleoDespues.slice(0, 130) + " — llamadas " + llamadas);
 }
 
@@ -430,6 +445,16 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   comprueba("revocación: tras olvidar, el relay consentido ya no pasa la puerta",
     /relay WISP no autorizado sin consentimiento/.test(trasOlvidar),
     trasOlvidar.slice(0, 140));
+
+  // Rechazar el aviso (`decidir(false)`) también revoca: un «no» tardío no deja el relay vivo.
+  porId["wisp-url"].value = relay;
+  panel.decidir(true);
+  panel.relayActual();
+  panel.decidir(false);
+  const trasRechazar = await consultar();
+  comprueba("revocación: tras rechazar, el relay consentido ya no pasa la puerta",
+    /relay WISP no autorizado sin consentimiento/.test(trasRechazar),
+    trasRechazar.slice(0, 140));
 }
 
 // --- falsificación 6: cotas del índice, del relay y de los bytes declarados ----------------------
@@ -497,6 +522,66 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   });
   comprueba("fetch del artefacto: redirect error",
     !!opcionesArtefacto && opcionesArtefacto.redirect === "error", JSON.stringify(opcionesArtefacto));
+}
+
+// --- falsificación 7: la cota binaria se aplica antes de asignar memoria ------------------------
+{
+  const indice = { version: 1, generado: "", artefactos: [{
+    coordenada: "com.example:prueba:1.0", grupo: "com.example", artefacto: "prueba", version: "1.0",
+    extension: "jar", fichero: "deps/com.example/prueba/1.0/prueba-1.0.jar",
+    bytes: 4, sha256: "0".repeat(64),
+  }] };
+  const respuestaIndice = {
+    ok: true, status: 200, headers: { get: () => "application/json" },
+    text: async () => JSON.stringify(indice),
+  };
+  let escritos = 0;
+  const resolverCon = (cuerpo) => resolverDependencia({
+    coord: "com.example:prueba:1.0",
+    hospedador: { escribir: async () => { escritos++; return { tipo: "escrito" }; } },
+    fetchImpl: async (url) => {
+      if (url === "./deps-index.json") return respuestaIndice;
+      return {
+        ok: true, status: 200, headers: { get: () => "application/java-archive" },
+        arrayBuffer: async () => cuerpo,
+      };
+    },
+  });
+
+  let falloDeclarado = "";
+  try { await resolverCon(new Uint8Array([1, 2, 3, 4, 5]).buffer); }
+  catch (e) { falloDeclarado = String(e.message); }
+  comprueba("cota de bytes: cuerpo mayor al declarado se rechaza antes de escribir",
+    /tamaño no coincide con el índice/.test(falloDeclarado) && escritos === 0,
+    falloDeclarado.slice(0, 140));
+
+  // Un `ArrayBuffer` fingido con byteLength gigante no se convierte en Uint8Array: el tope se
+  // mira antes de la asignación.
+  let falloTope = "";
+  try { await resolverCon({ byteLength: MAX_ARTEFACTO + 1 }); }
+  catch (e) { falloTope = String(e.message); }
+  comprueba("cota de bytes: cuerpo mayor al tope se rechaza antes de asignar memoria",
+    falloTope.includes("pasa de " + MAX_ARTEFACTO + " bytes") && escritos === 0,
+    falloTope.slice(0, 140));
+
+  // Con `body.getReader`, el primer trozo ya anuncia más del tope: se cancela el lector y no se
+  // llega a llamar a `arrayBuffer` ni a reservar el búfer grande.
+  let cancelado = 0;
+  let enteroLeido = false;
+  const cuerpoStream = {
+    body: { getReader: () => ({
+      async read() { return { done: false, value: { byteLength: MAX_ARTEFACTO + 1, length: 0 } }; },
+      async cancel() { cancelado++; },
+      releaseLock() {},
+    }) },
+    arrayBuffer: async () => { enteroLeido = true; return new ArrayBuffer(0); },
+  };
+  let falloStream = "";
+  try { await leerBytesAcotado(cuerpoStream, MAX_ARTEFACTO); }
+  catch (e) { falloStream = String(e.message); }
+  comprueba("cota de bytes: el stream se cancela antes de asignar el búfer gigante",
+    falloStream.includes("pasa de " + MAX_ARTEFACTO + " bytes") &&
+    cancelado === 1 && enteroLeido === false, falloStream.slice(0, 140));
 }
 
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :

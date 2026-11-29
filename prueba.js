@@ -6842,9 +6842,11 @@ public final class R {
       bytes: bytesBuenos, sha256: hashBueno, ruta: "/deps/../../x",
     }), "la ruta del núcleo WISP lleva «..», «\\», «?» o «#»: /deps/../../x", "ruta con «..»");
     // El tope se falsifica con el parámetro del helper: no hace falta asignar 64 MiB para probarlo.
+    // El destino también es obligatorio en la llamada directa, aunque aquí el tope salta primero.
     await rechaza(() => wispMod.validarRespuestaNucleo({
       bytes: bytesBuenos, sha256: hashBueno, ruta: "/deps/com.example/prueba/1.0/prueba.jar",
-    }, 2), "el núcleo WISP devolvió 3 bytes, por encima del tope de 2 bytes", "bytes sobre el tope");
+    }, 2, "/deps/com.example/prueba/1.0/"),
+    "el núcleo WISP devolvió 3 bytes, por encima del tope de 2 bytes", "bytes sobre el tope");
 
     let relaySinBarra = "";
     try {
@@ -7016,7 +7018,8 @@ public final class R {
         version: "apkc-wisp/1",
         obtener: async () => {
           ordenCA.push("obtener");
-          return { bytes: new Uint8Array([1]), sha256: hashUnByte, ruta: "/deps/x" };
+          return { bytes: new Uint8Array([1]), sha256: hashUnByte,
+            ruta: "/deps/com/example/prueba/1.0/prueba-1.0.jar" };
         },
       },
       apkcWispCargarCAs: async () => { ordenCA.push("cas"); return { ok: true }; },
@@ -7037,7 +7040,8 @@ public final class R {
         version: "apkc-wisp/1",
         obtener: async () => {
           ordenOficial.push("obtener");
-          return { bytes: new Uint8Array([1]), sha256: hashUnByte, ruta: "/deps/x" };
+          return { bytes: new Uint8Array([1]), sha256: hashUnByte,
+            ruta: "/deps/com/example/prueba/1.0/prueba-1.0.jar" };
         },
       },
       apkcWispCargarCAs: async (peticion) => {

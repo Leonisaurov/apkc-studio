@@ -72,6 +72,45 @@ export async function leerTextoAcotado(respuesta, limite, nombre) {
   return texto;
 }
 
+// La misma cota para un cuerpo binario. Con `body.getReader` se cuenta trozo a trozo y se cancela
+// antes de pasar el tope, así que un artefacto gigante no se llega a copiar en memoria: la
+// comprobación contra `entrada.bytes` llega después de haberlo leído, no antes. El camino sin
+// `body` es solo para dobles de node que entregan un ArrayBuffer ya existente.
+export async function leerBytesAcotado(respuesta, limite, nombre = "el artefacto") {
+  if (!respuesta || typeof respuesta.arrayBuffer !== "function") {
+    throw new Error("no se pudo leer " + nombre);
+  }
+  if (respuesta.body && typeof respuesta.body.getReader === "function") {
+    const lector = respuesta.body.getReader();
+    const trozos = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength != null ? value.byteLength : value.length;
+        if (total > limite) {
+          try { if (typeof lector.cancel === "function") await lector.cancel(); } catch (e) { /* el tope manda */ }
+          throw new Error(nombre + " pasa de " + limite + " bytes: se rechaza antes de asignar memoria");
+        }
+        trozos.push(value);
+      }
+    } finally {
+      try { if (typeof lector.releaseLock === "function") lector.releaseLock(); } catch (e) { /* ya cancelado */ }
+    }
+    const unidos = new Uint8Array(total);
+    let posicion = 0;
+    for (const trozo of trozos) { unidos.set(trozo, posicion); posicion += trozo.length; }
+    return unidos;
+  }
+  const buffer = await respuesta.arrayBuffer();
+  if (buffer.byteLength > limite) {
+    throw new Error(nombre + " pasa de " + limite + " bytes: se rechaza antes de asignar memoria");
+  }
+  return new Uint8Array(buffer);
+}
+
 // La URL de un relay tiene que acabar en «/» (spec v1.2) y no puede llevar espacios. Se admiten
 // `wss://` (lo normal) y `ws://` para un WISP local en esta misma máquina.
 export function urlRelayValida(url) {
@@ -231,6 +270,9 @@ export function crearEleccion({ almacen } = {}) {
     activoGeneral: () => estadoGeneral.activo,
     decididoGeneral: () => estadoGeneral.decidido,
     decidir(usar, { recordar = false } = {}) {
+      // Rechazar el aviso también revoca los relays que el panel hubiera consentido antes: un
+      // «no» tardío no puede dejar la puerta abierta para el mismo relay sin diálogo.
+      if (!usar) RELAYS_CONSENTIDOS.clear();
       estado.activo = !!usar;
       estado.decidido = true;
       estado.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
@@ -383,10 +425,10 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     : await reposo.obtener(peticion);
   // La respuesta se contrasta antes de devolverla: la página pinta `bytes`, `sha256` y `ruta`
   // sin mirarlos, así que un núcleo falso no puede colar aquí un fichero que no sea el que dice.
-  // Si el llamador pidió un destino (la Resolver lo hace), `ruta` tiene que empezar por él: un
-  // núcleo o un relay que cambie de carpeta no puede escribir donde quiera dentro de /deps/.
-  const destinoPedido = destino != null && String(destino).trim() ? String(peticion.destino) : "";
-  await validarRespuestaNucleo(respuesta, MAX_RESPUESTA_WISP, destinoPedido);
+  // El prefijo es obligatorio: se deriva de `peticion.destino` aunque el llamador no haya pasado
+  // `destino`, porque esa es la carpeta que la coordenada pidió. Sin esto un núcleo ajeno podría
+  // contestar `/deps/otro/...` y esta página lo pintaría como si fuera el artefacto pedido.
+  await validarRespuestaNucleo(respuesta, MAX_RESPUESTA_WISP, String(peticion.destino));
   // El aviso dice que el artefacto acaba en OPFS, así que los bytes validados se escriben aquí,
   // bajo el mismo bloqueo que el resto de escrituras: dos pestañas resolviendo a la vez no pueden
   // dejar la ruta con el contenido de la otra. Sin bloqueo (pruebas de node) corre directo.
@@ -466,9 +508,12 @@ export const MAX_RESPUESTA_WISP = 64 * 1024 * 1024;
 // Contraste de la respuesta del núcleo antes de pintarla. Puro: no escribe nada, no rellena campos
 // y no admite respaldos silenciosos; cualquier campo ausente o coherente solo a medias se lanza
 // como Error con un mensaje literal. El sha256 se exige en minúscula, que es lo que emite
-// `huellaSHA256`, y se compara con el sha256 calculado sobre los bytes recibidos. `destino`, si
-// viene, es la carpeta que pidió el llamador: `ruta` tiene que empezar por ella.
-export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WISP, destino = "") {
+// `huellaSHA256`, y se compara con el sha256 calculado sobre los bytes recibidos. `destino` es la
+// carpeta pedida: `ruta` tiene que empezar por ella. El destino es obligatorio: `resolverPorWisp`
+// lo deriva de la coordenada y lo entrega siempre, y una llamada directa sin él falla cerrado.
+export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WISP, destino) {
+  const prefijo = destino == null ? "" : String(destino).trim();
+  if (!prefijo) throw new Error("falta el destino esperado del núcleo WISP");
   if (!respuesta || typeof respuesta !== "object") {
     throw new Error("el núcleo WISP no devolvió una respuesta con bytes, sha256 y ruta");
   }
@@ -497,8 +542,7 @@ export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WIS
       respuesta.ruta.includes("?") || respuesta.ruta.includes("#")) {
     throw new Error("la ruta del núcleo WISP lleva «..», «\\», «?» o «#»: " + recorte(respuesta.ruta));
   }
-  const prefijo = destino == null ? "" : String(destino).trim();
-  if (prefijo && !respuesta.ruta.startsWith(prefijo)) {
+  if (!respuesta.ruta.startsWith(prefijo)) {
     throw new Error("la ruta del núcleo WISP no está bajo el destino pedido " + JSON.stringify(prefijo) +
       ": " + recorte(respuesta.ruta));
   }
