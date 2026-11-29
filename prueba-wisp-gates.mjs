@@ -630,6 +630,91 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   }
 }
 
+// --- falsificación 10: el núcleo recibe la decisión y la revocación la invalida -----------------
+// Doble de `apkcWispDecision` con la forma de `apkc/puente_wisp_js.go`: `autorizar({relay})`
+// devuelve un uint64 y `revocar({relay})` retira la generación. El doble de `wisp-get` falsifica
+// `ErrDecisionRevocada` de `depswisp.go` y solo cuenta un socket cuando la decisión era vigente.
+{
+  const relay = "wss://decision.wisp.local/wisp/";
+  const bytes = new TextEncoder().encode("artefacto con decision\n");
+  const hash = await sha256Hex(bytes);
+  const destino = "/deps/com/example/prueba/1.0/";
+  let secuencia = 0;
+  let sockets = 0;
+  let autorizaciones = 0;
+  let revocaciones = 0;
+  const vigente = new Map();
+  const revocados = new Set();
+  const peticiones = [];
+  const globalNucleo = {
+    apkcWispDecision: {
+      autorizar({ relay: autorizado }) {
+        autorizaciones++;
+        secuencia++;
+        vigente.set(autorizado, secuencia);
+        return secuencia;
+      },
+      revocar({ relay: revocado }) {
+        revocaciones++;
+        vigente.delete(revocado);
+        revocados.add(revocado);
+      },
+    },
+    apkcWispEnReposo: {
+      obtener: async (peticion) => {
+        peticiones.push(peticion);
+        if (revocados.has(peticion.relay) || vigente.get(peticion.relay) !== peticion.decision) {
+          throw new Error("ErrDecisionRevocada: la decisión no está vigente para " + peticion.relay);
+        }
+        sockets++;
+        return { bytes, sha256: hash, ruta: peticion.destino + "prueba-1.0.jar" };
+      },
+    },
+  };
+  const nodo = (extra) => Object.assign({
+    textContent: "", value: "", hidden: false, children: [],
+    classList: { toggle() {}, remove() {}, add() {} },
+    addEventListener() {}, appendChild() {},
+  }, extra || {});
+  const url = nodo({ value: relay });
+  const aviso = nodo({ open: false });
+  const documento = {
+    getElementById: (id) => (id === "wisp-url" ? url : id === "wisp-aviso" ? aviso : null),
+    createElement: () => nodo(),
+  };
+  const panel = crearPanelWisp({
+    documento, global: globalNucleo,
+    almacen: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    fetchImpl: async () => { throw new Error("sin red en la falsificación"); },
+  });
+  panel.decidir(true);
+  comprueba("decisión: el panel autoriza el relay en el núcleo",
+    panel.relayActual() === relay && autorizaciones === 1,
+    "autorizaciones " + autorizaciones);
+
+  const hospedador = { escribir: async () => ({ tipo: "escrito" }) };
+  const resuelta = await resolverPorWisp({
+    relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo, wisp: panel,
+  });
+  comprueba("decisión: la petición envía el token y el núcleo abre un socket",
+    peticiones.length === 1 && typeof peticiones[0].decision === "number" &&
+    peticiones[0].decision === 1 && sockets === 1 && resuelta.ruta === destino + "prueba-1.0.jar",
+    JSON.stringify({ decision: peticiones[0] && peticiones[0].decision, sockets }));
+
+  const tokenViejo = peticiones[0].decision;
+  panel.desactivar();
+  let trasRevocar = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo,
+      decision: tokenViejo,
+    });
+  } catch (e) { trasRevocar = String((e && e.message) || e); }
+  comprueba("decisión: revocar cierra la puerta en el núcleo con el token viejo",
+    revocaciones === 1 && /ErrDecisionRevocada/.test(trasRevocar) && sockets === 1,
+    JSON.stringify({ revocaciones, sockets, motivo: trasRevocar.slice(0, 90) }));
+}
+
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :
   "\nfalsificación: los dos gates rechazan lo que tienen que rechazar");
 process.exit(fallos ? 1 : 0);

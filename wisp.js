@@ -247,7 +247,7 @@ function borrarEleccion(almacen, clave = CLAVE_ELECCION) {
 // El estado de los dos niveles en esta pestaña. `decidir`/`decidirGeneral` fijan la elección de la
 // sesión y, solo si `recordar`, la dejan escrita para la próxima visita. El estado general vive en
 // el mismo objeto de elección: no hay una segunda instancia que escriba nada al arrancar.
-export function crearEleccion({ almacen } = {}) {
+export function crearEleccion({ almacen, global = globalThis } = {}) {
   const guardada = leerEleccion(almacen);
   const guardadaGeneral = leerEleccion(almacen, CLAVE_ELECCION_GENERAL);
   const estado = {
@@ -283,7 +283,7 @@ export function crearEleccion({ almacen } = {}) {
     decidir(usar, { recordar = false } = {}) {
       // Rechazar el aviso también revoca los relays que el panel hubiera consentido antes: un
       // «no» tardío no puede dejar la puerta abierta para el mismo relay sin diálogo.
-      if (!usar) RELAYS_CONSENTIDOS.clear();
+      if (!usar) revocarRelaysConsentidos(global);
       estado.activo = !!usar;
       estado.decidido = true;
       estado.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
@@ -297,7 +297,7 @@ export function crearEleccion({ almacen } = {}) {
     // hubiera consentido en esta sesión: apagar no puede dejar una autorización viva para el
     // mismo relay cuando se llame al resolver sin panel.
     desactivar() {
-      RELAYS_CONSENTIDOS.clear();
+      revocarRelaysConsentidos(global);
       estado.activo = false;
       estado.decidido = true;
       estado.origen = "solo esta sesión";
@@ -309,7 +309,7 @@ export function crearEleccion({ almacen } = {}) {
       return false;
     },
     olvidar() {
-      RELAYS_CONSENTIDOS.clear();
+      revocarRelaysConsentidos(global);
       borrarEleccion(almacen);
       borrarEleccion(almacen, CLAVE_ELECCION_GENERAL);
       estado.decidido = false;
@@ -353,9 +353,49 @@ export function destinoDeCoordenada(coordenada) {
 // lo abre `red-general.js` con su propia clave y no con la de Maven. `desactivar` y `olvidar`
 // vacían este conjunto: revocar tiene que cerrar la puerta, no solo borrar la clave guardada.
 const RELAYS_CONSENTIDOS = new Set();
+// Generación entregada por el núcleo para cada relay consentido. `0` es el valor de los llamadores
+// sin decisión registrada; el núcleo lo acepta solo mientras el relay no se haya revocado allí.
+const DECISIONES_WISP = new Map();
 
-function recordarRelayConsentido(relay) {
-  RELAYS_CONSENTIDOS.add(String(relay).trim());
+// El contrato del núcleo (`apkc/puente_wisp_js.go`): `apkcWispDecision.autorizar({relay})`
+// devuelve un uint64, `revocar({relay})` no devuelve nada y `obtener` lee `decision` como decimal.
+// Sin núcleo WISP en esta compilación no hay nada que registrar y se sigue con el token 0.
+function decisionDelNucleo(global) {
+  const decision = global && global.apkcWispDecision;
+  return decision && typeof decision.autorizar === "function" && typeof decision.revocar === "function"
+    ? decision : null;
+}
+
+function tokenDecision(valor) {
+  const numero = Number(valor);
+  return Number.isSafeInteger(numero) && numero >= 0 ? numero : 0;
+}
+
+function autorizarRelayEnNucleo(relay, global) {
+  const decision = decisionDelNucleo(global);
+  if (!decision) return 0;
+  try { return tokenDecision(decision.autorizar({ relay })); }
+  catch (e) { return 0; }
+}
+
+function revocarRelayEnNucleo(relay, token, global) {
+  const decision = decisionDelNucleo(global);
+  if (!decision) return;
+  try { decision.revocar({ relay, decision: token }); } catch (e) { /* el global no manda */ }
+}
+
+function revocarRelaysConsentidos(global = globalThis) {
+  for (const relay of RELAYS_CONSENTIDOS) revocarRelayEnNucleo(relay, DECISIONES_WISP.get(relay) || 0, global);
+  RELAYS_CONSENTIDOS.clear();
+  DECISIONES_WISP.clear();
+}
+
+function recordarRelayConsentido(relay, global = globalThis) {
+  const texto = String(relay).trim();
+  RELAYS_CONSENTIDOS.add(texto);
+  // No se re-autoriza en cada lectura del selector: eso cambiaría la generación vigente mientras
+  // otra resolución ya viaja con el token anterior. Si no hay token guardado, se pide uno nuevo.
+  if (!DECISIONES_WISP.has(texto)) DECISIONES_WISP.set(texto, autorizarRelayEnNucleo(texto, global));
 }
 
 // Sin panel, solo se autorizan los relays locales (loopback o `.local`, que no alcanzan internet
@@ -374,7 +414,7 @@ function relayAutorizadoSinPanel(relay) {
 
 // La llamada al núcleo. Sin él, el error dice exactamente qué falta y no se abre ningún socket:
 // esta página no trae cliente WISP ni cliente TLS en JavaScript (ver DEPS.md).
-export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, wisp, conBloqueo, global = globalThis } = {}) {
+export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, wisp, conBloqueo, decision, global = globalThis } = {}) {
   // El relay se reduce a texto inmutable una sola vez, al entrar: la autorización y la petición al
   // núcleo comparten esta cadena. Si se volviera a convertir al construir la petición, un objeto con
   // `toString()` mutable podría autorizar un loopback y entregar un relay ajeno sin diálogo.
@@ -426,9 +466,13 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     if (typeof alFalloCAS === "function") alFalloCAS(String((e && e.message) || e));
     throw e;
   }
+  // El núcleo exige una decisión vigente por relay. La generación la emitió `autorizar` cuando
+  // el panel entregó el relay; `0` es el valor de los llamadores que aún no la registran. Se envía
+  // como número: el puente vivo lo lee como decimal y `wisp-get` lo descodifica en un uint64.
+  const token = decision == null ? (DECISIONES_WISP.get(relayTexto) || 0) : tokenDecision(decision);
   const peticion = {
     version: CONTRATO_NUCLEO, relay: relayTexto, coordenada: coord,
-    destino: destino || destinoDeCoordenada(coord),
+    destino: destino || destinoDeCoordenada(coord), decision: token,
   };
   if (reposo) { peticion.pem = bundle.pem; peticion.huella = bundle.huella; }
   const respuesta = nucleoVivo
@@ -708,10 +752,12 @@ export const AVISO_GENERAL = [
 // de dependencias decida antes de tocar la red:
 //   asegurarDecision() -> Promise<boolean>   (abre el aviso solo si no hay decisión)
 //   activo() / relayActual() / desactivar()
-export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {}) {
+export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, global = globalThis } = {}) {
   const doc = documento || (typeof document === "undefined" ? null : document);
   const porId = (id) => (doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null);
-  const eleccion = crearEleccion({ almacen: almacen || (typeof localStorage === "undefined" ? null : localStorage) });
+  const eleccion = crearEleccion({
+    almacen: almacen || (typeof localStorage === "undefined" ? null : localStorage), global,
+  });
 
   const estadoTexto = porId("wisp-estado");
   const botonActivar = porId("wisp-activar");
@@ -900,14 +946,14 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
     if (propia) {
       const problema = urlRelayValida(propia);
       if (problema) throw new Error(problema);
-      recordarRelayConsentido(propia);
+      recordarRelayConsentido(propia, global);
       return propia;
     }
     const elegida = lista && typeof lista.value === "string" ? lista.value.trim() : "";
     if (!elegida) throw new Error("elige un relay de la lista o escribe la URL de tu WISP");
     const problema = urlRelayValida(elegida);
     if (problema) throw new Error(problema);
-    recordarRelayConsentido(elegida);
+    recordarRelayConsentido(elegida, global);
     return elegida;
   };
 
