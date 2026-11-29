@@ -28,6 +28,49 @@ export const CONTRATO_NUCLEO = "apkc-wisp/1";
 
 const ESQUEMA_RELAY = /^wss?:\/\//i;
 const COORDENADA = /^[^:\s]+:[^:\s]+:[^:\s]+$/;
+// Tope de `wisp-relays.json`. Es un fichero del propio origen, pero se lee con límite: un
+// origen falso o un fichero crecido no puede ocupar memoria sin medida ni colar una lista
+// enorme de relays en el selector.
+export const MAX_RELAYS_BYTES = 64 * 1024;
+
+// Lee una respuesta hasta `limite` bytes y la decodifica como UTF-8 estricto. Si el cuerpo trae
+// `getReader` se cuenta mientras llega y se cancela en cuanto pasa el tope; si es un doble de
+// node sin `body`, se mide el texto ya leído. En los dos casos un exceso se lanza como Error:
+// ningún JSON se analiza a medias ni se recorta para que «encaje».
+export async function leerTextoAcotado(respuesta, limite, nombre) {
+  if (!respuesta || typeof respuesta.text !== "function") {
+    throw new Error("no se pudo leer " + nombre);
+  }
+  if (respuesta.body && typeof respuesta.body.getReader === "function") {
+    const lector = respuesta.body.getReader();
+    const trozos = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength != null ? value.byteLength : value.length;
+        if (total > limite) {
+          try { if (typeof lector.cancel === "function") await lector.cancel(); } catch (e) { /* el tope manda */ }
+          throw new Error(nombre + " pasa de " + limite + " bytes: se rechaza entero");
+        }
+        trozos.push(value);
+      }
+    } finally {
+      try { if (typeof lector.releaseLock === "function") lector.releaseLock(); } catch (e) { /* ya cancelado */ }
+    }
+    const unidos = new Uint8Array(total);
+    let posicion = 0;
+    for (const trozo of trozos) { unidos.set(trozo, posicion); posicion += trozo.length; }
+    return new TextDecoder("utf-8", { fatal: true }).decode(unidos);
+  }
+  const texto = await respuesta.text();
+  if (new TextEncoder().encode(texto).length > limite) {
+    throw new Error(nombre + " pasa de " + limite + " bytes: se rechaza entero");
+  }
+  return texto;
+}
 
 // La URL de un relay tiene que acabar en «/» (spec v1.2) y no puede llevar espacios. Se admiten
 // `wss://` (lo normal) y `ws://` para un WISP local en esta misma máquina.
@@ -110,15 +153,18 @@ export function leerRelays(datos) {
 export async function cargarRelays({ fetchImpl, ruta } = {}) {
   const pedir = fetchImpl || globalThis.fetch;
   const destino = ruta || RUTA_RELAYS;
-  const respuesta = await pedir(destino, { cache: "no-store", credentials: "same-origin" });
+  const respuesta = await pedir(destino, {
+    cache: "no-store", credentials: "same-origin", redirect: "error",
+  });
   if (!respuesta || !respuesta.ok) {
     throw new Error("no se pudo leer wisp-relays.json del propio origen" +
       (respuesta && respuesta.status ? " (" + respuesta.status + ")" : ""));
   }
   const tipo = String((respuesta.headers && respuesta.headers.get && respuesta.headers.get("content-type")) || "");
   if (/text\/html/i.test(tipo)) throw new Error("el origen devolvió HTML en vez de wisp-relays.json");
+  const texto = await leerTextoAcotado(respuesta, MAX_RELAYS_BYTES, "wisp-relays.json");
   let datos;
-  try { datos = JSON.parse(await respuesta.text()); }
+  try { datos = JSON.parse(texto); }
   catch (e) { throw new Error("wisp-relays.json no es JSON válido"); }
   return leerRelays(datos);
 }
@@ -194,9 +240,11 @@ export function crearEleccion({ almacen } = {}) {
     decidirGeneral(usar, opciones, testigo) {
       return fijar(usar, !!(opciones && opciones.recordar), testigo);
     },
-    // «Desactivar» apaga los dos niveles y borra lo recordado: si la persona lo apagó a mano, la
-    // próxima visita vuelve a preguntar en vez de resucitar una elección vieja.
+    // «Desactivar» apaga los dos niveles, borra lo recordado y revoca los relays que el panel
+    // hubiera consentido en esta sesión: apagar no puede dejar una autorización viva para el
+    // mismo relay cuando se llame al resolver sin panel.
     desactivar() {
+      RELAYS_CONSENTIDOS.clear();
       estado.activo = false;
       estado.decidido = true;
       estado.origen = "solo esta sesión";
@@ -208,6 +256,7 @@ export function crearEleccion({ almacen } = {}) {
       return false;
     },
     olvidar() {
+      RELAYS_CONSENTIDOS.clear();
       borrarEleccion(almacen);
       borrarEleccion(almacen, CLAVE_ELECCION_GENERAL);
       estado.decidido = false;
@@ -248,7 +297,8 @@ export function destinoDeCoordenada(coordenada) {
 // superficie pública: sin esta puerta cualquier código de la página podría entregarle un relay
 // ajeno y abrir un socket sin que nadie hubiera visto el aviso. Un relay solo se recuerda cuando
 // el panel lo devuelve con el módulo Maven activo; el nivel general no entra aquí, porque su túnel
-// lo abre `red-general.js` con su propia clave y no con la de Maven.
+// lo abre `red-general.js` con su propia clave y no con la de Maven. `desactivar` y `olvidar`
+// vacían este conjunto: revocar tiene que cerrar la puerta, no solo borrar la clave guardada.
 const RELAYS_CONSENTIDOS = new Set();
 
 function recordarRelayConsentido(relay) {
@@ -257,7 +307,8 @@ function recordarRelayConsentido(relay) {
 
 // Sin panel, solo se autorizan los relays locales (loopback o `.local`, que no alcanzan internet
 // público; son los de las sondas y un WISP levantado en la propia máquina) y los que el panel ya
-// devolvió tras consentir. Todo lo demás exige pasar por el aviso.
+// devolvió tras consentir. Todo lo demás exige pasar por el aviso. Esta exención no llega a la
+// Resolver de la página: `deps.js` entrega siempre el panel, así que allí manda `asegurarDecision`.
 function relayAutorizadoSinPanel(relay) {
   const texto = String(relay == null ? "" : relay).trim();
   if (RELAYS_CONSENTIDOS.has(texto)) return true;
@@ -270,7 +321,7 @@ function relayAutorizadoSinPanel(relay) {
 
 // La llamada al núcleo. Sin él, el error dice exactamente qué falta y no se abre ningún socket:
 // esta página no trae cliente WISP ni cliente TLS en JavaScript (ver DEPS.md).
-export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, wisp, global = globalThis } = {}) {
+export async function resolverPorWisp({ relay, coordenada, destino, hospedador, cas, alFalloCAS, wisp, conBloqueo, global = globalThis } = {}) {
   // El relay se reduce a texto inmutable una sola vez, al entrar: la autorización y la petición al
   // núcleo comparten esta cadena. Si se volviera a convertir al construir la petición, un objeto con
   // `toString()` mutable podría autorizar un loopback y entregar un relay ajeno sin diálogo.
@@ -332,7 +383,19 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     : await reposo.obtener(peticion);
   // La respuesta se contrasta antes de devolverla: la página pinta `bytes`, `sha256` y `ruta`
   // sin mirarlos, así que un núcleo falso no puede colar aquí un fichero que no sea el que dice.
-  await validarRespuestaNucleo(respuesta);
+  // Si el llamador pidió un destino (la Resolver lo hace), `ruta` tiene que empezar por él: un
+  // núcleo o un relay que cambie de carpeta no puede escribir donde quiera dentro de /deps/.
+  const destinoPedido = destino != null && String(destino).trim() ? String(peticion.destino) : "";
+  await validarRespuestaNucleo(respuesta, MAX_RESPUESTA_WISP, destinoPedido);
+  // El aviso dice que el artefacto acaba en OPFS, así que los bytes validados se escriben aquí,
+  // bajo el mismo bloqueo que el resto de escrituras: dos pestañas resolviendo a la vez no pueden
+  // dejar la ruta con el contenido de la otra. Sin bloqueo (pruebas de node) corre directo.
+  const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
+  const escrito = await bloquear(() => hospedador.escribir(respuesta.ruta, respuesta.bytes));
+  if (!escrito || escrito.tipo === "error") {
+    throw new Error("no se pudo guardar el artefacto WISP en OPFS: " +
+      ((escrito && escrito.error) || "sin detalle"));
+  }
   return respuesta;
 }
 
@@ -403,8 +466,9 @@ export const MAX_RESPUESTA_WISP = 64 * 1024 * 1024;
 // Contraste de la respuesta del núcleo antes de pintarla. Puro: no escribe nada, no rellena campos
 // y no admite respaldos silenciosos; cualquier campo ausente o coherente solo a medias se lanza
 // como Error con un mensaje literal. El sha256 se exige en minúscula, que es lo que emite
-// `huellaSHA256`, y se compara con el sha256 calculado sobre los bytes recibidos.
-export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WISP) {
+// `huellaSHA256`, y se compara con el sha256 calculado sobre los bytes recibidos. `destino`, si
+// viene, es la carpeta que pidió el llamador: `ruta` tiene que empezar por ella.
+export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WISP, destino = "") {
   if (!respuesta || typeof respuesta !== "object") {
     throw new Error("el núcleo WISP no devolvió una respuesta con bytes, sha256 y ruta");
   }
@@ -432,6 +496,11 @@ export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WIS
   if (respuesta.ruta.includes("..") || respuesta.ruta.includes("\\") ||
       respuesta.ruta.includes("?") || respuesta.ruta.includes("#")) {
     throw new Error("la ruta del núcleo WISP lleva «..», «\\», «?» o «#»: " + recorte(respuesta.ruta));
+  }
+  const prefijo = destino == null ? "" : String(destino).trim();
+  if (prefijo && !respuesta.ruta.startsWith(prefijo)) {
+    throw new Error("la ruta del núcleo WISP no está bajo el destino pedido " + JSON.stringify(prefijo) +
+      ": " + recorte(respuesta.ruta));
   }
   return respuesta;
 }
@@ -879,7 +948,7 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
   pintar();
   if (eleccion.activo()) cargar().catch(() => { /* el aviso ya lo dice */ });
 
-  return {
+  const api = {
     asegurarDecision, abrirAviso, abrirAvisoGeneral, relayActual, cargar,
     activo: () => eleccion.activo(),
     decidido: () => eleccion.decidido(),
@@ -895,13 +964,17 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento } = {
     decirFalloCAS,
     seleccionarCAS,
     quitarCAS,
-    // Fija la elección sin pasar por el diálogo: lo usan las pruebas de node, y sirve para un
-    // enganche futuro que ya haya preguntado por su cuenta.
-    decidir: (usar, opciones) => {
+  };
+  // `decidir` no existe en la página: si el documento trae un `<dialog>` real, la única vía es
+  // el botón del aviso (que pasa por `cerrarAviso`). Sin diálogo estamos en el doble de prueba de
+  // node, donde el panel se prepara a mano; ahí sí se deja el enganche.
+  if (!aviso || typeof aviso.showModal !== "function") {
+    api.decidir = (usar, opciones) => {
       const activo = eleccion.decidir(usar, opciones);
       pintar();
       if (activo) cargar().catch(() => { /* el panel ya lo dice */ });
       return activo;
-    },
-  };
+    };
+  }
+  return api;
 }

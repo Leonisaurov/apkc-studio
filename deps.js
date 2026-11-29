@@ -17,11 +17,14 @@
 // núcleo de `apkc/`. Sin aceptar el aviso no se toca nada de eso; sin núcleo, el error lo dice.
 
 import { leerZip } from "./proyecto.js";
-import { crearPanelWisp, destinoDeCoordenada, hostDeRelay, resolverPorWisp } from "./wisp.js";
+import { crearPanelWisp, destinoDeCoordenada, hostDeRelay, leerTextoAcotado, resolverPorWisp } from "./wisp.js";
 import { parsearCoordenada } from "./deps-coordenada.js";
 import { conCarga } from "./consola.js";
 
 export const RUTA_INDICE = "./deps-index.json";
+// Tope del propio índice: se lee con límite antes de parsearlo, así que un fichero crecido o una
+// respuesta que no acaba nunca no puede hacerse con la memoria de la pestaña.
+export const MAX_INDICE_BYTES = 1 * 1024 * 1024;
 const VERSION_INDICE = 1;
 const EXTENSIONES = new Set(["jar", "aar", "pom"]);
 const PARTE_SEGURA = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
@@ -82,6 +85,11 @@ export function validarEntrada(entrada) {
   if (!EXTENSIONES.has(entrada.extension)) return "extensión no admitida: " + entrada.extension;
   if (!ficheroDelOrigenSeguro(entrada.fichero)) return "fichero fuera de deps/: " + JSON.stringify(entrada.fichero);
   if (!Number.isInteger(entrada.bytes) || entrada.bytes <= 0) return "bytes no válidos: " + entrada.bytes;
+  // El índice es texto del propio origen, pero `bytes` es una declaración suya: sin cota, una
+  // sola fila podría anunciar 2 GiB y el tamaño del artefacto dejaría de ser una comprobación.
+  if (entrada.bytes > MAX_ARTEFACTO) {
+    return "bytes por encima del tope de " + MAX_ARTEFACTO + ": " + entrada.bytes;
+  }
   if (typeof entrada.sha256 !== "string" || !SHA256.test(entrada.sha256)) return "sha256 no válido";
   // Coherencia interna: cada campo suelto puede estar bien y la entrada seguir mintiendo. La
   // coordenada ha de nombrar exactamente las tres partes con las que se construye la ruta en
@@ -108,7 +116,9 @@ export function validarEntrada(entrada) {
 export async function leerIndice({ fetchImpl, ruta } = {}) {
   const pedir = fetchImpl || globalThis.fetch;
   const destino = ruta || RUTA_INDICE;
-  const respuesta = await pedir(destino, { cache: "no-store", credentials: "same-origin" });
+  const respuesta = await pedir(destino, {
+    cache: "no-store", credentials: "same-origin", redirect: "error",
+  });
   if (respuesta.status === 404) {
     throw new Error("no hay deps-index.json en este origen: ejecuta el workflow de dependencias " +
       "(Actions → deps-maven) con tus coordenadas y publica su artefacto; esta página no descarga de Maven");
@@ -116,8 +126,9 @@ export async function leerIndice({ fetchImpl, ruta } = {}) {
   if (!respuesta.ok) throw new Error("el índice respondió " + respuesta.status);
   const tipo = String(respuesta.headers.get("content-type") || "");
   if (/text\/html/i.test(tipo)) throw new Error("el origen devolvió HTML en vez del índice");
+  const texto = await leerTextoAcotado(respuesta, MAX_INDICE_BYTES, "deps-index.json");
   let datos;
-  try { datos = JSON.parse(await respuesta.text()); }
+  try { datos = JSON.parse(texto); }
   catch (e) { throw new Error("deps-index.json no es JSON válido"); }
   if (!datos || datos.version !== VERSION_INDICE || !Array.isArray(datos.artefactos)) {
     throw new Error("deps-index.json no tiene version " + VERSION_INDICE + " y una lista de artefactos");
@@ -160,7 +171,9 @@ export async function resolverDependencia({ coord, hospedador, fetchImpl, rutaIn
     throw new Error("«" + String(coord || "").trim() + "» no está en deps-index.json" +
       (hay ? " (el índice tiene: " + hay + (indice.artefactos.length > 6 ? ", …" : "") + ")" : " (el índice está vacío)"));
   }
-  const respuesta = await pedir("./" + entrada.fichero, { cache: "no-store", credentials: "same-origin" });
+  const respuesta = await pedir("./" + entrada.fichero, {
+    cache: "no-store", credentials: "same-origin", redirect: "error",
+  });
   if (!respuesta.ok) throw new Error("el artefacto respondió " + respuesta.status + ": " + entrada.fichero);
   const tipo = String(respuesta.headers.get("content-type") || "application/octet-stream");
   if (/text\/html/i.test(tipo)) throw new Error("el origen devolvió HTML, no el artefacto");
@@ -610,9 +623,13 @@ export function crearPanelDeps({ hospedador, conBloqueo, alImportar, wisp } = {}
           (cas ? " con tu PEM local (" + cas.huella.slice(0, 16) + "…)" : " con las CAs oficiales del sitio") + "…");
         // El velo de `conCarga` cubre solo la llamada al núcleo: `try/finally` lo retira tanto si
         // el relay responde como si falla, y no toca `#deps-progreso` (que es de la vía local).
-        // `alFalloCAS` escribe el motivo en #wisp-cas-estado y el resolver no abre ningún socket.
+        // `wisp` viaja al resolver para que repita la puerta allí y exija este mismo relay: la
+        // exención de loopback/`.local` de las llamadas sin panel no alcanza a la Resolver.
+        // `conBloqueo` cubre la escritura de los bytes validados y `alFalloCAS` escribe el motivo
+        // en #wisp-cas-estado; el resolver no abre ningún socket si falta algo.
         const r = await conCarga("Descargando módulo…", () => resolverPorWisp({
           relay, coordenada: coord, destino: destinoDeCoordenada(coord), hospedador, cas,
+          wisp: modulo, conBloqueo,
           alFalloCAS: (motivo) => {
             if (typeof modulo.decirFalloCAS === "function") modulo.decirFalloCAS(motivo);
           },

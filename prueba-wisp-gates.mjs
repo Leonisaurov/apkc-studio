@@ -9,7 +9,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as gates from "./wisp-gates.js";
 import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
-import { resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO } from "./wisp.js";
+import {
+  resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO, crearEleccion, crearPanelWisp,
+  cargarRelays, MAX_RELAYS_BYTES,
+} from "./wisp.js";
+import { validarEntrada, leerIndice, resolverDependencia, sha256Hex, MAX_INDICE_BYTES } from "./deps.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -289,6 +293,7 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   const huella = [...new Uint8Array(resumen)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const pagina = {};
+  const escritos = [];
   let llamadas = 0;
   const puente = instalarPuenteWisp({
     global: pagina, contrato: CONTRATO_NUCLEO,
@@ -306,7 +311,13 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   });
   const consultar = () => resolverPorWisp({
     relay: "wss://wisp.local/wisp/", coordenada: "com.example:prueba:1.0",
-    hospedador: { escribir() {} }, global: pagina,
+    hospedador: {
+      escribir: async (ruta, datos) => {
+        escritos.push({ ruta, datos });
+        return { tipo: "escrito" };
+      },
+    },
+    global: pagina,
   });
 
   comprueba("puente WISP: al instalarlo, la página no ve ningún núcleo",
@@ -335,14 +346,157 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     llamadas === 1 && recibido.bytes instanceof Uint8Array &&
     recibido.sha256 === huella && recibido.ruta.startsWith("/deps/"),
     JSON.stringify({ llamadas, sha256: recibido.sha256 === huella, ruta: recibido.ruta }).slice(0, 160));
+  // El puente entrega una copia (`new Uint8Array(buffer)`), así que se comparan los bytes, no
+  // la identidad del objeto.
+  const escrito = escritos[0];
+  comprueba("puente WISP: los bytes validados se escriben en la ruta devuelta",
+    escritos.length === 1 && escrito.ruta === recibido.ruta &&
+    escrito.datos instanceof Uint8Array && escrito.datos.length === recibido.bytes.length &&
+    escrito.datos.every((b, i) => b === recibido.bytes[i]),
+    JSON.stringify(escritos.map((e) => e.ruta)).slice(0, 160));
+
+  // El destino no es decoración: si el núcleo contesta con una ruta de otra carpeta, se rechaza
+  // antes de escribir aunque el sha256 cuadre con esos bytes.
+  const destinoAjeno = await resolverPorWisp({
+    relay: "wss://wisp.local/wisp/", coordenada: "com.example:prueba:1.0",
+    destino: "/deps/otro/1.0/",
+    hospedador: { escribir: async () => { escritos.push({ ruta: "AJENA" }); return { tipo: "escrito" }; } },
+    global: pagina,
+  }).then(() => "escribió", (e) => String(e.message));
+  comprueba("destino: un núcleo que devuelve otra carpeta se rechaza",
+    /no está bajo el destino pedido/.test(destinoAjeno) && escritos.length === 1,
+    destinoAjeno.slice(0, 160));
 
   puente.desactivar();
   let sinNucleoDespues = "";
   try { await consultar(); } catch (e) { sinNucleoDespues = String(e.message); }
   comprueba("puente WISP: desactivar retira el núcleo y vuelve al error de sin núcleo",
     nucleoDisponible(pagina) === false && !pagina.apkcWispCargarCAs &&
-    /núcleo WISP no disponible/.test(sinNucleoDespues) && llamadas === 1,
+    /núcleo WISP no disponible/.test(sinNucleoDespues) && llamadas === 2,
     sinNucleoDespues.slice(0, 130) + " — llamadas " + llamadas);
+}
+
+// --- falsificación 5: revocar cierra el relay que el panel había consentido ----------------------
+// Sin diálogo real (`showModal` ausente) el panel es un doble de prueba: `decidir` solo existe ahí
+// y sirve para consentir un relay ajeno sin abrir socket. Después, `desactivar` y `olvidar` tienen
+// que hacer que `resolverPorWisp` vuelva a rechazar exactamente ese relay sin panel.
+{
+  const nodo = (extra) => Object.assign({
+    textContent: "", value: "", hidden: false, children: [],
+    classList: { toggle() {}, remove() {}, add() {} },
+    addEventListener() {}, appendChild() {},
+  }, extra || {});
+  const porId = {};
+  for (const id of ["wisp-estado", "wisp-activar", "wisp-desactivar", "wisp-selector",
+    "wisp-relay", "wisp-url", "wisp-url-estado", "wisp-aviso", "wisp-recordar",
+    "wisp-cas", "wisp-cas-huella", "wisp-cas-estado", "wisp-general-aviso",
+    "wisp-general-activar", "wisp-general-cancelar", "wisp-general-recordar",
+    "wisp-general-estado"]) porId[id] = nodo();
+  const relay = "wss://relay-consentido.example/wisp/";
+  porId["wisp-url"].value = relay;
+  porId["wisp-aviso"].open = false;
+  porId["wisp-general-aviso"].open = false;
+  const documento = { getElementById: (id) => porId[id] || null, createElement: () => nodo() };
+  const panel = crearPanelWisp({
+    documento, almacen: null,
+    fetchImpl: async () => { throw new Error("sin red en la falsificación"); },
+  });
+  comprueba("revocación: sin diálogo real, el panel expone el enganche de prueba",
+    typeof panel.decidir === "function");
+  panel.decidir(true);
+  comprueba("revocación: el doble de prueba entrega el relay consentido",
+    panel.relayActual() === relay, relay);
+
+  const consultar = () => resolverPorWisp({
+    relay, coordenada: "com.example:prueba:1.0",
+    hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+  }).then(() => "pasó", (e) => String(e.message));
+
+  const conConsentimiento = await consultar();
+  comprueba("revocación: con consentimiento el relay pasa la puerta (y solo falla por sin núcleo)",
+    /núcleo WISP no disponible/.test(conConsentimiento), conConsentimiento.slice(0, 140));
+
+  panel.desactivar();
+  const trasDesactivar = await consultar();
+  comprueba("revocación: tras desactivar, el relay consentido ya no pasa la puerta",
+    /relay WISP no autorizado sin consentimiento/.test(trasDesactivar),
+    trasDesactivar.slice(0, 140));
+
+  porId["wisp-url"].value = relay;
+  panel.decidir(true);
+  panel.relayActual();
+  crearEleccion({ almacen: null }).olvidar();
+  const trasOlvidar = await consultar();
+  comprueba("revocación: tras olvidar, el relay consentido ya no pasa la puerta",
+    /relay WISP no autorizado sin consentimiento/.test(trasOlvidar),
+    trasOlvidar.slice(0, 140));
+}
+
+// --- falsificación 6: cotas del índice, del relay y de los bytes declarados ----------------------
+{
+  const bytes = new TextEncoder().encode("PK\u0003\u0004artefacto de prueba\n");
+  const hash = await sha256Hex(bytes);
+  const fichero = "deps/com.example/prueba/1.0/prueba-1.0.jar";
+  const entrada = {
+    coordenada: "com.example:prueba:1.0", grupo: "com.example", artefacto: "prueba",
+    version: "1.0", extension: "jar", fichero, bytes: 2 * 1024 * 1024 * 1024, sha256: hash,
+  };
+  const motivoBytes = validarEntrada(entrada);
+  comprueba("cota de bytes: una entrada no puede declarar 2 GiB",
+    /bytes por encima del tope/.test(motivoBytes), motivoBytes);
+  comprueba("cota de bytes: la misma entrada con tamaño real sí pasa",
+    validarEntrada({ ...entrada, bytes: bytes.length }) === "", bytes.length + " bytes");
+
+  const respuesta = (cuerpo, tipo) => ({
+    ok: true, status: 200,
+    headers: { get: (n) => (String(n).toLowerCase() === "content-type" ? tipo : null) },
+    text: async () => cuerpo,
+  });
+  const indice = { version: 1, generado: "", artefactos: [] };
+  const indiceGrande = JSON.stringify(indice) + " ".repeat(MAX_INDICE_BYTES);
+  let falloIndice = "";
+  let opcionesIndice = null;
+  try {
+    await leerIndice({ fetchImpl: async (_u, opciones) => {
+      opcionesIndice = opciones;
+      return respuesta(indiceGrande, "application/json");
+    } });
+  } catch (e) { falloIndice = String(e.message); }
+  comprueba("cota de bytes: un deps-index.json de más de 1 MiB se rechaza entero",
+    falloIndice.includes("pasa de " + MAX_INDICE_BYTES + " bytes"), falloIndice.slice(0, 140));
+  comprueba("fetch del índice: redirect error",
+    !!opcionesIndice && opcionesIndice.redirect === "error", JSON.stringify(opcionesIndice));
+
+  const relaysGrandes = JSON.stringify(datosRelays) + " ".repeat(MAX_RELAYS_BYTES);
+  let falloRelays = "";
+  let opcionesRelays = null;
+  try {
+    await cargarRelays({ fetchImpl: async (_u, opciones) => {
+      opcionesRelays = opciones;
+      return respuesta(relaysGrandes, "application/json");
+    } });
+  } catch (e) { falloRelays = String(e.message); }
+  comprueba("cota de bytes: un wisp-relays.json de más de 64 KiB se rechaza entero",
+    falloRelays.includes("pasa de " + MAX_RELAYS_BYTES + " bytes"), falloRelays.slice(0, 140));
+  comprueba("fetch de relays: redirect error",
+    !!opcionesRelays && opcionesRelays.redirect === "error", JSON.stringify(opcionesRelays));
+
+  const indiceBueno = { version: 1, generado: "", artefactos: [{ ...entrada, bytes: bytes.length }] };
+  let opcionesArtefacto = null;
+  await resolverDependencia({
+    coord: "com.example:prueba:1.0",
+    hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+    fetchImpl: async (url, opciones) => {
+      if (url === "./deps-index.json") return respuesta(JSON.stringify(indiceBueno), "application/json");
+      opcionesArtefacto = opciones;
+      return {
+        ok: true, status: 200, headers: { get: () => "application/java-archive" },
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      };
+    },
+  });
+  comprueba("fetch del artefacto: redirect error",
+    !!opcionesArtefacto && opcionesArtefacto.redirect === "error", JSON.stringify(opcionesArtefacto));
 }
 
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :
