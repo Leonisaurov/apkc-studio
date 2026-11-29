@@ -245,26 +245,30 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.inicio">Inicio</span>
       </button>
-      <button data-movil="archivos" type="button" title="Gestor de archivos" aria-label="Gestor de archivos">
+      <button data-movil="archivos" type="button" title="Gestor de archivos" aria-label="Gestor de archivos"
+              data-i18n-title="nav.archivos" data-i18n-aria="nav.archivos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/><path d="M3 10h18"/></svg>
-        <span class="movil-etiqueta" aria-hidden="true">Archivos</span>
+        <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.archivos">Archivos</span>
       </button>
       <button data-vista="pestana" type="button" title="Editor" aria-label="Editor"
               data-i18n-title="nav.editor" data-i18n-aria="nav.editor">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l2 2h7v14H4z"/><path d="M4 10h16"/></svg>
         <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.editor">Editor</span>
       </button>
-      <button data-vista="vista" type="button" title="Pantalla" aria-label="Pantalla">
+      <button data-vista="vista" type="button" title="Pantalla" aria-label="Pantalla"
+              data-i18n-title="nav.pantalla" data-i18n-aria="nav.pantalla">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>
-        <span class="movil-etiqueta" aria-hidden="true">Pantalla</span>
+        <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.pantalla">Pantalla</span>
       </button>
-      <button data-vista="apps" type="button" title="Aplicaciones" aria-label="Aplicaciones">
+      <button data-vista="apps" type="button" title="Aplicaciones" aria-label="Aplicaciones"
+              data-i18n-title="nav.apps" data-i18n-aria="nav.apps">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>
-        <span class="movil-etiqueta" aria-hidden="true">Apps</span>
+        <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.apps">Apps</span>
       </button>
-      <button data-vista="deps" type="button" title="Dependencias" aria-label="Dependencias">
+      <button data-vista="deps" type="button" title="Dependencias" aria-label="Dependencias"
+              data-i18n-title="nav.deps" data-i18n-aria="nav.deps">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
-        <span class="movil-etiqueta" aria-hidden="true">Deps</span>
+        <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.deps">Deps</span>
       </button>
       <!-- Sin data-vista: es una opción de la vista previa, no un destino de navegación. -->
       <button id="previa-flotante-alternar" type="button" title="Vista previa flotante"
@@ -1007,14 +1011,19 @@
               <span class="modulo-tirador" data-eje="suroeste"></span>
             </div>
             <div class="panel-tabs" role="tablist" aria-label="Panel inferior">
-              <button class="panel-tab activo" type="button" role="tab" aria-selected="true" data-panel="salida">
+              <button class="panel-tab activo" type="button" role="tab" aria-selected="true" data-panel="salida"
+                      id="panel-tab-salida" aria-controls="panel-salida">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M7 10l3 2-3 2"/></svg>
                 Consola
               </button>
-              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="compilar">Compilar</button>
-              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="diagnostico">Diagnóstico</button>
-              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="historial">Historial</button>
-              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="firmar">Firmar apk o .aab</button>
+              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="compilar"
+                      id="panel-tab-compilar" aria-controls="panel-compilar">Compilar</button>
+              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="diagnostico"
+                      id="panel-tab-diagnostico" aria-controls="panel-diagnostico">Diagnóstico</button>
+              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="historial"
+                      id="panel-tab-historial" aria-controls="panel-historial">Historial</button>
+              <button class="panel-tab" type="button" role="tab" aria-selected="false" data-panel="firmar"
+                      id="panel-tab-firmar" aria-controls="panel-firmar">Firmar apk o .aab</button>
               <span class="espacio"></span>
               <span id="estado-pestana" class="nota"></span>
               <button id="cerrar-panel" class="icono-boton" type="button" title="Cerrar el panel" aria-label="Cerrar el panel">
@@ -1029,11 +1038,11 @@
               <a id="descargar-idsig" class="boton-enlace" href="#" download hidden>firmado.apk.idsig</a>
             </div>
             <div class="panel-cuerpos">
-              <div id="panel-salida" class="panel-vista activa" role="tabpanel">
+              <div id="panel-salida" class="panel-vista activa" role="tabpanel" aria-labelledby="panel-tab-salida">
                 <pre id="consola-pestana" class="consola" aria-live="polite"></pre>
               </div>
 
-              <div id="panel-diagnostico" class="panel-vista" role="tabpanel">
+              <div id="panel-diagnostico" class="panel-vista" role="tabpanel" aria-labelledby="panel-tab-diagnostico">
                 <div class="diagnostico-vivo-cab">
                   <span id="diagnostico-vivo-estado" class="nota" role="status" aria-live="polite">
                     Abre un fichero .java o .xml para ver los errores mientras escribes.
@@ -1044,7 +1053,7 @@
                   parser y emisor que luego compilan. Ningún fichero sale del navegador.</p>
               </div>
 
-              <div id="panel-historial" class="panel-vista" role="tabpanel">
+              <div id="panel-historial" class="panel-vista" role="tabpanel" aria-labelledby="panel-tab-historial">
                 <div class="historial-cab">
                   <span id="historial-resumen" class="nota">Sin historial</span>
                   <span class="espacio"></span>
@@ -1055,7 +1064,7 @@
                 <div id="arbol-historial" class="arbol-historial" role="tree" aria-label="Historial del documento"></div>
               </div>
 
-              <div id="panel-compilar" class="panel-vista" role="tabpanel">
+              <div id="panel-compilar" class="panel-vista" role="tabpanel" aria-labelledby="panel-tab-compilar">
                 <p class="nota"><strong>Compilar debug</strong> firma con una clave de depuración
                   generada en esta pestaña y no pide keystore. <strong>Compilar release</strong> usa el
                   keystore de «Firma release».</p>
@@ -1143,7 +1152,7 @@
                 </details>
               </div>
 
-              <div id="panel-firmar" class="panel-vista" role="tabpanel">
+              <div id="panel-firmar" class="panel-vista" role="tabpanel" aria-labelledby="panel-tab-firmar">
                 <p class="nota">Firma una apk o un .aab con un keystore de esta pestaña. También puede
                   crear el linaje de rotación v3.1.</p>
                 <div class="panel-form">

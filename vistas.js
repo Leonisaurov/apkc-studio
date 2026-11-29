@@ -3,6 +3,7 @@
 // sigue en pestana.js; aquí solo se decide qué se ve y se siembra el árbol con buildProject.
 
 import { buildProject, DESCRIPCIONES } from "./app.js";
+import { textoIdioma } from "./idioma.js";
 import {
   PROYECTO, hospedador, abrir, refrescarArbol, estaSucio,
   hayDocumentosSucios, confirmarDescartes, limpiarEstadoEditor,
@@ -17,6 +18,18 @@ export const NOMBRES = {
   crear: "Inicio", pestana: "Editor", vista: "Pantalla", deps: "Dependencias",
   apps: "Aplicaciones",
 };
+// El nombre de la vista vive en el mismo diccionario que la navegación: conservamos NOMBRES para
+// quien lo consume tal cual y guardamos aparte la clave que traduce el estado general.
+const CLAVES_NOMBRES = {
+  crear: "nav.inicio", pestana: "nav.editor", vista: "nav.pantalla",
+  deps: "nav.deps", apps: "nav.apps",
+};
+function pintarEstado(vista) {
+  const estado = document.getElementById("estado-general");
+  if (!estado) return;
+  const clave = CLAVES_NOMBRES[vista];
+  estado.textContent = clave ? textoIdioma(clave) : (NOMBRES[vista] || vista);
+}
 // Aviso para los launchers: se publica en cada cambio de vista, no solo al entrar en Aplicaciones,
 // porque el panel junto al teléfono vive en Pantalla y también tiene que leer el registro de OPFS.
 // No es una petición ni un estado nuevo; es el mismo cambio de vista.
@@ -31,6 +44,10 @@ const CONSULTA_MOVIL = typeof window !== "undefined" && window.matchMedia
 const desplazamientos = new Map();
 let vistaActual = "crear";
 let superficieActual = "crear";
+// `aplicarIdioma` ya publica el cambio: el estado general se repinta sin esperar a cambiar de vista.
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("apkc:idioma", () => pintarEstado(vistaActual));
+}
 
 // `modo-telefono` y `data-tel-superficie` son del emulador explícito: los pone y retira
 // `previa-panel.js` junto a su estado interno. La navegación móvil usa su propia clase y su
@@ -97,8 +114,7 @@ export function mostrar(vista) {
       PREVIA_PANEL.repintar();
     }
   }
-  const estado = document.getElementById("estado-general");
-  if (estado) estado.textContent = NOMBRES[vista] || vista;
+  pintarEstado(vista);
   if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
     document.dispatchEvent(new CustomEvent(EVENTO_VISTA, { detail: { vista } }));
   }

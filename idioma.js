@@ -5,6 +5,8 @@ const CLAVE = "apkc-studio/idioma";
 const TEXTO = {
   es: {
     "nav.inicio": "Inicio", "nav.editor": "Editor", "nav.explorador": "Explorador del proyecto",
+    "nav.pantalla": "Pantalla", "nav.apps": "Aplicaciones", "nav.deps": "Dependencias",
+    "nav.archivos": "Gestor de archivos",
     "crear.titulo": "Crear un proyecto",
     "crear.sub": "Pon el nombre, el package y, si quieres, un icono. Después editas todos los ficheros generados y compilas la app aquí mismo, sin Gradle y sin salir del navegador.",
     "crear.nombre": "Nombre de la app", "crear.package": "Package",
@@ -41,6 +43,8 @@ const TEXTO = {
   },
   en: {
     "nav.inicio": "Start", "nav.editor": "Editor", "nav.explorador": "Project explorer",
+    "nav.pantalla": "Screen", "nav.apps": "Apps", "nav.deps": "Dependencies",
+    "nav.archivos": "File manager",
     "crear.titulo": "Create a project",
     "crear.sub": "Set the name, package and, optionally, an icon. Then edit every generated file and build the app right here, without Gradle and without leaving the browser.",
     "crear.nombre": "App name", "crear.package": "Package",

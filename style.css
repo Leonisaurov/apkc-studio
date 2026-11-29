@@ -2968,7 +2968,7 @@ pre {
   border: 0;
   border-radius: 0;
   background: var(--consola);
-  color: #cdd6f4;
+  color: var(--texto-editor, var(--texto));
   white-space: pre-wrap;
   height: 100%;
   max-height: none;
