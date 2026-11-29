@@ -3,9 +3,11 @@
 // la persona ve «núcleo WISP no disponible» aunque la compilación sí lo traiga.
 //
 // Es un módulo puro: no toca el DOM ni instala nada al importarse. `activar()` escribe los globales
-// del núcleo vivo con el contrato que el worker anunció por mensaje; `instalarPuenteEnReposo()`
-// instala `apkcWispEnReposo`, que dispara `wisp-get` cuando no hay núcleo vivo. `tipoGo` y
-// `bytesWasm` del sondeo no activan nada (son del cargador, no del núcleo).
+// del núcleo vivo con el contrato que el worker anunció por mensaje: `apkcWisp`,
+// `apkcWispCargarCAs` y `apkcWispDecision`, este último con la misma forma que el núcleo registra
+// en el worker (`autorizar({relay})` y `revocar({relay})`). `instalarPuenteEnReposo()` instala
+// `apkcWispEnReposo`, que dispara `wisp-get` cuando no hay núcleo vivo. `tipoGo` y `bytesWasm`
+// del sondeo no activan nada (son del cargador, no del núcleo).
 import { CONTRATO_NUCLEO } from "./wisp.js";
 
 // La forma de respuesta es la misma para las dos vías. El worker transfiere un
@@ -63,6 +65,13 @@ export function instalarPuenteWisp({ global, enviar, contrato } = {}) {
       obtener: (payload) => llamar("obtener", payload),
     };
     global.apkcWispCargarCAs = (payload) => llamar("cargarCAs", payload);
+    // La página llama a `autorizar` de forma síncrona desde `relayActual`; aquí la llamada al
+    // worker es asíncrona, así que se devuelve la Promise y `wisp.js` la espera antes de enviar
+    // `decision`. `revocar` se dispara y no bloquea: el núcleo retira la generación en cuanto llega.
+    global.apkcWispDecision = {
+      autorizar: (payload) => llamar("autorizar", payload).then((r) => Number(r && r.decision) || 0),
+      revocar: (payload) => llamar("revocar", payload).then(() => undefined),
+    };
     activo = true;
   };
 
@@ -70,6 +79,7 @@ export function instalarPuenteWisp({ global, enviar, contrato } = {}) {
     if (!activo) return;
     try { delete global.apkcWisp; } catch (e) { /* global de solo lectura: no se puede retirar */ }
     try { delete global.apkcWispCargarCAs; } catch (e) { /* ídem */ }
+    try { delete global.apkcWispDecision; } catch (e) { /* ídem */ }
     activo = false;
   };
 

@@ -374,14 +374,21 @@ function tokenDecision(valor) {
 function autorizarRelayEnNucleo(relay, global) {
   const decision = decisionDelNucleo(global);
   if (!decision) return 0;
-  try { return tokenDecision(decision.autorizar({ relay })); }
+  // En la página el global del puente devuelve una Promise (la llamada cruza al worker); en las
+  // pruebas de node el doble responde un número. Se guarda tal cual y `resolverPorWisp` lo espera.
+  try { return decision.autorizar({ relay }); }
   catch (e) { return 0; }
 }
 
 function revocarRelayEnNucleo(relay, token, global) {
   const decision = decisionDelNucleo(global);
   if (!decision) return;
-  try { decision.revocar({ relay, decision: token }); } catch (e) { /* el global no manda */ }
+  try {
+    const resultado = decision.revocar({ relay, decision: token });
+    if (resultado && typeof resultado.then === "function") {
+      resultado.catch(() => { /* la revocación no puede detener el cierre del panel */ });
+    }
+  } catch (e) { /* el global no manda */ }
 }
 
 function revocarRelaysConsentidos(global = globalThis) {
@@ -469,7 +476,9 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
   // El núcleo exige una decisión vigente por relay. La generación la emitió `autorizar` cuando
   // el panel entregó el relay; `0` es el valor de los llamadores que aún no la registran. Se envía
   // como número: el puente vivo lo lee como decimal y `wisp-get` lo descodifica en un uint64.
-  const token = decision == null ? (DECISIONES_WISP.get(relayTexto) || 0) : tokenDecision(decision);
+  const token = decision == null
+    ? tokenDecision(await (DECISIONES_WISP.get(relayTexto) || 0))
+    : tokenDecision(decision);
   const peticion = {
     version: CONTRATO_NUCLEO, relay: relayTexto, coordenada: coord,
     destino: destino || destinoDeCoordenada(coord), decision: token,

@@ -560,12 +560,20 @@ self.onmessage = async (evento) => {
       }
     }
     if (m.tipo === "wisp") {
-      if (m.metodo !== "obtener" && m.metodo !== "cargarCAs") {
+      // La decisión de consentimiento también vive en el worker: el wasm registra
+      // `apkcWispDecision` junto a `apkcWisp` (puente_wisp_js.go, commit cf4a385). Se enruta por
+      // aquí, con el mismo id y la misma cola, para que la página pueda autorizar y revocar sin
+      // que el núcleo pierda la generación vigente al terminar la instancia.
+      const esDecision = m.metodo === "autorizar" || m.metodo === "revocar";
+      if (m.metodo !== "obtener" && m.metodo !== "cargarCAs" && !esDecision) {
         return void postMessage({ id: m.id, tipo: "error", error: "método WISP desconocido: " + m.metodo });
       }
       const nucleo = globalThis.apkcWisp;
-      const funcion = nucleo && typeof nucleo[m.metodo] === "function" ? nucleo[m.metodo] :
-        (m.metodo === "cargarCAs" ? globalThis.apkcWispCargarCAs : null);
+      const decision = globalThis.apkcWispDecision;
+      const funcion = esDecision
+        ? (decision && typeof decision[m.metodo] === "function" ? decision[m.metodo] : null)
+        : (nucleo && typeof nucleo[m.metodo] === "function" ? nucleo[m.metodo] :
+          (m.metodo === "cargarCAs" ? globalThis.apkcWispCargarCAs : null));
       if (!nucleoWispActivo || typeof funcion !== "function") {
         // go.run terminó y con él el js.Func que el wasm registró: aunque la página haya dejado
         // el puente pegado, aquí no queda instancia viva a la que llamar. Falla cerrado con el
@@ -577,9 +585,13 @@ self.onmessage = async (evento) => {
       }
       try {
         const r = await funcion(m.payload);
+        // `autorizar` devuelve un uint64 suelto y `revocar`, nada: se envuelven en un registro para
+        // que la respuesta siga teniendo la misma forma que `obtener`/`cargarCAs`.
+        let respuesta = esDecision
+          ? (m.metodo === "autorizar" ? { decision: Number(r) || 0 } : { ok: true })
+          : { ...r };
         // El núcleo entrega un Uint8Array. Cambiar el dueño del buffer y transferirlo evita copiar
         // un artefacto de decenas de megabytes al cruzar al hilo principal.
-        let respuesta = { ...r };
         if (r && r.bytes instanceof Uint8Array) {
           const u8 = r.bytes;
           const buffer = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);

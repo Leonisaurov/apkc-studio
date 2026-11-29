@@ -715,6 +715,111 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     JSON.stringify({ revocaciones, sockets, motivo: trasRevocar.slice(0, 90) }));
 }
 
+// --- falsificación 11: el puente publica el global y delega en el worker -------------------------
+// Aquí NO se inyecta `apkcWispDecision` en la página: solo existe en el "worker" del doble, con la
+// forma de `puente_wisp_js.go:72-93`. `instalarPuenteWisp` debe crear el global de la página y
+// `wisp.js` debe usarlo para enviar `decision` y para revocar, todo mediante mensajes al worker.
+{
+  const relay = "wss://puente.wisp.local/wisp/";
+  const bytes = new TextEncoder().encode("artefacto por puente\n");
+  const hash = await sha256Hex(bytes);
+  const destino = "/deps/com/example/prueba/1.0/";
+  let secuencia = 0;
+  let sockets = 0;
+  let peticionObtener = null;
+  const vigente = new Map();
+  const revocados = new Set();
+  const mensajes = [];
+  // Lado worker: las dos funciones que el wasm registra en su global.
+  const worker = {
+    apkcWispDecision: {
+      autorizar({ relay: autorizado }) {
+        secuencia++;
+        vigente.set(autorizado, secuencia);
+        return secuencia;
+      },
+      revocar({ relay: revocado }) {
+        vigente.delete(revocado);
+        revocados.add(revocado);
+      },
+    },
+  };
+  // Doble de la cola `pedir` del hospedador: traduce los mensajes del puente a llamadas del worker.
+  const enviar = async (mensaje) => {
+    mensajes.push(mensaje);
+    if (mensaje.tipo !== "wisp") throw new Error("tipo inesperado: " + mensaje.tipo);
+    if (mensaje.metodo === "autorizar") {
+      return { tipo: "wisp", respuesta: { decision: worker.apkcWispDecision.autorizar(mensaje.payload) } };
+    }
+    if (mensaje.metodo === "revocar") {
+      worker.apkcWispDecision.revocar(mensaje.payload);
+      return { tipo: "wisp", respuesta: { ok: true } };
+    }
+    if (mensaje.metodo === "cargarCAs") return { tipo: "wisp", respuesta: { ok: true } };
+    if (mensaje.metodo === "obtener") {
+      peticionObtener = mensaje.payload;
+      if (revocados.has(mensaje.payload.relay) ||
+          vigente.get(mensaje.payload.relay) !== mensaje.payload.decision) {
+        throw new Error("ErrDecisionRevocada: el worker no abre el socket");
+      }
+      sockets++;
+      return { tipo: "wisp", respuesta: {
+        bytes, sha256: hash, ruta: mensaje.payload.destino + "prueba-1.0.jar",
+      } };
+    }
+    throw new Error("método WISP desconocido: " + mensaje.metodo);
+  };
+  const pagina = {};
+  const puente = instalarPuenteWisp({ global: pagina, enviar, contrato: CONTRATO_NUCLEO });
+  puente.activar({ contrato: CONTRATO_NUCLEO, activo: true });
+  comprueba("puente: publica apkcWispDecision sin inyección manual en la página",
+    typeof pagina.apkcWispDecision === "function" ||
+    (pagina.apkcWispDecision && typeof pagina.apkcWispDecision.autorizar === "function" &&
+      typeof pagina.apkcWispDecision.revocar === "function"),
+    Object.keys(pagina).join(", "));
+
+  const nodo = (extra) => Object.assign({
+    textContent: "", value: "", hidden: false, children: [],
+    classList: { toggle() {}, remove() {}, add() {} },
+    addEventListener() {}, appendChild() {},
+  }, extra || {});
+  const url = nodo({ value: relay });
+  const aviso = nodo({ open: false });
+  const documento = {
+    getElementById: (id) => (id === "wisp-url" ? url : id === "wisp-aviso" ? aviso : null),
+    createElement: () => nodo(),
+  };
+  const panel = crearPanelWisp({
+    documento, global: pagina,
+    almacen: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    fetchImpl: async () => { throw new Error("sin red en la falsificación"); },
+  });
+  panel.decidir(true);
+  panel.relayActual();
+  const respuesta = await resolverPorWisp({
+    relay, coordenada: "com.example:prueba:1.0", global: pagina, wisp: panel,
+    hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+  });
+  comprueba("puente: wisp.js envía la decisión que autorizó el worker",
+    mensajes.some((m) => m.metodo === "autorizar") &&
+    peticionObtener && typeof peticionObtener.decision === "number" &&
+    peticionObtener.decision === 1 && sockets === 1 && respuesta.ruta === destino + "prueba-1.0.jar",
+    JSON.stringify({ decision: peticionObtener && peticionObtener.decision, sockets }));
+
+  panel.desactivar();
+  const revocoPorPuente = mensajes.some((m) => m.metodo === "revocar");
+  let trasRevocarPuente = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", global: pagina, decision: 1,
+      hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+    });
+  } catch (e) { trasRevocarPuente = String((e && e.message) || e); }
+  comprueba("puente: la revocación del panel llega al worker y cierra el socket",
+    revocoPorPuente && /ErrDecisionRevocada/.test(trasRevocarPuente) && sockets === 1,
+    JSON.stringify({ revocoPorPuente, sockets, motivo: trasRevocarPuente.slice(0, 90) }));
+}
+
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :
   "\nfalsificación: los dos gates rechazan lo que tienen que rechazar");
 process.exit(fallos ? 1 : 0);
