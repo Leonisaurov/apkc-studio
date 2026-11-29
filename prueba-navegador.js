@@ -1862,8 +1862,8 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     JSON.stringify(estrecho));
   comprueba(anchoNormal && anchoNormal.ancho === 1280 && anchoNormal.tirador !== "none",
     "fidelidad-estrecho: los tiradores no vuelven a 1280 px: " + JSON.stringify(anchoNormal));
-  // La flotante nace encendida solo en móvil: se recarga con métricas de teléfono, sin preferencia
-  // guardada, y se lee su estado antes de cerrar. En escritorio ya se comprobó que nace apagada.
+  // La flotante nace apagada en móvil y en escritorio: se recarga con métricas de teléfono, sin
+  // preferencia guardada, y se lee su estado. Antes nacía tapando el código del editor.
   await exec("Emulation.setDeviceMetricsOverride",
     { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await exec("Page.navigate", { url: URL_PAGINA });
@@ -1881,9 +1881,9 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     catch (e) { flotanteMovil = null; }
     if (flotanteMovil && flotanteMovil.listo) break;
   }
-  comprueba(flotanteMovil && flotanteMovil.movil === true && flotanteMovil.oculto === false &&
-    flotanteMovil.pulsado === "true" && flotanteMovil.preferencia === null,
-    "la flotante no nace encendida al recargar en móvil: " + JSON.stringify(flotanteMovil));
+  comprueba(flotanteMovil && flotanteMovil.movil === true && flotanteMovil.oculto === true &&
+    flotanteMovil.pulsado === "false" && flotanteMovil.preferencia === null,
+    "la flotante no nace apagada al recargar en móvil: " + JSON.stringify(flotanteMovil));
   await exec("Emulation.clearDeviceMetricsOverride");
   ws.close();
   navegador.kill("SIGKILL");

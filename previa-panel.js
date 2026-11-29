@@ -6831,8 +6831,10 @@ export function crearPreviaPanel({
     queridaLado.arriba = numeroOpcional(leerClave(CLAVE_LADO_ARRIBA, "0"), 0, LADO_ALTO_MINIMO * 8) || 0;
     visible = leerClave(CLAVE_VISIBLE, "1") !== "0";
     modo = leerClave(CLAVE_MODO, "vivo") === "render" ? "render" : "vivo";
-    flotanteActivo = leerDeLista(CLAVE_FLOTANTE, VALORES_FLOTANTE,
-      esMovilPrevia() ? "activo" : "inactivo") === "activo";
+    // En móvil la miniatura no nace tapando el editor: el defecto medido era un panel de
+    // 144×256 sobre el código al entrar en Editor. La preferencia guardada podría reactivarla,
+    // pero el arranque limpio (y el cierre con la X) deja la vista dividida despejada.
+    flotanteActivo = leerDeLista(CLAVE_FLOTANTE, VALORES_FLOTANTE, "inactivo") === "activo";
     flotanteModo = leerDeLista(CLAVE_FLOTANTE_MODO, VALORES_MODO_FLOTANTE, "adicional");
     flotanteOpacidad = leerDeLista(CLAVE_FLOTANTE_OPACIDAD, OPACIDADES_FLOTANTES,
       OPACIDAD_FLOTANTE_DEFECTO);
@@ -6943,7 +6945,18 @@ export function crearPreviaPanel({
       aplicarVisible(!visible, true);
     });
     const cerrar = el("previa-cerrar");
-    if (cerrar) cerrar.addEventListener("click", () => aplicarVisible(false, true));
+    if (cerrar) cerrar.addEventListener("click", () => {
+      aplicarVisible(false, true);
+      // En móvil la flotante es una superficie independiente: cerrar el marco sin apagarla
+      // dejaba la miniatura a 90 sobre el editor, con la X bajo el SVG hijo. Apagarla aquí
+      // también persiste la preferencia, para que la próxima carga no la resucite.
+      if (esMovilPrevia() && flotanteActivo) {
+        flotanteActivo = false;
+        flotanteMinimizado = false;
+        flotantePorAltura = false;
+        aplicarFlotante(true);
+      }
+    });
 
     if (typeof ResizeObserver === "function") {
       const observador = new ResizeObserver(() => {

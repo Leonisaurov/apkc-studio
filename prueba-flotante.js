@@ -1016,13 +1016,15 @@ async function conflicto() {
       await crearProyecto();
       const inicial = await medir();
       const movil = ancho < 760;
+      // La miniatura arranca apagada en todos los anchos: en móvil no debe nacer tapando el
+      // código del editor, y en escritorio nadie la enciende sin pulsar su botón.
       comprueba("defecto por ancho (" + ancho + ")",
-        inicial.oculto === !movil && inicial.pulsado === (movil ? "true" : "false") &&
-          inicial.preferencia === null,
+        inicial.oculto === true && inicial.pulsado === "false" && inicial.preferencia === null,
         JSON.stringify({ oculto: inicial.oculto, pulsado: inicial.pulsado, pref: inicial.preferencia }));
-      if (!movil) {
-        await evaluar('document.getElementById("previa-flotante-alternar").click(); return true;');
-      }
+      // Antes el móvil nacía con la miniatura encendida y solo había que encenderla en escritorio.
+      // Ahora arranca apagada en todos los anchos: se enciende con su botón antes de medir el
+      // estado activo, sin tocar el defecto de arranque que acaba de comprobarse.
+      await evaluar('document.getElementById("previa-flotante-alternar").click(); return true;');
       if (movil) await comprobarRegistro(ancho, alto);
       const sembrado = await sembrar();
       comprueba("la miniatura pinta el mismo modelo que el panel (" + ancho + ")",

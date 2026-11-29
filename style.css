@@ -3069,6 +3069,18 @@ pre {
   font-size: 12px;
 }
 .dialogo-check input { margin-top: 2px; }
+/* Medido a 844×390: el diálogo de clave hace scroll (scrollHeight 410 > clientHeight 356) y
+   `#clave-generar` caía a bottom=397, fuera del viewport y sin hit-test en su centro. Solo este
+   diálogo tiene el formulario tan alto; las acciones quedan fijas al borde inferior del propio
+   diálogo, que es el scrollport, y el fondo tapa el contenido que pasa por detrás. */
+#dialogo-clave #clave-paso-form > .acciones {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-inline: -20px;
+  padding: 8px 20px;
+  background: var(--superficie2);
+}
 
 .cargando {
   position: fixed;
@@ -3652,6 +3664,11 @@ pre {
   html.pantallas-movil .nota {
     display: none !important;
   }
+  /* El aviso de red es una `.nota`, pero un fallo de red tiene que verse aunque el resto del
+     cromo se pliegue: solo se muestra si hay texto, sin reservar hueco cuando está vacío. */
+  html.pantallas-movil #vista-red-estado:not(:empty) {
+    display: block !important;
+  }
   /* El marco era un grid de tres filas y reservaba altura para una cabecera y una barra
      de estado que el modo teléfono oculta: sin esto el área nacía 54 px más abajo. */
   html.pantallas-movil .marco,
@@ -3787,6 +3804,11 @@ pre {
     gap: 4px;
     padding: 4px;
     min-inline-size: 0;
+    /* Con `flex-wrap: wrap` la barra crece en dos filas y el alto fijo de 38 px dejaba el
+       botón de Compilar bajo `#editor-fila`: se recupera el alto natural con un piso. */
+    height: auto;
+    min-height: 38px;
+    align-content: flex-start;
   }
   html.pantallas-movil[data-movil-superficie="pestana"] .editor-tab {
     max-inline-size: 40vw;
@@ -3797,7 +3819,9 @@ pre {
     display: flex !important;
     position: fixed;
     inset: auto 0 var(--movil-nav-alto) 0;
-    z-index: 80;
+    /* La flotante va en z 90 en línea y es posterior en el DOM: el panel de Compilar necesita
+       91 para recibir el toque por encima de ella. La nav móvil sigue en 95, sin superarla. */
+    z-index: 91;
     inline-size: 100dvw;
     block-size: min(42dvh, 360px);
     max-block-size: none;
@@ -3820,7 +3844,11 @@ pre {
   }
   html.pantallas-movil[data-movil-superficie="vista"] #vista .previa-modos-vista {
     display: flex !important;
-    flex: 0 0 44px;
+    /* `flex: 0 0 44px` más el padding del notch no dejaba alto útil para las pestañas: el
+       contenido se recortaba. Con `auto` la caja crece y el piso garantiza los 44 px del
+       objetivo táctil por encima del safe-area; con border-box el padding no se duplica. */
+    flex: 0 0 auto;
+    min-block-size: calc(44px + env(safe-area-inset-top, 0px));
     margin: 0;
     padding-block-start: max(0px, env(safe-area-inset-top, 0px));
     overflow-x: auto;
@@ -3958,6 +3986,9 @@ pre {
   /* El aviso de pantalla estrecha es parte del contrato de §311: el modo teléfono oculta
      todas las `.nota`, pero este aviso sigue siendo visible cuando no hay tiradores. */
   html.pantallas-movil #previa-aviso-estrecho { display: block !important; }
+  /* El texto del conflicto entre ventanas también es `.nota`: sin esta excepción el aviso
+     aparecía vacío en móvil. La fila no desborda, así que su flex y sus botones quedan intactos. */
+  html.pantallas-movil #conflicto-texto { display: block !important; }
   /* El panel flotante de apps taparía el canvas: en móvil se consulta desde su propia vista. */
   html.pantallas-movil #lado-apps { display: none !important; }
   /* Si se entra además en el modo teléfono explícito, su barra de salida sube un nivel
@@ -3977,7 +4008,8 @@ pre {
   .pestana-vista,
   .panel-tab,
   .previa-modo,
-  .editor-tab {
+  .editor-tab,
+  .buscar-barra button {
     min-inline-size: 44px;
     min-block-size: 44px;
   }
@@ -3986,6 +4018,16 @@ pre {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+  /* La fila de confirmación es el objetivo táctil, no el `input`: inflar la casilla a 44 px
+     dejaría un recuadro desproporcionado junto al texto. Se centra el control dentro de la
+     etiqueta, que sí mide 44 px de alto. */
+  .dialogo-check {
+    min-block-size: 44px;
+    align-items: center;
+  }
+  .dialogo-check input {
+    margin-block: 0;
   }
 }
 
