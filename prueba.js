@@ -26,7 +26,7 @@ import * as depsMod from "./deps.js";
 import * as coordMod from "./deps-coordenada.js";
 import * as wispMod from "./wisp.js";
 import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
-import { bufferDelManifiesto } from "./ajustes.js";
+import { bufferDelManifiesto, crearAjustes } from "./ajustes.js";
 import { crearFs } from "./fs-fragmento.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -8533,6 +8533,244 @@ public final class R {
       }
       console.log("grafo ESM servible: " + visitados.size + " módulos");
       console.log("grafo ESM precacheado: " + enPrecache + "/" + visitados.size + " módulos");
+    }
+  }
+
+  // --- falsaciones del estado del editor interrumpido y de la coordinación entre ventanas ----
+  const rutaManifest = pestanaMod.PROYECTO + "/AndroidManifest.xml";
+  const manifestViejo = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.x"><application/></manifest>';
+  const camposAjustes = { "ajustes-minsdk": "21", "ajustes-targetsdk": "34",
+    "ajustes-versioncode": "1", "ajustes-versionname": "0.1" };
+  const domMudo = (area) => ({
+    getElementById: (id) => (area && id === "codigo" ? area :
+      (Object.hasOwn(camposAjustes, id) ? { value: camposAjustes[id] } : null)),
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    dispatchEvent() {},
+    createElement: () => ({ click() {} }),
+  });
+
+  // 1. una pestaña con buffer en memoria se activa, pero otra activación gana mientras se hidrata
+  //    el historial: el buffer de B no puede acabar en el textarea de A.
+  {
+    const previoDocumento = globalThis.document;
+    const previaLista = pestanaMod.DOCUMENTOS.lista;
+    const previaActiva = pestanaMod.DOCUMENTOS.activa;
+    const previosAbiertos = new Set(pestanaMod.ARBOL.abiertos);
+    const cargarOriginal = Historial.cargar;
+    const area = { value: "texto de A", selectionStart: 0, selectionEnd: 0,
+      scrollTop: 0, scrollLeft: 0, setSelectionRange() {} };
+    const docA = { ruta: "/proyecto/A.java", texto: "texto de A", base: "texto de A", sucio: false };
+    const docB = { ruta: "/proyecto/B.java", texto: "texto de B", base: "texto de B", sucio: true };
+    globalThis.document = domMudo(area);
+    pestanaMod.DOCUMENTOS.lista = [docA, docB];
+    pestanaMod.DOCUMENTOS.activa = docA.ruta;
+    const turno = pestanaMod.avanzarTurno();
+    Historial.cargar = async () => { pestanaMod.avanzarTurno(); return null; };
+    try {
+      await pestanaMod.cargarDocumentoEnEditor(docB, docB.ruta, turno);
+      if (area.value !== "texto de A") {
+        mal("carga interrumpida: se volcó el buffer de B en el textarea (" + area.value + ")");
+      }
+      if (docB.texto !== "texto de B") {
+        mal("carga interrumpida: el buffer en memoria de B se perdió (" + docB.texto + ")");
+      }
+      console.log("turno interrumpido: textarea=" + JSON.stringify(area.value) +
+        ", buffer B=" + JSON.stringify(docB.texto));
+    } finally {
+      Historial.cargar = cargarOriginal;
+      pestanaMod.DOCUMENTOS.lista = previaLista;
+      pestanaMod.DOCUMENTOS.activa = previaActiva;
+      pestanaMod.ARBOL.abiertos.clear();
+      for (const ruta of previosAbiertos) pestanaMod.ARBOL.abiertos.add(ruta);
+      if (previoDocumento === undefined) delete globalThis.document;
+      else globalThis.document = previoDocumento;
+    }
+  }
+
+  // 2. guardar ajustes publica `guardado` (no `mutacion/guardar`) y con esa revisión la otra
+  //    ventana recarga el manifiesto del espejo.
+  {
+    const previoDocumento = globalThis.document;
+    const previaLista = pestanaMod.DOCUMENTOS.lista;
+    const previaActiva = pestanaMod.DOCUMENTOS.activa;
+    const refrescarOriginal = pestanaMod.hospedador.refrescar;
+    const bytesOriginal = pestanaMod.hospedador.bytes;
+    globalThis.document = domMudo(null);
+    const publicados = [];
+    let escrito = null;
+    const nuevoTexto = manifestViejo.replace("com.x", "com.y");
+    const docLocal = { ruta: rutaManifest, texto: manifestViejo, base: manifestViejo, revision: "rev-vieja" };
+    const ajustes = crearAjustes({
+      hospedador: {
+        texto: async () => manifestViejo,
+        escribir: async (_ruta, bytes) => { escrito = new TextDecoder().decode(bytes); return {}; },
+      },
+      rutaManifiesto: rutaManifest, conBloqueo: async (t) => t(),
+      claveRevision: (r) => "rev:" + r, revisionActual: () => "rev-vieja",
+      nuevaRevision: () => "rev-nueva", documentoDe: () => docLocal,
+      DOCUMENTOS: { activa: null }, EDITOR: { poner() {} },
+      renderPestanas() {}, refrescarArbol: async () => {},
+      publicar: (m) => publicados.push(m), nota() {}, ajustesDelManifiesto, conAjustes,
+    });
+    await ajustes.guardarAjustes();
+    const mensaje = publicados.find((m) => m.tipo === "guardado");
+    if (!mensaje || mensaje.ruta !== rutaManifest || mensaje.revision !== "rev-nueva") {
+      mal("ajustes no publicaron guardado con ruta y revisión: " + JSON.stringify(publicados));
+    }
+    if (publicados.some((m) => m.tipo === "mutacion" && m.accion === "guardar")) {
+      mal("ajustes siguen publicando mutacion/guardar, que recibirRemoto ignora");
+    }
+    const leidas = [];
+    const docRemoto = { ruta: rutaManifest, texto: null, base: manifestViejo,
+      revision: "rev-vieja", sucio: false };
+    pestanaMod.DOCUMENTOS.lista = [docRemoto];
+    pestanaMod.DOCUMENTOS.activa = null;
+    pestanaMod.hospedador.refrescar = async () => {};
+    pestanaMod.hospedador.bytes = async (ruta) => {
+      leidas.push(ruta);
+      return new TextEncoder().encode(escrito || nuevoTexto);
+    };
+    try {
+      if (mensaje) await pestanaMod.recibirRemoto({ ...mensaje, origen: "otra-ventana" });
+      if (!leidas.includes(rutaManifest)) mal("recibirRemoto no recargó el manifiesto guardado");
+      if (docRemoto.base !== escrito || docRemoto.revision !== "rev-nueva") {
+        mal("la otra ventana no tomó la revisión nueva del manifiesto: " +
+          JSON.stringify({ base: docRemoto.base, revision: docRemoto.revision }));
+      }
+      console.log("ajustes remotos: " + JSON.stringify(mensaje) + ", recargado=" + leidas.length);
+    } finally {
+      pestanaMod.hospedador.refrescar = refrescarOriginal;
+      pestanaMod.hospedador.bytes = bytesOriginal;
+      pestanaMod.DOCUMENTOS.lista = previaLista;
+      pestanaMod.DOCUMENTOS.activa = previaActiva;
+      if (previoDocumento === undefined) delete globalThis.document;
+      else globalThis.document = previoDocumento;
+    }
+  }
+
+  // 3. la revisión se compara dentro del bloqueo: con una revisión ajena y el diálogo cancelado
+  //    no se escribe; sin cambio de revisión sí se escribe.
+  {
+    const previoDocumento = globalThis.document;
+    const previoWindow = globalThis.window;
+    globalThis.document = domMudo(null);
+    let escrituras = 0;
+    const hacerAjustes = (revisionGuardada, confirmar) => crearAjustes({
+      hospedador: {
+        texto: async () => manifestViejo,
+        escribir: async () => { escrituras++; return {}; },
+      },
+      rutaManifiesto: rutaManifest, conBloqueo: async (t) => t(),
+      claveRevision: (r) => "rev:" + r, revisionActual: () => revisionGuardada,
+      nuevaRevision: () => "rev-nueva",
+      documentoDe: () => ({ ruta: rutaManifest, revision: "rev-local" }),
+      DOCUMENTOS: { activa: null }, EDITOR: { poner() {} },
+      renderPestanas() {}, refrescarArbol: async () => {},
+      publicar() {}, nota() {}, ajustesDelManifiesto, conAjustes,
+    });
+    try {
+      globalThis.window = { confirm: () => false };
+      await hacerAjustes("rev-otra-ventana", false).guardarAjustes();
+      if (escrituras !== 0) mal("ajustes escribió pese a revisión ajena y confirmación cancelada");
+      await hacerAjustes("rev-local", false).guardarAjustes();
+      if (escrituras !== 1) mal("ajustes no escribió con la revisión local sin cambios");
+      console.log("revisión de ajustes: cancelada=0 escrituras, sin cambios=1 escritura");
+    } finally {
+      if (previoDocumento === undefined) delete globalThis.document;
+      else globalThis.document = previoDocumento;
+      if (previoWindow === undefined) delete globalThis.window;
+      else globalThis.window = previoWindow;
+    }
+  }
+
+  // 4. dos `guardado` seguidos de la misma ruta no se solapan: el segundo espera al primero.
+  {
+    const previoDocumento = globalThis.document;
+    const refrescarOriginal = pestanaMod.hospedador.refrescar;
+    const bytesOriginal = pestanaMod.hospedador.bytes;
+    const previaLista = pestanaMod.DOCUMENTOS.lista;
+    const previaActiva = pestanaMod.DOCUMENTOS.activa;
+    globalThis.document = domMudo(null);
+    const doc = { ruta: rutaManifest, texto: null, base: manifestViejo,
+      revision: "rev-vieja", sucio: false };
+    pestanaMod.DOCUMENTOS.lista = [doc];
+    pestanaMod.DOCUMENTOS.activa = null;
+    let enVuelo = 0, maxEnVuelo = 0;
+    pestanaMod.hospedador.refrescar = async () => {};
+    pestanaMod.hospedador.bytes = async () => {
+      enVuelo++;
+      maxEnVuelo = Math.max(maxEnVuelo, enVuelo);
+      await Promise.resolve();
+      enVuelo--;
+      return new TextEncoder().encode(manifestViejo);
+    };
+    try {
+      await Promise.all([
+        pestanaMod.recibirRemoto({ tipo: "guardado", ruta: rutaManifest, revision: "r1", origen: "otra" }),
+        pestanaMod.recibirRemoto({ tipo: "guardado", ruta: rutaManifest, revision: "r2", origen: "otra" }),
+      ]);
+      if (maxEnVuelo !== 1) mal("dos guardados remotos de la misma ruta se solaparon: " + maxEnVuelo);
+      console.log("guardados remotos en cola: solapamiento máximo " + maxEnVuelo);
+    } finally {
+      pestanaMod.hospedador.refrescar = refrescarOriginal;
+      pestanaMod.hospedador.bytes = bytesOriginal;
+      pestanaMod.DOCUMENTOS.lista = previaLista;
+      pestanaMod.DOCUMENTOS.activa = previaActiva;
+      if (previoDocumento === undefined) delete globalThis.document;
+      else globalThis.document = previoDocumento;
+    }
+  }
+
+  // 5. exportar con una pestaña sucia guarda primero: el zip no se queda sin ese cambio.
+  {
+    const previoDocumento = globalThis.document;
+    const previoWindow = globalThis.window;
+    const previaLista = pestanaMod.DOCUMENTOS.lista;
+    const previaActiva = pestanaMod.DOCUMENTOS.activa;
+    const previoSucio = pestanaMod.estadoPestana.sucio;
+    const escribirOriginal = pestanaMod.hospedador.escribir;
+    const arbolOriginal = pestanaMod.hospedador.arbol;
+    const textoOriginal = pestanaMod.hospedador.texto;
+    const bytesOriginal = pestanaMod.hospedador.bytes;
+    const urlOriginal = URL.createObjectURL;
+    const revocarOriginal = URL.revokeObjectURL;
+    globalThis.document = domMudo(null);
+    globalThis.window = { confirm: () => true };
+    URL.createObjectURL = () => "blob:falso";
+    URL.revokeObjectURL = () => {};
+    const rutaSucia = pestanaMod.PROYECTO + "/src/X.java";
+    const docSucio = { ruta: rutaSucia, texto: "class X {}", base: "", revision: "r0", sucio: true };
+    pestanaMod.DOCUMENTOS.lista = [docSucio];
+    pestanaMod.DOCUMENTOS.activa = null;
+    pestanaMod.estadoPestana.sucio = false;
+    let escrituras = 0;
+    pestanaMod.hospedador.escribir = async () => { escrituras++; return {}; };
+    pestanaMod.hospedador.arbol = async () => ({
+      nodos: [{ ruta: rutaManifest }, { ruta: rutaSucia }],
+    });
+    pestanaMod.hospedador.texto = async () => manifestViejo;
+    pestanaMod.hospedador.bytes = async (ruta) => new TextEncoder().encode(
+      ruta === rutaManifest ? manifestViejo : "class X {}");
+    try {
+      await pestanaMod.exportarProyecto();
+      if (escrituras !== 1) mal("exportar no guardó la pestaña sucia antes de empaquetar: " + escrituras);
+      if (docSucio.sucio) mal("la pestaña sigue sucia después de exportar");
+      console.log("exportar con pestaña sucia: " + escrituras + " escritura previa");
+    } finally {
+      pestanaMod.hospedador.escribir = escribirOriginal;
+      pestanaMod.hospedador.arbol = arbolOriginal;
+      pestanaMod.hospedador.texto = textoOriginal;
+      pestanaMod.hospedador.bytes = bytesOriginal;
+      URL.createObjectURL = urlOriginal;
+      URL.revokeObjectURL = revocarOriginal;
+      pestanaMod.DOCUMENTOS.lista = previaLista;
+      pestanaMod.DOCUMENTOS.activa = previaActiva;
+      pestanaMod.estadoPestana.sucio = previoSucio;
+      if (previoDocumento === undefined) delete globalThis.document;
+      else globalThis.document = previoDocumento;
+      if (previoWindow === undefined) delete globalThis.window;
+      else globalThis.window = previoWindow;
     }
   }
 

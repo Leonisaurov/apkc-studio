@@ -12,7 +12,7 @@ export function bufferDelManifiesto(doc, activa, textoEditor) {
 }
 
 export function crearAjustes({ hospedador, rutaManifiesto, conBloqueo, claveRevision,
-  nuevaRevision, documentoDe, DOCUMENTOS, EDITOR, renderPestanas, refrescarArbol,
+  revisionActual, nuevaRevision, documentoDe, DOCUMENTOS, EDITOR, renderPestanas, refrescarArbol,
   publicar, nota, ajustesDelManifiesto, conAjustes }) {
   // El manifiesto que manda es el del editor si está abierto; si no, la copia de OPFS.
   async function textoDelManifiesto() {
@@ -61,12 +61,32 @@ export function crearAjustes({ hospedador, rutaManifiesto, conBloqueo, claveRevi
         versionCode: valor("ajustes-versioncode"),
         versionName: valor("ajustes-versionname"),
       });
+      // Igual que `guardar()`: la revisión se lee y se confirma dentro del mismo bloqueo que la
+      // escritura. Si se mirara antes, otra ventana podía guardar entre la confirmación y el
+      // `escribir` y su cambio se perdía sin avisar (TOCTOU).
+      const confirmar = (texto) => typeof window === "undefined" ||
+        typeof window.confirm !== "function" ? true : window.confirm(texto);
+      let revision = null;
+      let sobrescribir = true;
       await conBloqueo(async () => {
+        const revisionGuardada = revisionActual(rutaManifiesto);
+        if (doc && doc.revision && revisionGuardada && doc.revision !== revisionGuardada &&
+            !confirmar("Otra ventana guardó " + rutaManifiesto + ". ¿Sobrescribirlo?")) {
+          sobrescribir = false;
+          return;
+        }
+        if (!sobrescribir) return;
         const r = await hospedador.escribir(rutaManifiesto, new TextEncoder().encode(nuevo));
         if (r && r.tipo === "error") throw new Error(r.error);
+        revision = nuevaRevision();
+        try { localStorage.setItem(claveRevision(rutaManifiesto), revision); } catch (e) { /* sin revisión */ }
       });
-      try { localStorage.setItem(claveRevision(rutaManifiesto), nuevaRevision()); } catch (e) { /* sin revisión */ }
+      if (!sobrescribir) {
+        if (aviso) aviso.textContent = "guardado cancelado: otra ventana cambió el manifiesto";
+        return;
+      }
       if (doc) {
+        doc.revision = revision;
         doc.texto = nuevo;
         doc.base = nuevo;
         doc.sucio = false;
@@ -74,7 +94,9 @@ export function crearAjustes({ hospedador, rutaManifiesto, conBloqueo, claveRevi
         renderPestanas();
       }
       await refrescarArbol();
-      publicar({ tipo: "mutacion", accion: "guardar", rutas: [rutaManifiesto] });
+      // `mutacion/guardar` no lo atendía `recibirRemoto`: el manifiesto cambiaba en OPFS pero
+      // las otras ventanas seguían con su buffer viejo. `guardado` sí recarga con la revisión.
+      publicar({ tipo: "guardado", ruta: rutaManifiesto, revision });
       const target = Number(valor("ajustes-targetsdk"));
       const politica = target < 34
         ? " · targetSdk " + target + " está por detrás de la política actual de Google Play"

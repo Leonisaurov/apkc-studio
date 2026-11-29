@@ -253,6 +253,9 @@ const CONFLICTO = { doc: null, datos: null };
 const PERSISTENCIA = "apkc-studio/editor-v1";
 // una activación lenta no puede pisar a la pestaña que se pulsó después
 let activacion = 0;
+// Solo para falsar la guardia de turno en prueba.js: la página nunca lo llama. Devuelve el
+// turno nuevo para poder abrir una carga con el turno vigente y después interrumpirla.
+export function avanzarTurno() { return ++activacion; }
 // F1: la lectura de OPFS puede quedar en cola detrás de un build, y hasta que termina el
 // textarea sigue con el buffer del documento anterior. Mientras este contador esté alto,
 // `guardar` no escribe: la ruta activa ya es la nueva pero el contenido todavía no es suyo.
@@ -721,6 +724,13 @@ function descargarBytes(nombre, bytes, tipo) {
 }
 
 async function exportarProyecto() {
+  // El zip se lee del espejo de OPFS, así que exportar con pestañas sucias sacaba un proyecto
+  // sin los cambios del editor. Se avisa y se guardan primero; si el guardado falla o se cancela,
+  // no se exporta nada.
+  const confirmar = typeof window === "undefined" || typeof window.confirm !== "function" ||
+    window.confirm("Hay cambios sin guardar. ¿Guardarlos antes de exportar?");
+  if (!confirmar) return;
+  if ((await guardarParaCompilar()) < 0) return;
   return conCarga("Empaquetando el proyecto…", async () => {
     try {
       const arbol = await hospedador.arbol();
@@ -1158,7 +1168,19 @@ async function aplicarBorradoRemoto(ruta) {
   nota("otra ventana borró " + relativa(ruta));
 }
 
+// Dos mensajes seguidos sobre la misma ruta llegaban en orden al canal pero se ejecutaban en
+// paralelo (`refrescar`/`bytes` son asíncronos): el más lento podía dejar el buffer viejo. Se
+// encola por ruta; las rutas distintas siguen siendo independientes.
+const COLA_REMOTO = new Map();
 async function recibirRemoto(msg) {
+  const ruta = (msg && (msg.ruta || (msg.rutas && msg.rutas[0]))) || PROYECTO;
+  const anterior = COLA_REMOTO.get(ruta) || Promise.resolve();
+  const actual = anterior.then(() => recibirRemotoDirecto(msg));
+  COLA_REMOTO.set(ruta, actual.catch(() => {}));
+  return actual;
+}
+
+async function recibirRemotoDirecto(msg) {
   if (!msg || msg.origen === VENTANA) return;
   // lo que otra ventana cambió también invalida la caché de recursos de esta
   avisarCambioDeProyecto(msg);
@@ -1701,6 +1723,10 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
   }
 
   await asegurarHistorial(doc, doc.texto);
+  // La rama con buffer en memoria también espera al historial (IndexedDB). Si otra activación
+  // tomó el relevo mientras esperaba, volcar aquí el buffer sería escribir el texto de esta
+  // pestaña en el textarea ajeno: se aborta sin tocar el editor ni la pestaña activa.
+  if (turno !== activacion) return false;
   // EDITOR.poner marca limpio; el estado sucio de la pestaña hay que restaurarlo después
   const sucio = doc.sucio;
   EDITOR.poner(doc.texto);
@@ -3915,7 +3941,7 @@ async function verificarLoCompilado() {
 // Los ajustes del proyecto viven en ajustes.js.
 const { leerAjustes, guardarAjustes } = crearAjustes({
   hospedador, rutaManifiesto: PROYECTO + "/AndroidManifest.xml", conBloqueo,
-  claveRevision, nuevaRevision, documentoDe, DOCUMENTOS, EDITOR, renderPestanas,
+  claveRevision, revisionActual, nuevaRevision, documentoDe, DOCUMENTOS, EDITOR, renderPestanas,
   refrescarArbol, publicar, nota, ajustesDelManifiesto, conAjustes,
 });
 
@@ -4341,7 +4367,8 @@ export {
   refrescarArbol, estaSucio, hayDocumentosSucios, confirmarDescartes,
   limpiarEstadoEditor, ponerJarDeUrl, usarJarElegido, cerrarMenuArchivo,
   pedirSubida, subirSeleccion, renderHistorial, restaurarNodoHistorial,
-  limpiarHistorial, resaltar, esXml, textoHtml, consolaHtml,
+  limpiarHistorial, activarDocumento, cargarDocumentoEnEditor,
+  resaltar, esXml, textoHtml, consolaHtml,
   jarDeSeleccion, extraerJarDeZip, sincronizarApi, moverRuta, revelarRuta,
   verificarLoCompilado, previsualizarLoCompilado, inspeccionarKeystore, crearLinaje, guardarPersistencia,
   documentoActivo, documentoDe, volcarHistorial, programarHistorial,
