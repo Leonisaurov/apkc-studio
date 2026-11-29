@@ -522,10 +522,11 @@
                    tiradores en los mismos bordes y los genéricos nunca recibían el puntero. -->
               <button class="modulo-asa modulo-asa-flotante" type="button" tabindex="-1"
                       title="Mover el teléfono" aria-label="Mover el teléfono"></button>
+              <!-- Los valores aria-valuemin/max/now los pone `actualizarAria()` con los límites
+                   reales: repetirlos aquí dejaba cifras falsas hasta que el módulo arrancaba. -->
               <div id="separador-previa" class="tirador-previa tirador-oeste" data-eje="oeste"
                    role="separator" tabindex="0" aria-orientation="vertical"
-                   aria-label="Borde izquierdo de la vista previa: ancho" aria-controls="previa-lateral"
-                   aria-valuemin="240" aria-valuemax="900" aria-valuenow="340"></div>
+                   aria-label="Borde izquierdo de la vista previa: ancho" aria-controls="previa-lateral"></div>
               <div id="tirador-previa-este" class="tirador-previa tirador-este" data-eje="este"
                    role="separator" tabindex="-1" aria-orientation="vertical"
                    aria-label="Borde derecho de la vista previa" aria-controls="previa-lateral"></div>
@@ -534,8 +535,7 @@
                    aria-label="Borde superior de la vista previa" aria-controls="previa-lateral"></div>
               <div id="tirador-previa-sur" class="tirador-previa tirador-sur" data-eje="sur"
                    role="separator" tabindex="0" aria-orientation="horizontal"
-                   aria-label="Borde inferior de la vista previa: alto" aria-controls="previa-lateral"
-                   aria-valuemin="320" aria-valuenow="640"></div>
+                   aria-label="Borde inferior de la vista previa: alto" aria-controls="previa-lateral"></div>
               <div id="tirador-previa-noroeste" class="tirador-previa tirador-noroeste" data-eje="noroeste"
                    role="separator" tabindex="-1" aria-label="Esquina superior izquierda de la vista previa"
                    aria-controls="previa-lateral"></div>
@@ -920,12 +920,13 @@
                     <button id="previa-seccion-pulsos" class="previa-modo activo" type="button" role="tab"
                             aria-selected="true" aria-controls="previa-pulsos" data-seccion="pulsos">Pulsar</button>
                     <button id="previa-seccion-registro" class="previa-modo" type="button" role="tab"
-                            aria-selected="false" aria-controls="previa-log-panel" data-seccion="registro">Registro</button>
+                            aria-selected="false" aria-controls="previa-log" data-seccion="registro">Registro</button>
                     <button id="previa-seccion-consola" class="previa-modo" type="button" role="tab"
-                            aria-selected="false" aria-controls="previa-consola-panel" data-seccion="consola">Consola</button>
+                            aria-selected="false" aria-controls="previa-consola" data-seccion="consola">Consola</button>
                   </div>
                   <section id="previa-pulsos" class="previa-pulsos previa-seccion" role="tabpanel"
-                           aria-label="Pulsar en la app" data-seccion="pulsos">
+                           aria-label="Pulsar en la app" aria-labelledby="previa-seccion-pulsos"
+                           data-seccion="pulsos">
                     <div class="previa-log-cab">
                       <span class="previa-log-titulo">Pulsar en la app</span>
                       <span id="previa-pulsos-cuenta" class="nota">sin clics</span>
@@ -935,8 +936,9 @@
                       responden a un clic. También puedes pulsar directamente sobre el dibujo.</p>
                   </section>
                   <section id="previa-log" class="previa-log previa-seccion" role="log"
-                           aria-label="Registro del emulador" data-seccion="registro" hidden>
-                    <div id="previa-log-panel" role="tabpanel" aria-labelledby="previa-seccion-registro">
+                           aria-label="Registro del emulador" aria-labelledby="previa-seccion-registro"
+                           data-seccion="registro" hidden>
+                    <div id="previa-log-panel">
                       <div class="previa-log-cab">
                         <span class="previa-log-titulo">Registro del emulador</span>
                         <span id="previa-log-cabecera" class="nota">sin ejecución</span>
@@ -953,8 +955,9 @@
                     </div>
                   </section>
                   <section id="previa-consola" class="previa-log previa-consola previa-seccion" role="log"
-                           aria-label="Consola de la app" data-seccion="consola" hidden>
-                    <div id="previa-consola-panel" role="tabpanel" aria-labelledby="previa-seccion-consola">
+                           aria-label="Consola de la app" aria-labelledby="previa-seccion-consola"
+                           data-seccion="consola" hidden>
+                    <div id="previa-consola-panel">
                       <div class="previa-log-cab">
                         <span class="previa-log-titulo">Consola de la app</span>
                         <span id="previa-consola-cabecera" class="nota">sin salida</span>
@@ -1310,8 +1313,7 @@
             <div id="marco-vista-lado" class="marco-previa marco-vista-lado">
               <div id="vista-tirador-oeste" class="tirador-previa tirador-oeste" data-eje="oeste"
                    role="separator" tabindex="0" aria-orientation="vertical"
-                   aria-label="Borde izquierdo del panel del emulador: ancho" aria-controls="vista-lado"
-                   aria-valuemin="220" aria-valuemax="560" aria-valuenow="380"></div>
+                   aria-label="Borde izquierdo del panel del emulador: ancho" aria-controls="vista-lado"></div>
               <div id="vista-tirador-este" class="tirador-previa tirador-este" data-eje="este"
                    role="separator" tabindex="-1" aria-orientation="vertical"
                    aria-label="Borde derecho del panel del emulador" aria-controls="vista-lado"></div>
@@ -1320,8 +1322,7 @@
                    aria-label="Borde superior del panel del emulador" aria-controls="vista-lado"></div>
               <div id="vista-tirador-sur" class="tirador-previa tirador-sur" data-eje="sur"
                    role="separator" tabindex="0" aria-orientation="horizontal"
-                   aria-label="Borde inferior del panel del emulador: alto" aria-controls="vista-lado"
-                   aria-valuemin="240" aria-valuenow="480"></div>
+                   aria-label="Borde inferior del panel del emulador: alto" aria-controls="vista-lado"></div>
               <div id="vista-tirador-noroeste" class="tirador-previa tirador-noroeste" data-eje="noroeste"
                    role="separator" tabindex="-1" aria-label="Esquina superior izquierda del panel del emulador"
                    aria-controls="vista-lado"></div>
@@ -1383,12 +1384,13 @@
                   <button id="vista-seccion-pulsos" class="previa-modo activo" type="button" role="tab"
                           aria-selected="true" aria-controls="vista-pulsos" data-seccion="pulsos">Pulsar</button>
                   <button id="vista-seccion-registro" class="previa-modo" type="button" role="tab"
-                          aria-selected="false" aria-controls="vista-log-panel" data-seccion="registro">Registro</button>
+                          aria-selected="false" aria-controls="vista-log" data-seccion="registro">Registro</button>
                   <button id="vista-seccion-consola" class="previa-modo" type="button" role="tab"
-                          aria-selected="false" aria-controls="vista-consola-panel" data-seccion="consola">Consola</button>
+                          aria-selected="false" aria-controls="vista-consola" data-seccion="consola">Consola</button>
                 </div>
                 <section id="vista-pulsos" class="previa-pulsos previa-seccion" role="tabpanel"
-                         aria-label="Pulsar en la app" data-seccion="pulsos">
+                         aria-label="Pulsar en la app" aria-labelledby="vista-seccion-pulsos"
+                         data-seccion="pulsos">
                   <div class="previa-log-cab">
                     <span class="previa-log-titulo">Pulsar en la app</span>
                     <span id="vista-pulsos-cuenta" class="nota">sin clics</span>
@@ -1398,8 +1400,9 @@
                     responden a un clic. También puedes pulsar sobre el dibujo del teléfono.</p>
                 </section>
                 <section id="vista-log" class="previa-log previa-seccion" role="log"
-                         aria-label="Registro del emulador" data-seccion="registro" hidden>
-                  <div id="vista-log-panel" role="tabpanel" aria-labelledby="vista-seccion-registro">
+                         aria-label="Registro del emulador" aria-labelledby="vista-seccion-registro"
+                         data-seccion="registro" hidden>
+                  <div id="vista-log-panel">
                     <div class="previa-log-cab">
                       <span class="previa-log-titulo">Registro del emulador</span>
                       <span id="vista-log-cabecera" class="nota">sin ejecución</span>
@@ -1416,8 +1419,9 @@
                   </div>
                 </section>
                 <section id="vista-consola" class="previa-log previa-consola previa-seccion" role="log"
-                         aria-label="Consola de la app" data-seccion="consola" hidden>
-                  <div id="vista-consola-panel" role="tabpanel" aria-labelledby="vista-seccion-consola">
+                         aria-label="Consola de la app" aria-labelledby="vista-seccion-consola"
+                         data-seccion="consola" hidden>
+                  <div id="vista-consola-panel">
                     <div class="previa-log-cab">
                       <span class="previa-log-titulo">Consola de la app</span>
                       <span id="vista-consola-cabecera" class="nota">sin salida</span>
@@ -1662,7 +1666,7 @@
   </div>
   <div id="previa-flotante-esquina" role="separator" tabindex="0"
        aria-label="Tamaño de la vista previa flotante" aria-orientation="vertical"
-       aria-valuemin="110" aria-valuemax="300" aria-valuenow="148"
+       aria-valuemin="110" aria-valuemax="300"
        aria-controls="previa-flotante-canvas" title="Arrastra para redimensionar; Mayús y flechas cambian la opacidad"
        data-i18n-aria="flotante.esquina" data-i18n-title="flotante.redimensionar"></div>
 </div>

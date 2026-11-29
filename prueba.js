@@ -3180,6 +3180,37 @@ if (!/id="previa-flotante-en-vez"[^>]*data-i18n-title="flotante.enVez"[^>]*data-
   mal("el botón en-vez no está traducido en los dos diccionarios de idioma");
 }
 
+// Tercera pasada: separador y secciones del emulador.
+if (!/GRUPOS_FILTRO|claveFiltro\(|grupoDeFiltro\(/.test(fuentePreviaEstado) ||
+    /guardarClave\(CLAVE_NIVEL_FILTRO, nivelFiltro\)/.test(fuentePreviaEstado) ||
+    (html.match(/data-nivel-filtro="/g) || []).length !== 16) {
+  mal("el filtro de nivel sigue siendo global en lugar de uno por consola y superficie");
+}
+for (const [boton, panel] of [["previa-seccion-pulsos", "previa-pulsos"],
+  ["previa-seccion-registro", "previa-log"], ["previa-seccion-consola", "previa-consola"],
+  ["vista-seccion-pulsos", "vista-pulsos"], ["vista-seccion-registro", "vista-log"],
+  ["vista-seccion-consola", "vista-consola"]]) {
+  if (!new RegExp(`id="${boton}"[^>]*aria-controls="${panel}"`).test(html)) {
+    mal(`${boton} no controla su sección ${panel}`);
+  }
+}
+for (const seccion of ["previa-pulsos", "previa-log", "previa-consola",
+  "vista-pulsos", "vista-log", "vista-consola"]) {
+  if (!new RegExp(`id="${seccion}"[^>]*aria-labelledby="(previa|vista)-seccion-`).test(html)) {
+    mal(`${seccion} no declara la pestaña que la etiqueta`);
+  }
+}
+if (!/borrarClave\(claves\.arriba\)/.test(fuentePreviaEstado)) {
+  mal("se sigue escribiendo la preferencia arriba aunque no haya alto propio");
+}
+for (const id of ["separador-previa", "tirador-previa-sur", "vista-tirador-oeste",
+  "vista-tirador-sur", "previa-flotante-esquina"]) {
+  const bloque = (html.match(new RegExp(`id="${id}"[^>]*`)) || [""])[0];
+  if (/aria-valuemin|aria-valuemax|aria-valuenow/.test(bloque.replace(/aria-valuemin="110"|aria-valuemax="300"/g, ""))) {
+    mal(`${id} repite valores ARIA que solo el JS debe calcular`);
+  }
+}
+
 // En las capas flotantes, traer al frente no es solo cosa del asa: botones, teclado y primera
 // carga pasan por la misma función (el hit-test en navegador se marca incierto aparte).
 const bloqueConexion = (fuentePreviaEstado.match(/function conectarFlotante\(nombre\)[\s\S]*?\n  \}/) || [])[0] || "";

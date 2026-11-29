@@ -76,8 +76,26 @@ const CLAVE_ARRIBA = "apkc-studio/previa-arriba";
 const CLAVE_VISIBLE = "apkc-studio/previa-visible";
 const CLAVE_MODO = "apkc-studio/previa-modo";
 // Filtro de nivel de la consola tipo LogCat: oculta filas ya pintadas, sin repintar el buffer.
+// La clave antigua se lee como migración; la nueva serie separa las cuatro consolas (registro y
+// salida de la app, en el panel y en Pantalla). Un solo filtro global hacía que elegir ERROR en el
+// registro cambiara sin avisar la consola de la app y la otra superficie.
 const CLAVE_NIVEL_FILTRO = "apkc-studio/registro-nivel";
-let nivelFiltro = "TODO";
+const NIVELES_FILTRO = ["TODO", "INFO", "WARN", "ERROR"];
+const GRUPOS_FILTRO = ["panel/registro", "panel/consola", "vista/registro", "vista/consola"];
+const filtroNivel = Object.fromEntries(GRUPOS_FILTRO.map((grupo) => [grupo, "TODO"]));
+
+function claveFiltro(grupo) {
+  return CLAVE_NIVEL_FILTRO + "/" + grupo;
+}
+
+function grupoDeFiltro(nodo) {
+  if (!nodo || typeof nodo.closest !== "function") return null;
+  const seccion = nodo.closest("[data-seccion]");
+  const consola = seccion ? seccion.dataset.seccion : "";
+  if (consola !== "registro" && consola !== "consola") return null;
+  const superficie = nodo.closest("#previa-inspector") ? "panel" : "vista";
+  return superficie + "/" + consola;
+}
 // La miniatura flotante es una opción añadida. Cada clave tiene un solo formato y se valida con
 // lista blanca y `Object.hasOwn`, como `temas.js`: un valor heredado o corrupto cae al defecto.
 const CLAVE_FLOTANTE = "apkc-studio/previa-flotante";
@@ -1539,8 +1557,15 @@ export function crearPreviaPanel({
     }
     if (persistir && claves) {
       guardarClave(claves.ancho, efectiva.ancho);
-      if (Number.isFinite(efectiva.alto)) guardarClave(claves.alto, efectiva.alto);
-      guardarClave(claves.arriba, efectiva.arriba);
+      // `arriba` solo tiene sentido con alto propio: escribirlo siempre dejaba una clave de 0
+      // junto a un `alto` ausente, una preferencia que no describía lo que se veía.
+      if (Number.isFinite(efectiva.alto)) {
+        guardarClave(claves.alto, efectiva.alto);
+        guardarClave(claves.arriba, efectiva.arriba);
+      } else {
+        borrarClave(claves.alto);
+        borrarClave(claves.arriba);
+      }
     }
   }
 
@@ -2146,19 +2171,24 @@ export function crearPreviaPanel({
 
   function aplicarFilasOcultas() {
     for (const li of document.querySelectorAll(".previa-log-lista li[data-nivel]")) {
-      li.hidden = nivelFiltro !== "TODO" && li.dataset.nivel !== nivelFiltro;
+      const grupo = grupoDeFiltro(li);
+      const nivel = grupo ? filtroNivel[grupo] : "TODO";
+      li.hidden = nivel !== "TODO" && li.dataset.nivel !== nivel;
     }
   }
 
-  function aplicarFiltroNivel(nivel) {
-    nivelFiltro = ["TODO", "INFO", "WARN", "ERROR"].includes(nivel) ? nivel : "TODO";
-    guardarClave(CLAVE_NIVEL_FILTRO, nivelFiltro);
+  function aplicarFiltroNivel(nivel, grupo) {
+    const g = GRUPOS_FILTRO.includes(grupo) ? grupo : "panel/registro";
+    filtroNivel[g] = NIVELES_FILTRO.includes(nivel) ? nivel : "TODO";
+    guardarClave(claveFiltro(g), filtroNivel[g]);
     for (const boton of document.querySelectorAll(".previa-log-cab [data-nivel-filtro]")) {
-      const activo = boton.dataset.nivelFiltro === nivelFiltro;
+      if (grupoDeFiltro(boton) !== g) continue;
+      const activo = boton.dataset.nivelFiltro === filtroNivel[g];
       boton.classList.toggle("activo", activo);
       boton.setAttribute("aria-pressed", String(activo));
     }
     aplicarFilasOcultas();
+    return filtroNivel[g];
   }
 
   function fragmentoConsola(visibles) {
@@ -6887,9 +6917,15 @@ export function crearPreviaPanel({
     conectarSecciones();
     // Chips Todo/INFO/WARN/ERROR: ocultan filas ya pintadas, sin repintar ni tocar el buffer.
     for (const boton of document.querySelectorAll(".previa-log-cab [data-nivel-filtro]")) {
-      boton.addEventListener("click", () => aplicarFiltroNivel(boton.dataset.nivelFiltro));
+      boton.addEventListener("click", () =>
+        aplicarFiltroNivel(boton.dataset.nivelFiltro, grupoDeFiltro(boton)));
     }
-    aplicarFiltroNivel(leerClave(CLAVE_NIVEL_FILTRO, "TODO"));
+    for (const grupo of GRUPOS_FILTRO) {
+      const escrito = leerClave(claveFiltro(grupo), null);
+      // Solo el registro del panel hereda la clave antigua: es la consola que filtraba antes.
+      const respaldo = grupo === "panel/registro" ? leerClave(CLAVE_NIVEL_FILTRO, "TODO") : "TODO";
+      aplicarFiltroNivel(escrito === null ? respaldo : escrito, grupo);
+    }
     conectarEntrada();
     conectarCanvas("previa-lateral-canvas");
     conectarCanvas("vista-previa");
