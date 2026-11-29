@@ -1514,8 +1514,12 @@ async function conductor() {
     // 12a-bis. la vista previa que se pintó al compilar: al entrar en la vista se repinta dentro
     // de la caja visible, con un color de fondo, el marco y cada rectángulo. El canvas es de solo
     // lectura y el comando no pasó por la consola ni pisó el último código del build.
-    const previa = await evaluar(`(() => {
+    const previa = await evaluar(`(async () => {
       document.querySelector('nav.actividad [data-vista="vista"]').click();
+      // vistas.js:91-97 deja el repintar de Pantalla para el siguiente cuadro: leer el canvas en el
+      // mismo turno del clic mide el buffer viejo (360) contra la caja ya visible (738). Esperar dos
+      // cuadros deja que ajustarPantallas y pintarRender terminen antes de muestrear.
+      await new Promise((listo) => requestAnimationFrame(() => requestAnimationFrame(listo)));
       const canvas = document.getElementById("vista-previa");
       const ctx = canvas.getContext("2d");
       const datos = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -2278,11 +2282,13 @@ async function conductor() {
           valor: campo ? campo.value : null,
           idRef: typeof PREVIA_PANEL !== "undefined" ? PREVIA_PANEL.campoTexto().idRef : null,
           // §338: el tema del aparato, no el del editor. CSSOM devuelve espacios en rgb(...),
-          // así que cada valor se normaliza ANTES de compararlo con el literal escribible.
-          fondo: campo ? getComputedStyle(campo).backgroundColor.replace(/\s/g, "") : null,
-          color: campo ? getComputedStyle(campo).color.replace(/\s/g, "") : null,
-          caret: campo ? getComputedStyle(campo).caretColor.replace(/\s/g, "") : null,
-          borde: campo ? getComputedStyle(campo).borderTopColor.replace(/\s/g, "") : null,
+          // así que cada valor se normaliza ANTES de compararlo con el literal escribible. La barra
+          // va doble: dentro de la plantilla literal \s se convierte en s y antes se quitaban
+          // las eses del color, no los espacios (por eso rgb(255, 255, 255) no cuadraba).
+          fondo: campo ? getComputedStyle(campo).backgroundColor.replace(/\\s/g, "") : null,
+          color: campo ? getComputedStyle(campo).color.replace(/\\s/g, "") : null,
+          caret: campo ? getComputedStyle(campo).caretColor.replace(/\\s/g, "") : null,
+          borde: campo ? getComputedStyle(campo).borderTopColor.replace(/\\s/g, "") : null,
         };
       })()`);
       comprueba("al pulsar un EditText aparece un campo real enfocado sobre el rect dibujado",
@@ -3428,10 +3434,15 @@ async function conductor() {
       const dos = modelo ? modelo.raiz.hijos.find((h) => h.id === "id/dos") : null;
       const caja = vp.escalaPara(modelo, canvas.clientWidth, canvas.clientHeight);
       const cajaCanvas = canvas.getBoundingClientRect();
+      // escalaPara da escalas distintas para X e Y (vista-previa.js:727) y el hit-test del editor
+      // usa escalaY en el eje vertical (previa-panel.js:6132). El punto sintético tiene que usar
+      // la misma escala en cada eje o cae fuera del canvas y no selecciona el nodo.
       const factor = cajaCanvas.width > 0 && canvas.clientWidth ? canvas.clientWidth / cajaCanvas.width : 1;
+      const factorY = cajaCanvas.height > 0 && canvas.clientHeight ? canvas.clientHeight / cajaCanvas.height : 1;
+      const escalaY = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
       const enCliente = (rect) => ({
         x: cajaCanvas.left + (caja.x + (rect.x + rect.ancho / 2) * caja.escala) / factor,
-        y: cajaCanvas.top + (caja.y + (rect.y + rect.alto / 2) * caja.escala) / factor,
+        y: cajaCanvas.top + (caja.y + (rect.y + rect.alto / 2) * escalaY) / factorY,
       });
       const p = enCliente(dos.rect);
       const antesArrastre = { rect: { ...dos.rect }, xml: area.value };
@@ -3930,11 +3941,14 @@ async function conductor() {
       const cajaCanvas = canvas.getBoundingClientRect();
       const factor = cajaCanvas.width > 0 && canvas.clientWidth
         ? canvas.clientWidth / cajaCanvas.width : 1;
+      const factorY = cajaCanvas.height > 0 && canvas.clientHeight
+        ? canvas.clientHeight / cajaCanvas.height : 1;
+      const escalaY = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
       const punto = listo ? {
         x: cajaCanvas.left +
           (caja.x + (interno.rect.x + interno.rect.ancho / 2) * caja.escala) / factor,
         y: cajaCanvas.top +
-          (caja.y + (interno.rect.y + interno.rect.alto / 2) * caja.escala) / factor,
+          (caja.y + (interno.rect.y + interno.rect.alto / 2) * escalaY) / factorY,
       } : null;
       const boton = document.getElementById("previa-anadir-button");
       const cajaBoton = boton.getBoundingClientRect();
@@ -4115,9 +4129,11 @@ async function conductor() {
       const cajaMarco = modeloMarco ? vp.escalaPara(modeloMarco, canvas.clientWidth, canvas.clientHeight) : null;
       const cajaCanvas = canvas.getBoundingClientRect();
       const factor = cajaCanvas.width > 0 && canvas.clientWidth ? canvas.clientWidth / cajaCanvas.width : 1;
+      const factorY = cajaCanvas.height > 0 && canvas.clientHeight ? canvas.clientHeight / cajaCanvas.height : 1;
+      const escalaYMarco = Number.isFinite(cajaMarco.escalaY) ? cajaMarco.escalaY : cajaMarco.escala;
       const enCliente = (mx, my) => ({
         x: cajaCanvas.left + (cajaMarco.x + mx * cajaMarco.escala) / factor,
-        y: cajaCanvas.top + (cajaMarco.y + my * cajaMarco.escala) / factor,
+        y: cajaCanvas.top + (cajaMarco.y + my * escalaYMarco) / factorY,
       });
       const p1 = enCliente(80, 120);
       const p2 = enCliente(220, 360);
@@ -4164,9 +4180,10 @@ async function conductor() {
       await nav(900);
       const modeloLineal = PREVIA_PANEL.modeloVivo();
       const cajaLineal = modeloLineal ? vp.escalaPara(modeloLineal, canvas.clientWidth, canvas.clientHeight) : null;
+      const escalaYLineal = Number.isFinite(cajaLineal.escalaY) ? cajaLineal.escalaY : cajaLineal.escala;
       const enClienteLineal = (mx, my) => ({
         x: cajaCanvas.left + (cajaLineal.x + mx * cajaLineal.escala) / factor,
-        y: cajaCanvas.top + (cajaLineal.y + my * cajaLineal.escala) / factor,
+        y: cajaCanvas.top + (cajaLineal.y + my * escalaYLineal) / factorY,
       });
       arrastrar(enClienteLineal(180, 10), 62);
       const lineaUno = { visible: !linea.hidden, huecoOculto: hueco.hidden,
@@ -4337,9 +4354,11 @@ async function conductor() {
       const caja = vp.escalaPara(modelo, canvas.clientWidth, canvas.clientHeight);
       const cajaCanvas = canvas.getBoundingClientRect();
       const factor = cajaCanvas.width > 0 && canvas.clientWidth ? canvas.clientWidth / cajaCanvas.width : 1;
+      const factorY = cajaCanvas.height > 0 && canvas.clientHeight ? canvas.clientHeight / cajaCanvas.height : 1;
+      const escalaY = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
       const hueco = {
         x: cajaCanvas.left + (caja.x + 180 * caja.escala) / factor,
-        y: cajaCanvas.top + (caja.y + 600 * caja.escala) / factor,
+        y: cajaCanvas.top + (caja.y + 600 * escalaY) / factorY,
       };
       canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 71,
         clientX: hueco.x, clientY: hueco.y }));
@@ -4405,11 +4424,17 @@ async function conductor() {
       await nav(2200);
       const nodoImagen = PREVIA_PANEL.modeloVivo().raiz.hijos[0];
       const bytesOpfs = await hospedador.bytes("/proyecto/res/drawable/foto_de_prueba.png");
+      // El editor NO guarda los bytes del fichero: importarImagen los convierte con
+      // toBlob("image/png") antes de escribirlos (previa-panel.js:5770-5774) para que el emulador
+      // de Go pueda decodificarlos también si entraron como JPG/WebP. Por eso el tamaño en OPFS no
+      // es el del PNG de 70 bytes de la fixture: lo que importa es que sea un PNG válido y de 1×1.
+      const pngOpfs = !!(bytesOpfs && bytesOpfs.length > 8 &&
+        bytesOpfs[0] === 0x89 && bytesOpfs[1] === 0x50 && bytesOpfs[2] === 0x4e && bytesOpfs[3] === 0x47);
       const importada = {
         xml: /android:src="@drawable\\/foto_de_prueba"/.test(area.value),
         recurso: nodoImagen ? nodoImagen.recurso : "",
         bytes: bytesOpfs ? bytesOpfs.length : 0,
-        esperados: bytes.length,
+        pngValido: pngOpfs,
         bitmap: !!(nodoImagen && nodoImagen.imagen),
         anchoBitmap: nodoImagen && nodoImagen.imagen ? nodoImagen.imagen.width : 0,
         canvas: { ancho: canvas.clientWidth, alto: canvas.clientHeight },
@@ -4487,7 +4512,7 @@ async function conductor() {
       editorCapas.campoImagen.canvasRol === "button" && editorCapas.campoImagen.archivo === true &&
       editorCapas.importada.xml === true &&
       editorCapas.importada.recurso === "@drawable/foto_de_prueba" &&
-      editorCapas.importada.bytes === editorCapas.importada.esperados &&
+      editorCapas.importada.bytes > 0 && editorCapas.importada.pngValido === true &&
       editorCapas.importada.bitmap === true && editorCapas.importada.anchoBitmap === 1 &&
       editorCapas.importada.canvas.ancho === editorCapas.medidasImagen.ancho &&
       editorCapas.importada.canvas.alto === editorCapas.medidasImagen.alto &&
@@ -4567,9 +4592,12 @@ async function conductor() {
         const caja = vp.escalaPara(modelo, canvas.clientWidth, canvas.clientHeight);
         const factor = cajaCanvas.width > 0 && canvas.clientWidth
           ? canvas.clientWidth / cajaCanvas.width : 1;
+        const factorY = cajaCanvas.height > 0 && canvas.clientHeight
+          ? canvas.clientHeight / cajaCanvas.height : 1;
+        const escalaY = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
         const destino = {
           x: cajaCanvas.left + (caja.x + 180 * caja.escala) / factor,
-          y: cajaCanvas.top + (caja.y + 600 * caja.escala) / factor,
+          y: cajaCanvas.top + (caja.y + 600 * escalaY) / factorY,
         };
         const boton = document.getElementById("previa-anadir-" + tipo.toLowerCase());
         const cajaBoton = boton.getBoundingClientRect();
@@ -4652,8 +4680,11 @@ async function conductor() {
         const caja = vp.escalaPara(PREVIA_PANEL.modeloVivo(), canvas.clientWidth, canvas.clientHeight);
         const factor = cajaCanvas.width > 0 && canvas.clientWidth
           ? canvas.clientWidth / cajaCanvas.width : 1;
+        const factorY = cajaCanvas.height > 0 && canvas.clientHeight
+          ? canvas.clientHeight / cajaCanvas.height : 1;
+        const escalaY = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
         return { x: cajaCanvas.left + (caja.x + mx * caja.escala) / factor,
-          y: cajaCanvas.top + (caja.y + my * caja.escala) / factor };
+          y: cajaCanvas.top + (caja.y + my * escalaY) / factorY };
       };
       const arrastrar = (tipo, destino, id) => {
         const boton = document.getElementById("previa-anadir-" + tipo.toLowerCase());
@@ -4960,15 +4991,24 @@ async function conductor() {
       };
       document.querySelector('nav.actividad [data-vista="vista"]').click();
       await dormir(120);
+      // La capa de Registro y consola de Pantalla nace CERRADA (previa-panel.js:1296-1301): sus
+      // tiradores están en el DOM pero hidden, así que el ancho medido era 0 aunque el estado
+      // cambiara. Abrirla es condición del gesto, no una comprobación nueva.
+      const abrir = document.getElementById("vista-inspector-abrir");
+      if (abrir && !abrir.hidden) abrir.click();
+      await dormir(120);
       const antes = PREVIA_PANEL.estado();
       arrastrar("vista-tirador-oeste", -40, 0);
       await dormir(60);
       arrastrar("vista-tirador-sur", 0, -60);
       await dormir(60);
       const tras = PREVIA_PANEL.estado();
+      const anchoCaja = Math.round(document.getElementById("vista-lado").getBoundingClientRect().width);
+      const cerrar = document.getElementById("vista-inspector-cerrar");
+      if (cerrar && !cerrar.hidden) cerrar.click();
       return {
         antes, tras,
-        anchoCaja: Math.round(document.getElementById("vista-lado").getBoundingClientRect().width),
+        anchoCaja,
         guardado: localStorage.getItem("apkc-studio/previa-lado"),
         guardadoAlto: localStorage.getItem("apkc-studio/previa-lado-alto"),
         modos: [document.getElementById("vista-modo-previa").textContent.trim(),
@@ -5006,9 +5046,15 @@ async function conductor() {
         ejecucion: { metodo: "onCreate", pasos: 1,
           capturas: [{ origen: "TextView.setText", id: "id/pulsar", texto: "Press me" }] },
       });
-      const pintar = (nodos) => {
+      // El pintor prefiere textoDinamico de las capturas (AGENTS.md:188, textoDeNodo), así que
+      // la comparación del texto DEL LAYOUT contra un nodo sin texto no puede arrastrar la captura
+      // TextView.setText id/pulsar:Press me: si la aplicara a los dos, los dos dirían «Press me» y
+      // la diferencia sería cero. Las capturas se siguen comprobando por separado en la consola.
+      const pintar = (nodos, conCapturas = true) => {
         const cv = document.createElement("canvas");
-        vp.pintarModelo(cv, modelo(nodos), { ancho: 270, alto: 480 });
+        const m = modelo(nodos);
+        if (!conCapturas) delete m.ejecucion;
+        vp.pintarModelo(cv, m, { ancho: 270, alto: 480 });
         return cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
       };
       const distintos = (a, b) => {
@@ -5020,8 +5066,8 @@ async function conductor() {
       };
       const conId = pintar([boton(true)]);
       const sinId = pintar([boton(false)]);
-      const conTexto = conId;
-      const sinTexto = pintar([{ ...boton(true), texto: "" }]);
+      const conTexto = pintar([boton(true)], false);
+      const sinTexto = pintar([{ ...boton(true), texto: "" }], false);
       // el modelo del emulador, por la misma entrada que un build correcto: el panel y la vista
       vp.pintarVistaPrevia(modelo([boton(true)]));
       document.getElementById("previa-modo-render").click();
