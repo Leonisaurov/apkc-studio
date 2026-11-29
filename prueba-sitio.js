@@ -191,6 +191,14 @@ async function conductor() {
     /TrustedHTML|TrustedScriptURL|Trusted Types|Content Security Policy|style-src|script-src/i.test(t));
   comprueba("cero errores de Trusted Types/CSP en las dos cargas", graves.length === 0,
     graves.length ? graves.slice(0, 4).join(" | ") : "sin errores de Trusted Types ni CSP");
+  // offline.js crea apkc-sw en su listener de load: #codigo y correr existen antes.
+  await evaluar(`(async () => {
+    for (let i = 0; i < 200; i++) {
+      if (document.readyState === "complete") return true;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
+  })()`);
   // Este Chromium expone createPolicy pero no getPolicy: si falta, crear con el mismo nombre
   // devuelve null cuando la política ya existe, lo que prueba que apkc-sw está registrada.
   const politicaSw = await evaluar(`(() => {
