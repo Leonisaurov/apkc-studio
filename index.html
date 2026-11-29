@@ -35,12 +35,17 @@
     // una primera carga lenta no parezca colgada.
     // Mientras se llena la caché se cuenta cuántos ficheros lleva guardados. No depende de que
     // el SW pueda mandar mensajes a una página que todavía no controla.
+    var contadorActivo = true;
     var contador = setInterval(function () {
+      if (!contadorActivo) return;
       caches.keys().then(function (claves) {
         return Promise.all(claves.map(function (k) {
           return caches.open(k).then(function (c) { return c.keys(); });
         }));
       }).then(function (listas) {
+        // Una lectura ya lanzada puede resolverse DESPUÉS de que el reintento haya parado el
+        // contador: sin esta guarda reescribiría «Reintentando aislamiento…».
+        if (!contadorActivo) return;
         var n = 0;
         for (var i = 0; i < listas.length; i++) n = Math.max(n, listas[i].length);
         if (n > 0) {
@@ -89,14 +94,29 @@
     }
     // Ninguna página se queda invisible sin explicación: si el aislamiento no llega, el velo se
     // retira solo y se dice por qué. Las recargas cortas conservan el velo para no destellar una
-    // interfaz que todavía no puede abrir OPFS.
-    var temporizadorSeguridad = setTimeout(function () {
-      var sinControl = false;
-      try { sinControl = sessionStorage.getItem(CLAVE_CONTROL) === "1"; } catch (e) { /* */ }
-      mostrarAviso(sinControl
-        ? "El service worker no llegó a controlar la página antes de la recarga."
-        : "El service worker no controló la página a tiempo.");
-    }, 8000);
+    // interfaz que todavía no puede abrir OPFS. Un install secuencial del SW puede tardar más de
+    // 8 s (sw.js:149-154): mientras el reintento siga pendiente se REARMA el plazo, con un tope
+    // duro para no esperar indefinidamente.
+    var reintentando = false;
+    var PLAZO_SEGURIDAD = 8000;
+    var TOPE_SEGURIDAD = 45000;
+    var limiteSeguridad = Date.now() + TOPE_SEGURIDAD;
+    var temporizadorSeguridad = null;
+    function armarSeguridad() {
+      clearTimeout(temporizadorSeguridad);
+      temporizadorSeguridad = setTimeout(function () {
+        if (reintentando && Date.now() < limiteSeguridad) {
+          armarSeguridad();
+          return;
+        }
+        var sinControl = false;
+        try { sinControl = sessionStorage.getItem(CLAVE_CONTROL) === "1"; } catch (e) { /* */ }
+        mostrarAviso(sinControl
+          ? "El service worker no llegó a controlar la página antes de la recarga."
+          : "El service worker no controló la página a tiempo.");
+      }, PLAZO_SEGURIDAD);
+    }
+    armarSeguridad();
     // No se borra la marca al recargar: es la prueba de que este origen ya pasó por el SW. Si el
     // navegador no la respetara, el aviso de abajo lo dice en vez de recargar en bucle. La marca
     // alternativa sí se limpia cuando el origen ya está aislado: ya no describe este arranque.
@@ -144,12 +164,18 @@
       });
     }
     function registrarYRecargar() {
+      // El contador de ficheros y el reintento compiten por el mismo texto del velo: se para antes
+      // de escribir, y la guarda de arriba evita que una lectura en vuelo lo reescriba después.
+      contadorActivo = false;
+      clearInterval(contador);
+      reintentando = true;
       mostrarReintento();
       navigator.serviceWorker
         .register(urlSw, { scope: "./", updateViaCache: "none" })
         .then(function () { return navigator.serviceWorker.ready; })
         .then(esperarControlador)
         .then(function (conControlador) {
+          reintentando = false;
           try {
             sessionStorage.setItem(CLAVE, "1");
             sessionStorage.setItem(CLAVE_VERSION, "1");
@@ -158,6 +184,7 @@
           location.reload();
         })
         .catch(function (e) {
+          reintentando = false;
           mostrarAviso("No se pudo registrar el service worker: " + (e && e.message ? e.message : e));
           console.warn("no se pudo aislar el origen:", e && e.message ? e.message : e);
         });
