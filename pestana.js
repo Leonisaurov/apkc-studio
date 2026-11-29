@@ -727,10 +727,13 @@ async function exportarProyecto() {
   // El zip se lee del espejo de OPFS, así que exportar con pestañas sucias sacaba un proyecto
   // sin los cambios del editor. Se avisa y se guardan primero; si el guardado falla o se cancela,
   // no se exporta nada.
-  const confirmar = typeof window === "undefined" || typeof window.confirm !== "function" ||
-    window.confirm("Hay cambios sin guardar. ¿Guardarlos antes de exportar?");
-  if (!confirmar) return;
-  if ((await guardarParaCompilar()) < 0) return;
+  const haySucios = hayDocumentosSucios();
+  if (haySucios) {
+    const confirmar = typeof window === "undefined" || typeof window.confirm !== "function" ||
+      window.confirm("Hay cambios sin guardar. ¿Guardarlos antes de exportar?");
+    if (!confirmar) return;
+    if ((await guardarParaCompilar()) < 0) return;
+  }
   return conCarga("Empaquetando el proyecto…", async () => {
     try {
       const arbol = await hospedador.arbol();

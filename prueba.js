@@ -8774,6 +8774,61 @@ public final class R {
     }
   }
 
+  // 6. con el proyecto limpio no se pregunta: aunque `confirm` diga que no, se genera el zip.
+  //    El diálogo de guardar no puede convertirse en un veto incondicional de la exportación.
+  {
+    const previoDocumento = globalThis.document;
+    const previoWindow = globalThis.window;
+    const previaLista = pestanaMod.DOCUMENTOS.lista;
+    const previaActiva = pestanaMod.DOCUMENTOS.activa;
+    const previoSucio = pestanaMod.estadoPestana.sucio;
+    const escribirOriginal = pestanaMod.hospedador.escribir;
+    const arbolOriginal = pestanaMod.hospedador.arbol;
+    const textoOriginal = pestanaMod.hospedador.texto;
+    const bytesOriginal = pestanaMod.hospedador.bytes;
+    const urlOriginal = URL.createObjectURL;
+    const revocarOriginal = URL.revokeObjectURL;
+    globalThis.document = domMudo(null);
+    let dialogos = 0, zips = 0, escrituras = 0;
+    globalThis.window = { confirm: () => { dialogos++; return false; } };
+    URL.createObjectURL = (blob) => {
+      if (blob.type !== "application/zip") mal("el proyecto limpio no generó un zip");
+      zips++;
+      return "blob:falso";
+    };
+    URL.revokeObjectURL = () => {};
+    pestanaMod.DOCUMENTOS.lista = [{ ruta: rutaManifest, texto: null, base: manifestViejo,
+      revision: "r0", sucio: false }];
+    pestanaMod.DOCUMENTOS.activa = null;
+    pestanaMod.estadoPestana.sucio = false;
+    pestanaMod.hospedador.escribir = async () => { escrituras++; return {}; };
+    pestanaMod.hospedador.arbol = async () => ({ nodos: [{ ruta: rutaManifest }] });
+    pestanaMod.hospedador.texto = async () => manifestViejo;
+    pestanaMod.hospedador.bytes = async () => new TextEncoder().encode(manifestViejo);
+    try {
+      await pestanaMod.exportarProyecto();
+      if (dialogos !== 0) mal("proyecto limpio: se preguntó aunque no hubiera cambios (" + dialogos + ")");
+      if (escrituras !== 0) mal("proyecto limpio: se intentó guardar (" + escrituras + ")");
+      if (zips !== 1) mal("proyecto limpio: no se generó el zip (" + zips + ")");
+      console.log("exportar con proyecto limpio: " + zips + " zip, " + dialogos +
+        " diálogos, " + escrituras + " escrituras");
+    } finally {
+      pestanaMod.hospedador.escribir = escribirOriginal;
+      pestanaMod.hospedador.arbol = arbolOriginal;
+      pestanaMod.hospedador.texto = textoOriginal;
+      pestanaMod.hospedador.bytes = bytesOriginal;
+      URL.createObjectURL = urlOriginal;
+      URL.revokeObjectURL = revocarOriginal;
+      pestanaMod.DOCUMENTOS.lista = previaLista;
+      pestanaMod.DOCUMENTOS.activa = previaActiva;
+      pestanaMod.estadoPestana.sucio = previoSucio;
+      if (previoDocumento === undefined) delete globalThis.document;
+      else globalThis.document = previoDocumento;
+      if (previoWindow === undefined) delete globalThis.window;
+      else globalThis.window = previoWindow;
+    }
+  }
+
   console.log(fallos ? `PRUEBA FALLA: ${fallos} problemas` : "prueba: todo en orden");
   process.exit(fallos ? 1 : 0);
 })();
