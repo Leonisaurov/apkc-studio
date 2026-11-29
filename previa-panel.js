@@ -784,10 +784,10 @@ export function claseOyenteDe(modelo, idRef) {
 
 // La vista bajo un punto del canvas, en coordenadas lógicas del panel (las mismas que usa el
 // pintor). Gana la más profunda, que es la que un dedo tocaría. Devuelve null fuera del dibujo.
-export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
+export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
+  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
   }
@@ -4291,7 +4291,7 @@ export function crearPreviaPanel({
     const modelo = canvas.__modeloPintado || modeloDelEmulador();
     if (!modelo) return null;
     const r = rectsEscalados(modelo, espacio.ancho, espacio.alto, null,
-      desplazamientoDe(canvas)).find((x) => x.idRef === idRef);
+      desplazamientoDe(canvas), espacio.desplazamientoX || 0).find((x) => x.idRef === idRef);
     if (!r) return null;
     const bajada = bajadaDe(canvas);
     return bajada ? { ...r, y: r.y + bajada } : r;
