@@ -1180,6 +1180,33 @@ export function esMensajeTransitorio(texto) {
     /^(?:loading|cargando|copi|movi|borr|delet|cutting|prepar|escane|busc)/i.test(limpio);
 }
 
+// Capa de diálogo que queda abierta al terminar la ejecución. El intérprete publica la pila en
+// `ejecucion.dialogos` (del más antiguo al que está delante) y, para modelos parcheados o antiguos,
+// un único `dialogo` en la ejecución o en la raíz del modelo. Se copia SOLO lo que el modelo trae:
+// título, mensaje y los botones con su texto y su papel. Ningún rótulo se inventa y el modelo
+// entrado no se muta; sin diálogo devuelve null para no crear una capa vacía que pintar.
+function dialogoDeModelo(modelo, ejecucion) {
+  const pila = ejecucion && Array.isArray(ejecucion.dialogos) ? ejecucion.dialogos : [];
+  const fuente = pila.length ? pila[pila.length - 1]
+    : ((ejecucion && ejecucion.dialogo) || modelo.dialogo || null);
+  if (!fuente || typeof fuente !== "object") return null;
+  const capa = {};
+  for (const clave of ["titulo", "mensaje"]) {
+    if (typeof fuente[clave] === "string" && fuente[clave] !== "") capa[clave] = fuente[clave];
+  }
+  if (Array.isArray(fuente.botones)) {
+    const botones = fuente.botones.filter((b) => b && typeof b === "object").map((b) => {
+      const copia = {};
+      for (const clave of ["tipo", "texto"]) {
+        if (typeof b[clave] === "string" && b[clave] !== "") copia[clave] = b[clave];
+      }
+      return copia;
+    }).filter((b) => Object.keys(b).length);
+    if (botones.length) capa.botones = botones;
+  }
+  return Object.keys(capa).length ? capa : null;
+}
+
 // Estado final de la ejecución sobre el MODELO, antes de pintar. `apkc preview` publica cada
 // `TextView.setText` en `ejecucion.capturas` con el id de la vista cuando lo conoce; el intérprete
 // ya escribe `textoDinamico` en ese nodo, pero un adaptador que rellena filas sin id deja en el
@@ -1194,7 +1221,10 @@ export function modeloConEjecucion(modelo) {
   const capturas = ejecucion && Array.isArray(ejecucion.capturas)
     ? ejecucion.capturas.filter((c) => c && c.origen === "TextView.setText" &&
       typeof c.texto === "string") : [];
-  if (!capturas.length) return modelo;
+  // La capa de diálogo se prepara aquí, igual que los textos: el pintor consume `dialogoVista`
+  // del modelo ya preparado y no tiene que volver a buscar en dos sitios distintos.
+  const capa = dialogoDeModelo(modelo, ejecucion);
+  if (!capturas.length) return capa ? { ...modelo, dialogoVista: capa } : modelo;
 
   const porClave = new Map();
   let ultimaIdentificada = -1;
@@ -1248,7 +1278,9 @@ export function modeloConEjecucion(modelo) {
   };
   const raizCopiada = copiar(modelo.raiz, false, 0);
   if (!raizCopiada) return modelo;
-  return { ...modelo, raiz: raizCopiada };
+  const salida = { ...modelo, raiz: raizCopiada };
+  if (capa) salida.dialogoVista = capa;
+  return salida;
 }
 
 // Prepara en el MODELO la geometría de las líneas antes de que nadie mida o pinte. `apkc preview`
@@ -2127,6 +2159,83 @@ export function mensajeVistaPrevia(texto) {
   avisar(null, mensaje);
 }
 
+// Capa final de un AlertDialog que el intérprete dejó abierto. Se oscurece solo el marco de la
+// pantalla y el cuadro va centrado, con el fondo y la tinta derivados del tema (los del aparato
+// cuando el modelo no declara colores). Los rótulos son SIEMPRE los del modelo: `titulo`,
+// `mensaje` y el `texto` de cada botón. Sin botones, el cuadro lleva solo el texto declarado.
+// Devuelve cuántos botones se pintaron, para el resumen; no toca el modelo ni sus rects.
+function pintarDialogo(ctx, capa, marcoRect, tema) {
+  const escala = marcoRect.escala > 0 ? marcoRect.escala : 1;
+  const escalaY = Number.isFinite(marcoRect.escalaY) && marcoRect.escalaY > 0
+    ? marcoRect.escalaY : escala;
+  const botones = Array.isArray(capa.botones) ? capa.botones : [];
+  const relleno = Math.max(8, 20 * escala);
+  const hueco = Math.max(4, 8 * escalaY);
+  const tituloPx = Math.max(11, Math.round(20 * escala));
+  const mensajePx = Math.max(10, Math.round(16 * escala));
+  const botonPx = Math.max(10, Math.round(14 * escala));
+  const altoBoton = Math.max(18, 40 * escalaY);
+  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0);
+  const anchoCaja = Math.min(marcoRect.ancho * 0.9, 300 * escala);
+  const altoCaja = Math.min(marcoRect.alto * 0.72,
+    relleno * 2 + altoTexto + (botones.length ? hueco + altoBoton : 0));
+  const x = marcoRect.x + (marcoRect.ancho - anchoCaja) / 2;
+  const y = marcoRect.y + (marcoRect.alto - altoCaja) / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
+  ctx.clip();
+  ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+  ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, marcoRect.alto);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, anchoCaja, altoCaja,
+      Math.min(8 * escala, anchoCaja / 2, altoCaja / 2));
+  } else ctx.rect(x, y, anchoCaja, altoCaja);
+  ctx.fillStyle = colorOpacoDe(tema && tema.fondo) || TEMA_APARATO.fondo;
+  ctx.fill();
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, anchoCaja, altoCaja);
+  ctx.clip();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const centro = x + anchoCaja / 2;
+  ctx.fillStyle = colorOpacoDe(tema && tema.texto) || TEMA_APARATO.texto;
+  if (capa.titulo) {
+    ctx.font = "600 " + tituloPx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillText(capa.titulo, centro, y + relleno + tituloPx / 2);
+  }
+  if (capa.mensaje) {
+    ctx.font = mensajePx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillText(capa.mensaje, centro, y + relleno + tituloPx + hueco + mensajePx / 2);
+  }
+  if (botones.length) {
+    const parte = anchoCaja / botones.length;
+    const margen = Math.max(2, 6 * escala);
+    const botonAncho = Math.max(1, parte - margen * 2);
+    const botonY = y + altoCaja - relleno - altoBoton;
+    for (let i = 0; i < botones.length; i++) {
+      const bx = x + i * parte + margen;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(bx, botonY, botonAncho, altoBoton,
+          Math.min(4 * escala, botonAncho / 2, altoBoton / 2));
+      } else ctx.rect(bx, botonY, botonAncho, altoBoton);
+      ctx.fillStyle = TEMA_APARATO.boton;
+      ctx.fill();
+      if (botones[i].texto) {
+        ctx.font = botonPx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.fillStyle = TEMA_APARATO.texto;
+        ctx.fillText(botones[i].texto, bx + botonAncho / 2, botonY + altoBoton / 2);
+      }
+    }
+  }
+  ctx.restore();
+  ctx.restore();
+  return botones.length;
+}
+
 // Pinta el modelo en el canvas. `medir` existe para las pruebas: permite fijar la caja lógica sin
 // depender del tamaño real del canvas, que en la vista oculta es cero. Devuelve un resumen con lo
 // que se pintó (también lo usan las pruebas) o null si no hay canvas.
@@ -2566,6 +2675,12 @@ export function pintarModelo(canvas, modelo, medir) {
     // 1707px de alto y una banda pegada a su borde caería fuera del canvas de 640px.
     ctx.fillRect(marcoRect.x, alto - decor.abajo, marcoRect.ancho, decor.abajo);
   }
+  // El diálogo es la última capa: tapa la actividad ya pintada (y sus bandas) con el tema del
+  // aparato, sin tocar el modelo ni los rects que el hit-test consume. Solo existe si el modelo
+  // publicó uno; en los golden no hay capa y el pintor queda byte a byte como antes.
+  const capaDialogo = modelo.dialogoVista;
+  const botonesDialogo = capaDialogo
+    ? pintarDialogo(ctx, capaDialogo, marcoRect, tema) : 0;
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.
   const resumen = rects.slice(0, 40).filter((r) => r.tipo).map((r) => (r.id ? r.tipo + " · " + r.id : r.tipo)).join(", ");
@@ -2575,6 +2690,7 @@ export function pintarModelo(canvas, modelo, medir) {
   canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
     desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", botones: botonesDialogo } : null,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
       texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
