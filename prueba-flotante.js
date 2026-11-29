@@ -894,6 +894,63 @@ async function comprobarSolapeCanvasMovil(ancho, alto) {
   await esperar(150);
 }
 
+// La X del marco cerraba el panel en móvil pero dejaba la miniatura a 90 sobre el editor. Se
+// falsifica con un clic real sobre #previa-cerrar y se comprueba que la preferencia apagada
+// sobrevive a una recarga con las mismas métricas, como hace el cierre con el botón alternador.
+async function comprobarCierreXFlotante(ancho, alto) {
+  const nav = await evaluar(`
+    const b = document.querySelector('.actividad button[data-vista="pestana"]');
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  `);
+  if (await evaluar(`return document.documentElement.dataset.movilSuperficie !== "pestana";`)) {
+    await raton("mousePressed", nav, "left", 1);
+    await raton("mouseReleased", nav, "left", 0);
+  }
+  // Se espera al atributo con rAF acotado: medir antes de que la X esté en la caja del editor
+  // daría un verde falso por un clic caído fuera.
+  const listo = await evaluar(`
+    return await new Promise((resuelve) => {
+      let fotogramas = 0;
+      const paso = () => {
+        const raiz = document.documentElement;
+        if (raiz.classList.contains("pantallas-movil") && raiz.dataset.movilSuperficie === "pestana")
+          resuelve(true);
+        else if (++fotogramas >= 60) resuelve(false);
+        else requestAnimationFrame(paso);
+      };
+      requestAnimationFrame(paso);
+    });
+  `);
+  // Si el orden de las comprobaciones cambia y la miniatura está apagada, se enciende: cerrar
+  // una flotante ya apagada no falsificaría el defecto.
+  if ((await medir()).oculto) {
+    await evaluar('document.getElementById("previa-flotante-alternar").click(); return true;');
+    await esperar(150);
+  }
+  const encendida = await medir();
+  const x = await centro("previa-cerrar");
+  await raton("mousePressed", x, "left", 1);
+  await raton("mouseReleased", x, "left", 0);
+  await esperar(250);
+  const tras = await medir();
+  await fijar(ancho, alto);
+  const recargada = await recargarConMarca();
+  await fijar(ancho, alto);
+  const trasRecarga = await medir();
+  comprueba("la X del marco apaga la flotante y no resucita al recargar (" + ancho + ")",
+    listo === true && encendida.oculto === false &&
+      tras.oculto === true && tras.pulsado === "false" &&
+      tras.preferencia === "inactivo" && tras.restaurar.expandido === "false" &&
+      recargada === true && trasRecarga.oculto === true &&
+      trasRecarga.pulsado === "false" && trasRecarga.preferencia === "inactivo",
+    JSON.stringify({ listo, encendida: { oculto: encendida.oculto },
+      tras: { oculto: tras.oculto, pulsado: tras.pulsado, pref: tras.preferencia,
+        expandido: tras.restaurar.expandido },
+      trasRecarga: { oculto: trasRecarga.oculto, pulsado: trasRecarga.pulsado,
+        pref: trasRecarga.preferencia } }));
+}
+
 async function conflicto() {
   await fijar(1280, 800);
   await evaluar(`
@@ -1049,6 +1106,7 @@ async function conflicto() {
       await gestos(ancho, alto);
       if (ancho === 390) await comprobarContorno();
       if (movil) await comprobarSolapeCanvasMovil(ancho, alto);
+      if (movil) await comprobarCierreXFlotante(ancho, alto);
     }
     await comprobarRegistroAbierto();
     // Preferencia corrupta: con valor heredado no gana y cae al defecto de escritorio. Se siembra
