@@ -4013,6 +4013,13 @@ pre {
     min-inline-size: 44px;
     min-block-size: 44px;
   }
+  /* El asa flotante lleva también `.modulo-asa`, pero está pegada arriba a la derecha: si crece
+     a 44×44 tapa la X del marco y el toque llega al asa en vez de al botón de cerrar. Se devuelve
+     a su tamaño de diseño sin recolocarla: moverla a la izquierda taparía el lápiz de edición. */
+  .modulo-asa-flotante {
+    min-inline-size: 16px;
+    min-block-size: 10px;
+  }
   #botones-iconos,
   .menu-apariencia > summary {
     display: inline-flex;

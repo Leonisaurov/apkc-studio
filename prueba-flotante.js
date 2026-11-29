@@ -951,6 +951,79 @@ async function comprobarCierreXFlotante(ancho, alto) {
         pref: trasRecarga.preferencia } }));
 }
 
+// Variante con `pointer: coarse`: el asa flotante hereda `.modulo-asa` y, si la lista táctil la
+// infla a 44×44, tapa la X. El arnés de siempre desactiva la emulación táctil en `fijar()`, así
+// que este defecto solo se ve si se enciende expresamente antes de medir y de hacer el clic.
+async function comprobarCierreXTactil(ancho, alto) {
+  const nav = await evaluar(`
+    const b = document.querySelector('.actividad button[data-vista="pestana"]');
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  `);
+  if (await evaluar(`return document.documentElement.dataset.movilSuperficie !== "pestana";`)) {
+    await raton("mousePressed", nav, "left", 1);
+    await raton("mouseReleased", nav, "left", 0);
+  }
+  const listo = await evaluar(`
+    return await new Promise((resuelve) => {
+      let fotogramas = 0;
+      const paso = () => {
+        const raiz = document.documentElement;
+        if (raiz.classList.contains("pantallas-movil") && raiz.dataset.movilSuperficie === "pestana")
+          resuelve(true);
+        else if (++fotogramas >= 60) resuelve(false);
+        else requestAnimationFrame(paso);
+      };
+      requestAnimationFrame(paso);
+    });
+  `);
+  // La comprobación sin táctil acaba de cerrar el marco y persistir `CLAVE_VISIBLE=0`: al volver
+  // a Editor sigue oculto, así que la X no tiene caja y el clic caería en la barra de pestañas.
+  if (await evaluar(`return document.getElementById("marco-previa").hidden;`)) {
+    await evaluar('document.getElementById("previa-alternar").click(); return true;');
+    await esperar(200);
+  }
+  if ((await medir()).oculto) {
+    await evaluar('document.getElementById("previa-flotante-alternar").click(); return true;');
+    await esperar(150);
+  }
+  const encendida = await medir();
+  let punto = null;
+  let tras = null;
+  try {
+    await exec("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    // El cambio de media query se aplica en el siguiente ciclo de estilo: medir antes dejaría
+    // el asa en su tamaño de escritorio y el defecto no aparecería.
+    await esperar(200);
+    punto = await evaluar(`
+      const b = document.getElementById("previa-cerrar");
+      const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const t = document.elementFromPoint(x, y);
+      const nombre = (n) => n ? n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") +
+        (typeof n.className === "string" && n.className ? "." + n.className.trim().split(/\\s+/).join(".") : "") : null;
+      const a = document.querySelector(".modulo-asa-flotante").getBoundingClientRect();
+      return { x, y, encima: nombre(t), dentro: !!t && (t === b || b.contains(t)),
+        asa: { x: Math.round(a.x), y: Math.round(a.y), ancho: Math.round(a.width),
+          alto: Math.round(a.height) },
+        grosero: matchMedia("(pointer: coarse)").matches };
+    `);
+    await raton("mousePressed", punto, "left", 1);
+    await raton("mouseReleased", punto, "left", 0);
+    await esperar(250);
+    tras = await medir();
+  } finally {
+    // El resto del arnés mide sin emulación táctil: se restaura aunque falle una aserción.
+    await exec("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  comprueba("la X del marco cierra con puntero táctil (" + ancho + ")",
+    listo === true && encendida.oculto === false && punto && punto.grosero === true &&
+      punto.dentro === true && punto.encima.indexOf("modulo-asa-flotante") === -1 &&
+      tras.oculto === true && tras.pulsado === "false" && tras.preferencia === "inactivo",
+    JSON.stringify({ listo, encendida: { oculto: encendida.oculto }, punto,
+      tras: { oculto: tras && tras.oculto, pulsado: tras && tras.pulsado,
+        pref: tras && tras.preferencia } }));
+}
+
 async function conflicto() {
   await fijar(1280, 800);
   await evaluar(`
@@ -1107,6 +1180,7 @@ async function conflicto() {
       if (ancho === 390) await comprobarContorno();
       if (movil) await comprobarSolapeCanvasMovil(ancho, alto);
       if (movil) await comprobarCierreXFlotante(ancho, alto);
+      if (movil) await comprobarCierreXTactil(ancho, alto);
     }
     await comprobarRegistroAbierto();
     // Preferencia corrupta: con valor heredado no gana y cae al defecto de escritorio. Se siembra
