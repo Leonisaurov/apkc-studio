@@ -56,6 +56,10 @@ const CAMPO_EN_TEMA_OSCURO = "#ededed";
 // sistema su barra. Ni la altura, ni el color, ni el texto se fijan por app: salen del `rect`, del
 // `fondo`/`color` del nodo y del tema medido del aparato cuando el nodo no declara un color opaco.
 const ID_BARRA = /(?:^|\/)(?:toolbar|actionbar|appbar|header|statusbar|navigation|barra|cabecera)/i;
+// El desplegable de la app declara sus ítems con el prefijo `id/menu_`. El cell los pinta como un
+// panel continuo, con texto en minúsculas y alineado al borde derecho; el pintor general de botones
+// los ponía en mayúsculas, centrados y con una caja gris por ítem.
+const esItemDeMenu = (id) => /^id\/menu_/.test(String(id || ""));
 // Los tipos que admiten teclado: los mismos de `admiteTecleo` en apkc preview y de
 // `TIPOS_CON_TECLADO` en previa-panel.js. Se repiten aquí para no crear un import circular (ese
 // módulo ya importa este); solo sirven para dar al EditText su fondo y su subrayado.
@@ -408,9 +412,9 @@ function medirTextoNuevo(ctx, texto, px, peso, familia) {
 // ilegible en las cajas estrechas: aquí se reduce el tamaño y se deja que el rect recorte si el
 // mínimo legible no cabe. El mínimo sale de la densidad del aparato; todo lo demás, del sp del APK
 // y de la escala de la pantalla. No hay ninguna medida por app.
-export function ajustarTexto(ctx, texto, px, hueco, peso, familia, densidad) {
+export function ajustarTexto(ctx, texto, px, hueco, peso, familia, densidad, piso) {
   const dpr = Number.isFinite(densidad) && densidad > 0 ? densidad : densidadLienzo();
-  const minPx = PX_APARATO_LEGIBLES / dpr;
+  const minPx = Number.isFinite(piso) && piso > 0 ? piso : PX_APARATO_LEGIBLES / dpr;
   const deseado = Math.max(minPx, Number.isFinite(px) && px > 0 ? px : minPx);
   const inicial = medirTexto(ctx, texto, deseado, peso, familia);
   const salida = {
@@ -473,6 +477,17 @@ function opcionesDeTexto(nodo) {
     const n = Number(maximo);
     if (Number.isFinite(n) && n >= 1) salida.maxLines = Math.floor(n);
   }
+  // Los ítems del desplegable se leen en una sola línea en el cell, aunque la fuente general de
+  // botón los partiría al ir en mayúsculas; sin esto «Switch drive menu» salía en dos renglones.
+  if (esItemDeMenu(nodo && nodo.id)) {
+    // achicar antes de partir, como hace ART con el texto de un botón: el cell lee las dos
+    // etiquetas largas completas dentro del mismo panel. Sin `singleLine` no se activa la rama
+    // que pone puntos suspensivos cuando la fuente no cabe a primera vista.
+    salida.boton = true;
+    // La caja del cell es más estrecha en dp que la fuente por el remuestreo de §444: el piso global
+    // de 12 px dejaría puntos suspensivos donde el aparato lee la cadena completa.
+    salida.minPx = 6;
+  }
   return salida;
 }
 
@@ -519,7 +534,7 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   // etiqueta normal, y solo si ni siquiera el mínimo legible cabe se sigue con la partida.
   // Se restringe a botones para no cambiar la partida medida de los TextView del oráculo.
   if (opt.boton === true) {
-    const ajustado = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr);
+    const ajustado = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr, minPx);
     if (!ajustado.recortado) return { ...ajustado, ...comun, ancho: ajustado.ancho };
   }
 
@@ -629,7 +644,8 @@ export function aparienciaDe(nodo, tema) {
       ? nodo.color : "");
   const colorTexto = declarado
     ? colorParaPintar(declarado, temaNodo.texto) : (temaNodo.texto || TEMA_APARATO.texto);
-  return { boton, tamanoDp, peso, mayusculas: boton, relleno, fondo, colorTexto };
+  return { boton, tamanoDp, peso,
+    mayusculas: boton && !esItemDeMenu(nodo && nodo.id), relleno, fondo, colorTexto };
 }
 
 // El tema de la PANTALLA se deriva del propio modelo: `apkc preview` publica el fondo de la vista
@@ -1274,8 +1290,8 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const hueco = Number.isFinite(huecoBase) ? Math.max(0, huecoBase - huecoMarca) : huecoBase;
     const medida = partirTextoEnLineas(medidor, visibleTexto,
       apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
-      { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo), densidad: dpr,
-        minPx: PX_APARATO_LEGIBLES / dpr });
+      { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
+        minPx: esItemDeMenu(nodo.id) ? 8 : PX_APARATO_LEGIBLES / dpr });
     copia.lineas = medida.lineas;
     copia.interlineado = medida.interlineado;
     copia.medidaTexto = medida;
@@ -2179,6 +2195,16 @@ export function pintarModelo(canvas, modelo, medir) {
     ctx.fillStyle = LISTA_FONDO;
     ctx.fillRect(listaPintada.x, listaPintada.y, listaPintada.ancho, altoFondo);
   }
+  // El desplegable del cell es UN panel gris, no una caja por ítem. El color sale del primer hijo
+  // que el propio JSON declare; si el modelo no lo trae no se inventa ninguno.
+  let fondoMenu = "";
+  for (const { nodo } of nodosAplanados(modelo)) {
+    if (nodo && nodo.id === "id/menu_list") {
+      const hijo = (Array.isArray(nodo.hijos) ? nodo.hijos : []).find((h) => h && h.fondo);
+      if (hijo) fondoMenu = hijo.fondo;
+      break;
+    }
+  }
   let operacionesPintadas = 0;
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
     elipsizados: 0, minPx: null, maxPx: null };
@@ -2252,7 +2278,7 @@ export function pintarModelo(canvas, modelo, medir) {
               lineas: [{ texto: visible, ancho: null }] }
           : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
             r.peso, FUENTE_APP, { ...r.opcionesTexto, boton: !!r.boton,
-              densidad: dpr, minPx: PX_APARATO_LEGIBLES / dpr });
+              densidad: dpr, minPx: esItemDeMenu(r.id) ? 6 : PX_APARATO_LEGIBLES / dpr });
       }
       if (sinAltura) {
         const sube = medida.sube !== null ? medida.sube : medida.px;
@@ -2270,7 +2296,12 @@ export function pintarModelo(canvas, modelo, medir) {
     const altoFondo = r.creceAlto ? Math.max(r.alto, altoTexto) : r.alto;
     // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
     // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
-    if (r.fondo && !r.fondoCabecera) {
+    if (r.id === "id/menu_list" && fondoMenu) {
+      ctx.fillStyle = colorParaPintar(fondoMenu, tema.fondo);
+      ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+    } else if (esItemDeMenu(r.id)) {
+      // los ítems no dibujan fondo: el panel continuo del contenedor ya lo pintó
+    } else if (r.fondo && !r.fondoCabecera) {
       ctx.fillStyle = colorParaPintar(r.fondo, tema.fondo);
       ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
     } else if (r.boton && !r.fondoCabecera) {
@@ -2381,7 +2412,10 @@ export function pintarModelo(canvas, modelo, medir) {
           ? LISTA_TINTA
           : colorParaPintar(r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
             ? r.colorTexto : tema.texto, tema.texto);
-      ctx.textAlign = r.boton ? "center" : "left";
+      // El cell alinea la etiqueta del desplegable al borde derecho con un relleno medido de 12 dp;
+      // el botón general la centra y deja ver el gris de cada caja, que aquí ya no se pinta.
+      if (esItemDeMenu(r.id)) xTextoFinal = r.x + r.ancho - 12 * escalaTexto;
+      ctx.textAlign = esItemDeMenu(r.id) ? "right" : (r.boton ? "center" : "left");
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
       // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.

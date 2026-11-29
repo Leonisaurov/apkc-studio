@@ -4330,6 +4330,21 @@ if (!modeloGestorReal) {
   console.log("Gestor real (clic con guarda, tope y título): " + JSON.stringify({
     filas: filasReales.length, idRefClic: golpeTestsReal.idRef, sinListener: filasSinOyente.length,
     tope: vistaPrevia.maxDesplazamiento(modeloGestorReal), titulo: titulo.lineas[0].texto }));
+
+  // El desplegable medido en el cell: un panel continuo, minúsculas, texto alineado al borde
+  // derecho y una sola línea aunque la etiqueta sea larga.
+  const medidaMenu = vistaPrevia.partirTextoEnLineas(medidorGestor, "Switch drive menu",
+    14 * 0.789, 120, 500, "Roboto", { boton: true, minPx: 6, densidad: 1 });
+  if (medidaMenu.lineas.length !== 1 || medidaMenu.lineas[0].texto !== "Switch drive menu" ||
+      medidaMenu.elipsizado || medidaMenu.recortado) {
+    mal("una etiqueta del menú se parte o elipsiza en vez de ajustarse: " + JSON.stringify(medidaMenu));
+  }
+  const fuenteMenu = fs.readFileSync(path.join(__dirname, "vista-previa.js"), "utf8");
+  if (!/mayusculas: boton && !esItemDeMenu/.test(fuenteMenu) ||
+      !/ctx\.textAlign = esItemDeMenu\(r\.id\) \? "right"/.test(fuenteMenu) ||
+      !/r\.id === "id\/menu_list" && fondoMenu/.test(fuenteMenu)) {
+    mal("el pintor no respeta el panel continuo, las minúsculas y la derecha del menú");
+  }
 }
 
 // El menú flotante del Gestor: los tres contenedores van `visible:false` con rect 0×0 y sus
