@@ -4589,7 +4589,16 @@ export function crearPreviaPanel({
     const pt = parseFloat(cs.paddingTop) || 0;
     const pb = parseFloat(cs.paddingBottom) || 0;
     const ancho = marco.clientWidth - pl - pr;
-    const alto = marco.clientHeight - pt - pb;
+    let alto = marco.clientHeight - pt - pb;
+    // El render recorta su contenido: aunque el marco mida más (o quede desplazado), el lienzo
+    // nunca puede bajar del borde visible. Medir solo el `clientHeight` del marco dejaba un canvas
+    // de 273 px dentro de un render de 73 px en ventanas bajas.
+    const render = typeof marco.closest === "function" ? marco.closest("#previa-render") : null;
+    if (render && typeof render.getBoundingClientRect === "function") {
+      const rc = render.getBoundingClientRect();
+      const mc = marco.getBoundingClientRect();
+      alto = Math.min(alto, Math.min(mc.bottom, rc.bottom) - Math.max(mc.top, rc.top) - pt - pb);
+    }
     return ancho > 0 && alto > 0 ? { ancho, alto } : null;
   }
 

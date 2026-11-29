@@ -2805,10 +2805,13 @@ pre {
 
 .panel-inferior {
   flex: 0 0 auto;
-  /* §343: antes `34vh` fijo; ahora manda la geometría del módulo `compilacion` (480 px) */
+  /* §343: antes `34vh` fijo; ahora manda la geometría del módulo `compilacion` (480 px). El tope
+     deja alto al editor en ventanas bajas: con 55dvh a 1000x520 el render caía a 73 px y el canvas
+     se dibujaba fuera de la caja recortada. El cuerpo ya tiene su propio desplazamiento. */
   height: var(--modulo-alto, 480px);
   min-height: 11rem;
-  max-height: 55dvh;
+  max-height: min(34dvh, 300px);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--fondo);
@@ -3768,9 +3771,16 @@ pre {
     min-block-size: 0;
     min-inline-size: 0;
   }
-  /* El teléfono del editor ya tiene su propia superficie (Pantalla): aquí solo estorba. */
-  html.pantallas-movil[data-movil-superficie="pestana"] #marco-previa {
-    display: none !important;
+  /* El teléfono del editor también necesita caja en la vista Editor: ocultarlo dejaba el lienzo
+     sin medidas y su centro caía sobre la consola. Conserva el reparto en columna de pantallas
+     estrechas y el tope de alto para no desplazar al editor. */
+  html.pantallas-movil[data-movil-superficie="pestana"] #marco-previa:not([hidden]) {
+    display: flex !important;
+    flex: 0 0 auto;
+    max-block-size: 38dvh;
+    /* La consola móvil es una capa fija en la banda 40-59: sin este z puntual su <pre> recibe el
+       toque del canvas. Fuera de esta vista el marco sigue en z auto, como en el revert. */
+    z-index: 90;
   }
   html.pantallas-movil[data-movil-superficie="pestana"] .editor-tabs {
     flex-wrap: wrap;
