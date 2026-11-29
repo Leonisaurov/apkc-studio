@@ -642,8 +642,13 @@ export function aparienciaDe(nodo, tema) {
   const declarado = typeof nodo?.colorTexto === "string" && nodo.colorTexto.trim() !== ""
     ? nodo.colorTexto : (typeof nodo?.color === "string" && nodo.color.trim() !== ""
       ? nodo.color : "");
+  // Un botón sin color declarado hereda la tinta del tema medido del aparato en los dos caminos
+  // (con `tema` y sin él), aunque el tema efectivo del modelo haya derivado una tinta de contraste
+  // para un fondo declarado en la raíz: el gris del drawable del botón es el del aparato, no el del
+  // fondo de la pantalla. Así se recupera #30323a sobre el gris #d6d7d7.
   const colorTexto = declarado
-    ? colorParaPintar(declarado, temaNodo.texto) : (temaNodo.texto || TEMA_APARATO.texto);
+    ? colorParaPintar(declarado, temaNodo.texto)
+    : ((boton && !fondo) ? TEMA_APARATO.texto : (temaNodo.texto || TEMA_APARATO.texto));
   return { boton, tamanoDp, peso,
     mayusculas: boton && !esItemDeMenu(nodo && nodo.id), relleno, fondo, colorTexto };
 }
