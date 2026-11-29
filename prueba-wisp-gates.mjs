@@ -11,7 +11,7 @@ import * as gates from "./wisp-gates.js";
 import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 import {
   resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO, crearEleccion, crearPanelWisp,
-  cargarRelays, leerBytesAcotado, validarRespuestaNucleo, MAX_RELAYS_BYTES,
+  cargarRelays, leerBytesAcotado, validarRespuestaNucleo, MAX_RELAYS_BYTES, prepararCAS,
 } from "./wisp.js";
 import {
   validarEntrada, leerIndice, resolverDependencia, sha256Hex, MAX_ARTEFACTO, MAX_INDICE_BYTES,
@@ -696,13 +696,35 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     "autorizaciones " + autorizaciones);
 
   const hospedador = { escribir: async () => ({ tipo: "escrito" }) };
+  // En reposo el PEM viaja en go.env: solo cabe un PEM local pequeño. El bundle oficial de
+  // 178255 bytes no entra en los 8 KiB de wasm_exec.js (se falsifica justo después).
+  const casLocal = await prepararCAS({
+    nombre: "ca-prueba.pem",
+    bytes: new TextEncoder().encode("-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"),
+  });
   const resuelta = await resolverPorWisp({
     relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo, wisp: panel,
+    cas: casLocal,
   });
   comprueba("decisión: la petición envía el token y el núcleo abre un socket",
     peticiones.length === 1 && typeof peticiones[0].decision === "string" &&
-    peticiones[0].decision === "1" && sockets === 1 && resuelta.ruta === destino + "prueba-1.0.jar",
+    peticiones[0].decision === "1" && peticiones[0].pem === casLocal.pem &&
+    peticiones[0].huella === casLocal.huella && sockets === 1 &&
+    resuelta.ruta === destino + "prueba-1.0.jar",
     JSON.stringify({ decision: peticiones[0] && peticiones[0].decision, sockets }));
+
+  // Sin PEM local, el bundle oficial no se mete en go.env: se falla cerrado antes de disparar
+  // `wisp-get`, con el mismo motivo que acepta el gate de la pestaña y con cero peticiones.
+  let sinCAS = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo, wisp: panel,
+    });
+  } catch (e) { sinCAS = String((e && e.message) || e); }
+  comprueba("reposo sin PEM local: falla cerrado y no dispara wisp-get con el bundle de 178 KiB",
+    /^núcleo WISP no disponible en esta compilación/.test(sinCAS) &&
+    peticiones.length === 1 && sockets === 1,
+    JSON.stringify({ motivo: sinCAS.slice(0, 120), peticiones: peticiones.length }));
 
   const tokenViejo = peticiones[0].decision;
   panel.desactivar();
@@ -710,7 +732,7 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   try {
     await resolverPorWisp({
       relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo,
-      decision: tokenViejo,
+      decision: tokenViejo, cas: casLocal,
     });
   } catch (e) { trasRevocar = String((e && e.message) || e); }
   comprueba("decisión: revocar cierra la puerta en el núcleo con el token viejo",

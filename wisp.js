@@ -12,7 +12,10 @@
 
 import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
 
-export const RUTA_RELAYS = "./wisp-relays.json";
+// El service worker precachea `./wisp-relays.json` en el shell (sw.js:83) y, sin más, serviría
+// esa copia: `?directo=` es su contrato para ir a la red (sw.js:132-137). La query también distingue
+// la lectura del módulo de la del precacheo, que es lo que cuenta el gate de la pestaña.
+export const RUTA_RELAYS = "./wisp-relays.json?directo=1";
 export const CLAVE_ELECCION = "apkc-studio/wisp";
 // El consentimiento general tiene su propia clave: Maven no autoriza internet y general no autoriza
 // Maven. Ninguna de las dos se escribe sin «recordar».
@@ -466,19 +469,37 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     throw new Error("núcleo WISP no disponible en esta compilación: el módulo no está construido en " +
       "esta página, así que no se abre ningún relay; Resolver sigue limitado a deps-index.json del propio origen");
   }
-  // Las CAs se cargan antes de abrir el relay. Un `File` local gana; si no hay, se usa el bundle
-  // oficial incrustado en el propio origen (cero peticiones). Su huella fija se comprueba aquí,
-  // antes de tocar la red: si falla, es SIN_CAS, se avisa al panel y no se abre ningún socket.
-  // Con núcleo vivo se pasa `{pem, huella}` aparte; en reposo viajan en la petición de `wisp-get`,
-  // que las fija con `CargarCAsPEMFijadas` antes de tocar la red. En los dos casos la respuesta se
-  // contrasta abajo con `validarRespuestaNucleo` antes de pintarse.
-  let bundle;
-  try {
-    bundle = cas || await prepararCASOficial();
-    if (nucleoVivo) await cargarCAsEnNucleo({ pem: bundle.pem, huella: bundle.huella, global });
-  } catch (e) {
-    if (typeof alFalloCAS === "function") alFalloCAS(String((e && e.message) || e));
-    throw e;
+  // Las CAs se cargan antes de abrir el relay. Un `File` local gana; si no hay y hay núcleo vivo,
+  // se usa el bundle oficial incrustado en el propio origen (cero peticiones). Su huella fija se
+  // comprueba aquí, antes de tocar la red: si falla, es SIN_CAS, se avisa al panel y no se abre
+  // ningún socket. Con núcleo vivo el payload viaja por mensaje a `apkcWispCargarCAs`, sin pasar
+  // por el entorno del intérprete.
+  //
+  // En reposo el PEM viaja en `APKC_WISP_REQ` dentro de `go.env`, y `wasm_exec.js` solo reserva
+  // 8 KiB para argv+env (offset 4096..12288; medido en §349 y en el gate de la pestaña). El bundle
+  // oficial de 118 CAs mide 178255 bytes, así que pasarlo entero termina en
+  // «total length of command line and environment variables exceeds limit» **antes** de correr
+  // una sola línea del núcleo. Por eso en reposo solo se acepta el PEM local del dispositivo; sin
+  // él se falla cerrado con el motivo acordado y no se dispara `wisp-get` (cero peticiones).
+  let bundle = cas || null;
+  if (!bundle && nucleoVivo) {
+    try { bundle = await prepararCASOficial(); }
+    catch (e) {
+      if (typeof alFalloCAS === "function") alFalloCAS(String((e && e.message) || e));
+      throw e;
+    }
+  }
+  if (bundle && nucleoVivo) {
+    try { await cargarCAsEnNucleo({ pem: bundle.pem, huella: bundle.huella, global }); }
+    catch (e) {
+      if (typeof alFalloCAS === "function") alFalloCAS(String((e && e.message) || e));
+      throw e;
+    }
+  }
+  if (reposo && !bundle) {
+    throw new Error("núcleo WISP no disponible en esta compilación: el bundle oficial de CAs " +
+      "no cabe en go.env (tope de 8 KiB de wasm_exec.js); elige tu PEM local o activa el núcleo; " +
+      "no se abre ningún relay");
   }
   // El núcleo exige una decisión vigente por relay. La generación la emitió `autorizar` cuando
   // el panel entregó el relay; `0` es el valor de los llamadores que aún no la registran. Se envía
