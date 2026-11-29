@@ -879,10 +879,10 @@ const esFilaSintetica = (idRef) => /^id\/list:\d+$/.test(String(idRef || ""));
 // La vista que ATIENDE un clic en ese punto: la más profunda que además registró el listener. Un
 // toque sobre el hijo de un contenedor con `OnClickListener` sube hasta el contenedor, como el
 // reparto de eventos del framework; si ninguna de las que contienen el punto escucha, no hay clic.
-export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
+export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
+  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
     if (!r.oyente || !r.idRef) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
@@ -912,10 +912,10 @@ export function textoEditableDe(rect, nodo) {
 // La vista editable bajo un punto, en las mismas coordenadas lógicas que el pintor. Se elige la más
 // profunda, como en `oyenteEnPunto`, para que un EditText dentro de un contenedor con listener se
 // quede con el toque en vez de disparar el clic del padre.
-export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0) {
+export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento)) {
+  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
     if (!r.idRef || !esEditableTexto(r.tipo)) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
@@ -4501,6 +4501,9 @@ export function crearPreviaPanel({
     // El MISMO desplazamiento con el que se pintó: sin él el clic caería en la fila que estaba
     // debajo del dedo antes de desplazar, no en la que ve el usuario.
     const corre = desplazamientoDe(canvas);
+    // La misma palanca horizontal con la que se pintó: el menú corre en X y el toque debe caer
+    // sobre el ítem que se ve, no sobre la fila que ocupaba su sitio antes del desplazamiento.
+    const correX = desplazamientoXDe(canvas);
     // El pintor baja la actividad `decor.arriba` píxeles para dejar la banda del sistema. El dedo
     // toca lo que VE, así que esa bajada se resta antes de preguntar por el nodo: sin ella, el
     //EditText pintado caía sobre la primera fila de la lista y los ítems del menú sobre el siguiente.
@@ -4513,7 +4516,7 @@ export function crearPreviaPanel({
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
     // contenedor que pueda tener listener, igual que en el framework.
     geometriaLienzo.hitTests++;
-    const editable = editableEnPunto(modelo, ancho, alto, x, yVisible, corre);
+    const editable = editableEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
     if (editable) {
       e.preventDefault();
       abrirCampoTexto(canvas, editable, e);
@@ -4521,7 +4524,7 @@ export function crearPreviaPanel({
     }
     cerrarCampoTexto();
     geometriaLienzo.hitTests++;
-    const nodo = oyenteEnPunto(modelo, ancho, alto, x, yVisible, corre);
+    const nodo = oyenteEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
     if (!nodo) return;
     e.preventDefault();
     pulsar(nodo.idRef);
@@ -4744,6 +4747,16 @@ export function crearPreviaPanel({
       ? desplazamientoPorCanvas.get(canvas.id) : 0;
   }
 
+  // La palanca horizontal del menú se lee del espacio publicado por el último pintado, igual que
+  // el desplazamiento vertical se lee de su propio mapa. Así el clic y el dedo consultan el MISMO
+  // número con el que se pintaron las rectas: un agente externo fija `medir.desplazamientoX` al
+  // pintar, el pintor lo publica en `canvas.__espacio` y el hit-test lo reutiliza sin volver a
+  // calcularlo ni escribir en el modelo.
+  function desplazamientoXDe(canvas) {
+    const espacio = canvas && canvas.__espacio;
+    return espacio && Number.isFinite(espacio.desplazamientoX) ? espacio.desplazamientoX : 0;
+  }
+
   // Aclampa al contenido y repinta. El tope sale del MODELO que se está pintando (el mismo que
   // consume el pintor), así que la última fila nunca se pasa y un modelo que cabe no se mueve.
   function fijarDesplazamiento(canvas, valor) {
@@ -4810,7 +4823,9 @@ export function crearPreviaPanel({
         continue;
       }
       geometriaLienzo.pintados++;
-      const pintado = pintarModelo(canvas, modelo, { desplazamiento: desplazamientoDe(canvas) });
+      const pintado = pintarModelo(canvas, modelo, {
+        desplazamiento: desplazamientoDe(canvas), desplazamientoX: desplazamientoXDe(canvas),
+      });
       // El desplazamiento se publica en el lienzo para que una sonda CDP pueda medirlo sin leer
       // estado interno; el hit-test de abajo usa el MISMO número que acaba de pintar.
       if (canvas.dataset) canvas.dataset.desplazamiento = String(desplazamientoDe(canvas));

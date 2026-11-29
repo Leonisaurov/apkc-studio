@@ -1414,8 +1414,10 @@ export function maxDesplazamiento(modelo) {
 // ancho o alto menor que 1 px, para que una view diminuta siga viéndose. Los mínimos se aplican en
 // `modeloConMinimos`, antes de llegar aquí: reaplicarlos sobre píxeles ya reducidos era lo que
 // dejaba el botón en 88×48 px a media pantalla. El desplazamiento, opcional y en dp, corre la
-// pintura y el hit-test con la MISMA cuenta: los dos consumen esta función.
-export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
+// pintura y el hit-test con la MISMA cuenta: los dos consumen esta función. El desplazamiento X
+// es la palanca horizontal del desplegable del Gestor: corre SOLO las rectas del menú, en la
+// pintura, sin escribir nunca en el `rect` del JSON ni en `modelo.raiz`.
+export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, desplazamientoX = 0) {
   // Cuarto argumento OPCIONAL: las 39 llamadas que no lo pasan derivan el tema con la misma regla
   // de `temaEfectivo` que usa `aparienciaDe` y el pintor, así que el camino sin tema y el que
   // entrega el tema efectivo coinciden también en los modelos sin color declarado.
@@ -1438,6 +1440,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
     }
   }
   const corre = aNumeroOFinito(desplazamiento) || 0;
+  const correX = aNumeroOFinito(desplazamientoX) || 0;
   const escalaYRect = Number.isFinite(caja.escalaY) ? caja.escalaY : caja.escala;
   const rects = [];
   // Un contenedor `gone`/`invisible` oculta también a sus hijos: el intérprete solo marca al
@@ -1500,7 +1503,10 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0) {
     const imagen = imagenParaPintar(nodo.imagen);
     const sintetico = idRefSintetico(nodo, hermanos);
     const escalado = {
-      x: caja.x + x * caja.escala,
+      // La palanca horizontal mueve el panel del menú y sus ítems (todos llevan `id/menu_`,
+      // incluido el contenedor `id/menu_list`) en la cuenta escalada; el fondo y la tinta leen
+      // este mismo `x`, y el hit-test que consume estos rects cae donde se ve el panel.
+      x: caja.x + (x + (esItemDeMenu(nodo.id) ? correX : 0)) * caja.escala,
       y: caja.y + (y - corre) * escalaYRect,
       ancho: Math.max(1, ancho * caja.escala),
       alto: Math.max(1, alto * escalaYRect),
@@ -2091,8 +2097,10 @@ export function pintarModelo(canvas, modelo, medir) {
     Number(pantalla.alto) || PANTALLA_POR_DEFECTO.alto));
   // El desplazamiento viaja en `medir.desplazamiento` (dp) como una opción, sin añadir un
   // parámetro a la firma pública. El mismo número corre el fondo de la lista, los rects y el
-  // hit-test, así que un clic después de desplazar cae en la vista que se ve.
+  // hit-test, así que un clic después de desplazar cae en la vista que se ve. La palanca
+  // horizontal llega en `medir.desplazamientoX` (dp) y mueve solo las rectas del menú.
   const corre = aNumeroOFinito(medir && medir.desplazamiento) || 0;
+  const correX = aNumeroOFinito(medir && medir.desplazamientoX) || 0;
   // La geometría de las líneas se decide en el MODELO, antes de pedir los rects: el pintor, el
   // contorno y el hit-test que consume `rectsEscalados` leen el mismo `rect.alto` crecido y el
   // mismo reparto de líneas. Medir aquí una vez evita que la caja pintada y la selección divergan.
@@ -2169,7 +2177,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // ningún borde de selección. Antes el acento del editor dibujaba dos líneas azules que Droidloom
   // no pinta y que contaban como tinta ajena en la comparación con la captura del cell.
 
-  const rects = rectsEscalados(modelo, ancho, alto, tema, corre);
+  const rects = rectsEscalados(modelo, ancho, alto, tema, corre, correX);
   ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   ctx.textBaseline = "top";
   // Todo lo que represente la pantalla va recortado a su marco. Sin este clip, un nodo que se sale
@@ -2515,7 +2523,7 @@ export function pintarModelo(canvas, modelo, medir) {
   if (canvas.dataset) canvas.dataset.nodos = resumen;
   // el espacio con el que se pintó queda en el canvas: el manejador del clic mide con él y no con
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
-  canvas.__espacio = { ancho, alto, desplazamiento: corre };
+  canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
     desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
