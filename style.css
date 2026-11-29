@@ -1117,6 +1117,10 @@ html:-webkit-full-screen {
   flex: 0 0 var(--previa-ancho, 340px);
   display: flex;
   position: relative;
+  /* El canvas del emulador y del editor de layouts vive aquí. Si se queda en z auto, la consola
+     de compilación (banda 30-39) cae encima y el clic sobre un botón dibujado llega a su <pre>.
+     `previa-panel.js` sube `--z` al activar el teléfono, sin escribir preferencias. */
+  z-index: calc(40 + var(--z, 0));
   min-width: 0;
   min-height: 0;
 }
@@ -2784,6 +2788,9 @@ pre {
   flex-direction: column;
   background: var(--fondo);
   border-top: 1px solid var(--borde);
+  /* Banda 30-39: debajo de los módulos (40-59) y del canvas del teléfono. `min` conserva la banda
+     aunque `subirModulo` haya llevado `--z` a su tope de 19. */
+  z-index: calc(30 + min(var(--z, 0), 9));
 }
 .panel-inferior[hidden] { display: none; }
 /* acople real al borde de abajo: el botón Acoplar/Soltar y la zona destino escriben
@@ -2794,7 +2801,7 @@ pre {
   right: 8px;
   bottom: 8px;
   max-height: 55dvh;
-  z-index: calc(40 + var(--z, 0));
+  z-index: calc(30 + min(var(--z, 0), 9));
 }
 .panel-tabs {
   flex: none;

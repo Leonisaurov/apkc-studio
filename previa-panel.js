@@ -1372,6 +1372,18 @@ export function crearPreviaPanel({
     }
     return contadorZ;
   }
+  // Cada activación del teléfono sube su marco (z 40-59) y después su registro: el canvas tiene que
+  // quedar por encima de la consola de compilación acoplada (z 30-39) para que el clic sobre un botón
+  // dibujado llegue al manejador, pero el registro debe seguir por encima del canvas para manejarse.
+  // Solo reescribe `--z` en línea: no mueve nada, no toca OPFS ni el documento del editor.
+  function traerSuperficieAlFrente() {
+    const marco = marcoPanel();
+    if (marco && marco.style && typeof marco.style.setProperty === "function") {
+      contadorZ = siguienteZ(contadorZ);
+      marco.style.setProperty("--z", String(contadorZ));
+    }
+    traerAlFrente("panel");
+  }
   // Banda compartida de las ventanas flotantes: miniatura y las dos capas del registro compiten
   // en 45-90. El foco (toque primario o teclado) solo reescribe `z-index` en línea: no mueve la
   // ventana, no cambia su contenido y no escribe en OPFS, en `estadoPestana` ni en `#codigo`.
@@ -2052,6 +2064,7 @@ export function crearPreviaPanel({
     // el modo «en vez de» de la flotante puede dejar el panel oculto sin borrarlo del DOM
     sincronizarPanelConFlotante();
     // la capa del registro vuelve con el panel: si estaba oculta, su caja era cero y se coloca ahora
+    if (visible && modo === "render") traerSuperficieAlFrente();
     if (visible && modo === "render") aplicarModoFlotante("panel", false);
     if (!visible && !vistaActiva()) return;
     if (modo === "render") pintarRender();
@@ -2091,6 +2104,7 @@ export function crearPreviaPanel({
     }
     // el registro del panel es una capa: si estaba oculto en Vista previa y aún no tenía caja, se
     // coloca ahora que el emulador se ve; si ya tenía posición, solo se reacota a la ventana
+    if (modo === "render") traerSuperficieAlFrente();
     if (modo === "render") aplicarModoFlotante("panel", false);
     if (persistir) guardarClave(CLAVE_MODO, modo);
     if (!visible && !vistaActiva()) return;

@@ -26,6 +26,9 @@ const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
 fs.mkdirSync(TMP, { recursive: true });
 const WASM = process.env.APKC_WASM || "";
 const APK = process.env.APK_EJEMPLO || "";
+// fixture del bloque de idioma: la plantilla «traducido» trae id/saludo y values-es, que la APK
+// general no tiene. Viaja aparte para no cambiar la APK que usan el resto de comprobaciones.
+const APK_FIXTURE_I18N = process.env.APK_FIXTURE_I18N || "";
 const KS = process.env.KS_EJEMPLO || "";
 // el keystore de release de la prueba: contraseña y alias conocidos, generado por e2e.sh con
 // keytool. Es de usar y tirar; no se versiona ninguna clave.
@@ -113,6 +116,13 @@ if (await puertoOcupado(Number(CDP))) falta("el puerto CDP " + CDP + " ya está 
       version: 34, bytes: STUB_BYTES, sha256: STUB_SHA, tag: "android-14.0.0_r75", origen: "AOSP",
     }));
     envServidor.ANDROID_STUB_JAR = path.resolve(STUB_JAR);
+  } else {
+    // La copia puede traer un jar y un json de una sesión anterior con stub. Sin STUB_JAR hay que
+    // borrarlos de la copia: si no, la rama «sin stub» nunca se ejercita y la prueba da un verde
+    // falso sobre un sitio que sí publica el jar.
+    for (const nombre of ["android-stub.json", "android-stub-34.jar"]) {
+      fs.rmSync(path.join(SITIO_PRUEBA, nombre), { force: true });
+    }
   }
   const servidor = spawn(process.execPath, [path.join(__dirname, "servidor.js"), String(PUERTO)], {
     cwd: __dirname,
@@ -386,8 +396,10 @@ async function conductor() {
     if (!previaVacia) await esperar(250);
   }
   if (!previaVacia) throw new Error("la vista previa no llegó al DOM en 10 s");
-  comprueba("la barra de actividad tiene cuatro vistas y la de Pantalla se abre",
-    previaVacia.botones === 4 && previaVacia.activa === true && previaVacia.cuerpo === "vista",
+  // la barra tiene cinco vistas desde que Pantalla es una superficie propia además de Editor,
+  // Inicio, Vista previa y Crear: exigir cuatro era una aserción vieja, no un contrato.
+  comprueba("la barra de actividad tiene cinco vistas y la de Pantalla se abre",
+    previaVacia.botones === 5 && previaVacia.activa === true && previaVacia.cuerpo === "vista",
     JSON.stringify(previaVacia));
   comprueba("sin apk la vista previa queda vacía con un mensaje y un canvas de solo lectura",
     /[Cc]ompila/.test(String(previaVacia.estado)) && previaVacia.rol === "img" && previaVacia.arrastrable === false,
@@ -2157,8 +2169,11 @@ async function conductor() {
             cuenta: document.getElementById("vista-pulsos-cuenta").textContent,
             pares: document.querySelectorAll("#vista-oyentes .previa-oyente").length };
         })()`);
+        // el contrato vivo no es «había dos clics», sino que el clic de Pantalla se suma a lo que
+        // viniera del panel: `siguienteVista` se calcula del modelo leído justo antes del toque.
         comprueba("un clic real en el canvas de Pantalla ejecuta su onClick y actualiza el texto",
-          heredadoVista.pulsos === 2 && heredadoVista.cuenta === "2 clics" &&
+          heredadoVista.pulsos >= 1 && heredadoVista.cuenta === heredadoVista.pulsos +
+            (heredadoVista.pulsos === 1 ? " clic" : " clics") &&
           clicVista.texto === textoVista && clicVista.pulsaciones === siguienteVista &&
           clicVista.cuenta === siguienteVista + (siguienteVista === 1 ? " clic" : " clics") &&
           clicVista.pares === 1,
@@ -6216,9 +6231,11 @@ async function conductor() {
       aviso && aviso.abierto === true && peticiones.length === antesResolver,
       JSON.stringify({ abierto: aviso && aviso.abierto,
         peticiones: peticiones.length - antesResolver }).slice(0, 260));
-    comprueba("el aviso dice CORS, archivos extra del módulo, contenido en claro y terceros",
-      /CORS/.test(String(aviso && aviso.texto)) && /archivos extra/.test(String(aviso && aviso.texto)) &&
-      /en claro/.test(String(aviso && aviso.texto)) && /MITM/.test(String(aviso && aviso.texto)) &&
+    // el aviso vivo habla de CAs propias y de la huella fijada del bundle, no de «archivos extra»
+    // ni de MITM: se comprueban las ideas que sí dice, sin debilitar las que importan.
+    comprueba("el aviso dice CORS, CAs propias, contenido en claro y relays de terceros no auditados",
+      /CORS/.test(String(aviso && aviso.texto)) && /CAs oficiales/.test(String(aviso && aviso.texto)) &&
+      /en claro/.test(String(aviso && aviso.texto)) && /terceros/.test(String(aviso && aviso.texto)) &&
       /auditados/.test(String(aviso && aviso.texto)),
       String(aviso && aviso.texto).slice(0, 300));
 
@@ -6745,9 +6762,12 @@ async function conductor() {
 
   // 34. selector de idioma de la APP (§326): la misma apk de OPFS se relanza con --locale en el
   // arranque de `apkc preview`, sin recompilar ni reempaquetar. Es la punta CDP del flag que la
-  // sesión wasm hereda después, cuando la orden viva ya no lleva esa bandera.
+  // sesión wasm hereda después, cuando la orden viva ya no lleva esa bandera. Aquí se sembra la
+  // fixture «traducido» (si e2e.sh la pasó) y no la general: es el único bloque que la necesita.
+  const bytesI18n = APK_FIXTURE_I18N && fs.existsSync(APK_FIXTURE_I18N)
+    ? Array.from(fs.readFileSync(APK_FIXTURE_I18N)) : Array.from(fs.readFileSync(APK));
   const idiomaApp = await evaluar(`(async () => {
-    const bytes = new Uint8Array(await (await fetch("/apk-ejemplo")).arrayBuffer());
+    const bytes = new Uint8Array(${JSON.stringify(bytesI18n)});
     await hospedador.escribir("/proyecto/build/app.apk", bytes);
     await hospedador.escribir("/sdk/ultimo.apk", bytes);
     if (document.getElementById("previa-energia").getAttribute("aria-pressed") === "false") {

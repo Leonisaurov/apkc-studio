@@ -449,6 +449,10 @@ variancia kotlin 1
 if [ -z "$APK_FIXTURE" ]; then
   APK_FIXTURE=$(find "$TMP/studio-e2e-java" -name app.apk -path "*/build/*" 2>/dev/null | head -1)
 fi
+# El bloque de idioma de la pestaña necesita la plantilla «traducido»: id/saludo y values-es. Se
+# pasa aparte para que la fixture general siga siendo la del proyecto «hola» en todo lo demás.
+APK_FIXTURE_I18N="$TMP/studio-e2e-traducido/com.hola.traducido/build/app.apk"
+[ -f "$APK_FIXTURE_I18N" ] || APK_FIXTURE_I18N=""
 
 preflight_pestana
 
@@ -477,7 +481,8 @@ fi
 # 4. la pestaña con apkc.wasm dentro de chromium: crea, edita en OPFS, sobrevive a recargar y
 #    firma. Solo se prueba si hay binario wasm; sin él esta parte queda avisada, no dada por buena.
 if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ -n "$CHROME" ]; then
-  if ! APKC_WASM="$APKC_WASM" APK_EJEMPLO="$APK_FIXTURE" KS_EJEMPLO="${KS_EJEMPLO:-$HOME/.android/debug.keystore}" \
+  if ! APKC_WASM="$APKC_WASM" APK_EJEMPLO="$APK_FIXTURE" APK_FIXTURE_I18N="$APK_FIXTURE_I18N" \
+       KS_EJEMPLO="${KS_EJEMPLO:-$HOME/.android/debug.keystore}" \
        KS_RELEASE="$KS_RELEASE" AAB_EJEMPLO="$AAB_EJEMPLO" \
        ANDROID_JAR="${ANDROID_JAR:-}" node "$AQUI/prueba-pestana.js" >"$TMP/studio-pestana.log" 2>&1; then
     falla "la pestaña con apkc.wasm"; tail -12 "$TMP/studio-pestana.log"
@@ -603,7 +608,13 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ 
       avisa "pestaña compilando: apk de $(wc -c <"$compilado" | tr -d ' ') bytes, verificado por apksigner (v1+v2), zipalign, zipcheck y aapt2"
       avisa "el apk de la pestaña declara $lanzable y esa clase está dentro de su dex"
     else
-      avisa "sin ANDROID_JAR en el entorno: la pestaña no llego a compilar el proyecto entero"
+      # Con EXIGIR_PESTANA=1 (el valor por defecto) omitir la compilación entera no puede decir
+      # «todo en orden»: es la rama que el preflight de arriba quiere impedir.
+      if [ "$EXIGIR_PESTANA" = 1 ]; then
+        falla "sin ANDROID_JAR en el entorno: la pestaña no llego a compilar el proyecto entero"
+      else
+        avisa "sin ANDROID_JAR en el entorno: la pestaña no llego a compilar el proyecto entero"
+      fi
     fi
 
     # 4c. el proyecto que la página GENERA (clase anónima, `@+id` y `style` incluidos), compilado por
