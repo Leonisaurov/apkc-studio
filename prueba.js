@@ -2081,8 +2081,13 @@ if (!/\.previa-campo-texto/.test(fuenteEstilo) ||
     /\.previa-campo-texto\s*\{[^}]*#e7e7e7/.test(fuenteEstilo)) {
   mal("style.css reintroduce el color del editor en el EditText");
 }
-if (!/\.replace\(\/\\s\/g,\s*""\)/.test(fs.readFileSync(path.join(__dirname, "prueba-pestana.js"), "utf8")) ||
-    !/rgb\(255,255,255\)/.test(fs.readFileSync(path.join(__dirname, "prueba-pestana.js"), "utf8"))) {
+const fuentePruebaPestana = fs.readFileSync(path.join(__dirname, "prueba-pestana.js"), "utf8");
+// La normalización vive en una plantilla literal que el CDP evalúa dentro de la página: la barra
+// tiene que ir doble en el fichero (`/\\s/g`) para que el script evaluado reciba `/\s/g`. Con una
+// sola barra la plantilla la convierte en `/s/g` y se quitan las eses del color, no los espacios.
+if (!/\.replace\(\/\\\\s\/g,\s*""\)/.test(fuentePruebaPestana) ||
+    !["rgb(255,255,255)", "rgb(48,50,58)", "rgba(0,0,0,0)"].every(
+      (color) => fuentePruebaPestana.includes(color))) {
   mal("prueba-pestana.js no normaliza los estilos computados del EditText");
 }
 if (!/\.previa-estado-oculto\s*\{[^}]*position:\s*absolute/.test(fuenteEstilo)) {
