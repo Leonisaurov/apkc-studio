@@ -12,6 +12,7 @@ import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.
 import {
   resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO, crearEleccion, crearPanelWisp,
   cargarRelays, leerBytesAcotado, validarRespuestaNucleo, MAX_RELAYS_BYTES, prepararCAS,
+  prepararCASOficial, MAX_CAS_GO_ENV,
 } from "./wisp.js";
 import {
   validarEntrada, leerIndice, resolverDependencia, sha256Hex, MAX_ARTEFACTO, MAX_INDICE_BYTES,
@@ -725,6 +726,33 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     /^núcleo WISP no disponible en esta compilación/.test(sinCAS) &&
     peticiones.length === 1 && sockets === 1,
     JSON.stringify({ motivo: sinCAS.slice(0, 120), peticiones: peticiones.length }));
+
+  // El parámetro `cas` del llamador también se mide: el bundle oficial exacto (178255 bytes,
+  // cas-wisp.js:5) tiene huella válida y aun así debe rechazarse antes de construir la petición.
+  // `prepararCASOficial()` lo valida con su huella fija, así que lo único que puede detenerlo es
+  // la guardia de go.env; sin ella se dispararía `wisp-get` y `wasm_exec.js` daría E2BIG.
+  const casGrande = await prepararCASOficial();
+  let motivoGrande = "";
+  let falloCAsGrande = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", hospedador, global: globalNucleo, wisp: panel,
+      cas: casGrande, alFalloCAS: (motivo) => { falloCAsGrande = String(motivo); },
+    });
+  } catch (e) { motivoGrande = String((e && e.message) || e); }
+  comprueba("reposo con bundle de 178255 bytes: error explícito, aviso de CAs y cero wisp-get",
+    casGrande.bytes === 178255 && casGrande.bytes + 512 > MAX_CAS_GO_ENV &&
+    /no cabe en go\.env/.test(motivoGrande) && /178255/.test(motivoGrande) &&
+    /no cabe en go\.env/.test(falloCAsGrande) && peticiones.length === 1 && sockets === 1,
+    JSON.stringify({ bytes: casGrande.bytes, motivo: motivoGrande.slice(0, 140),
+      aviso: falloCAsGrande.slice(0, 80), peticiones: peticiones.length }));
+
+  // El PEM pequeño que sí pasa la puerta: la guardia no puede romper el flujo legítimo.
+  comprueba("reposo con PEM pequeño: sigue entregando pem/huella y abre el núcleo",
+    casLocal.bytes + 512 <= MAX_CAS_GO_ENV && peticiones.length === 1 &&
+    peticiones[0].pem === casLocal.pem && peticiones[0].huella === casLocal.huella &&
+    sockets === 1,
+    JSON.stringify({ bytes: casLocal.bytes, sockets }));
 
   const tokenViejo = peticiones[0].decision;
   panel.desactivar();

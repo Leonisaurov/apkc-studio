@@ -36,6 +36,14 @@ const COORDENADA = /^[^:\s]+:[^:\s]+:[^:\s]+$/;
 // enorme de relays en el selector.
 export const MAX_RELAYS_BYTES = 64 * 1024;
 
+// `wasm_exec.js` escribe argv y `go.env` entre 4096 y 12288 (wasm_exec.js:507,543-545): 8 KiB
+// para TODO (el programa, las tres variables del hospedador, los punteros y el JSON de
+// `APKC_WISP_REQ`). En reposo el PEM viaja dentro de ese JSON, así que se acota con margen para
+// que ni un `cas` del llamador ni el bundle oficial puedan reventar el intérprete con E2BIG.
+export const MAX_CAS_GO_ENV = 8 * 1024;
+// Margen para `HOME`/`ANDROID_HOME`/`JAVA_HOME`, argv, punteros y el resto del JSON de la petición.
+const RESERVA_GO_ENV = 512;
+
 // Lee una respuesta hasta `limite` bytes y la decodifica como UTF-8 estricto. Si el cuerpo trae
 // `getReader` se cuenta mientras llega y se cancela en cuanto pasa el tope; si es un doble de
 // node sin `body`, se mide el texto ya leído. En los dos casos un exceso se lanza como Error:
@@ -500,6 +508,19 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     throw new Error("núcleo WISP no disponible en esta compilación: el bundle oficial de CAs " +
       "no cabe en go.env (tope de 8 KiB de wasm_exec.js); elige tu PEM local o activa el núcleo; " +
       "no se abre ningún relay");
+  }
+  // La guardia se aplica al PEM que llega de verdad a `APKC_WISP_REQ`, venga del bundle oficial,
+  // de un `File` local o del parámetro `cas` de otro llamador. Sin ella, un PEM grande reproducía
+  // el E2BIG de `wasm_exec.js` justo antes de correr el núcleo. Se mide en UTF-8 porque es lo que
+  // `strPtr` copia a la memoria lineal; el margen cubre el resto de argv/env.
+  if (reposo) {
+    const bytesPEM = new TextEncoder().encode(String(bundle.pem == null ? "" : bundle.pem)).length;
+    if (bytesPEM + RESERVA_GO_ENV > MAX_CAS_GO_ENV) {
+      if (typeof alFalloCAS === "function") alFalloCAS("el bundle de CAs no cabe en go.env");
+      throw new Error("el bundle de CAs no cabe en go.env: " + bytesPEM +
+        " bytes con un tope de " + (MAX_CAS_GO_ENV - RESERVA_GO_ENV) +
+        " bytes para el PEM; no se dispara wisp-get ni se abre ningún relay");
+    }
   }
   // El núcleo exige una decisión vigente por relay. La generación la emitió `autorizar` cuando
   // el panel entregó el relay; `0` es el valor de los llamadores que aún no la registran. Se envía
