@@ -52,6 +52,7 @@ export function instalarPuenteEnReposo({ global, enviar, contrato } = {}) {
 export function instalarPuenteWisp({ global, enviar, contrato } = {}) {
   comprobarContrato(global, enviar, contrato);
   let activo = false;
+  let instalados = null;
 
   const llamar = async (metodo, payload) => interpretarRespuesta(await enviar({ tipo: "wisp", metodo, payload }));
 
@@ -62,27 +63,41 @@ export function instalarPuenteWisp({ global, enviar, contrato } = {}) {
     // Otra instancia sobre el mismo `global` podría haber retirado los objetos al desactivarse;
     // si faltan, se vuelven a instalar aunque esta instancia se considerara activa.
     if (activo && global.apkcWisp && global.apkcWispCargarCAs && global.apkcWispDecision) return;
-    global.apkcWisp = {
+    const nucleo = {
       version: contrato,
       obtener: (payload) => llamar("obtener", payload),
     };
-    global.apkcWispCargarCAs = (payload) => llamar("cargarCAs", payload);
+    const cargarCAs = (payload) => llamar("cargarCAs", payload);
     // La página llama a `autorizar` de forma síncrona desde `relayActual`; aquí la llamada al
     // worker es asíncrona, así que se devuelve la Promise y `wisp.js` la espera antes de enviar
-    // `decision`. `revocar` se dispara y no bloquea: el núcleo retira la generación en cuanto llega.
-    global.apkcWispDecision = {
+    // `decision`. `revocar` también devuelve su Promise: `wisp.js` la espera antes de dar la
+    // puerta por cerrada y deja ver el error si el worker no la acepta.
+    const decision = {
       autorizar: (payload) => llamar("autorizar", payload)
         .then((r) => (r && r.decision == null ? "0" : String(r.decision))),
       revocar: (payload) => llamar("revocar", payload).then(() => undefined),
     };
+    global.apkcWisp = nucleo;
+    global.apkcWispCargarCAs = cargarCAs;
+    global.apkcWispDecision = decision;
+    instalados = { nucleo, cargarCAs, decision };
     activo = true;
   };
 
   const desactivar = () => {
     if (!activo) return;
-    try { delete global.apkcWisp; } catch (e) { /* global de solo lectura: no se puede retirar */ }
-    try { delete global.apkcWispCargarCAs; } catch (e) { /* ídem */ }
-    try { delete global.apkcWispDecision; } catch (e) { /* ídem */ }
+    const propios = instalados;
+    // Retirar solo lo que puso este puente: un núcleo de pruebas instalado sobre el mismo global
+    // no puede desaparecer porque llegue tarde el `activo:false` de un comando anterior.
+    const retirar = (clave, objeto) => {
+      if (propios && global[clave] === objeto) {
+        try { delete global[clave]; } catch (e) { /* global de solo lectura: no se puede retirar */ }
+      }
+    };
+    retirar("apkcWisp", propios && propios.nucleo);
+    retirar("apkcWispCargarCAs", propios && propios.cargarCAs);
+    retirar("apkcWispDecision", propios && propios.decision);
+    instalados = null;
     activo = false;
   };
 

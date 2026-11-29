@@ -1050,6 +1050,147 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     JSON.stringify({ envios, globales: Object.keys(globalDos) }));
 }
 
+// --- falsificación 16: el puente REAL revoca con token decimal y cierra la generación ----------
+// Aquí `enviar` clona el mensaje con `structuredClone`, igual que `postMessage` en la página. Con
+// el puente real, `autorizar` devuelve Promise: si el token sin resolver llegara a `revocar`, el
+// clon lanzaría DataCloneError y el núcleo seguiría con la generación viva (el auditor lo midió).
+{
+  // El consentimiento es estado de módulo: las falsificaciones anteriores dejaron relays vivos.
+  // Se cierran con un núcleo que acepta todo para que esta prueba mida solo su propio relay.
+  await crearEleccion({ almacen: null, global: {
+    apkcWispDecision: { autorizar: () => "0", revocar() {} },
+  } }).desactivar();
+  const relay = "wss://revocar.wisp.local/wisp/";
+  const bytes = new TextEncoder().encode("artefacto tras revocar\n");
+  const hash = await sha256Hex(bytes);
+  const mensajes = [];
+  const vigente = new Map();
+  let secuencia = 0;
+  let sockets = 0;
+  const decisionWorker = {
+    autorizar({ relay: autorizado }) {
+      secuencia++;
+      const token = String(secuencia);
+      vigente.set(autorizado, token);
+      return token;
+    },
+    revocar({ relay: revocado, decision }) {
+      if (vigente.get(revocado) !== decision) throw new Error("revocar con token que no es el vigente");
+      vigente.delete(revocado);
+    },
+  };
+  const nucleo = {
+    version: CONTRATO_NUCLEO,
+    cargarCAs: async () => ({ ok: true }),
+    obtener: async (peticion) => {
+      if (vigente.get(peticion.relay) !== peticion.decision) {
+        throw new Error("ErrDecisionRevocada: el núcleo no abre socket con el token viejo");
+      }
+      sockets++;
+      return { bytes, sha256: hash, ruta: peticion.destino + "prueba-1.0.jar" };
+    },
+  };
+  const enviar = async (mensaje) => {
+    const clon = structuredClone({ ...mensaje, id: 1 });
+    mensajes.push(clon);
+    let salida = null;
+    await responderWispRouter(clon, (r) => { salida = r; },
+      { nucleo, decision: decisionWorker, activo: true });
+    if (!salida) throw new Error("el worker no respondió");
+    return salida;
+  };
+  const pagina = {};
+  const puente = instalarPuenteWisp({ global: pagina, enviar, contrato: CONTRATO_NUCLEO });
+  puente.activar({ contrato: CONTRATO_NUCLEO, activo: true });
+  const nodo = (extra) => Object.assign({
+    textContent: "", value: "", hidden: false, children: [],
+    classList: { toggle() {}, remove() {}, add() {} },
+    addEventListener() {}, appendChild() {},
+  }, extra || {});
+  const documento = {
+    getElementById: (id) => id === "wisp-url" ? nodo({ value: relay })
+      : id === "wisp-estado" ? nodo() : null,
+    createElement: () => nodo(),
+  };
+  const panel = crearPanelWisp({
+    documento, global: pagina,
+    almacen: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    fetchImpl: async () => { throw new Error("sin red en la falsificación"); },
+  });
+  panel.decidir(true);
+  panel.relayActual();
+  const cas = await prepararCAS({
+    nombre: "ca-prueba.pem",
+    bytes: new TextEncoder().encode("-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"),
+  });
+  const hospedador = { escribir: async () => ({ tipo: "escrito" }) };
+  await resolverPorWisp({
+    relay, coordenada: "com.example:prueba:1.0", global: pagina, wisp: panel, hospedador, cas,
+  });
+  const obtener = mensajes.find((m) => m.metodo === "obtener");
+  const tokenViejo = obtener && obtener.payload.decision;
+  await panel.desactivar();
+  const revocar = mensajes.filter((m) => m.metodo === "revocar");
+  comprueba("puente real: revocar envía el token decimal y retira la generación del núcleo",
+    revocar.length === 1 && typeof revocar[0].payload.decision === "string" &&
+    revocar[0].payload.decision === tokenViejo && vigente.size === 0,
+    JSON.stringify({ token: tokenViejo, revocaciones: revocar.length,
+      decision: revocar[0] && revocar[0].payload.decision, vigentes: vigente.size }));
+  let trasRevocar = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", global: pagina, decision: tokenViejo, hospedador, cas,
+    });
+  } catch (e) { trasRevocar = String((e && e.message) || e); }
+  comprueba("puente real: tras revocar, el token viejo no abre socket",
+    /ErrDecisionRevocada/.test(trasRevocar) && sockets === 1,
+    JSON.stringify({ sockets, motivo: trasRevocar.slice(0, 100) }));
+  console.log("  salida falsificación 16: puente real -> " + JSON.stringify({
+    metodos: mensajes.map((m) => m.metodo), tokenViejo, sockets, vigentes: vigente.size,
+  }));
+}
+
+// --- falsificación 17: una huella gigante no llega a APKC_WISP_REQ ------------------------------
+// La cota del PEM no alcanza: `huella` viaja en el mismo JSON y puede reventar los 8 KiB de
+// `wasm_exec.js`. Se exige que la página no mande el mensaje y que el hospedador no construya
+// la variable de entorno aunque un llamador directo se la pase.
+{
+  const relay = "wss://huella.wisp.local/wisp/";
+  const cas = await prepararCAS({
+    nombre: "ca-prueba.pem",
+    bytes: new TextEncoder().encode("-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"),
+  });
+  const huellaGrande = "a".repeat(20000);
+  let mensajes = 0;
+  const globalReposo = {
+    apkcWispEnReposo: { obtener: async () => { mensajes++; throw new Error("no debió llamarse"); } },
+  };
+  let motivo = "";
+  let aviso = "";
+  try {
+    await resolverPorWisp({
+      relay, coordenada: "com.example:prueba:1.0", global: globalReposo,
+      hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+      cas: { ...cas, huella: huellaGrande },
+      alFalloCAS: (m) => { aviso = String(m); },
+    });
+  } catch (e) { motivo = String((e && e.message) || e); }
+  comprueba("huella grande: se rechaza antes de mandar el mensaje al worker",
+    /no cabe en go\.env/.test(motivo) && /20\d{3} bytes/.test(String(motivo)) && mensajes === 0,
+    JSON.stringify({ motivo: motivo.slice(0, 140), mensajes, aviso }));
+  let motivoHost = "";
+  try {
+    jsonWispGetRouter({ version: CONTRATO_NUCLEO, relay, coordenada: "com.example:prueba:1.0",
+      destino: "/deps/com/example/prueba/1.0/", decision: "1", pem: cas.pem, huella: huellaGrande });
+  } catch (e) { motivoHost = String((e && e.message) || e); }
+  comprueba("huella grande: el hospedador no construye APKC_WISP_REQ",
+    /no se construye APKC_WISP_REQ/.test(motivoHost) && /20\d{3} bytes/.test(motivoHost),
+    motivoHost.slice(0, 140));
+  console.log("  salida falsificación 17: huella 20000 B -> " + JSON.stringify({
+    mensajes, motivo: motivo.slice(0, 90), host: motivoHost.slice(0, 90),
+  }));
+}
+
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :
   "\nfalsificación: los dos gates rechazan lo que tienen que rechazar");
 process.exit(fallos ? 1 : 0);

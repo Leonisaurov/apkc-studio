@@ -437,14 +437,23 @@ async function ejecutar(argv, env, idSesion) {
 
 // `wisp-get` lee `APKC_WISP_REQ` como JSON y `Decision` como uint64: un número de JavaScript
 // redondearía los tokens grandes. Se escribe el decimal como literal JSON, sin pasar por Number.
+// `wasm_exec.js` reserva 8 KiB para argv + go.env: el JSON COMPLETO (pem, huella, relay…) tiene que
+// caber, no solo el PEM. La cota se aplica aquí, justo antes de construir la variable de entorno.
+const TOPE_JSON_WISP_GET = 8 * 1024;
 export function jsonWispGet(payload) {
   const datos = { ...(payload || {}) };
   const texto = datos.decision == null ? "0" : String(datos.decision);
   delete datos.decision;
   const decimal = /^\d+$/.test(texto) ? texto : "0";
   const base = JSON.stringify(datos);
-  return base === "{}" ? '{"decision":' + decimal + "}"
+  const json = base === "{}" ? '{"decision":' + decimal + "}"
     : base.slice(0, -1) + ',"decision":' + decimal + "}";
+  const bytes = new TextEncoder().encode(json).length;
+  if (bytes > TOPE_JSON_WISP_GET) {
+    throw new Error("el JSON de wisp-get mide " + bytes + " bytes, por encima del tope de " +
+      TOPE_JSON_WISP_GET + " de go.env; no se construye APKC_WISP_REQ");
+  }
+  return json;
 }
 
 // La rama WISP se saca aparte para poder falsificar el router sin levantar wasm ni OPFS: la cola

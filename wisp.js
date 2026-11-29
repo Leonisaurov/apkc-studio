@@ -293,13 +293,14 @@ export function crearEleccion({ almacen, global = globalThis } = {}) {
     decididoGeneral: () => estadoGeneral.decidido,
     decidir(usar, { recordar = false } = {}) {
       // Rechazar el aviso también revoca los relays que el panel hubiera consentido antes: un
-      // «no» tardío no puede dejar la puerta abierta para el mismo relay sin diálogo.
-      if (!usar) revocarRelaysConsentidos(global);
+      // «no» tardío no puede dejar la puerta abierta para el mismo relay sin diálogo. El estado
+      // local se fija ya; la promesa devuelta dice cuándo el núcleo ha cerrado la generación.
+      const revocacion = usar ? Promise.resolve() : revocarRelaysConsentidos(global);
       estado.activo = !!usar;
       estado.decidido = true;
       estado.origen = recordar ? "recordada en este navegador" : "solo esta sesión";
       if (recordar) guardarEleccion(almacen, estado.activo ? "activo" : "inactivo", CLAVE_ELECCION);
-      return estado.activo;
+      return revocacion.then(() => estado.activo);
     },
     decidirGeneral(usar, opciones, testigo) {
       return fijar(usar, !!(opciones && opciones.recordar), testigo);
@@ -308,7 +309,7 @@ export function crearEleccion({ almacen, global = globalThis } = {}) {
     // hubiera consentido en esta sesión: apagar no puede dejar una autorización viva para el
     // mismo relay cuando se llame al resolver sin panel.
     desactivar() {
-      revocarRelaysConsentidos(global);
+      const revocacion = revocarRelaysConsentidos(global);
       estado.activo = false;
       estado.decidido = true;
       estado.origen = "solo esta sesión";
@@ -317,10 +318,10 @@ export function crearEleccion({ almacen, global = globalThis } = {}) {
       estadoGeneral.origen = "solo esta sesión";
       borrarEleccion(almacen);
       borrarEleccion(almacen, CLAVE_ELECCION_GENERAL);
-      return false;
+      return revocacion.then(() => false);
     },
     olvidar() {
-      revocarRelaysConsentidos(global);
+      const revocacion = revocarRelaysConsentidos(global);
       borrarEleccion(almacen);
       borrarEleccion(almacen, CLAVE_ELECCION_GENERAL);
       estado.decidido = false;
@@ -329,6 +330,7 @@ export function crearEleccion({ almacen, global = globalThis } = {}) {
       estadoGeneral.decidido = false;
       estadoGeneral.activo = false;
       estadoGeneral.origen = "sin decisión";
+      return revocacion;
     },
     guardada: () => leerEleccion(almacen),
     guardadaGeneral: () => leerEleccion(almacen, CLAVE_ELECCION_GENERAL),
@@ -390,36 +392,66 @@ function tokenDecision(valor) {
 
 function autorizarRelayEnNucleo(relay, global) {
   const decision = decisionDelNucleo(global);
-  if (!decision) return "0";
+  if (!decision) return Promise.resolve("0");
   // En la página el global del puente devuelve una Promise (la llamada cruza al worker); en las
-  // pruebas de node el doble responde decimal texto. No se disfraza un fallo como token 0: un
-  // `autorizar` que lanza tiene que abortar la resolución antes de tocar el núcleo.
-  return decision.autorizar({ relay });
+  // pruebas de node el doble responde decimal texto. La llamada se hace SIN await para que un
+  // `autorizar` síncrono que lanza siga abortando `relayActual` antes de tocar el núcleo, pero el
+  // valor nunca se guarda crudo: siempre se normaliza a decimal texto antes de viajar de vuelta.
+  const valor = decision.autorizar({ relay });
+  return Promise.resolve(valor).then(tokenDecision);
 }
 
-function revocarRelayEnNucleo(relay, token, global) {
+async function revocarRelayEnNucleo(relay, token, global) {
   const decision = decisionDelNucleo(global);
   if (!decision) return;
-  try {
-    const resultado = decision.revocar({ relay, decision: token });
-    if (resultado && typeof resultado.then === "function") {
-      resultado.catch(() => { /* la revocación no puede detener el cierre del panel */ });
-    }
-  } catch (e) { /* el global no manda */ }
+  // El token guardado puede ser la Promise del puente real. Nunca se mete en un postMessage:
+  // `structuredClone` la rechaza con DataCloneError y el núcleo se queda con la generación viva.
+  // Se espera, se normaliza y solo entonces se envía. El rechazo NO se traga: quien cierra la
+  // puerta tiene que ver si la revocación no cuajó.
+  const resuelto = token && typeof token.then === "function" ? await token : token;
+  await decision.revocar({ relay, decision: tokenDecision(resuelto) });
 }
 
 function revocarRelaysConsentidos(global = globalThis) {
-  for (const relay of RELAYS_CONSENTIDOS) revocarRelayEnNucleo(relay, DECISIONES_WISP.get(relay) || 0, global);
-  RELAYS_CONSENTIDOS.clear();
-  DECISIONES_WISP.clear();
+  const relays = [...RELAYS_CONSENTIDOS];
+  // Sin núcleo que revocar no hay nada que esperar: se cierra la puerta en el mismo turno, como
+  // hacía el código síncrono. Con núcleo vivo, en cambio, la promise devuelta es la única señal
+  // de que la generación quedó retirada allí también.
+  if (!relays.length || !decisionDelNucleo(global)) {
+    RELAYS_CONSENTIDOS.clear();
+    DECISIONES_WISP.clear();
+    return Promise.resolve();
+  }
+  return (async () => {
+    const motivos = [];
+    for (const relay of relays) {
+      try { await revocarRelayEnNucleo(relay, DECISIONES_WISP.get(relay) || 0, global); }
+      catch (e) { motivos.push(String((e && e.message) || e)); }
+    }
+    // La puerta solo se declara cerrada si TODAS las revocaciones cuajaron. Si alguna falla, se
+    // conservan el consentimiento y el token para que un reintento pueda cerrarla y nadie crea
+    // falsamente que el núcleo ya olvidó la generación.
+    if (motivos.length) throw new Error("no se pudo revocar el relay en el núcleo WISP: " + motivos[0]);
+    for (const relay of relays) {
+      RELAYS_CONSENTIDOS.delete(relay);
+      DECISIONES_WISP.delete(relay);
+    }
+  })();
 }
 
 function recordarRelayConsentido(relay, global = globalThis) {
   const texto = String(relay).trim();
   // No se re-autoriza en cada lectura del selector: eso cambiaría la generación vigente mientras
-  // otra resolución ya viaja con el token anterior. Si no hay token guardado, se pide uno nuevo,
-  // y solo se marca el relay como consentido cuando esa autorización ha cuajado.
-  if (!DECISIONES_WISP.has(texto)) DECISIONES_WISP.set(texto, autorizarRelayEnNucleo(texto, global));
+  // otra resolución ya viaja con el token anterior. Si no hay token guardado, se pide uno nuevo.
+  // La Promise guardada SIEMPRE resuelve a decimal texto; en cuanto cuaja se sustituye por el
+  // string para que ningún camino posterior pueda enviar un objeto por `postMessage`.
+  if (!DECISIONES_WISP.has(texto)) {
+    const pendiente = autorizarRelayEnNucleo(texto, global);
+    DECISIONES_WISP.set(texto, pendiente);
+    pendiente.then((token) => {
+      if (DECISIONES_WISP.get(texto) === pendiente) DECISIONES_WISP.set(texto, token);
+    }, () => { /* el propio resolver ya falla con el motivo de autorizar */ });
+  }
   RELAYS_CONSENTIDOS.add(texto);
 }
 
@@ -533,6 +565,18 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     destino: destino || destinoDeCoordenada(coord), decision: token,
   };
   if (reposo) { peticion.pem = bundle.pem; peticion.huella = bundle.huella; }
+  // La cota del PEM no basta: `huella`, `relay`, `coordenada`, `destino` y `decision` también viajan
+  // dentro del mismo JSON. Medirlo TODO aquí evita que un campo ajeno al PEM reviente `go.env`
+  // después de haber cruzado ya el `postMessage` al worker.
+  if (reposo) {
+    const bytesJSON = new TextEncoder().encode(JSON.stringify(peticion)).length;
+    if (bytesJSON > MAX_CAS_GO_ENV) {
+      if (typeof alFalloCAS === "function") alFalloCAS("la petición WISP no cabe en go.env");
+      throw new Error("la petición wisp-get no cabe en go.env: " + bytesJSON +
+        " bytes con un tope de " + MAX_CAS_GO_ENV +
+        "; no se manda al worker ni se abre ningún relay");
+    }
+  }
   const respuesta = nucleoVivo
     ? await global.apkcWisp.obtener(peticion)
     : await reposo.obtener(peticion);
@@ -850,6 +894,18 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
     estadoTexto.classList.toggle("bien", clase === "bien");
   };
 
+  // La revocación ya no es silenciosa: si el worker no la acepta, la promesa devuelta se rechaza
+  // y además el fallo se ve en el propio panel (y en la consola si la hay). Nadie puede creer que
+  // la puerta está cerrada cuando el núcleo sigue guardando la generación anterior.
+  const vigilarRevocacion = (promesa) => {
+    promesa.catch((error) => {
+      const motivo = String((error && error.message) || error);
+      decir("no se pudo revocar el relay en el núcleo: " + motivo, "mal");
+      if (typeof console !== "undefined" && typeof console.error === "function") console.error(error);
+    });
+    return promesa;
+  };
+
   // El estado general se pinta aparte: el permiso Maven nunca lo enciende ni lo apaga.
   const pintarGeneral = () => {
     if (!estadoGeneral) return;
@@ -917,8 +973,7 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
 
   const cerrarAviso = (usar) => {
     const persistir = !!(recordar && recordar.checked);
-    if (usar) eleccion.decidir(true, { recordar: persistir });
-    else eleccion.decidir(false, { recordar: persistir });
+    vigilarRevocacion(eleccion.decidir(usar, { recordar: persistir }));
     if (aviso && typeof aviso.close === "function" && aviso.open) aviso.close();
     const pendiente = resolverAviso;
     resolverAviso = null;
@@ -1079,7 +1134,7 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
 
   if (botonActivar) botonActivar.addEventListener("click", () => { abrirAviso(); });
   if (botonDesactivar) botonDesactivar.addEventListener("click", () => {
-    eleccion.desactivar();
+    vigilarRevocacion(eleccion.desactivar());
     cas = null;
     pintar();
   });
@@ -1119,7 +1174,12 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
     decidido: () => eleccion.decidido(),
     activoGeneral: () => eleccion.activoGeneral(),
     decididoGeneral: () => eleccion.decididoGeneral(),
-    desactivar: () => { eleccion.desactivar(); cas = null; pintar(); },
+    desactivar: () => {
+      const revocacion = vigilarRevocacion(eleccion.desactivar());
+      cas = null;
+      pintar();
+      return revocacion;
+    },
     relays: () => relays,
     pintar,
     pintarGeneral,
@@ -1135,10 +1195,12 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
   // node, donde el panel se prepara a mano; ahí sí se deja el enganche.
   if (!aviso || typeof aviso.showModal !== "function") {
     api.decidir = (usar, opciones) => {
-      const activo = eleccion.decidir(usar, opciones);
+      const revocacion = vigilarRevocacion(eleccion.decidir(usar, opciones));
       pintar();
-      if (activo) cargar().catch(() => { /* el panel ya lo dice */ });
-      return activo;
+      return revocacion.then((activo) => {
+        if (activo) cargar().catch(() => { /* el panel ya lo dice */ });
+        return activo;
+      });
     };
   }
   return api;

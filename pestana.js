@@ -133,12 +133,13 @@ const hospedador = (() => {
       }
       // El núcleo WISP corre en el wasm del worker; la página solo lo ve cuando el binario lo
       // anuncia con su contrato. Un contrato distinto no instala nada: se queda sin núcleo.
-      // El `activo:false` que el worker envía al terminar cada comando NO retira el puente: el
-      // js.Func muere con go.run, pero la visibilidad del núcleo queda pegada tras el primer
-      // contrato válido. Así `nucleoDisponible` sigue siendo verdadero en reposo, y un `obtener`
-      // sin instancia viva falla cerrado en el hospedador con su motivo.
+      // El `activo:false` que el worker envía al terminar cada comando retira el puente: el
+      // js.Func muere con go.run, y dejar los globales pegados hacía que `resolverPorWisp`
+      // creyera que el núcleo seguía vivo. Entonces `autorizar` y `cargarCAs` iban al worker
+      // muerto, y el token rechazado quedaba cacheado: el siguiente Resolver fallaba aunque
+      // viniera con un núcleo bueno. Sin puente, la vía de reposo (`wisp-get`) sigue disponible.
       if (e.data && e.data.tipo === "wisp-nucleo") {
-        if (e.data.activo === false) return;
+        if (e.data.activo === false) { puenteWisp.desactivar(); return; }
         try { puenteWisp.activar(e.data); }
         catch (error) {
           falloSilencioso("wisp-nucleo", error);
