@@ -741,6 +741,32 @@ kbd {
   padding: 1px 3px;
 }
 .previa-control-campo input { width: 4.2em; }
+/* En el panel estrecho la barra se repartía en varias filas y ocupaba todo el alto del render,
+   empujando el marco fuera de la caja recortada. En una sola fila con desplazamiento horizontal
+   siguen accesibles todos los controles, y el marco conserva alto para medir el lienzo. */
+#previa-render { container-type: inline-size; }
+@container (max-width: 480px) {
+  #previa-render .previa-controles {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 2px;
+    padding: 2px;
+    scrollbar-width: thin;
+  }
+  #previa-render .previa-controles .texto-boton { display: none; }
+  #previa-render .previa-controles .previa-control,
+  #previa-render .previa-controles .previa-control-campo { gap: 2px; padding: 1px 4px; }
+  /* El desplegable avanzado trae 12 px de margen vertical y el resumen partido en dos líneas:
+     sin recortarlo sigue ocupando 96 px de la barra aunque esté plegado. Al abrirlo se le devuelve
+     su alto para que el campo y el botón sigan siendo utilizables. */
+  #previa-render .previa-controles .previa-control-avanzado { flex: 0 0 auto; margin-block: 0; }
+  #previa-render .previa-controles .previa-control-avanzado:not([open]) {
+    max-block-size: 22px;
+    overflow: hidden;
+  }
+  #previa-render .previa-controles .previa-control-avanzado > summary { white-space: nowrap; }
+}
 /* El registro y la consola del panel del editor son otra capa desprendida, con el mismo sistema que
    la de la vista Pantalla: `fixed` en los tres modos, arrastre por toda la ventana desde el asa y
    recorte a los bordes. La superficie no reparte ni un píxel del emulador, así que abrirla, moverla,
@@ -1117,10 +1143,6 @@ html:-webkit-full-screen {
   flex: 0 0 var(--previa-ancho, 340px);
   display: flex;
   position: relative;
-  /* El canvas del emulador y del editor de layouts vive aquí. Si se queda en z auto, la consola
-     de compilación (banda 30-39) cae encima y el clic sobre un botón dibujado llega a su <pre>.
-     `previa-panel.js` sube `--z` al activar el teléfono, sin escribir preferencias. */
-  z-index: calc(40 + var(--z, 0));
   min-width: 0;
   min-height: 0;
 }
@@ -1696,7 +1718,10 @@ body.arrastrando-paleta { cursor: grabbing; }
 }
 #previa-render .previa-marco-lateral {
   flex: 1 1 auto;
-  min-height: 220px;
+  /* El marco mide el alto que queda en #previa-render, que está recortado: un piso de 220 px
+     hacía que `ajustarCanvas` midiera contra ese piso y dejara el lienzo fuera del render cuando
+     se abre #panel-inferior. Sin piso, el canvas cabe en el alto visible. */
+  min-height: 0;
 }
 #previa-render .previa-canvas-lateral {
   min-height: 220px;
@@ -2788,9 +2813,6 @@ pre {
   flex-direction: column;
   background: var(--fondo);
   border-top: 1px solid var(--borde);
-  /* Banda 30-39: debajo de los módulos (40-59) y del canvas del teléfono. `min` conserva la banda
-     aunque `subirModulo` haya llevado `--z` a su tope de 19. */
-  z-index: calc(30 + min(var(--z, 0), 9));
 }
 .panel-inferior[hidden] { display: none; }
 /* acople real al borde de abajo: el botón Acoplar/Soltar y la zona destino escriben
@@ -2801,7 +2823,7 @@ pre {
   right: 8px;
   bottom: 8px;
   max-height: 55dvh;
-  z-index: calc(30 + min(var(--z, 0), 9));
+  z-index: calc(40 + var(--z, 0));
 }
 .panel-tabs {
   flex: none;
