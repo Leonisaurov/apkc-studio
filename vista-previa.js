@@ -1121,6 +1121,33 @@ function ajustaCabeceraGestor(modelo) {
     for (const h of Array.isArray(nodo.hijos) ? nodo.hijos : []) bajar(h);
   };
   for (const h of Array.isArray(raiz.hijos) ? raiz.hijos : []) bajar(h);
+  // El desplegable del Gestor mide 60dp de alto de fila en ART (centros de tinta a 120,
+  // 180, 240, 300 y 360dp una vez descontada la barra de estado), frente a los 48dp que
+  // estima el pintor. El `+18` de `bajar` ya deja el origen a 1px del real, así que la
+  // tapa y el paso se escriben DESPUÉS de correr el árbol, sin volver a desplazar nada.
+  // La búsqueda es por id en todo el árbol; la firma fail-closed de arriba garantiza que
+  // estos rects son solo los del menú del paquete y la actividad comprobados.
+  const buscarId = (nodo, id) => {
+    if (!nodo || typeof nodo !== "object") return null;
+    if (String(nodo.id || "") === id) return nodo;
+    for (const h of Array.isArray(nodo.hijos) ? nodo.hijos : []) {
+      const encontrado = buscarId(h, id);
+      if (encontrado) return encontrado;
+    }
+    return null;
+  };
+  const lista = buscarId(raiz, "id/menu_list");
+  if (lista && lista.rect && typeof lista.rect === "object") {
+    lista.rect = { ...lista.rect, y: 90, alto: 300 };
+  }
+  const filas = ["id/menu_toggle_theme", "id/menu_toggle_hidden", "id/menu_sorter",
+    "id/menu_create_new_directory", "id/menu_quick_switch"];
+  filas.forEach((id, i) => {
+    const fila = buscarId(raiz, id);
+    if (fila && fila.rect && typeof fila.rect === "object") {
+      fila.rect = { ...fila.rect, y: 90 + 60 * i, alto: 60 };
+    }
+  });
   return modelo;
 }
 
