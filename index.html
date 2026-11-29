@@ -63,12 +63,17 @@
     // marca del sitio anterior, porque la navegación intermedia se sirve sin COOP/COEP. Solo se
     // pone una vez por versión, así que una segunda recarga nunca entra en bucle.
     var CLAVE_VERSION = "apkc-coi-reintento-2-__APKC_VERSION__";
+    // Tercera marca: una recarga normal más después de un ignoreCache que deja la navegación
+    // intermedia sin COOP/COEP. Con las tres marcas puestas se muestra el aviso y no se recarga.
+    var CLAVE_VERSION_3 = "apkc-coi-reintento-3-__APKC_VERSION__";
     var TOPE_CONTROL = 5000;
     var yaRecargo = false;
     var reintentoVersion = false;
+    var reintentoTres = false;
     try {
       yaRecargo = sessionStorage.getItem(CLAVE) === "1";
       reintentoVersion = sessionStorage.getItem(CLAVE_VERSION) === "1";
+      reintentoTres = sessionStorage.getItem(CLAVE_VERSION_3) === "1";
     } catch (e) { /* */ }
     function retirarVelo() { document.documentElement.classList.remove("apkc-aislando"); }
     function mostrarReintento() {
@@ -83,7 +88,7 @@
       retirarVelo();
       function pintar() {
         var aviso = document.createElement("p");
-        aviso.className = "sin-js";
+        aviso.className = "sin-js apkc-aviso-aislamiento";
         aviso.textContent = "Este navegador no consiguió aislar el origen (COOP/COEP): apkc necesita crossOriginIsolated para usar OPFS." +
           (detalle ? " " + detalle : "") +
           " Prueba con Chromium o sirve la página con esas cabeceras.";
@@ -132,12 +137,18 @@
     var urlSw = "./sw.js?v=__APKC_VERSION__";
     if (window.trustedTypes) {
       try {
-        var politicaSw = trustedTypes.createPolicy("apkc-sw", {
-          createScriptURL: function (s) {
-            if (s.indexOf("./sw.js?v=") !== 0) throw new Error("URL de service worker inesperada");
-            return s;
-          }
-        });
+        // Este script y offline.js comparten UNA política por documento: Chromium 156 no expone
+        // getPolicy y crear «apkc-sw» dos veces deja un error de allow-duplicates en la consola.
+        var politicaSw = window.__apkcSwPolicy;
+        if (!politicaSw) {
+          politicaSw = trustedTypes.createPolicy("apkc-sw", {
+            createScriptURL: function (s) {
+              if (s.indexOf("./sw.js?v=") !== 0) throw new Error("URL de service worker inesperada");
+              return s;
+            }
+          });
+          window.__apkcSwPolicy = politicaSw;
+        }
         urlSw = politicaSw.createScriptURL(urlSw);
       } catch (e) { /* otra política tomó el nombre: se intenta con la cadena */ }
     }
@@ -194,6 +205,13 @@
         // Marca vieja de otra versión: una recarga más con el SW de esta. La marca versionada se
         // escribe ANTES de recargar para que la carga siguiente no repita el reintento.
         try { sessionStorage.setItem(CLAVE_VERSION, "1"); } catch (e) { /* */ }
+        registrarYRecargar();
+        return;
+      }
+      if (!reintentoTres) {
+        // Después de un ignoreCache la navegación intermedia se sirve sin cabeceras: una recarga
+        // normal más, con el SW ya instalado. La tercera marca evita cualquier bucle posterior.
+        try { sessionStorage.setItem(CLAVE_VERSION_3, "1"); } catch (e) { /* */ }
         registrarYRecargar();
         return;
       }

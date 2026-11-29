@@ -6,17 +6,23 @@
 // una CSP antigua— nunca se sustituiría. Sin política no se registra nada y se avisa.
 function politicaDelSw() {
   if (typeof trustedTypes === "undefined" || !trustedTypes.createPolicy) return null;
+  // El script inline de index.html publica aquí su política: consultarla ANTES evita crearla dos
+  // veces en el mismo documento (Chromium 156 no expone getPolicy y sale allow-duplicates).
+  if (window.__apkcSwPolicy) return window.__apkcSwPolicy;
   // `getPolicy` no está en todos los motores (en este Chromium solo se expone `createPolicy`).
   if (typeof trustedTypes.getPolicy === "function") {
     try {
       const existente = trustedTypes.getPolicy("apkc-sw");
-      if (existente) return existente;
+      if (existente) {
+        window.__apkcSwPolicy = existente;
+        return existente;
+      }
     } catch (e) {
       return null; // la API rechaza nombres no válidos: no hay política utilizable
     }
   }
   try {
-    return trustedTypes.createPolicy("apkc-sw", {
+    const politica = trustedTypes.createPolicy("apkc-sw", {
       createScriptURL(cadena) {
         if (String(cadena).indexOf("./sw.js?v=") !== 0) {
           throw new Error("URL de service worker inesperada");
@@ -24,6 +30,8 @@ function politicaDelSw() {
         return cadena;
       },
     });
+    window.__apkcSwPolicy = politica;
+    return politica;
   } catch (e) {
     // El nombre ya está tomado y este motor no permite recuperarlo: no hay cadena de reserva.
     return null;

@@ -1355,6 +1355,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
   });
 
   await exec("Runtime.enable");
+  await exec("Page.enable");
   // Diagnóstico del reintento de aislamiento: qué cabeceras trajo cada navegación del documento.
   await exec("Network.enable");
   const documentosReintento = [];
@@ -1366,6 +1367,28 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       coop: h["cross-origin-opener-policy"] || h["Cross-Origin-Opener-Policy"] || null,
       coep: h["cross-origin-embedder-policy"] || h["Cross-Origin-Embedder-Policy"] || null });
   });
+  // La política apkc-sw se crea UNA vez por documento: contar las creaciones y mirar los errores
+  // de consola falsifica el bug de allow-duplicates de Chromium 156.
+  const erroresPolitica = [];
+  ws.addEventListener("message", (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.method !== "Runtime.consoleAPICalled" || m.params.type !== "error") return;
+    const texto = (m.params.args || []).map((a) => a.value || a.description || "").join(" ");
+    if (/allow-duplicates|apkc-sw|Trusted Types/i.test(texto)) erroresPolitica.push(texto.slice(0, 220));
+  });
+  await exec("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+    window.__creacionesApkcSw = 0;
+    const tt = window.trustedTypes;
+    if (tt && typeof tt.createPolicy === "function") {
+      const crear = tt.createPolicy.bind(tt);
+      try {
+        tt.createPolicy = function (nombre, opciones) {
+          if (nombre === "apkc-sw") window.__creacionesApkcSw++;
+          return crear(nombre, opciones);
+        };
+      } catch (e) { /* el motor no permite envolver la API */ }
+    }
+  })();` });
   for (let i = 0; i < 20; i++) {
     const probe = await exec("Runtime.evaluate", { expression: "typeof buildProject === 'function' && typeof RULES === 'object'" });
     if (probe.result && probe.result.value === true) break;
@@ -1882,18 +1905,24 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       const texto = await fetch("/index.html").then((r) => r.text());
       const coincidencia = /apkc-coi-reintento-2-([^"\\s]+)/.exec(texto);
       const version = coincidencia ? coincidencia[1] : null;
+      const tercera = /apkc-coi-reintento-3-([^"\\s]+)/.exec(texto);
+      const version3 = tercera ? tercera[1] : null;
       sessionStorage.setItem("apkc-coi-reintento", "1");
       sessionStorage.removeItem("apkc-coi-sin-controlador");
       if (version) sessionStorage.removeItem("apkc-coi-reintento-2-" + version);
+      // Quitar también la tercera: si quedara de una carga anterior, la rama de aviso no haría
+      // la recarga que esta aserción quiere ejercitar.
+      if (version3) sessionStorage.removeItem("apkc-coi-reintento-3-" + version3);
       let registros = 0, error = null;
       try {
         const rs = await navigator.serviceWorker.getRegistrations();
         registros = rs.length;
         await Promise.all(rs.map((r) => r.unregister().catch(() => {})));
       } catch (e) { error = String(e && e.message ? e.message : e); }
-      return { version, registros, error,
+      return { version, version3, registros, error,
         puesta: sessionStorage.getItem("apkc-coi-reintento"),
-        versionLeida: version ? sessionStorage.getItem("apkc-coi-reintento-2-" + version) : null };
+        versionLeida: version ? sessionStorage.getItem("apkc-coi-reintento-2-" + version) : null,
+        terceraLeida: version3 ? sessionStorage.getItem("apkc-coi-reintento-3-" + version3) : null };
     })()`,
     awaitPromise: true, returnByValue: true,
   });
@@ -1937,6 +1966,74 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     marcaRecuperada.aviso === false && marcaRecuperada.visible !== "hidden",
     "marca vieja con versión nueva: el aislamiento no se recuperó sin aviso: " +
       JSON.stringify({ pasos: pasosMarca, documentos: documentosReintento.slice(documentosAntes) }));
+
+  // Con marcas 1 y 2 puestas pero sin la tercera, el documento sin cabeceras hace UNA recarga
+  // normal: el SW ya controla, la página aísla y no aparece el aviso. Sin tercera marca no habría
+  // salida para una navegación intermedia recién servida.
+  const dosSembradas = await exec("Runtime.evaluate", {
+    expression: `(async () => {
+      const texto = await fetch("/index.html").then((r) => r.text());
+      const v2 = (/apkc-coi-reintento-2-([^"\\s]+)/.exec(texto) || [])[1] || null;
+      const v3 = (/apkc-coi-reintento-3-([^"\\s]+)/.exec(texto) || [])[1] || null;
+      sessionStorage.setItem("apkc-coi-reintento", "1");
+      sessionStorage.removeItem("apkc-coi-sin-controlador");
+      if (v2) sessionStorage.setItem("apkc-coi-reintento-2-" + v2, "1");
+      if (v3) sessionStorage.removeItem("apkc-coi-reintento-3-" + v3);
+      const rs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(rs.map((r) => r.unregister().catch(() => {})));
+      return { v2, v3 };
+    })()`,
+    awaitPromise: true, returnByValue: true,
+  });
+  const marcasDos = dosSembradas.result && dosSembradas.result.result && dosSembradas.result.result.value;
+  const documentosDosAntes = documentosReintento.length;
+  await exec("Page.navigate", { url: URL_PAGINA });
+  await esperar(700);
+  let estadoDos = null;
+  for (let i = 0; i < 60; i++) {
+    await esperar(300);
+    const sondeo = await exec("Runtime.evaluate", {
+      expression: `JSON.stringify({
+        aislada: crossOriginIsolated,
+        aviso: (document.body && document.body.textContent || "").indexOf("no consiguió aislar") >= 0,
+        marca3: sessionStorage.getItem(${JSON.stringify("apkc-coi-reintento-3-" + (marcasDos && marcasDos.v3))})
+      })`,
+      returnByValue: true,
+    });
+    try { estadoDos = JSON.parse(sondeo.result.result.value); } catch (e) { /* */ }
+    if (estadoDos && estadoDos.aislada) break;
+  }
+  const documentosDos = documentosReintento.slice(documentosDosAntes);
+  comprueba(!!estadoDos && estadoDos.aislada === true && estadoDos.aviso === false &&
+    estadoDos.marca3 === "1" && documentosDos.length === 2,
+    "marcas 1+2 sin 3: no hubo una sola recarga normal hasta aislar: " +
+      JSON.stringify({ estado: estadoDos, documentos: documentosDos }));
+
+  // La medición se hace en una recarga NORMAL: CDP no inyecta el contador en una navegación que
+  // cambia de contexto por COOP, pero sí en esta. Así se cuenta la creación real del documento.
+  await exec("Runtime.evaluate", { expression: "location.reload()" });
+  await esperar(1200);
+  for (let i = 0; i < 50; i++) {
+    const listoCreaciones = await exec("Runtime.evaluate", {
+      expression: "typeof correr === 'function'", returnByValue: true,
+    });
+    if (listoCreaciones.result && listoCreaciones.result.result && listoCreaciones.result.result.value) break;
+    await esperar(300);
+  }
+  const creaciones = await exec("Runtime.evaluate", {
+    expression: `JSON.stringify({ creaciones: window.__creacionesApkcSw,
+      compartida: !!window.__apkcSwPolicy })`,
+    returnByValue: true,
+  });
+  const creacionesValor = JSON.parse(creaciones.result.result.value || "{}");
+  comprueba(creacionesValor.creaciones === 1 && creacionesValor.compartida === true &&
+    erroresPolitica.length === 0,
+    "política apkc-sw: una creación por documento sin allow-duplicates: " +
+      JSON.stringify({ creaciones: creacionesValor, errores: erroresPolitica.slice(0, 3) }));
+  console.log("  marcas 1+2 sin 3:", JSON.stringify({ estado: estadoDos,
+    documentos: documentosDos.length }));
+  console.log("  política apkc-sw:", JSON.stringify({ creaciones: creacionesValor,
+    errores: erroresPolitica.length }));
   // La flotante nace apagada en móvil y en escritorio: se recarga con métricas de teléfono, sin
   // preferencia guardada, y se lee su estado. Antes nacía tapando el código del editor.
   await exec("Emulation.setDeviceMetricsOverride",

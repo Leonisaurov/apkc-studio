@@ -7038,8 +7038,10 @@ async function conductor() {
       String(envenenado));
     await exec("Page.reload", { ignoreCache: true });
     let velo = null;
-    for (let i = 0; i < 40; i++) {
-      await esperar(300);
+    // La recarga normal que añade la tercera marca tarda unos segundos: 20 s de plazo para no
+    // medir el aviso a medio camino entre la recarga dura y la recarga de recuperación.
+    for (let i = 0; i < 80; i++) {
+      await esperar(250);
       const sondeo = await exec("Runtime.evaluate", {
         expression: `JSON.stringify({
           aislada: crossOriginIsolated,
@@ -7049,11 +7051,64 @@ async function conductor() {
         returnByValue: true,
       });
       try { velo = JSON.parse(sondeo.result.result.value); } catch (e) { /* */ }
-      if (velo && velo.aviso === true && velo.visible !== "hidden") break;
+      if (velo && velo.visible !== "hidden" &&
+          ((velo.aviso === true && velo.aislada === false) ||
+           (velo.aviso === false && velo.aislada === true))) break;
     }
-    comprueba("gz corrupto sin SW: aviso de COI visible y página no invisible",
-      !!velo && velo.aislada === false && velo.aviso === true && velo.visible !== "hidden",
+    // Con la tercera marca la página puede recuperar el aislamiento con una recarga normal: ambas
+    // salidas son válidas, lo que no vale es dejar el cuerpo invisible sin explicación.
+    comprueba("gz corrupto sin SW: página visible (aviso o aislada tras la recarga extra)",
+      !!velo && velo.visible !== "hidden" &&
+        ((velo.aislada === false && velo.aviso === true) ||
+         (velo.aislada === true && velo.aviso === false)),
       JSON.stringify(velo));
+
+    // A 390×844 el aviso es fixed y queda dentro del viewport; el centro de la nav móvil (z95)
+    // sigue siendo pulsable porque el aviso va en z96 pero solo arriba, sin scrollTo.
+    // Forzar el estado de aviso: las tres marcas puestas y el SW desregistrado hacen que la
+    // recarga normal se sirva sin cabeceras y que el script no tenga más recargas que hacer.
+    await evaluar(`(async () => {
+      const texto = await fetch("/index.html").then((r) => r.text());
+      const dos = (/apkc-coi-reintento-2-([^"\\s]+)/.exec(texto) || [])[1];
+      const tres = (/apkc-coi-reintento-3-([^"\\s]+)/.exec(texto) || [])[1];
+      sessionStorage.setItem("apkc-coi-reintento", "1");
+      if (dos) sessionStorage.setItem("apkc-coi-reintento-2-" + dos, "1");
+      if (tres) sessionStorage.setItem("apkc-coi-reintento-3-" + tres, "1");
+      const rs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(rs.map((r) => r.unregister().catch(() => {})));
+      return true;
+    })()`);
+    await evaluar(`location.reload()`);
+    await esperar(900);
+    for (let i = 0; i < 40; i++) {
+      if (await evaluar(`!!document.querySelector("p.apkc-aviso-aislamiento")`)) break;
+      await esperar(250);
+    }
+    await exec("Emulation.setDeviceMetricsOverride",
+      { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await esperar(400);
+    const avisoMovil = await evaluar(`(() => {
+      document.querySelector('[data-vista="pestana"]')?.click();
+      const aviso = document.querySelector("p.apkc-aviso-aislamiento");
+      const nav = document.querySelector(".actividad");
+      const r = aviso ? aviso.getBoundingClientRect() : null;
+      const nr = nav ? nav.getBoundingClientRect() : null;
+      const tocado = nr ? document.elementFromPoint(nr.x + nr.width / 2, nr.y + nr.height / 2) : null;
+      return {
+        pestana: document.getElementById("pestana")?.classList.contains("activa"),
+        arriba: r ? r.top : null, abajo: r ? r.bottom : null, alto: window.innerHeight,
+        fijo: aviso ? getComputedStyle(aviso).position : null,
+        z: aviso ? getComputedStyle(aviso).zIndex : null,
+        tocado: tocado ? (tocado.id || tocado.tagName) : null,
+        boton: !!tocado && (tocado.tagName === "BUTTON" || !!tocado.closest("button"))
+      };
+    })()`);
+    comprueba("aviso de aislamiento a 390×844 dentro del viewport con la nav pulsable",
+      avisoMovil.pestana === true && avisoMovil.fijo === "fixed" && avisoMovil.z === "96" &&
+        avisoMovil.arriba >= 0 && avisoMovil.abajo <= avisoMovil.alto &&
+        avisoMovil.boton === true,
+      JSON.stringify(avisoMovil));
+    await exec("Emulation.clearDeviceMetricsOverride");
   }
 
   ws.close();

@@ -2178,6 +2178,16 @@ button:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
   font-size: 13px;
 }
 
+/* El aviso de aislamiento se fija arriba y queda por encima de la nav móvil (z95), sin tocar el
+   scroll: un scrollTo pelearía con la restauración del hash (vistas.js:68,83). */
+.sin-js.apkc-aviso-aislamiento {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  left: 8px;
+  right: 8px;
+  z-index: 96;
+}
+
 .diagnostico { max-width: 760px; }
 .diagnostico-entrada {
   display: grid;
