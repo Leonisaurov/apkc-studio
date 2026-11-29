@@ -67,7 +67,7 @@ const navegador = spawn(CHROME, [
   "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
   "--disable-dev-shm-usage", "--remote-allow-origins=*",
   "--no-first-run", "--disable-extensions", "--disable-sync",
-  "--user-data-dir=" + PERFIL, "--remote-debugging-port=" + CDP, URL_BASE,
+  "--user-data-dir=" + PERFIL, "--remote-debugging-port=" + CDP, "about:blank",
 ], { stdio: ["ignore", "pipe", "pipe"] });
 let salidaNavegador = "";
 navegador.stderr.on("data", (d) => { salidaNavegador += d; });
@@ -83,7 +83,7 @@ async function conductor() {
   for (let i = 0; i < 90; i++) {
     try {
       const lista = await (await fetch("http://127.0.0.1:" + CDP + "/json/list")).json();
-      objetivo = lista.find((t) => t.type === "page" && t.url.startsWith(ORIGEN));
+      objetivo = lista.find((t) => t.type === "page");
       if (objetivo) break;
     } catch (e) { /* aún no escucha */ }
     await esperar(500);
@@ -100,9 +100,25 @@ async function conductor() {
   const peticiones = registro.peticiones;
   const webSockets = registro.webSockets;
   const socketsCreados = new Set();
+  // Errores de consola y excepciones desde ANTES de navegar: la primera carga y la recarga que
+  // impone el SW quedan cubiertas, no solo lo que ocurra después de conectar el debugger.
+  const erroresConsola = [];
   ws.addEventListener("message", (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && colas.has(m.id)) { colas.get(m.id)(m); colas.delete(m.id); }
+    if (m.method === "Runtime.consoleAPICalled" && m.params && m.params.type === "error") {
+      const args = (m.params.args || []).map((a) =>
+        a.value !== undefined ? String(a.value) : String(a.description || a.value || ""));
+      erroresConsola.push("consola: " + args.join(" "));
+    }
+    if (m.method === "Runtime.exceptionThrown" && m.params) {
+      const d = m.params.exceptionDetails || {};
+      erroresConsola.push("excepción: " + String((d.exception && d.exception.description) || d.text || ""));
+    }
+    if (m.method === "Log.entryAdded" && m.params && m.params.entry &&
+        m.params.entry.level === "error") {
+      erroresConsola.push("registro: " + String(m.params.entry.text || ""));
+    }
     if (gates.acumularRed(registro, m)) {
       if (m.method === "Network.webSocketCreated" && m.params && m.params.requestId) {
         socketsCreados.add(m.params.requestId);
@@ -134,16 +150,19 @@ async function conductor() {
   ]);
   await exec("Network.enable");
   await exec("Runtime.enable");
+  await exec("Log.enable");
+  await exec("Page.enable");
+  await exec("Page.navigate", { url: URL_BASE });
   for (let i = 0; i < 100; i++) {
     try { if (await evaluar(`!!document.getElementById("codigo") && typeof correr === "function"`)) break; }
     catch (e) { /* aún carga */ }
     await esperar(300);
   }
-  return { exec, evaluar, peticiones, webSockets };
+  return { exec, evaluar, peticiones, webSockets, erroresConsola };
 }
 
 (async () => {
-  const { exec, evaluar, peticiones, webSockets } = await conductor();
+  const { exec, evaluar, peticiones, webSockets, erroresConsola } = await conductor();
 
   // En un host remoto la primera carga, el registro del SW y la recarga pueden tardar varios
   // segundos: esperar al aislamiento antes de tocar el DOM, o la recarga destruye el contexto
@@ -165,6 +184,27 @@ async function conductor() {
     aislamiento.recarga === "1" && aislamiento.controlado === true, JSON.stringify(aislamiento));
   comprueba("el sitio es crossOriginIsolated sin cabeceras del servidor",
     aislamiento.aislada === true, JSON.stringify(aislamiento));
+
+  // Captura iniciada antes de navegar: cubre la primera carga y la recarga del SW (cuya aserción
+  // ya está arriba). Cualquier mensaje de Trusted Types o CSP es un fallo, no ruido tolerable.
+  const graves = erroresConsola.filter((t) =>
+    /TrustedHTML|TrustedScriptURL|Trusted Types|Content Security Policy|style-src|script-src/i.test(t));
+  comprueba("cero errores de Trusted Types/CSP en las dos cargas", graves.length === 0,
+    graves.length ? graves.slice(0, 4).join(" | ") : "sin errores de Trusted Types ni CSP");
+  // Este Chromium expone createPolicy pero no getPolicy: si falta, crear con el mismo nombre
+  // devuelve null cuando la política ya existe, lo que prueba que apkc-sw está registrada.
+  const politicaSw = await evaluar(`(() => {
+    if (typeof trustedTypes === "undefined") return false;
+    if (typeof trustedTypes.getPolicy === "function") return trustedTypes.getPolicy("apkc-sw") !== null;
+    // Con esta CSP (sin allow-duplicates), crear un nombre ya tomado devuelve null o lanza.
+    try {
+      const duplicada = trustedTypes.createPolicy("apkc-sw", { createScriptURL: (s) => s });
+      return duplicada === null;
+    } catch (e) {
+      return /already|existe|exists/i.test(String((e && e.message) || e));
+    }
+  })()`);
+  comprueba("la política apkc-sw existe en la carga aislada", politicaSw === true, String(politicaSw));
 
   const endpoints = await evaluar(`(async () => {
     const r = await fetch("/android-jar-info");

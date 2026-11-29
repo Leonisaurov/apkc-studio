@@ -3069,6 +3069,9 @@ pre {
   font-size: 12px;
 }
 .dialogo-check input { margin-top: 2px; }
+/* Los botones Permitir/Denegar tenían `style=` inline y la CSP `style-src 'self'` lo rechazaba en
+   cada carga. La medida táctil es incondicional: el inline se aplicaba en todos los anchos. */
+.dialogo-accion-tactil { min-block-size: 44px; min-inline-size: 44px; }
 /* Medido a 844×390: el diálogo de clave hace scroll (scrollHeight 410 > clientHeight 356) y
    `#clave-generar` caía a bottom=397, fuera del viewport y sin hit-test en su centro. Solo este
    diálogo tiene el formulario tan alto; las acciones quedan fijas al borde inferior del propio

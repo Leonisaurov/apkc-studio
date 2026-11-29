@@ -99,7 +99,14 @@ self.addEventListener("install", (evento) => {
     // de entradas mientras espera el aislamiento (el velo lo refleja).
     const cache = await caches.open(CACHE);
     for (const ruta of SHELL) {
-      await cache.add(ruta).catch(() => { /* un estático que falte no rompe la instalación */ });
+      // `cache.add` protestaba en consola ante cualquier 403 del servidor de desarrollo. Un
+      // estático que falte no rompe la instalación: solo se guarda si la red respondió bien.
+      try {
+        const respuesta = await fetch(ruta);
+        if (respuesta.ok) await cache.put(ruta, respuesta);
+      } catch (e) {
+        falloSilencioso("precachear " + ruta, e);
+      }
     }
     await self.skipWaiting();
   })());

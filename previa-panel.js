@@ -46,6 +46,8 @@ import {
 } from "./layout-editor.js";
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
+// Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
+import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
 import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borrarDecision,
   permisosDeApk, permisosDeManifiesto, rutasPermiso } from "./permisos.js";
@@ -2765,9 +2767,9 @@ export function crearPreviaPanel({
       boton.setAttribute("aria-haspopup", "menu");
       boton.setAttribute("aria-expanded", "false");
       boton.setAttribute("aria-controls", superficie.menu.lista);
-      boton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      boton.innerHTML = htmlConfiable('<svg viewBox="0 0 24 24" aria-hidden="true">' +
         '<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/>' +
-        '<circle cx="12" cy="19" r="1.6"/></svg><span class="texto-boton">Menú</span>';
+        '<circle cx="12" cy="19" r="1.6"/></svg><span class="texto-boton">Menú</span>');
       boton.addEventListener("click", (e) => {
         e.preventDefault();
         alternarMenu(boton);
@@ -2990,9 +2992,9 @@ export function crearPreviaPanel({
       boton.setAttribute("aria-haspopup", "dialog");
       boton.setAttribute("aria-expanded", "false");
       boton.setAttribute("aria-controls", superficie.permisos.dialogo);
-      boton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      boton.innerHTML = htmlConfiable('<svg viewBox="0 0 24 24" aria-hidden="true">' +
         '<path d="M12 3l7 3v5c0 4.4-2.9 8.3-7 10-4.1-1.7-7-5.6-7-10V6l7-3z"/>' +
-        '<path d="M9 12l2 2 4-4"/></svg><span class="texto-boton">Permisos</span>';
+        '<path d="M9 12l2 2 4-4"/></svg><span class="texto-boton">Permisos</span>');
 
       const dialogo = document.createElement("dialog");
       dialogo.id = superficie.permisos.dialogo;
