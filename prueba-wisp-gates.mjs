@@ -11,7 +11,7 @@ import * as gates from "./wisp-gates.js";
 import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 import {
   resolverPorWisp, nucleoDisponible, CONTRATO_NUCLEO, crearEleccion, crearPanelWisp,
-  cargarRelays, leerBytesAcotado, MAX_RELAYS_BYTES,
+  cargarRelays, leerBytesAcotado, validarRespuestaNucleo, MAX_RELAYS_BYTES,
 } from "./wisp.js";
 import {
   validarEntrada, leerIndice, resolverDependencia, sha256Hex, MAX_ARTEFACTO, MAX_INDICE_BYTES,
@@ -582,6 +582,52 @@ const hosts = gates.hostsDeRelays(leidos.relays);
   comprueba("cota de bytes: el stream se cancela antes de asignar el búfer gigante",
     falloStream.includes("pasa de " + MAX_ARTEFACTO + " bytes") &&
     cancelado === 1 && enteroLeido === false, falloStream.slice(0, 140));
+}
+
+// --- falsificación 8: un `read()` que lanza también cancela el stream ---------------------------
+{
+  let cancel = 0;
+  let release = 0;
+  const cuerpoRoto = {
+    body: { getReader: () => ({
+      read() { throw "boom-read"; },
+      async cancel() { cancel++; },
+      releaseLock() { release++; },
+    }) },
+    arrayBuffer: async () => { throw new Error("no se debe leer entero"); },
+  };
+  let motivo = "";
+  try { await leerBytesAcotado(cuerpoRoto, MAX_ARTEFACTO); }
+  catch (e) { motivo = String((e && e.message) || e); }
+  comprueba("cota de bytes: error de read cancela una sola vez y libera el lector",
+    motivo === "boom-read" && cancel === 1 && release === 1,
+    JSON.stringify({ motivo, cancel, release }));
+}
+
+// --- falsificación 9: la ruta se normaliza antes de comparar el prefijo -------------------------
+// Cuatro rutas con el mismo sha256 válido: las tres primeras se rechazan y solo `sub/x.jar`,
+// que sí está bajo el destino pedido, se devuelve.
+{
+  const bytes = new TextEncoder().encode("ruta validada");
+  const hash = await sha256Hex(bytes);
+  const destino = "/deps/com/example/prueba/1.0/";
+  for (const [ruta, motivoEsperado, valida] of [
+    [destino + "../otro.jar", /lleva «\.\.»/, false],
+    ["/deps/com/example/prueba/1.0evil/x.jar", /no está bajo el destino pedido/, false],
+    [destino + "%2e%2e/otro.jar", /lleva «%» codificado/, false],
+    [destino + "sub/x.jar", null, true],
+  ]) {
+    let motivo = "";
+    let devuelto = null;
+    try {
+      devuelto = await validarRespuestaNucleo({ bytes, sha256: hash, ruta }, 64 * 1024 * 1024, destino);
+    } catch (e) { motivo = String((e && e.message) || e); }
+    comprueba("ruta " + (valida ? "válida" : "ajena") + ": " + ruta,
+      valida
+        ? (devuelto && devuelto.ruta === ruta && motivo === "")
+        : (devuelto === null && motivoEsperado.test(motivo)),
+      valida ? (devuelto ? devuelto.ruta : "sin devolución") : motivo.slice(0, 140));
+  }
 }
 
 console.log(fallos ? "\nfalsificación FALLA: " + fallos + " problemas" :

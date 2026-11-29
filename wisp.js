@@ -73,9 +73,9 @@ export async function leerTextoAcotado(respuesta, limite, nombre) {
 }
 
 // La misma cota para un cuerpo binario. Con `body.getReader` se cuenta trozo a trozo y se cancela
-// antes de pasar el tope, así que un artefacto gigante no se llega a copiar en memoria: la
-// comprobación contra `entrada.bytes` llega después de haberlo leído, no antes. El camino sin
-// `body` es solo para dobles de node que entregan un ArrayBuffer ya existente.
+// antes de pasar el tope —y también si `read()` lanza—, así que un artefacto gigante no se llega
+// a copiar en memoria: la comprobación contra `entrada.bytes` llega después de haberlo leído, no
+// antes. El camino sin `body` es solo para dobles de node que entregan un ArrayBuffer ya existente.
 export async function leerBytesAcotado(respuesta, limite, nombre = "el artefacto") {
   if (!respuesta || typeof respuesta.arrayBuffer !== "function") {
     throw new Error("no se pudo leer " + nombre);
@@ -84,6 +84,14 @@ export async function leerBytesAcotado(respuesta, limite, nombre = "el artefacto
     const lector = respuesta.body.getReader();
     const trozos = [];
     let total = 0;
+    let cancelado = false;
+    // Un solo cancel por stream: tanto el tope como un `read()` que lanza tienen que cerrar el
+    // cuerpo, pero no se llama dos veces aunque el camino del tope también pase por `catch`.
+    const cancelar = async () => {
+      if (cancelado) return;
+      cancelado = true;
+      try { if (typeof lector.cancel === "function") await lector.cancel(); } catch (e) { /* manda el error original */ }
+    };
     try {
       for (;;) {
         const { done, value } = await lector.read();
@@ -91,11 +99,14 @@ export async function leerBytesAcotado(respuesta, limite, nombre = "el artefacto
         if (!value) continue;
         total += value.byteLength != null ? value.byteLength : value.length;
         if (total > limite) {
-          try { if (typeof lector.cancel === "function") await lector.cancel(); } catch (e) { /* el tope manda */ }
+          await cancelar();
           throw new Error(nombre + " pasa de " + limite + " bytes: se rechaza antes de asignar memoria");
         }
         trozos.push(value);
       }
+    } catch (e) {
+      await cancelar();
+      throw e;
     } finally {
       try { if (typeof lector.releaseLock === "function") lector.releaseLock(); } catch (e) { /* ya cancelado */ }
     }
@@ -541,6 +552,12 @@ export async function validarRespuestaNucleo(respuesta, tope = MAX_RESPUESTA_WIS
   if (respuesta.ruta.includes("..") || respuesta.ruta.includes("\\") ||
       respuesta.ruta.includes("?") || respuesta.ruta.includes("#")) {
     throw new Error("la ruta del núcleo WISP lleva «..», «\\», «?» o «#»: " + recorte(respuesta.ruta));
+  }
+  // `%2e%2e` no son puntos para `startsWith`, pero sí para quien interprete la ruta después. Se
+  // rechaza cualquier `%` en vez de decodificar: una ruta legítima de OPFS no necesita escape y
+  // así no se relaja el prefijo ni se abre un camino alterno hacia `..`.
+  if (respuesta.ruta.includes("%")) {
+    throw new Error("la ruta del núcleo WISP lleva «%» codificado: " + recorte(respuesta.ruta));
   }
   if (!respuesta.ruta.startsWith(prefijo)) {
     throw new Error("la ruta del núcleo WISP no está bajo el destino pedido " + JSON.stringify(prefijo) +
