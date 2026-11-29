@@ -19,6 +19,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -45,47 +46,83 @@ const INDICE_LOCAL = process.env.DEPS_INDICE_LOCAL === "1"
 // SDK que ya está instalado en la máquina. Se busca en ANDROID_JAR, ANDROID_HOME, ANDROID_SDK_ROOT
 // y ~/Android, **prefiriendo android-34**: es la API con la que la pestaña compila por defecto y la
 // única cuya tabla de recursos es densa (el enlazador de Go no lee las tablas ralas de 35 y 36).
-// Después, de la más nueva a la más vieja. La página lo pide a su propio origen y lo guarda en
-// OPFS: no sale ni una petición a Google desde la pestaña.
+// La preferencia es por raíz, no por orden de raíces: primero se recogen TODAS las plataformas de
+// TODAS las raíces; después se elige 34 en cualquier raíz y solo si no hay 34 se ordena por versión
+// (de la más nueva a la más vieja). Antes se devolvía el 35 de ANDROID_HOME sin mirar el 34 de
+// ~/Android, y la pestaña compilaba con la tabla rala. La página lo pide a su propio origen y lo
+// guarda en OPFS: no sale ni una petición a Google desde la pestaña.
 function jarDelSdk() {
   if (process.env.ANDROID_JAR && fs.existsSync(process.env.ANDROID_JAR)) return process.env.ANDROID_JAR;
   const raices = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
     process.env.HOME ? path.join(process.env.HOME, "Android") : ""].filter(Boolean);
   const PREFERIDA = 34;
+  const candidatos = [];
   for (const raiz of raices) {
     const plataformas = path.join(raiz, "platforms");
     if (!fs.existsSync(plataformas)) continue;
-    let candidatas;
-    try {
-      candidatas = fs.readdirSync(plataformas)
-        .map((nombre) => ({ nombre, version: Number((/^android-(\d+)$/.exec(nombre) || [])[1]) }))
-        .filter((x) => Number.isInteger(x.version))
-        .sort((a, b) => (Number(b.version === PREFERIDA) - Number(a.version === PREFERIDA)) ||
-          (b.version - a.version));
-    } catch (e) { continue; }
-    for (const c of candidatas) {
-      const jar = path.join(plataformas, c.nombre, "android.jar");
-      if (fs.existsSync(jar)) return jar;
+    let nombres;
+    try { nombres = fs.readdirSync(plataformas); }
+    catch (e) { continue; }
+    for (const nombre of nombres) {
+      const version = Number((/^android-(\d+)$/.exec(nombre) || [])[1]);
+      if (!Number.isInteger(version)) continue;
+      const jar = path.join(plataformas, nombre, "android.jar");
+      if (fs.existsSync(jar)) candidatos.push({ jar, version });
     }
   }
-  return null;
+  // Primera pasada global: la API preferida gana aunque esté en la última raíz de la lista.
+  const preferidos = candidatos.filter((c) => c.version === PREFERIDA);
+  if (preferidos.length) return preferidos[0].jar;
+  // Segunda pasada: el resto, de la más nueva a la más vieja.
+  candidatos.sort((a, b) => b.version - a.version);
+  return candidatos.length ? candidatos[0].jar : null;
 }
 
 // F4: el sitio puede publicar el jar sintético de AOSP en su propio origen (F3 lo copia a
 // sitio/android-stub-34.jar y escribe android-stub.json). ANDROID_STUB_JAR apunta al jar cuando se
 // sirve el árbol de desarrollo o un worktree; si no está, se usa el fichero publicado en SITIO_DIR.
-// El JSON es la fuente de la versión y del SHA-256: el nombre `android-stub-34.jar` no encaja con
-// el regex android-(\d+) que saca la API del jar de la SDK.
+// El JSON es la fuente de la versión: el nombre `android-stub-34.jar` no encaja con el regex
+// android-(\d+) que saca la API del jar de la SDK. Antes el JSON se leía siempre de RAIZ_SITIO aunque
+// ANDROID_STUB_JAR sirviera otro jar: la página validaba el sha del JSON ajeno (pestana.js:3422-3428)
+// y rechazaba un jar correcto. Ahora se busca primero el JSON al lado del jar elegido; si solo está
+// el de RAIZ_SITIO, se miden bytes y SHA-256 del jar servido, se corrigen en la respuesta y se avisa
+// una vez por pareja cuando el JSON describía otro fichero.
+const AVISOS_STUB = new Set();
+
 function jarDelStub() {
-  const json = path.join(RAIZ_SITIO, "android-stub.json");
-  if (!fs.existsSync(json)) return null;
   const publicado = path.join(RAIZ_SITIO, "android-stub-34.jar");
   const jar = (process.env.ANDROID_STUB_JAR && fs.existsSync(process.env.ANDROID_STUB_JAR))
     ? process.env.ANDROID_STUB_JAR : publicado;
   if (!fs.existsSync(jar)) return null;
+  const hermano = path.join(path.dirname(jar), "android-stub.json");
+  const json = fs.existsSync(hermano) ? hermano : path.join(RAIZ_SITIO, "android-stub.json");
+  if (!fs.existsSync(json)) return null;
+  let info;
+  try { info = JSON.parse(fs.readFileSync(json, "utf8")); }
+  catch (e) { return null; }
   try {
-    return { jar, info: JSON.parse(fs.readFileSync(json, "utf8")) };
-  } catch (e) { return null; }
+    const bytes = fs.statSync(jar).size;
+    const sha256 = crypto.createHash("sha256").update(fs.readFileSync(jar)).digest("hex");
+    const bytesJson = Number(info.bytes);
+    const difiereBytes = Number.isFinite(bytesJson) && info.bytes !== undefined && bytesJson !== bytes;
+    const difiereSha = !!info.sha256 && String(info.sha256).toLowerCase() !== sha256;
+    if (difiereBytes || difiereSha || !info.bytes || !info.sha256) {
+      if (difiereBytes || difiereSha) {
+        const clave = jar + "|" + String(info.sha256) + "|" + String(info.bytes);
+        if (!AVISOS_STUB.has(clave)) {
+          AVISOS_STUB.add(clave);
+          console.warn("android-stub.json (" + json + ") describe otro jar que " + jar +
+            ": se sirve sha256=" + sha256 + " (" + bytes + " bytes) en vez de " +
+            (info.sha256 || "sin sha") + " (" + (info.bytes || "?") + " bytes)");
+        }
+      }
+      // La página valida este hash antes de aceptar el jar: tiene que ser el del jar servido.
+      info = { ...info, bytes, sha256 };
+    }
+  } catch (e) {
+    // Sin poder medir el jar no se inventa una huella; el envío dará 500 más abajo.
+  }
+  return { jar, info };
 }
 
 const MIME = {
@@ -142,6 +179,42 @@ function ficheroServible(rel) {
   return dentro;
 }
 
+// LISTA ÚNICA DEL SHELL: el grafo ESM completo (entradas de index.html, todo lo que importan y la
+// entrada del worker con su fs) más los datos y assets que la página necesita. El worker de
+// desarrollo se genera desde aquí y sw.js lleva la misma lista: al arrancar se comprueban y se avisa
+// si alguien añadió un módulo en un sitio pero no en el otro (§448: lo que no está en el SHELL
+// desaparece sin red). Antes había dos copias distintas y sw.js se quedó con 29 módulos menos.
+const SHELL = [
+  "./", "./index.html", "./style.css", "./manifest.webmanifest",
+  "./main.js", "./temas.js", "./offline.js",
+  "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
+  "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
+  "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
+  "./fusion.js", "./historial.js", "./hospedador.js", "./idioma.js",
+  "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
+  "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",
+  "./previa-panel.js", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
+  "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
+  "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
+  "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
+  "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
+  "./apkc.wasm.gz", "./wasm-manifest.json",
+  "./icons/icon-192.png", "./icons/icon-512.png",
+];
+
+function comprobarShellDeSw() {
+  try {
+    const texto = fs.readFileSync(path.join(AQUI, "sw.js"), "utf8");
+    const bloque = /const SHELL = \[([\s\S]*?)\n\];/.exec(texto);
+    const lista = bloque ? [...bloque[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]) : null;
+    if (!lista || JSON.stringify(lista) !== JSON.stringify(SHELL)) {
+      console.warn("sw.js y servidor.js no precachean la misma lista: actualiza SHELL en los dos");
+    }
+  } catch (e) {
+    console.warn("no se pudo comprobar el SHELL de sw.js: " + (e && e.message ? e.message : e));
+  }
+}
+
 // El service worker de desarrollo. Se genera aquí para no versionar un fichero más ni depender de
 // la sustitución de marcadores de tools/sitio.sh. Mismo contrato que sw.js (shell precacheado,
 // COOP/COEP en todas las respuestas del mismo origen, jar/keystores/deps fuera de la caché) con
@@ -178,33 +251,10 @@ function conCabeceras(respuesta) {
   });
 }
 
-// Todo lo que la página importa o pinta. Lo que no exista en el árbol de desarrollo se omite
-// sin romper la instalación, como en el worker real.
-const SHELL = [
-  "./", "./index.html", "./style.css", "./manifest.webmanifest",
-  "./main.js", "./offline.js", "./temas.js",
-  "./app.js", "./pestana.js", "./vistas.js", "./diagnostico.js", "./diagnostico-vivo.js",
-  "./historial.js", "./fusion.js", "./vista-previa.js", "./vista-xml.js", "./previa-panel.js",
-  "./layout-editor.js", "./autocompletado.js", "./autocompletado-datos.js", "./xml-editor.js",
-  "./recursos-proyecto.js", "./deps.js", "./ultima-apk.js", "./hospedador.js", "./fs-fragmento.js",
-  "./consola.js", "./editor.js", "./busqueda.js", "./ajustes.js", "./proyecto.js", "./paleta.js",
-  "./idioma.js", "./tt.js", "./reparar.js", "./muestras.json",
-  "./lienzo.js",
-  "./permisos.js",
-  "./instaladas.js",
-  "./instaladas-sesion.js",
-  "./paneles.js",
-  "./registro-sesion.js",
-  "./wisp.js",
-  "./cas-wisp.js",
-  "./deps-coordenada.js",
-  "./red-general.js",
-  "./wisp-puente.js",
-  "./visor-recurso.js",
-  "./launcher.js",
-  "./icons/icon-192.png", "./icons/icon-512.png",
-  "./apkc.wasm", "./wasm_exec.js",
-];
+// La lista única está definida arriba en servidor.js y se inyecta aquí al generar el worker; es el
+// mismo grafo ESM para los dos. Lo que no exista en el árbol de desarrollo se omite al cachear, sin
+// romper la instalación.
+const SHELL = ${JSON.stringify(SHELL, null, 2)};
 
 const SOLO_RED = [
   /^\/android-jar/, /^\/android-stub/, /^\/keystore/, /^\/apk-ejemplo$/, /^\/aab-ejemplo$/,
@@ -295,6 +345,7 @@ if (!fs.existsSync(EJECUTA)) {
   console.error("no hay wasm_exec.js en " + EJECUTA + " (GOROOT mal); con GOROOT= lo señalas tú");
   process.exit(2);
 }
+comprobarShellDeSw();
 
 const servidor = http.createServer((req, res) => {
   // el aislamiento es lo que abre OPFS (createSyncAccessHandle); sin estas dos cabeceras la página

@@ -61,18 +61,28 @@ function compararVersiones(a, b) {
 // OPFS), los keystores ni el proyecto (OPFS no pasa por HTTP). El binario wasm
 // y wasm_exec.js sí se intentan cachear en la instalación; si el host no los sirve, se cachean la
 // primera vez que se usan.
+//
+// MISMA LISTA QUE servidor.js: al arrancar el servidor de desarrollo se comprueba que los dos
+// precachean idéntico (antes cada uno tenía su copia y sw.js se quedó con 29 módulos menos). Incluye
+// el grafo ESM completo: las entradas de index.html (`main.js`, `temas.js` y `offline.js`), todo lo
+// que importan de forma estática o dinámica y la entrada del worker (`hospedador.js` y su
+// `fs-fragmento.js`). Al añadir un módulo nuevo, actualizar SHELL en los dos ficheros.
 const SHELL = [
-  "./", "./index.html", "./style.css", "./main.js", "./offline.js",
-  "./app.js", "./historial.js", "./fusion.js", "./pestana.js", "./vistas.js",
-  "./visor-recurso.js",
-  "./diagnostico.js", "./temas.js", "./vista-previa.js", "./deps.js", "./wisp.js",
-  "./instaladas.js",
-  "./instaladas-sesion.js",
-  "./launcher.js",
-  "./ultima-apk.js",
-  "./wisp-relays.json", "./apkc.wasm", "./wasm_exec.js",
-  "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./apkc.wasm.gz",
-  "./wasm-manifest.json",
+  "./", "./index.html", "./style.css", "./manifest.webmanifest",
+  "./main.js", "./temas.js", "./offline.js",
+  "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
+  "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
+  "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
+  "./fusion.js", "./historial.js", "./hospedador.js", "./idioma.js",
+  "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
+  "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",
+  "./previa-panel.js", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
+  "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
+  "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
+  "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
+  "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
+  "./apkc.wasm.gz", "./wasm-manifest.json",
+  "./icons/icon-192.png", "./icons/icon-512.png",
 ];
 
 const SOLO_RED = [
@@ -106,6 +116,9 @@ self.addEventListener("activate", (evento) => {
       const conservar = new Set([CACHE]);
       if (versiones.length > 1) conservar.add(versiones[versiones.length - 2]);
       return Promise.all(claves.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
+    // `claim()` va dentro de waitUntil: hasta que resuelve, la página puede seguir sin
+    // controlador aunque `navigator.serviceWorker.ready` ya haya resuelto. index.html espera el
+    // `controllerchange` resultante antes de recargar; no recargar antes es lo que fija el aislamiento.
     }).then(() => self.clients.claim())
   );
 });

@@ -51,20 +51,30 @@
     }, 200);
     setTimeout(function () { clearInterval(contador); }, 30000);
     var CLAVE = "apkc-coi-reintento";
+    // Marca alternativa: si el SW no llega a controlar antes del tope, se recarga igual (una sola
+    // vez) pero la segunda carga puede decir por qué sigue sin aislarse, sin volver a recargar.
+    var CLAVE_CONTROL = "apkc-coi-sin-controlador";
+    var TOPE_CONTROL = 5000;
     var yaRecargo = false;
     try { yaRecargo = sessionStorage.getItem(CLAVE) === "1"; } catch (e) { /* */ }
     // No se borra la marca al recargar: es la prueba de que este origen ya pasó por el SW. Si el
-    // navegador no la respetara, el aviso de abajo lo dice en vez de recargar en bucle.
+    // navegador no la respetara, el aviso de abajo lo dice en vez de recargar en bucle. La marca
+    // alternativa sí se limpia cuando el origen ya está aislado: ya no describe este arranque.
     if (crossOriginIsolated) {
+      try { sessionStorage.removeItem(CLAVE_CONTROL); } catch (e) { /* */ }
       document.documentElement.classList.remove("apkc-aislando");
       return;
     }
     if (yaRecargo) {
       document.addEventListener("DOMContentLoaded", function () {
         document.documentElement.classList.remove("apkc-aislando");
+        var sinControl = false;
+        try { sinControl = sessionStorage.getItem(CLAVE_CONTROL) === "1"; } catch (e) { /* */ }
         var aviso = document.createElement("p");
         aviso.className = "sin-js";
-        aviso.textContent = "Este navegador no consiguió aislar el origen (COOP/COEP): apkc necesita crossOriginIsolated para usar OPFS. Prueba con Chromium o sirve la página con esas cabeceras.";
+        aviso.textContent = "Este navegador no consiguió aislar el origen (COOP/COEP): apkc necesita crossOriginIsolated para usar OPFS." +
+          (sinControl ? " El service worker no llegó a controlar la página antes de la recarga." : "") +
+          " Prueba con Chromium o sirve la página con esas cabeceras.";
         document.body.prepend(aviso);
       });
       return;
@@ -83,11 +93,37 @@
         urlSw = politicaSw.createScriptURL(urlSw);
       } catch (e) { /* otra política tomó el nombre: se intenta con la cadena */ }
     }
+    // `ready` solo garantiza que hay un worker activo: `clients.claim()` (sw.js:98-110) puede
+    // terminar después y la página seguir sin controlador. Recargar en ese instante es la carrera
+    // que dejaba la segunda carga sin COOP/COEP. Se espera además `controller`, con un tope para no
+    // quedarse colgado, y se marca aparte si no llega.
+    function esperarControlador() {
+      if (navigator.serviceWorker.controller) return Promise.resolve(true);
+      return new Promise(function (resolver) {
+        var terminado = false;
+        function terminar(conControl) {
+          if (terminado) return;
+          terminado = true;
+          clearTimeout(temporizador);
+          navigator.serviceWorker.removeEventListener("controllerchange", alCambiar);
+          resolver(conControl);
+        }
+        function alCambiar() {
+          if (navigator.serviceWorker.controller) terminar(true);
+        }
+        var temporizador = setTimeout(function () { terminar(false); }, TOPE_CONTROL);
+        navigator.serviceWorker.addEventListener("controllerchange", alCambiar);
+      });
+    }
     navigator.serviceWorker
       .register(urlSw, { scope: "./", updateViaCache: "none" })
       .then(function () { return navigator.serviceWorker.ready; })
-      .then(function () {
-        try { sessionStorage.setItem(CLAVE, "1"); } catch (e) { /* */ }
+      .then(esperarControlador)
+      .then(function (conControlador) {
+        try {
+          sessionStorage.setItem(CLAVE, "1");
+          if (!conControlador) sessionStorage.setItem(CLAVE_CONTROL, "1");
+        } catch (e) { /* */ }
         location.reload();
       })
       .catch(function (e) {
