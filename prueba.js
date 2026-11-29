@@ -2473,7 +2473,7 @@ if (vistaPrevia.textoDeNodo(raizTexto) !== "orientation" ||
     vistaPrevia.textoDeNodo(prestadoTexto) !== "orientation") {
   mal("textoDeNodo dejó de preferir los campos `texto*` (se rompería la pintura)");
 }
-if (!/textoInicialDe\(rect\)/.test(fuentePreviaEstado) ||
+if (!/textoInicialDe\(canvas, rect\)/.test(fuentePreviaEstado) ||
     !/setSelectionRange\(0, campoTexto\.value\.length\)/.test(fuentePreviaEstado)) {
   mal("el campo del emulador no siembra desde el rect ni selecciona todo para sustituir al teclear");
 }
