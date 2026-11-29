@@ -1292,12 +1292,17 @@ export function crearPreviaPanel({
   // El reloj lógico no avanza solo: esta pestaña lo bombea con `--avanzar` mientras el modelo diga
   // que el cronómetro corre. Es un temporizador SOLO de esta ruta viva: el comando `apkc preview`
   // y las pruebas de node siguen siendo deterministas porque nadie más lo enciende. La sesión, el
-  // guion y los clics no se tocan; avanzar no es una interacción del usuario.
+  // guion y los clics no se tocan; avanzar no es una interacción del usuario. Con la pestaña oculta
+  // no se avanza: los temporizadores del navegador se estrangulan y un golpe atrasado movería el
+  // reloj cuando el usuario ya no lo ve. Al volver, el listener de `visibilitychange` reanuda el
+  // bombeo sin cambiar la sesión ni sumar una orden.
   const bombeoReloj = crearBombeoReloj({
     cadencia: LATIDO_RELOJ_MS,
     idSesion: () => idSesion,
     modeloActual: () => modeloActual(),
-    puedeAvanzar: () => !pulsando && !apagado,
+    // `document` no existe en las pruebas de node que construyen el panel: allí la pestaña se
+    // considera siempre visible y el comportamiento es el de antes de este cambio.
+    puedeAvanzar: () => !pulsando && !apagado && (typeof document === "undefined" || !document.hidden),
     ejecutar: async (argv) => {
       await hospedador.cwd(carpeta);
       const r = await hospedador.ejecutar(argv);
@@ -1469,6 +1474,14 @@ export function crearPreviaPanel({
 
   const conDocumento = () => typeof document !== "undefined" && !!document.getElementById;
   const el = (id) => (conDocumento() ? document.getElementById(id) : null);
+
+  // Diagnóstico SOLO de geometría del clic: cuenta cada repintado del emulador (un `pintarModelo`
+  // por lienzo) y cada medición del hit-test (`editableEnPunto` y `oyenteEnPunto`). No toca el
+  // modelo, no mete caché ni cambia lo que se dibuja. Se lee desde CDP con
+  // `Runtime.evaluate({ expression: "window.__geometriaLienzo" })`; para medir un clic se ponen
+  // ambos contadores a 0 justo antes y se vuelven a leer después.
+  const geometriaLienzo = { pintados: 0, hitTests: 0 };
+  if (typeof window !== "undefined") window.__geometriaLienzo = geometriaLienzo;
 
   function fila() { return el("editor-fila"); }
   function marcoPanel() { return el("marco-previa"); }
@@ -4499,6 +4512,7 @@ export function crearPreviaPanel({
     if (bandaAbajo > 0 && y > alto - bandaAbajo) return;
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
     // contenedor que pueda tener listener, igual que en el framework.
+    geometriaLienzo.hitTests++;
     const editable = editableEnPunto(modelo, ancho, alto, x, yVisible, corre);
     if (editable) {
       e.preventDefault();
@@ -4506,6 +4520,7 @@ export function crearPreviaPanel({
       return;
     }
     cerrarCampoTexto();
+    geometriaLienzo.hitTests++;
     const nodo = oyenteEnPunto(modelo, ancho, alto, x, yVisible, corre);
     if (!nodo) return;
     e.preventDefault();
@@ -4794,6 +4809,7 @@ export function crearPreviaPanel({
         detalleEmulador(motivo || MENSAJE_SIN_MODELO);
         continue;
       }
+      geometriaLienzo.pintados++;
       const pintado = pintarModelo(canvas, modelo, { desplazamiento: desplazamientoDe(canvas) });
       // El desplazamiento se publica en el lienzo para que una sonda CDP pueda medirlo sin leer
       // estado interno; el hit-test de abajo usa el MISMO número que acaba de pintar.
@@ -6897,6 +6913,13 @@ export function crearPreviaPanel({
     const separador = el("separador-previa");
     if (!marco || !separador) return false;
     iniciado = true;
+    // La pestaña oculta ya no mueve el reloj (`puedeAvanzar` mira `document.hidden`). Al volver se
+    // rearma el bombeo; `programar()` respeta el temporizador pendiente, así que no se duplica el
+    // pulso aunque la orden anterior siga en vuelo. `iniciado` evita registrar dos listeners.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      bombeoReloj.arrancar();
+    });
     querida.ancho = anchoValido(leerClave(CLAVE_ANCHO, ANCHO_POR_DEFECTO), ANCHO_MINIMO, ANCHO_MAXIMO);
     querida.alto = numeroOpcional(leerClave(CLAVE_ALTO, ""), ALTO_MINIMO, ALTO_MINIMO * 8);
     querida.arriba = numeroOpcional(leerClave(CLAVE_ARRIBA, "0"), 0, ALTO_MINIMO * 8) || 0;
