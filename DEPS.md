@@ -259,8 +259,12 @@ globalThis.apkcWispCargarCAs({ pem, huella }) =>
   el relay.
 - El bundle **nunca** llega **del** relay: un bundle ajeno convertiría al relay en una CA capaz de
   firmar cualquier host. La página no descarga CAs de ninguna URL y rechaza un nombre con esquema
-  (`https://…`) antes de leer el fichero. En el núcleo en reposo el PEM propio viaja en la petición
-  `wisp-get` y se fija con `CargarCAsPEMFijadas` antes de tocar la red; el relay solo transporta.
+  (`https://…`) antes de leer el fichero. En el núcleo en reposo el PEM **no** se manda dentro de
+  `go.env` ni viaja como argumento de `wisp-get`: hay un tope de 8 KiB en `go.env` y, si el bundle no
+  cabe, `wisp.js:507-523` falla en cerrado con aviso y no dispara `wisp-get` ni abre ningún relay.
+  La red general (`red-general.js:178-194`, §406) escribe el bundle en OPFS y entrega
+  `ruta_cas: "/sdk/cas-wisp.pem"` en `APKC_WISP_REQ`, con su huella, para que el núcleo lo fije con
+  `CargarCAsPEMFijadas` antes de tocar la red; el relay solo transporta.
 
 **Qué queda y qué no.** El puente ya está implementado de punta a punta en el código: el registro
 en `init()` con build tag `js && wasm`, el framing y el TLS en `apkc/`, la doble validación del
