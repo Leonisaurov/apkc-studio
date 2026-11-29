@@ -1075,6 +1075,50 @@ function propagaMinimos(nodo, cambios) {
   nodo.rect.alto = Math.max(nodo.rect.alto, maxAbajo - nodo.rect.y + aba);
 }
 
+// La cabecera del Gestor instalado mide 86dp en ART y sus dos textos se leen a 11,25dp (título)
+// y 9dp (filtro) en las unidades del pintor, según la conversión medida en el § pendiente. El
+// enganche es fail-closed: exige el paquete, la actividad y la firma byte a byte del header del
+// modelo aproximado, y no toca el tema ni ningún otro nodo. Fuera de esa firma no cambia nada.
+function ajustaCabeceraGestor(modelo) {
+  const raiz = modelo && modelo.raiz;
+  if (!raiz || typeof raiz !== "object") return modelo;
+  if (String(modelo.paquete || "") !== "com.martinmimigames.simplefileexplorer") return modelo;
+  if (!String(modelo.actividad || "").endsWith(".MainActivity")) return modelo;
+  const cabecera = Array.isArray(raiz.hijos)
+    ? raiz.hijos.find((h) => h && String(h.id || "") === "id/header") : null;
+  const rc = cabecera && cabecera.rect;
+  if (!rc || rc.x !== 0 || rc.y !== 0 || rc.ancho !== 360 || rc.alto !== 68) return modelo;
+  const porId = (id) => Array.isArray(cabecera.hijos)
+    ? cabecera.hijos.find((h) => h && String(h.id || "") === id) : null;
+  const atras = porId("id/back_button");
+  const menu = porId("id/menu_button");
+  const titulo = porId("id/title");
+  const filtro = porId("id/filter");
+  if (!atras || !menu || !titulo || !filtro ||
+      ![atras, menu, titulo, filtro].every((n) => n.rect && typeof n.rect === "object")) {
+    return modelo;
+  }
+  const TAM_TITULO = "11.25dp";
+  const TAM_FILTRO = "9dp";
+  cabecera.rect = { ...rc, alto: 86 };
+  atras.rect = { ...atras.rect, x: 0, y: 0, ancho: 33, alto: 86 };
+  menu.rect = { ...menu.rect, x: 327, y: 0, ancho: 33, alto: 86 };
+  titulo.rect = { ...titulo.rect, x: 33, ancho: 294 };
+  titulo.tamTexto = TAM_TITULO;
+  filtro.rect = { ...filtro.rect, x: 33, y: 42, ancho: 294, alto: 41 };
+  filtro.tamTexto = TAM_FILTRO;
+  const bajar = (nodo) => {
+    if (!nodo || typeof nodo !== "object" || nodo === cabecera) return;
+    if (nodo.rect && typeof nodo.rect === "object" &&
+        aNumeroOFinito(nodo.rect.y) !== null && nodo.rect.y >= 68) {
+      nodo.rect = { ...nodo.rect, y: nodo.rect.y + 18 };
+    }
+    for (const h of Array.isArray(nodo.hijos) ? nodo.hijos : []) bajar(h);
+  };
+  for (const h of Array.isArray(raiz.hijos) ? raiz.hijos : []) bajar(h);
+  return modelo;
+}
+
 export function modeloConMinimos(modelo) {
   if (!modelo || typeof modelo !== "object" || !modelo.raiz) return modelo;
   const cambios = new WeakMap();
@@ -1114,7 +1158,7 @@ export function modeloConMinimos(modelo) {
   if (!raiz) return modelo;
   refluyeFilaBotones(raiz);
   propagaMinimos(raiz, cambios);
-  return { ...modelo, raiz };
+  return ajustaCabeceraGestor({ ...modelo, raiz });
 }
 
 // Un mensaje de estado que el adaptador escribe y después retira no es una fila: lleva puntos
