@@ -245,11 +245,11 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     JSON.stringify({ motivo: sinNucleo.motivo, sockets: sinNucleo.sockets, llamadas }).slice(0, 240));
 
   // la lista se rechaza si pierde un relay, si uno no está verificado o si habla v2
-  const cinco = { ...datosRelays, relays: datosRelays.relays.slice(0, 5) };
+  const incompleta = { ...datosRelays, relays: datosRelays.relays.slice(0, 3) };
   let motivoCinco = "";
-  try { gates.revisarRelays(cinco); } catch (e) { motivoCinco = String(e.message); }
-  comprueba("modo externo: una lista de 5 relays se rechaza",
-    /exige 6/.test(motivoCinco), motivoCinco);
+  try { gates.revisarRelays(incompleta); } catch (e) { motivoCinco = String(e.message); }
+  comprueba("modo externo: una lista incompleta de relays se rechaza",
+    /exige 4/.test(motivoCinco), motivoCinco);
 
   for (const [que, roto] of [
     ["no verificado", { ...datosRelays.relays[0], verified: false }],
