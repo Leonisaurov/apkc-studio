@@ -451,13 +451,14 @@ export function crearFs(carpeta) {
       // mover el subtree entero: apkc publica un cubo con rename, y dejar ficheros detrás es
       // un build a medias
       const hijos = [...raiz.entries()].filter(([k]) => k === de || k.startsWith(de + "/"));
+      const creados = [];
+      // DISCO PRIMERO. La memoria no se toca hasta que el espejo del destino y el borrado del
+      // origen hayan terminado: antes se movía `raiz` primero y, si `borrarOPFS` fallaba, se
+      // avisaba de error pero la memoria ya decía el nombre nuevo y el viejo resurgía al recargar.
       try {
         for (const [k, v] of hijos) {
-          raiz.delete(k);
-          const nuevo = hasta + k.slice(de.length);
-          raiz.set(nuevo, v);
-          v.calle = nuevo;
           if (!v.dir) {
+            const nuevo = hasta + k.slice(de.length);
             // el contenido ya está escrito en el sitio viejo; el nombre nuevo lo abre otra
             // sesión, así que se espeja aquí y se borra el anterior. El handle se cierra en
             // `finally`: si `write`/`flush` lanza, dejarlo abierto bloquea la pestaña.
@@ -466,16 +467,31 @@ export function crearFs(carpeta) {
               const fh = await ficheroOPFS(nuevo, true);
               sh = await fh.createSyncAccessHandle();
               sh.write(v.data, { at: 0 }); sh.truncate(v.data.length); sh.flush();
+              creados.push(nuevo);
             } finally {
               if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
             }
-            v.acceso = null;
             await borrarOPFS(k);   // await: sin él el nombre viejo resurgía al recargar
           }
         }
         if (n.dir) await borrarOPFS(de + "/");
-        llamar(cb)(null);
-      } catch (e) { llamar(cb)(e); }
+      } catch (e) {
+        // Se aborta SIN tocar `raiz`. Se retiran del disco los destinos que ya se hubieran
+        // espejado para no dejar un montón a medias con dos nombres vivos al recargar.
+        for (const nuevo of creados) {
+          try { await borrarOPFS(nuevo); } catch (e2) { /* ya se avisó del fallo principal */ }
+        }
+        return void llamar(cb)(e);
+      }
+      // MEMORIA SOLO TRAS EL ÉXITO EN DISCO.
+      for (const [k, v] of hijos) {
+        raiz.delete(k);
+        const nuevo = hasta + k.slice(de.length);
+        raiz.set(nuevo, v);
+        v.calle = nuevo;
+        if (!v.dir) v.acceso = null;
+      }
+      llamar(cb)(null);
     },
 
     ftruncate(fd, largo, cb) {

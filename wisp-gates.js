@@ -89,9 +89,10 @@ export function clasificarUrls(urls, { puerto, hostsPermitidos = [] } = {}) {
     try { analizada = new URL(texto); } catch (e) { analizada = null; }
     if (analizada) {
       const host = analizada.host.toLowerCase();
-      // Una entrada con esquema (la lista de relays) exige el MISMO esquema: un `http://`
-      // al host de un relay `wss://` no cuenta como local. Las entradas de host suelto siguen
-      // valiendo para el propio origen del sitio, que no trae esquema en la lista.
+      // Una entrada con esquema (los relays del JSON y el relay propio consentido) exige el
+      // MISMO esquema: un `http://` al host de un relay `wss://` no cuenta como local. El
+      // fallback de host suelto queda SOLO para el propio origen del sitio, que se pasa sin
+      // esquema desde `prueba-sitio.js`; nunca para una entrada consentida con wss://.
       const conEsquema = analizada.protocol.toLowerCase() + "//" + host;
       if (permitidos.has(conEsquema) || permitidos.has(host)) { locales.push(texto); continue; }
     }

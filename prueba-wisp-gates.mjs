@@ -150,6 +150,19 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     conConsent.locales.length === 1 && conConsent.ajenas.length === 0,
     "locales: " + conConsent.locales.join(", "));
 
+  // Hallazgo CONFIRMADO (crítico modo B): la entrada consentida se emitía como host suelto y
+  // `clasificarUrls` aceptaba otro esquema sobre ese mismo host. Se falsifica el input exacto.
+  const propio = hostsPermitidos({ urlPropia: URL_PROPIA, consentimiento: true });
+  const degrade = gates.clasificarUrls(["http://wisp.dolci-vita.link/x"],
+    { puerto: PUERTO, hostsPermitidos: propio });
+  comprueba("relay propio: la entrada consentida lleva esquema wss://",
+    propio.length === 1 && propio[0] === "wss://wisp.dolci-vita.link", JSON.stringify(propio));
+  comprueba("relay propio: http:// al host consentido para wss:// sigue siendo ajeno",
+    degrade.locales.length === 0 && degrade.ajenas.length === 1 &&
+      degrade.ajenas[0] === "http://wisp.dolci-vita.link/x", JSON.stringify(degrade));
+  console.log("  salida falsificación esquema: propio=" + JSON.stringify(propio) +
+    " | http-con-propio=" + JSON.stringify(degrade));
+
   // Un host parecido y una URL http:// no se cuelan en la lista del host declarado.
   const parecido = clasifica({ APKC_WISP_URL_PROPIA: URL_PROPIA, APKC_WISP_CONSENTIMIENTO: "1" },
     "wss://wisp.dolci-vita.link.ejemplo.invalid/wisp/");

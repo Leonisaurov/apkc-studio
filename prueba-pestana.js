@@ -6966,6 +6966,10 @@ async function conductor() {
     console.log("  aviso: lista blanca ampliada por entorno a " + hostsExternos.join(", ") +
       " (solo con consentimiento declarado: el gate ya no los cuenta como ajenos)");
   }
+  // «Cero fuera del origen» solo es una medición si el gate VIO tráfico: si CDP no entregó
+  // peticiones, el veredicto sería un verde vacío. Cuenta como fallo, no como aviso.
+  comprueba("gate de red: la pestaña pidió recursos del propio origen", peticiones.length > 0,
+    peticiones.length + " peticiones vistas");
   const observadas = peticiones.concat(webSockets);
   const { ajenas } = gates.clasificarUrls(observadas, { puerto: PUERTO, hostsPermitidos: hostsExternos });
   comprueba("la pestaña no pide nada fuera de su origen (" + peticiones.length + " peticiones, " +
