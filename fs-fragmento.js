@@ -168,6 +168,21 @@ export function crearFs(carpeta) {
     } catch (e) { return false; }
   }
 
+  // Escribir bytes en una ruta de OPFS abriendo y cerrando el handle exclusivo. La usa `rename`
+  // tanto para espejar el destino como para RESTAURAR el origen si el borrado falla a mitad.
+  async function escribirBytesOPFS(a, bytes) {
+    const fh = await ficheroOPFS(a, true);
+    let sh = null;
+    try {
+      sh = await fh.createSyncAccessHandle();
+      sh.write(bytes, { at: 0 });
+      sh.truncate(bytes.length);
+      sh.flush();
+    } finally {
+      if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
+    }
+  }
+
   // los flujos reales viven fuera del árbol: sin esto la salida de apkc se pierde en un
   // EBADF mudo y parece que el programa calla cuando es el hospedador el que calla
   const flujo = (n) => ({
@@ -451,35 +466,37 @@ export function crearFs(carpeta) {
       // mover el subtree entero: apkc publica un cubo con rename, y dejar ficheros detrás es
       // un build a medias
       const hijos = [...raiz.entries()].filter(([k]) => k === de || k.startsWith(de + "/"));
-      const creados = [];
-      // DISCO PRIMERO. La memoria no se toca hasta que el espejo del destino y el borrado del
-      // origen hayan terminado: antes se movía `raiz` primero y, si `borrarOPFS` fallaba, se
-      // avisaba de error pero la memoria ya decía el nombre nuevo y el viejo resurgía al recargar.
+      const creados = [];    // destinos ya escritos en disco
+      const borrados = [];   // { origen, bytes } de los ficheros ya quitados del disco
+      // ORDEN ESTRICTO: (1) escribir TODOS los destinos, (2) borrar los orígenes y su
+      // directorio, (3) mover la memoria. Si (2) falla a mitad, se restaura cada origen desde
+      // sus bytes ANTES de retirar los destinos: dejar el fichero borrado y el espejo retirado
+      // era un fallo silencioso con cero bytes a ambos lados.
       try {
         for (const [k, v] of hijos) {
-          if (!v.dir) {
-            const nuevo = hasta + k.slice(de.length);
-            // el contenido ya está escrito en el sitio viejo; el nombre nuevo lo abre otra
-            // sesión, así que se espeja aquí y se borra el anterior. El handle se cierra en
-            // `finally`: si `write`/`flush` lanza, dejarlo abierto bloquea la pestaña.
-            let sh = null;
-            try {
-              const fh = await ficheroOPFS(nuevo, true);
-              sh = await fh.createSyncAccessHandle();
-              sh.write(v.data, { at: 0 }); sh.truncate(v.data.length); sh.flush();
-              creados.push(nuevo);
-            } finally {
-              if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
-            }
-            await borrarOPFS(k);   // await: sin él el nombre viejo resurgía al recargar
-          }
+          if (v.dir) continue;
+          const nuevo = hasta + k.slice(de.length);
+          await escribirBytesOPFS(nuevo, v.data);
+          creados.push(nuevo);
+        }
+        for (const [k, v] of hijos) {
+          if (v.dir) continue;
+          await borrarOPFS(k);
+          borrados.push({ origen: k, bytes: v.data });
         }
         if (n.dir) await borrarOPFS(de + "/");
       } catch (e) {
-        // Se aborta SIN tocar `raiz`. Se retiran del disco los destinos que ya se hubieran
-        // espejado para no dejar un montón a medias con dos nombres vivos al recargar.
-        for (const nuevo of creados) {
-          try { await borrarOPFS(nuevo); } catch (e2) { /* ya se avisó del fallo principal */ }
+        // La memoria no se tocó, así que sigue anunciando los orígenes. El disco tiene que
+        // coincidir: se vuelven a escribir los ficheros que ya se hubieran borrado.
+        let restaurados = 0;
+        for (const { origen, bytes } of borrados) {
+          try { await escribirBytesOPFS(origen, bytes); restaurados++; }
+          catch (e2) { /* no se retira su destino: al menos ahí siguen los bytes */ }
+        }
+        if (restaurados === borrados.length) {
+          for (const nuevo of creados) {
+            try { await borrarOPFS(nuevo); } catch (e2) { /* se conserva el espejo */ }
+          }
         }
         return void llamar(cb)(e);
       }
