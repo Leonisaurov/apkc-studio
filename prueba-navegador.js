@@ -1217,7 +1217,10 @@ const conductor = `(async () => {
   r.temaAparatoMedia = botonMedio ? {
     caja: [botonMedio.ancho, botonMedio.alto],
     esquina: pixelMedia(cajaEsperada.x + 3, cajaEsperada.y + 3),
-    centro: pixelMedia(cajaEsperada.x + cajaEsperada.ancho / 2,
+    // El centro de la franja inferior cae sobre el glifo con algunas fuentes del runner (gris
+    // 93,95,101 en vez de 214,215,215). Se muestrea el relleno de la esquina inferior derecha,
+    // lejos del texto centrado, que es lo que la aserción quiere comprobar.
+    rebajo: pixelMedia(cajaEsperada.x + cajaEsperada.ancho - 3,
       cajaEsperada.y + cajaEsperada.alto - 3),
     fuera: pixelMedia(cajaEsperada.x + 3, cajaEsperada.y + cajaEsperada.alto + 3),
   } : { falta: true };
@@ -1478,7 +1481,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     // ART no respeta en el aparato medido.
     comprueba(tm.caja && tm.caja.join(",") === "44,20" &&
       pixelCercano(tm.esquina, [214, 215, 215]) &&
-      pixelCercano(tm.centro, [214, 215, 215]) &&
+      pixelCercano(tm.rebajo, [214, 215, 215]) &&
       pixelCercano(tm.fuera, [255, 255, 255]),
       "a media pantalla el botón no mide 44x20, no pinta el gris en su relleno o el blanco bajo " +
       "su borde: " + JSON.stringify(tm));
