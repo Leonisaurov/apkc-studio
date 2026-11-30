@@ -580,7 +580,13 @@ self.onmessage = async (evento) => {
     if (m.tipo === "cwd") {               // apkc build no recibe ruta: trabaja donde esté el proceso
       // Por la COLA, no en directo: un `cwd` que llegue mientras corre un `ejecutar` cambiaría
       // `process.cwd()` a mitad del comando y el build trabajaría en el directorio equivocado.
-      const r = await enCola(() => {
+      // OJO: la tarea de la cola DEBE devolver una promesa. `descolocar` hace `tarea().then(...)`
+      // sin comprobarlo: una función síncrona devolvía un objeto plano, `.then` lanzaba TypeError,
+      // el catch de `onmessage` respondía error pero `ocupado` se quedaba en true para siempre y
+      // todos los comandos siguientes (el `preview` de una apk soltada, el build del Menú, el hot
+      // swap) fenecían en el vigilante de 20 s. `async` lo arregla sin tocar la intención de la
+      // cola: el cwd sigue entrando detrás de cualquier ejecutar que ya corra.
+      const r = await enCola(async () => {
         try { sistema.chdir(m.ruta); return { ok: true, ruta: sistema.cwd() }; }
         catch (e) { return { ok: false, error: String(e && e.message || e) }; }
       });

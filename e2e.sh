@@ -390,7 +390,9 @@ variancia() { # $1 nombre, $2 kotlin (0/1)
   cd "$proyecto"
 
   if [ "$kotlin" = 1 ]; then
-    stdlib=$(find "$SDK" ~/Develop -name 'kotlin-stdlib-1*.jar' -o -name 'kotlin-stdlib-2*.jar' 2>/dev/null | head -1)
+    # el espejo que fija el gate no trae la stdlib: se busca también en el SDK real del escritorio.
+    # Sin ella la variante kotlin falla fail-closed, que es lo que queremos si no aparece por ningún sitio.
+    stdlib=$(find "$SDK" ~/Develop "$HOME/opt/android-sdk" -name 'kotlin-stdlib-1*.jar' -o -name 'kotlin-stdlib-2*.jar' 2>/dev/null | head -1)
     if [ -z "$stdlib" ]; then falla "$nombre: sin kotlin-stdlib por ningún sitio, la variante no puede compilar"; return; fi
     cp "$stdlib" jar/
   fi
