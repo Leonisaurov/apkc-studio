@@ -24,18 +24,18 @@ No se copia ninguna pieza de VS Code ni se carga ningún editor de terceros.
 
 ```text
 +--------------------------------------------------------------------------+
-| barra de titulo: semaforo, "apkc studio - Mi app", "sin conexion"        |
+| barra de título: semáforo, "apkc studio - Mi app", "sin conexión"        |
 +------+-------------------+-----------------------------------------------+
 | act. | EXPLORADOR        | pestanas de vista: Inicio | Editor | Vista    |
 |      | COM.MI.APP        +-----------------------------------------------+
-|      | arbol del         | fichero  [Guardar] [Archivo v] [Compilar]     |
+|      | árbol del         | fichero  [Guardar] [Archivo v] [Compilar]     |
 |      | proyecto          +-----------------------------------------------+
 |      |                   | numeros | editor (textarea + pre resaltado)   |
 |      |                   +-----------------------------------------------+
 |      |                   | Consola | Historial | Compilar | Firmar       |
 |      |                   |         (cerrada hasta que hace falta)         |
 +------+-------------------+-----------------------------------------------+
-| barra de estado: main | Editor | ultimo codigo - | apkc.wasm | OPFS      |
+| barra de estado: main | Editor | último código - | apkc.wasm | OPFS      |
 +--------------------------------------------------------------------------+
 ```
 
@@ -50,9 +50,9 @@ se abre, el editor se encoge y conserva su propio scroll.
 
 ## Vistas
 
-`vistas.js` es el unico fichero que decide que vista se ve:
+`vistas.js` es el único fichero que decide qué vista se ve:
 
-- `mostrar(vista)` activa la seccion `#crear`, `#pestana` o `#vista`, marca el boton de la barra
+- `mostrar(vista)` activa la sección `#crear`, `#pestana` o `#vista`, marca el botón de la barra
   de actividad y la pestana de vista, escribe `document.body.dataset.vista`, cambia
   `#vistas.modo-editor` y actualiza `#estado-general`.
 - Los botones `[data-vista]` de la barra de actividad y las pestanas `.pestana-vista` comparten
@@ -708,7 +708,7 @@ y el editor la traduce a UTF-16 y a píxeles como la de `apkc`.
 
 ## Explorador
 
-El arbol vive en la barra lateral, no dentro del area de codigo:
+El árbol vive en la barra lateral, no dentro del área de código:
 
 ```html
 <aside class="lateral">
@@ -731,7 +731,7 @@ directorios y despues los ficheros por `localeCompare`. Cada fila es un `<a>` co
 | Atributo | Para que sirve |
 | --- | --- |
 | `data-ruta` | ruta completa; `prueba-crear.js` la usa para comprobar el package y el icono |
-| `title` | ruta relativa, para verla al pasar el raton |
+| `title` | ruta relativa, para verla al pasar el ratón |
 | `style.paddingLeft` | `8 + profundidad * 12` px; es la jerarquia visual |
 | `class="dir"` / `class="archivo"` | icono y color |
 | `class="activo"` | fila del fichero abierto |
@@ -772,9 +772,9 @@ ratón o lápiz las filas son `draggable` y las carpetas aceptan el `drop`; en t
 arrastre nativo choca con el menú de mantener pulsado— se usa **Mover a…**, que pide la carpeta
 destino y la valida contra el árbol real.
 
-Si `/proyecto` esta vacio, el arbol pinta un estado vacio con un enlace a Inicio. Si OPFS no esta
-disponible (por ejemplo, `http` sin COOP/COEP), `refrescarArbol()` captura el error y deja el estado vacio en
-vez de reventar la pagina. `#recargar-arbol` vuelve a pedir el arbol sin recargar la pagina.
+Si `/proyecto` está vacío, el árbol pinta un estado vacío con un enlace a Inicio. Si OPFS no está
+disponible (por ejemplo, `http` sin COOP/COEP), `refrescarArbol()` captura el error y deja el estado vacío en
+vez de reventar la página. `#recargar-arbol` vuelve a pedir el árbol sin recargar la página.
 
 ## Barra del fichero
 
@@ -907,7 +907,7 @@ instalación e intenta cachear `apkc.wasm`/`wasm_exec.js`; si fallan, los cachea
 keystores ni OPFS. Las respuestas cacheadas conservan COOP/COEP, así que una recarga offline sigue
 siendo `crossOriginIsolated`. `prueba-pestana.js` comprueba la recarga con la red emulada apagada.
 
-## El editor de codigo
+## El editor de código
 
 La pieza central son tres capas superpuestas:
 
@@ -921,13 +921,13 @@ La pieza central son tres capas superpuestas:
 </div>
 ```
 
-- `#codigo` es el unico elemento editable. Tiene el texto transparente
+- `#codigo` es el único elemento editable. Tiene el texto transparente
   (`color: transparent; -webkit-text-fill-color: transparent`) y el cursor visible
   (`caret-color: #fff`). El texto real lo pinta `#resalto` debajo.
-- `#resalto` recibe el HTML de `resaltar()`. Es `pointer-events: none` para que el raton siga
+- `#resalto` recibe el HTML de `resaltar()`. Es `pointer-events: none` para que el ratón siga
   llegando al textarea.
 - `#numeros` pinta la columna de numeros. Su ancho se calcula en `EDITOR.numeros()` como
-  `calc(Nch + 18px)`, donde `N` crece con el numero de lineas y 18 px son los paddings.
+  `calc(Nch + 18px)`, donde `N` crece con el número de líneas y 18 px son los paddings.
 
 Las dos capas comparten las métricas (`font`, `line-height`, `padding`, `tab-size` y
 `white-space: pre`). `EDITOR.sincronizar()` copia `scrollTop` y `scrollLeft` del textarea a
@@ -1015,10 +1015,12 @@ plano no toca Tab.
   la de `android.*`. La lista se corta en 50 opciones y lo dice. `Tab` con la lista vacía (solo el
   aviso del jar) sigue siendo la sangría del editor.
 
-### Autocompletado
+### Autocompletado: de dónde salen las sugerencias
 
-`autocompletado.js` abre una lista con lo que se puede escribir tras un punto, sin red y sin
-dependencias. Los datos salen de dos sitios que ya están en el propio origen:
+Esta sección complementa la anterior con el ORIGEN de los datos y sus ids; el comportamiento de
+teclado y los dos contextos (`.java` y `.xml`) están descritos arriba. `autocompletado.js` abre la
+lista al teclear y también con `Ctrl+Espacio`, sin red y sin dependencias. Los datos salen de dos
+sitios que ya están en el propio origen:
 
 - **el proyecto**: `res/` (los nombres de fichero dan `R.layout`, `R.drawable`…; los `<string>`,
   `<color>`, `<style>`… de `res/values` y los `@+id/` de los layouts dan los nombres) y la
@@ -1044,9 +1046,10 @@ nombres, la ruta de la clase o el descriptor). `window.AUTOCOMPLETADO` expone `r
 `recursos()`, `cargarJar()`, `medida()` y `textoSinJar()` para las pruebas por CDP y la consola de desarrollo; no
 es la fuente de verdad del módulo.
 
-Teclado: `Ctrl+Espacio` abre la lista; `↑`/`↓` recorren, `Tab`/`Enter` aceptan (el cambio pasa por
-`EDITOR.cambiar`, así que entra en el deshacer) y `Esc` cierra sin tocar el texto. Con la lista
-abierta, las demás teclas pasan de largo: `Ctrl+Mayús+P` abre la paleta y `Ctrl+G` pide la línea.
+Teclado: la lista se abre al teclear y con `Ctrl+Espacio`; `↑`/`↓` recorren, `Tab`/`Enter` aceptan
+(el cambio pasa por `EDITOR.cambiar`, así que entra en el deshacer) y `Esc` cierra sin tocar el
+texto. Con la lista abierta, `Tab` no indenta y las demás teclas pasan de largo: `Ctrl+Mayús+P`
+abre la paleta y `Ctrl+G` pide la línea.
 El detector de contexto, el lector del zip y el del `.class` están en `autocompletado-datos.js`, que
 es puro y se prueba en `prueba.js`.
 
@@ -1305,23 +1308,27 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
 - **El render es el modelo de `apkc preview`, no la app ejecutándose.** La consola muestra lo que
   el intérprete capturó en `onCreate` y en los clics registrados; no es un `logcat` ni hay hilos,
   JNI ni excepciones fuera del subconjunto que el intérprete resuelve.
-- **Sin buscar ni reemplazar.** `Ctrl+F` es el del navegador, no el del editor.
+- **La búsqueda y el reemplazo son del editor.** `Ctrl+F`/`Ctrl+H` abren `#buscar-barra`,
+  `Enter`/`Shift+Enter` recorren las coincidencias, `Esc` la cierra y reemplazar usa
+  `EDITOR.cambiar()` para no perder el undo tree; `Ctrl+G` pide una línea con `irALinea()`.
 - **Sin cortar y pegar ni arrastrar en táctil.** Con ratón o lápiz hay arrastrar y soltar entre
   carpetas; en táctil, el menú de la fila ofrece **Mover a…**. Tampoco hay arrastrar y soltar para
   subir archivos: se suben con el botón del explorador o el menú de la carpeta.
-- **Sin autosave.** El guardado es explicito (`Ctrl+S` o el boton).
-- **Sin plegado de codigo, minimapa, multicursor ni diff.**
-- **El autocompletado no es un LSP.** Completa recursos y nombres de clases/métodos del
-  `android.jar`; no conoce el tipo de una variable local (para `View` hay que escribir la
-  clase, no la variable) ni los campos, y no completa dentro de un bloque `/* … */`.
-- **El resaltado es lexico.** No entiende de tipos, scopes ni errores; no sustituye a un LSP.
-- **La indentacion automatica solo mira `{`.** No conoce `switch`, `try` ni el estilo de cada
+- **Sin autosave.** El guardado es explícito (`Ctrl+S` o el botón).
+- **Sin plegado de código, minimapa, multicursor ni diff.**
+- **El autocompletado no es un LSP.** Completa recursos y nombres de clases y métodos del
+  `android.jar` y sí conoce el tipo de una variable local, un parámetro o un campo declarado en el
+  propio buffer (`TextView v = null; v.` ofrece los métodos de `TextView`). No adivina el tipo
+  heredado de una superclase ni el que solo existe en otro fichero, y no completa dentro de un
+  bloque `/* … */`.
+- **El resaltado es léxico.** No entiende de tipos, scopes ni errores; no sustituye a un LSP.
+- **La indentación automática solo mira `{`.** No conoce `switch`, `try` ni el estilo de cada
   fichero.
-- **No edita binarios ni imágenes.** Un PNG del arbol se abre en el visor de solo lectura; el
+- **No edita binarios ni imágenes.** Un PNG del árbol se abre en el visor de solo lectura; el
   contenido del editor se decodifica como UTF-8 solo para texto. El visor no tiene propiedades
   editables y no dibuja `<vector>` ni capas de `<layer-list>`/`<selector>`: los anuncia como sin
   interpretar.
-- **La consola no es redimensionable con el raton.** Su alto lo fija el CSS (34vh, 42vh en movil).
+- **La consola no es redimensionable con el ratón.** Su alto lo fija el CSS (34vh, 42vh en móvil).
 - **El editor recarga de OPFS, no autosalva.** Al recargar vuelven las pestañas y la activa; un
   cambio sin guardar queda como rama del undo tree, pero el editor muestra el texto del disco.
   `beforeunload` avisa antes.

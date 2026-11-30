@@ -8,6 +8,13 @@
 
 set -eu
 
+# La cuenta de fallos y sus dos funciones van ANTES de cualquier uso: más abajo hay ramas que
+# fallan ya durante la generación del keystore y del .aab, y `falla` definida más tarde daría
+# «command not found» justo en el camino que quería avisar.
+FALLOS=0
+avisa() { printf '  %s\n' "$*"; }
+falla() { FALLOS=$((FALLOS + 1)); avisa "FALLO: $*"; }
+
 # En Termux, tcr limita CPU y memoria; en un runner Linux se ejecuta directo. TCR="" fuerza la
 # ejecución directa y TCR=<ruta> elige un ejecutor concreto (es lo que pide docs/plan.md, E1).
 if [ -n "${TCR:-}" ]; then
@@ -38,14 +45,21 @@ BUILD_TOOLS=$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)
 # contra el SDK dentro de chromium, así que la prueba puede pedir el apk entero del navegador
 ANDROID_JAR=${ANDROID_JAR:-$(ls -d "$SDK"/platforms/*/android.jar 2>/dev/null | sort -V | tail -1)}
 ZIPCHECK="${APKC_HARNESS:-$HOME/Develop/Go/apkc-harness}/zipcheck.py"
-# El oráculo de zip vive en el repo del harness. En un runner que no lo tenga (CI) se omite con
-# aviso, no se finge que pasó: las demás comprobaciones siguen siendo obligatorias.
+# El oráculo de zip vive en el repo del harness. Su ausencia NO es un «no aplica»: sin él las
+# siete comprobaciones de zip se daban por buenas y el gate decía «todo en orden». Ahora se cuenta
+# como fallo y `zipcheck` devuelve fallo, fail-closed (quien fije APKC_HARNESS lo tiene).
 if [ ! -f "$ZIPCHECK" ]; then
-  echo "  (sin zipcheck.py en $ZIPCHECK: se omite ese oráculo)"
+  falta_el_zipcheck=$ZIPCHECK
   ZIPCHECK=""
+  falla "falta zipcheck.py en $falta_el_zipcheck: el oráculo de zip no puede correr"
 fi
-zipcheck() { [ -n "$ZIPCHECK" ] || return 0; python3 "$ZIPCHECK" "$@"; }
-FALLOS=0
+zipcheck() {
+  if [ -z "$ZIPCHECK" ]; then
+    avisa "zipcheck.py no disponible: no se puede comprobar el zip"
+    return 1
+  fi
+  python3 "$ZIPCHECK" "$@"
+}
 
 # El keystore de release de la prueba: se genera uno de usar y tirar con keytool, con contraseña
 # y alias conocidos, porque una clave de verdad no se versiona ni se mete en una prueba. Es el
@@ -80,17 +94,18 @@ printf 'dex' >"$TMP/studio-aab-src/base/dex/classes.dex"
   BundleConfig.pb base/dex/classes.dex base/manifest/AndroidManifest.xml) ||
   falla "no se pudo crear el .aab de la prueba"
 
-avisa() { printf '  %s\n' "$*"; }
-falla() { FALLOS=$((FALLOS + 1)); avisa "FALLO: $*"; }
-
-# Un único preflight para las cuatro ramas de omisión que permitían decir «todo en orden» sin
-# pestaña. Con EXIGIR_PESTANA=0 se conserva el comportamiento antiguo para corridas parciales.
+# Un único preflight para las ramas de omisión que permitían decir «todo en orden» sin pestaña.
+# Con EXIGIR_PESTANA=0 se conserva el comportamiento antiguo para corridas parciales, pero se
+# dice explícitamente para que nadie confunda la corrida parcial con el gate completo.
 EXIGIR_PESTANA=${EXIGIR_PESTANA:-1}
 # Solo se toma aquí el valor del entorno: con PREFIX nuevo el apk aún no existe y se busca
 # después de sembrar y compilar los fixtures, justo antes del preflight.
 APK_FIXTURE=${APK_FIXTURE:-}
 preflight_pestana() {
-  [ "$EXIGIR_PESTANA" = 1 ] || return 0
+  if [ "$EXIGIR_PESTANA" != 1 ]; then
+    avisa "EXIGIR_PESTANA=0: la pestaña NO se exige; esta corrida no verifica el navegador"
+    return 0
+  fi
   faltan=""
   [ -n "$APK_FIXTURE" ] || faltan="$faltan APK_FIXTURE"
   [ -f "${APKC_WASM:-}" ] || faltan="$faltan APKC_WASM"
@@ -376,7 +391,7 @@ variancia() { # $1 nombre, $2 kotlin (0/1)
 
   if [ "$kotlin" = 1 ]; then
     stdlib=$(find "$SDK" ~/Develop -name 'kotlin-stdlib-1*.jar' -o -name 'kotlin-stdlib-2*.jar' 2>/dev/null | head -1)
-    if [ -z "$stdlib" ]; then avisa "$nombre: sin kotlin-stdlib por ningun sitio, se omite"; return; fi
+    if [ -z "$stdlib" ]; then falla "$nombre: sin kotlin-stdlib por ningún sitio, la variante no puede compilar"; return; fi
     cp "$stdlib" jar/
   fi
 
@@ -476,6 +491,10 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$CHROME" ]; then
   else
     avisa "$(grep -m1 '^crear' "$TMP/studio-crear.log")"
   fi
+elif [ "$EXIGIR_PESTANA" = 1 ]; then
+  falla "sin APKC_WASM o sin chromium: prueba-crear.js no pudo correr"
+else
+  avisa "sin APKC_WASM o sin chromium: prueba-crear.js no se corrió (EXIGIR_PESTANA=0)"
 fi
 
 # 4. la pestaña con apkc.wasm dentro de chromium: crea, edita en OPFS, sobrevive a recargar y
@@ -494,7 +513,9 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ 
     grep -q 'v1 scheme (JAR signing): true' "$TMP/studio-pestana-verify.log" || falla "apk de pestaña sin v1"
     grep -q 'v2 scheme (APK Signature Scheme v2): true' "$TMP/studio-pestana-verify.log" || falla "apk de pestaña sin v2"
     if ! zipcheck "$firmada" >/dev/null 2>&1; then falla "zipcheck rechaza la apk de la pestaña"; fi
-    n=$(grep -c '^  ok' "$TMP/studio-pestana.log")
+    # grep -c devuelve 1 cuando no hay coincidencias: con `set -e` mataba el guion antes del
+    # resumen. El `|| true` solo evita ese aborto; la cuenta va a la comprobación de abajo.
+    n=$(grep -c '^  ok' "$TMP/studio-pestana.log" || true)
     [ "$n" -gt 0 ] || falla "pestaña: 0 comprobaciones"
     if grep -q 'sin chromium\|sin APKC_WASM' "$TMP/studio-pestana.log"; then
       falla "pestaña: aviso de omisión en el log"
@@ -683,6 +704,10 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ 
         avisa "pestaña con el proyecto generado: apk de $(wc -c <"$estudio" | tr -d ' ') bytes, igual entrada por entrada al nativo, dex releido por d8"
       fi
       cd "$AQUI"
+    elif [ "$EXIGIR_PESTANA" = 1 ]; then
+      falla "sin pestanera-estudio.apk o sin ANDROID_JAR: el bloque 4c no pudo cotejar el proyecto generado"
+    else
+      avisa "sin pestanera-estudio.apk o sin ANDROID_JAR: bloque 4c omitido (EXIGIR_PESTANA=0)"
     fi
 
     # 4d. el fuente ESCRITO A MANO en la pestaña (campos con modificadores, cadena de llamadas,
@@ -716,6 +741,10 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ 
         "$TMP/escrita-dex/classes.dex" >"$TMP/studio-escrita-d8.log" 2>&1 ||
         falla "d8 no relee el dex con branquias que salió de la pestaña"
       avisa "fuente escrito a mano: apk de $(wc -c <"$escrita" | tr -d ' ') bytes con $lanzable en su dex, verificado por apksigner, zipalign, zipcheck, aapt2 y releido por d8"
+    elif [ "$EXIGIR_PESTANA" = 1 ]; then
+      falla "sin pestanera-escrita.apk: el bloque 4d no pudo verificar el fuente escrito a mano"
+    else
+      avisa "sin pestanera-escrita.apk: bloque 4d omitido (EXIGIR_PESTANA=0)"
     fi
 
     # 4e. la APP DEL CONTADOR escrita en la pestaña (parrafo 54): anonima sobre una interfaz del
@@ -747,6 +776,10 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ 
         "$TMP/contador-dex/classes.dex" >"$TMP/studio-contador-d8.log" 2>&1 ||
         falla "d8 no relee el dex del contador que salió de la pestaña"
       avisa "app del contador: apk de $(wc -c <"$contador" | tr -d ' ') bytes con su anonima y su concat en el dex, verificado por apksigner, zipalign, zipcheck, aapt2 y releido por d8"
+    elif [ "$EXIGIR_PESTANA" = 1 ]; then
+      falla "sin pestanera-contador.apk: el bloque 4e no pudo verificar la app del contador"
+    else
+      avisa "sin pestanera-contador.apk: bloque 4e omitido (EXIGIR_PESTANA=0)"
     fi
   fi
 else

@@ -26,8 +26,12 @@ const APKC_NATIVO = process.env.APKC_PREVIEW_REAL || path.join(GESTOR, "apkc-men
 const FILA = Number(process.argv[2] ?? 3);
 const DESP = Number(process.argv[3] ?? 0);
 if (!fs.existsSync(MODELO_REAL) || !fs.existsSync(MODELO_PULSADO)) {
-  console.log("  (sin las capturas reales del Gestor: se omite la prueba)");
-  process.exit(0);
+  // Esta prueba existe para medir el clic sobre el MODELO REAL: sin las capturas no puede
+  // jurar nada. Antes salía con 0 y el orá parecía verde; ahora cuenta como fallo explícito.
+  console.log(" FALLO sin las capturas reales del Gestor (" + MODELO_REAL + ", " + MODELO_PULSADO +
+    "): la prueba del clic no puede correr");
+  console.log("clic listas reales: 1 fallo");
+  process.exit(1);
 }
 fs.mkdirSync(CACHE, { recursive: true });
 const PERFIL = path.join(CACHE, "prueba-clic-" + process.pid);

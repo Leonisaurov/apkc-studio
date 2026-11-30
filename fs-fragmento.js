@@ -42,6 +42,9 @@ export function crearFs(carpeta) {
     const n = {
       dir: esDir, data: esDir ? null : new Uint8Array(0), mode: esDir ? MODO_DIR : MODO_FICHERO,
       mtimeMs: ahora, atimeMs: ahora, ctimeMs: ahora, uid: 1000, gid: 1000, acceso: null,
+      // Un mismo nodo puede tener varios fd abiertos. El handle exclusivo es del nodo, no del fd:
+      // se cuenta cuántos fd lo usan para no cerrarlo cuando todavía queda uno escribiendo.
+      abiertos: 0,
     };
     raiz.set(calle, n);
     return n;
@@ -93,8 +96,20 @@ export function crearFs(carpeta) {
   async function borrarOPFS(a, recursivo) {
     const tramos = tramosDe(a);
     const nombre = tramos.pop();
-    try { (await directorio(tramos, false)).removeEntry(nombre, { recursive: !!recursivo }); }
-    catch (e) { /* no estaba: nada que borrar */ }
+    let d;
+    try { d = await directorio(tramos, false); }
+    catch (e) {
+      // El directorio padre no está en el disco: no hay entrada que borrar. Cualquier otro
+      // motivo (permisos, otra ventana con el handle abierto) se propaga: callar aquí
+      // dejaba la entrada vieja en OPFS y la memoria decía que ya no estaba.
+      if (e && (e.name === "NotFoundError" || e.name === "TypeMismatchError")) return;
+      throw e;
+    }
+    try { await d.removeEntry(nombre, { recursive: !!recursivo }); }
+    catch (e) {
+      if (e && e.name === "NotFoundError") return;  // ya no estaba: es el caso «nada que borrar»
+      throw e;                                       // fail-closed: el disco NO quedó limpio
+    }
   }
   // getFile() no pide el acceso exclusivo y da el lastModified real del fichero en OPFS. Si el
   // navegador no lo da (handle sin File, permiso retirado), devuelve null y el nodo cae a Date.now().
@@ -139,9 +154,18 @@ export function crearFs(carpeta) {
     n.descubierto = false;
   }
 
-  function escribirEspejo(n, trozo, desde) {
-    if (!n.acceso) return;
-    try { n.acceso.write(trozo, { at: desde }); } catch (e) { /* la memoria manda; close reintenta */ }
+  // Espeja el contenido COMPLETO del nodo en su handle y lo hace visible en OPFS. La memoria
+  // manda, pero un `fsync` sin `close` tiene que dejar el fichero escrito en el disco: antes
+  // `escribirEspejo` estaba definido y nunca se llamaba, y `fsync` solo hacía `flush()` sobre un
+  // handle al que nadie había escrito todavía (fichero vacío tras recargar).
+  function escribirEspejo(n) {
+    if (!n.acceso || n.dir) return false;
+    try {
+      n.acceso.write(n.data, { at: 0 });
+      n.acceso.truncate(n.data.length);
+      n.acceso.flush();
+      return true;
+    } catch (e) { return false; }
   }
 
   // los flujos reales viven fuera del árbol: sin esto la salida de apkc se pierde en un
@@ -224,6 +248,7 @@ export function crearFs(carpeta) {
         }
         const fd = proximoFd++;
         descriptores.set(fd, { nodo: n, pos: (flags & N.O_APPEND) ? n.data.length : 0, calle: a, flujo: n.flujo });
+        if (typeof n.abiertos === "number") n.abiertos += 1;
         r(null, fd);
       } catch (e) { r(e); }
     },
@@ -234,16 +259,21 @@ export function crearFs(carpeta) {
       descriptores.delete(fd);
       if (!d || !d.nodo || d.nodo.flujo) return void r(null);
       const n = d.nodo, a = d.calle;
+      if (typeof n.abiertos === "number") n.abiertos = Math.max(0, n.abiertos - 1);
       (async () => {
-        if (!n.acceso) {                       // nunca llegó a tener espejo: ahora o nunca
-          await asegurarAcceso(n, a, true);
-        }
-        if (n.acceso) {
-          try { n.acceso.write(n.data, { at: 0 }); n.acceso.truncate(n.data.length); n.acceso.flush(); } catch (e) { /* sin espejo */ }
-          try { n.acceso.close(); } catch (e) { /* ya cerrado */ }
-          n.acceso = null;
-        }
-        r(null);
+        try {
+          if (!n.acceso) {                     // nunca llegó a tener espejo: ahora o nunca
+            await asegurarAcceso(n, a, true);
+          }
+          // Siempre se espeja lo que hay en memoria, aunque queden otros fd abiertos: el que
+          // cierra no puede dejar al otro escribiendo solo en memoria.
+          escribirEspejo(n);
+          if (n.acceso && n.abiertos <= 0) {
+            try { n.acceso.close(); } catch (e) { /* ya cerrado */ }
+            n.acceso = null;
+          }
+          r(null);
+        } catch (e) { r(e); }
       })();
     },
 
@@ -387,11 +417,13 @@ export function crearFs(carpeta) {
       if (!n) return void llamar(cb)(err("ENOENT", a));
       if (!n.dir) return void llamar(cb)(err("ENOTDIR", a));
       if ([...raiz.keys()].some((k) => padre(k) === a)) return void llamar(cb)(err("ENOTEMPTY", a));
-      raiz.delete(a);
       // recursivo porque el árbol de OPFS puede conservar hijos que la memoria ya no tiene:
       // un removeEntry sin recursive sobre ese directorio fallaba en silencio y dejaba un
-      // `build/res` fantasma que reaparecía al volver a compilar
-      await borrarOPFS(a + "/", true);
+      // `build/res` fantasma que reaparecía al volver a compilar. Se espera el borrado y se
+      // quita de la memoria SOLO si el disco quedó limpio (fail-closed).
+      try { await borrarOPFS(a + "/", true); }
+      catch (e) { return void llamar(cb)(e); }
+      raiz.delete(a);
       llamar(cb)(null);
     },
 
@@ -403,10 +435,12 @@ export function crearFs(carpeta) {
       // nodo del directorio y dejaba sus hijos vivos: `os.RemoveAll("build/res")` borraba
       // `build/res` y después la compilación siguiente no encontraba el layout (evidencia §143).
       if (n.dir) return void llamar(cb)(err("EISDIR", a));
-      raiz.delete(a);
       // recursivo por la misma razón que rmdir: si en OPFS quedó un directorio con ese
-      // nombre, un removeEntry sin recursive falla en silencio y el árbol se desincroniza
-      await borrarOPFS(a, true);
+      // nombre, un removeEntry sin recursive falla en silencio y el árbol se desincroniza.
+      // Sin `await` respondíamos éxito antes del borrado y la entrada vieja resurgía.
+      try { await borrarOPFS(a, true); }
+      catch (e) { return void llamar(cb)(e); }
+      raiz.delete(a);
       llamar(cb)(null);
     },
 
@@ -417,25 +451,31 @@ export function crearFs(carpeta) {
       // mover el subtree entero: apkc publica un cubo con rename, y dejar ficheros detrás es
       // un build a medias
       const hijos = [...raiz.entries()].filter(([k]) => k === de || k.startsWith(de + "/"));
-      for (const [k, v] of hijos) {
-        raiz.delete(k);
-        const nuevo = hasta + k.slice(de.length);
-        raiz.set(nuevo, v);
-        v.calle = nuevo;
-        if (!v.dir) {
-          // el contenido ya está escrito en el sitio viejo; el nombre nuevo lo abre otra
-          // sesión, así que se espeja aqui y se borra el anterior
-          try {
-            const fh = await ficheroOPFS(nuevo, true);
-            const sh = await fh.createSyncAccessHandle();
-            sh.write(v.data, { at: 0 }); sh.truncate(v.data.length); sh.flush(); sh.close();
-          } catch (e) { /* se perderá el espejo de este fichero, no la operación */ }
-          v.acceso = null;
-          await borrarOPFS(k);
+      try {
+        for (const [k, v] of hijos) {
+          raiz.delete(k);
+          const nuevo = hasta + k.slice(de.length);
+          raiz.set(nuevo, v);
+          v.calle = nuevo;
+          if (!v.dir) {
+            // el contenido ya está escrito en el sitio viejo; el nombre nuevo lo abre otra
+            // sesión, así que se espeja aquí y se borra el anterior. El handle se cierra en
+            // `finally`: si `write`/`flush` lanza, dejarlo abierto bloquea la pestaña.
+            let sh = null;
+            try {
+              const fh = await ficheroOPFS(nuevo, true);
+              sh = await fh.createSyncAccessHandle();
+              sh.write(v.data, { at: 0 }); sh.truncate(v.data.length); sh.flush();
+            } finally {
+              if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
+            }
+            v.acceso = null;
+            await borrarOPFS(k);   // await: sin él el nombre viejo resurgía al recargar
+          }
         }
-      }
-      if (n.dir) await borrarOPFS(de + "/");
-      llamar(cb)(null);
+        if (n.dir) await borrarOPFS(de + "/");
+        llamar(cb)(null);
+      } catch (e) { llamar(cb)(e); }
     },
 
     ftruncate(fd, largo, cb) {
@@ -485,11 +525,20 @@ export function crearFs(carpeta) {
       llamar(cb)(null);
     },
     lchown(calle, u, g, cb) { fsSim.chown(calle, u, g, cb); },
-    fsync(fd, cb) {
+    async fsync(fd, cb) {
       const d = descriptores.get(fd);
       if (!d) return void llamar(cb)(err("EBADF", "fd" + fd));
-      if (d.nodo.acceso) { try { d.nodo.acceso.flush(); } catch (e) { /* la memoria sigue siendo la verdad */ } }
-      llamar(cb)(null);
+      const n = d.nodo, a = d.calle;
+      if (n.dir || n.flujo) return void llamar(cb)(null);  // no hay bytes que espejar
+      try {
+        if (!n.acceso) await asegurarAcceso(n, a, true);
+        // fail-closed: si no se puede espejar, se dice con un error en vez de jurar que el
+        // fichero está persistido. Antes solo se hacía `flush()` sobre un handle vacío.
+        if (!escribirEspejo(n)) {
+          return void llamar(cb)(new Error("no se pudo espejar " + a + " en OPFS: sin handle exclusivo"));
+        }
+        llamar(cb)(null);
+      } catch (e) { llamar(cb)(e); }
     },
     symlink(dest, origen, cb) {
       const a = absoluta(String(origen));
@@ -588,10 +637,15 @@ export function crearFs(carpeta) {
         const copia = await fh.getFile();
         return new Uint8Array(await copia.arrayBuffer());
       }
-      const buf = new Uint8Array(sh.getSize());
-      sh.read(buf, { at: 0 });
-      sh.close();
-      return buf;
+      try {
+        const buf = new Uint8Array(sh.getSize());
+        sh.read(buf, { at: 0 });
+        return buf;
+      } finally {
+        // si `getSize()` o `read()` lanza, el handle exclusivo tiene que cerrarse igual:
+        // dejarlo abierto bloquea la pestaña hasta matar el worker.
+        try { sh.close(); } catch (e) { /* ya estaba cerrado */ }
+      }
     },
     // Borrar una rama entera (memoria y OPFS), de verdad y de una vez: borrar entrada a entrada
     // deja los directorios no vacíos atrás (removeEntry los rechaza), y un /proyecto heredado de

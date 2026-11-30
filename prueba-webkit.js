@@ -11,14 +11,17 @@ const PUERTO = Number(process.env.SITIO_SERVIDOR_PORT || 8803);
 const URL_BASE = `http://127.0.0.1:${PUERTO}/index.html`;
 
 let chromium;
+let fallos = 0;
 try {
   ({ webkit: chromium } = await import("playwright"));
 } catch (e) {
-  console.log("sin playwright: se omite la prueba de WebKit (solo corre en CI con la dependencia instalada)");
-  process.exit(0);
+  // Sin playwright esta prueba no mide WebKit: antes salía con 0 y daba un verde vacío.
+  fallos++;
+  console.log("  FALLA sin playwright: la prueba de WebKit no puede correr (solo corre en CI con la dependencia instalada)");
+  console.log("webkit: " + fallos + " problemas");
+  process.exit(1);
 }
 
-let fallos = 0;
 const comprueba = (nombre, cond, detalle) => {
   if (cond) console.log("  ok   " + nombre);
   else { fallos++; console.log("  FALLA " + nombre + (detalle ? " — " + detalle : "")); }

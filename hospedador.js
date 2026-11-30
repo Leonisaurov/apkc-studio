@@ -578,8 +578,14 @@ self.onmessage = async (evento) => {
       return void postMessage({ id: m.id, tipo: "rango", ruta: m.ruta, bytes: r.bytes, tamano: r.tamano });
     }
     if (m.tipo === "cwd") {               // apkc build no recibe ruta: trabaja donde esté el proceso
-      try { sistema.chdir(m.ruta); } catch (e) { return void postMessage({ id: m.id, tipo: "error", error: String(e && e.message || e) }); }
-      return void postMessage({ id: m.id, tipo: "cwd", ruta: sistema.cwd() });
+      // Por la COLA, no en directo: un `cwd` que llegue mientras corre un `ejecutar` cambiaría
+      // `process.cwd()` a mitad del comando y el build trabajaría en el directorio equivocado.
+      const r = await enCola(() => {
+        try { sistema.chdir(m.ruta); return { ok: true, ruta: sistema.cwd() }; }
+        catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+      });
+      if (r.ok === false) return void postMessage({ id: m.id, tipo: "error", error: r.error });
+      return void postMessage({ id: m.id, tipo: "cwd", ruta: r.ruta });
     }
     if (m.tipo === "limpiar") {
       const r = await enCola(() => sistema.limpiar(m.ruta));

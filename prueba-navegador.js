@@ -2008,6 +2008,13 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     estadoDos.marca3 === "1" && documentosDos.length === 2,
     "marcas 1+2 sin 3: no hubo una sola recarga normal hasta aislar: " +
       JSON.stringify({ estado: estadoDos, documentos: documentosDos }));
+  // Antes se capturaban `coop`/`coep` de cada navegación pero nunca se asertaban: el SW podía
+  // dejar de poner las cabeceras y el test seguía verde si el aislamiento venía de otra parte.
+  const documentosConCabeceras = documentosReintento.filter((d) =>
+    d.coop === "same-origin" && d.coep === "require-corp");
+  comprueba(!!documentosConCabeceras.length,
+    "el SW pone COOP same-origin y COEP require-corp en el documento: " +
+      JSON.stringify(documentosReintento.slice(-4)));
 
   // La medición se hace en una recarga NORMAL: CDP no inyecta el contador en una navegación que
   // cambia de contexto por COOP, pero sí en esta. Así se cuenta la creación real del documento.

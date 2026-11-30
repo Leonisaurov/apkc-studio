@@ -39,8 +39,11 @@ const estado = {
 };
 if (estado.kotlin) estado.package = "com.hola.apkcstudio.kt";
 
-let fallos = 0;
+let fallos = 0, omitidos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
+// Un «no aplica» legítimo (binario o repo de fuera que el escenario no fija) se dice y se CUENTA:
+// antes se imprimía y se olvidaba, así que el resumen no dejaba rastro de lo que no se había medido.
+const omite = (msg) => { omitidos++; console.log("  (no aplica:", msg + ")"); };
 
 const p = a.buildProject(estado);
 const entradas = Object.entries(p.files).map(([r, t]) => [estado.package + "/" + r, t]);
@@ -87,7 +90,7 @@ const plantillas = { "AndroidManifest.xml": "manifest", "res/layout/main.xml": "
 const token = (s) => [...s.matchAll(/android:[A-Za-z][A-Za-z0-9]*|<[?/]?[A-Za-z][\w.-]*/g)].map((m) => m[0]);
 for (const [ruta] of Object.entries(plantillas)) {
   const origen = path.join(repo, "template", path.basename(ruta));
-  if (!fs.existsSync(origen)) { console.log("  (sin repo en", origen, ": comparacion omitida)"); continue; }
+  if (!fs.existsSync(origen)) { omite("sin repo en " + origen + ": comparación con la plantilla del repo"); continue; }
   const esperado = new Set(token(fs.readFileSync(origen, "utf8")));
   const obtenido = new Set(token(p.files[ruta]));
   // maxSdkVersion se omite a propósito: fijar la API máxima en el manifiesto generado deja la
@@ -454,7 +457,7 @@ if (process.env.APKC_PREVIEW && process.env.APK_CRONOMETRO) {
       JSON.stringify(estado1 && estado1.textoDinamico));
   }
 } else {
-  console.log("  (sin APKC_PREVIEW/APK_CRONOMETRO: la emulación del Cronómetro se omite)");
+  omite("sin APKC_PREVIEW/APK_CRONOMETRO: la emulación del Cronómetro");
 }
 
 const chatbt = a.buildProject({ ...estado, template: "chatbt", kotlin: false, libs: false,
@@ -590,7 +593,7 @@ if (process.env.APKC_PREVIEW && process.env.APK_CHATBT) {
       JSON.stringify(filas) + ", avisos=" + JSON.stringify(e1.avisos || []));
   }
 } else {
-  console.log("  (sin APKC_PREVIEW/APK_CHATBT: la emulación de chatbt se omite)");
+  omite("sin APKC_PREVIEW/APK_CHATBT: la emulación de chatbt");
 }
 
 // 2h. la plantilla Notas se compila de verdad en e2e.sh: vigila las dos formas que el emisor de
@@ -708,7 +711,7 @@ if (process.env.APKC_PREVIEW && process.env.APK_NOTAS) {
       JSON.stringify(seleccion1.textoDinamico) + " y preferencias " + JSON.stringify(prefs));
   }
 } else {
-  console.log("  (sin APKC_PREVIEW/APK_NOTAS: la emulación real de Notas se omite; queda el fixture)");
+  omite("sin APKC_PREVIEW/APK_NOTAS: la emulación real de Notas (queda el fixture)");
 }
 
 // 2i. las locales de los bucles de tareas se declaran en el ámbito del método, no dentro del bloque.
@@ -850,7 +853,7 @@ try {
 } catch (e) {
   // este repo se puede probar solo (CI de apkc-studio): sin el fuente de apkc no se puede anclar
   // cada regla a su línea, pero las capturas de muestras.json siguen valiendo
-  console.log("  (sin fuente de apkc en " + repo + ": no se ancla cada regla)");
+  omite("sin fuente de apkc en " + repo + ": no se ancla cada regla");
 }
 const capturado = muestras.map((m) => m.texto).join("\n");
 let sinEvidencia = 0;
@@ -860,7 +863,7 @@ for (const r of a.RULES) {
     if (fuentes && !fuentes.includes(r.lit)) mal(`${r.id}: "${r.lit}" no esta en el fuente de apkc: regla inventada`);
   } else if (!capturado.includes(r.lit)) {
     sinEvidencia++;
-    console.log(`  (sin captura: ${r.id} para "${r.lit}", dicha por ${r.de})`);
+    omite(`sin captura: ${r.id} para "${r.lit}", dicha por ${r.de}`);
   }
 }
 console.log("reglas:", a.RULES.length, "| ancladas al fuente de apkc o a una salida capturada:",
@@ -3238,7 +3241,7 @@ const bloqueAplicar = (fuentePreviaEstado.match(
 if (!/zInicial[\s\S]{0,240}traerAlFrente\(nombre\)/.test(bloqueAplicar)) {
   mal("aplicarModoFlotante no trae la capa al frente en su primera pintura");
 }
-console.log("  (incierto: el z calculado real con getComputedStyle y el hit-test solo se pueden jurar en chromium, sin CDP aquí)");
+omite("el z calculado real con getComputedStyle y el hit-test solo se pueden jurar en chromium, con CDP");
 
 const esLayout = previaPanel.esRutaDeLayout;
 if (!esLayout("/proyecto/res/layout/main.xml")) mal("esRutaDeLayout no reconoce res/layout");
@@ -8365,7 +8368,7 @@ public final class R {
     }
     console.log("menú (fixture): comprobado con apkc preview sobre", process.env.APK_MENU);
   } else {
-    console.log("menú (fixture): sin APKC/APK_MENU, se omite");
+    omite("menú (fixture): sin APKC/APK_MENU");
   }
 
 
@@ -8454,7 +8457,7 @@ public final class R {
     compruebaTareas(salidaTareasReal, "fixture");
     console.log("tareas (fixture): comprobado con apkc preview sobre", process.env.APK_TAREAS);
   } else {
-    console.log("tareas (fixture): sin APKC/APK_TAREAS, se omite");
+    omite("tareas (fixture): sin APKC/APK_TAREAS");
   }
 
   // Fidelidad de casilla, radio e interruptor contra el fixture del cell
@@ -8972,6 +8975,7 @@ public final class R {
     }
   }
 
+  console.log("omitidos (no aplica, declarados): " + omitidos);
   console.log(fallos ? `PRUEBA FALLA: ${fallos} problemas` : "prueba: todo en orden");
   process.exit(fallos ? 1 : 0);
 })();

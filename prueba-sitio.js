@@ -103,9 +103,19 @@ async function conductor() {
   // Errores de consola y excepciones desde ANTES de navegar: la primera carga y la recarga que
   // impone el SW quedan cubiertas, no solo lo que ocurra después de conectar el debugger.
   const erroresConsola = [];
+  const respuestas = [];
   ws.addEventListener("message", (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && colas.has(m.id)) { colas.get(m.id)(m); colas.delete(m.id); }
+    // COOP/COEP no se pueden leer con `fetch` desde la página (son cabeceras prohibidas), así
+    // que se toman de CDP. Sin esta captura el gate solo veía el efecto (`crossOriginIsolated`)
+    // y no podía decir qué valores puso el service worker.
+    if (m.method === "Network.responseReceived" && m.params && m.params.response) {
+      const h = m.params.response.headers || {};
+      respuestas.push({ url: m.params.response.url, estado: m.params.response.status,
+        coop: h["cross-origin-opener-policy"] || h["Cross-Origin-Opener-Policy"] || null,
+        coep: h["cross-origin-embedder-policy"] || h["Cross-Origin-Embedder-Policy"] || null });
+    }
     if (m.method === "Runtime.consoleAPICalled" && m.params && m.params.type === "error") {
       const args = (m.params.args || []).map((a) =>
         a.value !== undefined ? String(a.value) : String(a.description || a.value || ""));
@@ -158,11 +168,11 @@ async function conductor() {
     catch (e) { /* aún carga */ }
     await esperar(300);
   }
-  return { exec, evaluar, peticiones, webSockets, erroresConsola };
+  return { exec, evaluar, peticiones, webSockets, erroresConsola, respuestas };
 }
 
 (async () => {
-  const { exec, evaluar, peticiones, webSockets, erroresConsola } = await conductor();
+  const { exec, evaluar, peticiones, webSockets, erroresConsola, respuestas } = await conductor();
 
   // En un host remoto la primera carga, el registro del SW y la recarga pueden tardar varios
   // segundos: esperar al aislamiento antes de tocar el DOM, o la recarga destruye el contexto
@@ -185,12 +195,19 @@ async function conductor() {
   comprueba("el sitio es crossOriginIsolated sin cabeceras del servidor",
     aislamiento.aislada === true, JSON.stringify(aislamiento));
 
+  // Las cabeceras se comprueban por su VALOR, no solo por el efecto de `crossOriginIsolated`:
+  // otro par de cabeceras podría aislar sin ser las que la página promete.
+  const conCabeceras = respuestas.filter((r) =>
+    r.coop === "same-origin" && r.coep === "require-corp");
+  comprueba("el SW fija COOP same-origin y COEP require-corp en las respuestas",
+    conCabeceras.length > 0,
+    "respuestas: " + JSON.stringify(respuestas.slice(0, 4)));
+
   // Captura iniciada antes de navegar: cubre la primera carga y la recarga del SW (cuya aserción
-  // ya está arriba). Cualquier mensaje de Trusted Types o CSP es un fallo, no ruido tolerable.
-  const graves = erroresConsola.filter((t) =>
-    /TrustedHTML|TrustedScriptURL|Trusted Types|Content Security Policy|style-src|script-src/i.test(t));
-  comprueba("cero errores de Trusted Types/CSP en las dos cargas", graves.length === 0,
-    graves.length ? graves.slice(0, 4).join(" | ") : "sin errores de Trusted Types ni CSP");
+  // ya está arriba). Antes solo fallaban los mensajes de Trusted Types o CSP: cualquier otra
+  // excepción se ignoraba y la página podía estar rota con el gate en verde.
+  comprueba("cero errores ni excepciones de consola en las dos cargas", erroresConsola.length === 0,
+    erroresConsola.length ? erroresConsola.slice(0, 4).join(" | ") : "sin errores de consola");
   // offline.js crea apkc-sw en su listener de load: #codigo y correr existen antes.
   await evaluar(`(async () => {
     for (let i = 0; i < 200; i++) {
@@ -365,6 +382,11 @@ async function conductor() {
     urlPropia: process.env.APKC_WISP_URL_PROPIA || "",
     consentimiento: consentimientoDelEscenario(),
   });
+  // El gate tiene que haber VISTO tráfico: si CDP no entregó peticiones, «cero fuera del origen»
+  // sería un verde vacío. Las aperturas de WebSocket se registran aparte (0 es válido).
+  comprueba("el gate observó las peticiones del sitio", peticiones.length > 0,
+    peticiones.length + " peticiones vistas, " + respuestas.length + " respuestas, " +
+      webSockets.length + " WebSockets registrados");
   const { ajenas } = gates.clasificarUrls(peticiones.concat(webSockets),
     { puerto: PUERTO, hostsPermitidos: permitidos });
   comprueba("el sitio no pide nada fuera de su origen", ajenas.length === 0,

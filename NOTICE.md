@@ -56,9 +56,26 @@ no viaja con el sitio.
 
 ## Fuentes y dependencias del sitio
 
-El sitio no carga nada de terceros: ni CDN, ni fuentes, ni telemetría, ni runtimes ajenos. Las
-paletas de los temas son listas de colores; no incluyen ficheros de los proyectos que las
-inspiran.
+En la configuración normal el sitio no carga nada de terceros: ni CDN, ni fuentes, ni telemetría,
+ni runtimes ajenos. Las paletas de los temas son listas de colores; no incluyen ficheros de los
+proyectos que las inspiran.
+
+### Salida a relays de terceros (WISP), desactivada por defecto
+
+Hay una vía de salida opcional que **sí** rompe la regla de «nada fuera del origen»: el módulo WISP
+(`wisp.js`) abre un WebSocket (`wss://`) hacia un relay que establece la conexión TCP por la persona
+que opera ese servidor. Viene **apagada** y la sección de dependencias sigue leyendo solo
+`./deps-index.json` del propio origen mientras no haya consentimiento.
+
+El usuario puede activarla **expresamente** con el aviso del panel: hay un consentimiento separado
+para Maven y para la red general, y cada uno se guarda solo si se marca «recordar». La lista
+`wisp-relays.json` trae un relay general y seis relays **de terceros no auditados** —nadie revisó
+quién los opera— que están ahí para probar el módulo opt-in; el uso previsto es un WISP propio con
+la URL personalizada. El código acota el tamaño de la petición (`MAX_*`) y valida la ruta dos veces
+antes de abrir un socket, pero eso **no** convierte a esos relays en servicios de confianza: los
+bytes que devuelven pasan por la persona que los opera. Si no se da el consentimiento, no se abre
+ninguna conexión y el gate de la pestaña sigue exigiendo cero peticiones y cero WebSockets fuera
+del origen.
 
 ## Lo que no cubre esta licencia
 

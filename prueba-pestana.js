@@ -6818,10 +6818,15 @@ async function conductor() {
       return true;
     })()`);
     // la sonda es deliberada: ya demostró lo que tenía que demostrar y se retira del registro para
-    // que el gate final siga contando solo lo que pidió la pestaña
+    // que el gate final siga contando solo lo que pidió la pestaña. Se CUENTA por escrito: aquello
+    // que se retira no puede hacerse pasar por «no hubo tráfico ajeno».
+    let retiradas = 0;
     for (let i = webSockets.length - 1; i >= antesSonda; i--) {
-      if (String(webSockets[i]).indexOf(hostSonda) !== -1) webSockets.splice(i, 1);
+      if (String(webSockets[i]).indexOf(hostSonda) !== -1) { webSockets.splice(i, 1); retiradas++; }
     }
+    comprueba("gate de red: la sonda ajena se retira del recuento final y se declara",
+      retiradas === vistas.length,
+      retiradas + " retiradas de " + vistas.length + " vistas (instrumentadas, no tráfico de la página)");
   }
 
   // 34. selector de idioma de la APP (§326): la misma apk de OPFS se relanza con --locale en el
@@ -6939,7 +6944,13 @@ async function conductor() {
     try {
       const datos = JSON.parse(fs.readFileSync(path.join(__dirname, "wisp-relays.json"), "utf8"));
       hostsExternos = gates.hostsDeRelays(gates.revisarRelays(datos).relays);
-    } catch (e) { hostsExternos = []; }
+    } catch (e) {
+      // fail-closed: el modo externo se pidió, así que no puede degradarse al gate por defecto
+      // y decir «cero fuera del origen» sin haber mirado los relays. Se cuenta como fallo.
+      hostsExternos = [];
+      comprueba("modo externo: la lista wisp-relays.json se pudo cargar", false,
+        (e && e.message ? e.message : String(e)).slice(0, 240));
+    }
   }
   // El relay propio entra en la lista solo si el escenario declara consentimiento. Fijar
   // `APKC_WISP_URL_PROPIA` sin `APKC_WISP_CONSENTIMIENTO=1` deja la lista como estaba: es la línea
@@ -6949,6 +6960,12 @@ async function conductor() {
     urlPropia: process.env.APKC_WISP_URL_PROPIA || "",
     consentimiento: consentimientoDelEscenario(),
   });
+  // La lista ampliada por entorno se DECLARA: un `wss://` hacia esos hosts deja de contar como
+  // ajeno, y el lector del resultado tiene que saber que ese perdón fue pedido, no deducido.
+  if (hostsExternos.length) {
+    console.log("  aviso: lista blanca ampliada por entorno a " + hostsExternos.join(", ") +
+      " (solo con consentimiento declarado: el gate ya no los cuenta como ajenos)");
+  }
   const observadas = peticiones.concat(webSockets);
   const { ajenas } = gates.clasificarUrls(observadas, { puerto: PUERTO, hostsPermitidos: hostsExternos });
   comprueba("la pestaña no pide nada fuera de su origen (" + peticiones.length + " peticiones, " +
@@ -6995,7 +7012,10 @@ async function conductor() {
       capas.asaTabindex === "0" && capas.acoplar && capas.destino &&
         !!capas.sombra && capas.sombra !== "none", JSON.stringify(capas));
   } catch (e) {
-    console.log("  incierto: z calculado y caja del inspector requieren CDP: " +
+    // Antes esto solo imprimía «incierto» y el test seguía verde: la comprobación que no se
+    // pudo jurar tiene que contar como fallo, no como omitida.
+    fallos++;
+    console.log("  FALLA incierto: z calculado y caja del inspector requieren CDP: " +
       (e && e.message || e));
   }
 

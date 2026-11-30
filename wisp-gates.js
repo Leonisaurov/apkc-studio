@@ -87,7 +87,14 @@ export function clasificarUrls(urls, { puerto, hostsPermitidos = [] } = {}) {
     if (esUrlDelOrigen(texto, puerto)) { locales.push(texto); continue; }
     let analizada = null;
     try { analizada = new URL(texto); } catch (e) { analizada = null; }
-    if (analizada && permitidos.has(analizada.host.toLowerCase())) { locales.push(texto); continue; }
+    if (analizada) {
+      const host = analizada.host.toLowerCase();
+      // Una entrada con esquema (la lista de relays) exige el MISMO esquema: un `http://`
+      // al host de un relay `wss://` no cuenta como local. Las entradas de host suelto siguen
+      // valiendo para el propio origen del sitio, que no trae esquema en la lista.
+      const conEsquema = analizada.protocol.toLowerCase() + "//" + host;
+      if (permitidos.has(conEsquema) || permitidos.has(host)) { locales.push(texto); continue; }
+    }
     ajenas.push(texto);
   }
   return { locales, ajenas };
@@ -123,13 +130,16 @@ export function acumularRed(registro, mensaje) {
   return true;
 }
 
-// Los hosts de la lista, sin repetir. Es la lista blanca del modo externo: si una conexión sale
-// hacia otro host, el gate falla aunque el relay elegido sí estuviera en el JSON.
+// Los relays de la lista, sin repetir, como `esquema//host`. Es la lista blanca del modo externo:
+// si una conexión sale hacia otro host —o hacia el mismo host con otro esquema— el gate falla
+// aunque el relay elegido sí estuviera en el JSON.
 export function hostsDeRelays(relays) {
   const hosts = new Set();
   for (const relay of relays || []) {
-    try { const u = new URL(relay.url); if (u.host) hosts.add(u.host.toLowerCase()); }
-    catch (e) { /* una URL rota ya la rechaza `revisarRelays` */ }
+    try {
+      const u = new URL(relay.url);
+      if (u.host) hosts.add(u.protocol.toLowerCase() + "//" + u.host.toLowerCase());
+    } catch (e) { /* una URL rota ya la rechaza `revisarRelays` */ }
   }
   return [...hosts];
 }
