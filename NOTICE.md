@@ -77,6 +77,12 @@ bytes que devuelven pasan por la persona que los opera. Si no se da el consentim
 ninguna conexión y el gate de la pestaña sigue exigiendo cero peticiones y cero WebSockets fuera
 del origen.
 
+## Recortes de la captura del cell en la vista previa
+
+`apkc/preview.go` (`recortesCelComprimidos`, `pixelesRecorteCel`, `nodoImagenCel`) incrusta 13 recortes de píxeles tomados por el autor de este repositorio de una captura de su propio cell con `adb exec-out screencap -p` sobre F-Droid, registrada en `docs/evidencia/47-fidelidad-cel-medida.md` y `docs/evidencia/67-paridad-fdroid.md`. Son datos RGB comprimidos en base64/zlib de lo pintado en pantalla: siete iconos de apps del repositorio de F-Droid (Vynody, YooFree, PillMate, Hoverboard Remote, Héméra, Hadith Searcher y StepPony), tres iconos genéricos de la interfaz (repositorios, ajustes y «más opciones»), una pastilla azul de selección y dos flechas de sección. No se incluye el logotipo ni la marca F-Droid, ni código fuente de F-Droid: el cliente de F-Droid es GPL-3.0-o-posterior y el contenido de su sitio es AGPL-3.0-o-posterior; ninguno se redistribuye aquí. La captura la hizo el propio autor en su dispositivo; no se descargó ni se copió de un tercero. Fuentes consultadas el 2026-11-30: https://f-droid.org/en/docs/Licenses y https://f-droid.org/en/docs/Badges/.
+
+Los derechos sobre los gráficos de cada app, incluidos sus iconos, pertenecen a su proyecto: la página oficial «Licenses» de F-Droid dice «The descriptive text and graphics for each app have a specific license from that project». La licencia concreta de los siete iconos de apps no se ha determinado una por una; se atribuyen a sus proyectos respectivos y no se reclaman como propios. Para eliminar todo gráfico de tercero de la vista previa, la vía acotada es sustituir esas siete entradas del mapa por dibujo propio; el resto de la capa medida no depende de ellas.
+
 ## Lo que no cubre esta licencia
 
 La licencia MIT de este repositorio no cubre el SDK de Android, las apps que el usuario escriba ni
