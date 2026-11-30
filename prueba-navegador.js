@@ -109,8 +109,20 @@ const PERFIL = path.join(TMP, "studio-chrome-perfil-" + process.pid);
 // brave deja procesos hijos vivos un instante después del SIGKILL y siguen escribiendo en el
 // perfil: sin reintentos, el borrado lanza ENOTEMPTY y convierte un veredicto verde en un fallo
 // del propio guion. No oculta nada del veredicto, que ya está calculado cuando se llama.
-const borrarPerfil = () => fs.rmSync(PERFIL,
-  { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+const borrarPerfil = () => {
+  try {
+    fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
+  } catch (e) {
+    // El veredicto ya está calculado cuando se limpia: un perfil que no se deja borrar en el
+    // runner (hijos de chromium todavía vivos) no puede convertir verde en fallo. Se dice con
+    // nombre para que no pase por silencio, y cualquier otro error sigue lanzando.
+    if (e.code === "ENOTEMPTY" || e.code === "EBUSY") {
+      console.log("  aviso: el perfil de chromium no se pudo borrar (" + e.code + "); el veredicto ya está calculado");
+    } else {
+      throw e;
+    }
+  }
+};
 borrarPerfil();
 
 const navegador = spawn(CHROME, [
