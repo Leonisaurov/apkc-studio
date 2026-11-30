@@ -8,7 +8,7 @@
 //       abre un worker: `urlDeEvento`/`acumularRed` no filtran por sesión porque el tráfico de un
 //       worker es tráfico de la pestaña.
 //   (2) Gate del modo externo: con `APKC_WISP_EXTERNO=1`, el módulo está encendido y cableado. Se
-//       valida `wisp-relays.json` (seis relays verificados, con latencia y protocolo v1), se hace
+//       valida `wisp-relays.json` (cuatro relays verificados, con latencia y protocolo v1), se hace
 //       solo el handshake inicial (CONTINUE con `streamID=0`, sin pedir artefactos) a cada relay y
 //       se exige que todo el tráfico salga de los hosts declarados en ese fichero. Sin núcleo
 //       WISP cableado, el gate falla con el motivo y **sin abrir ni un socket**.
@@ -20,7 +20,7 @@ import { leerRelays, urlRelayValida } from "./wisp.js";
 
 export const MOTIVO_SIN_NUCLEO =
   "núcleo WISP no disponible en esta compilación";
-export const RELAYS_ESPERADOS = 6;
+export const RELAYS_ESPERADOS = 4;
 
 export const TIPO_CONNECT = 0x01;
 export const TIPO_DATA = 0x02;
@@ -145,7 +145,7 @@ export function hostsDeRelays(relays) {
   return [...hosts];
 }
 
-// La lista versionada, con las exigencias del gate externo: seis relays, verificados por handshake,
+// La lista versionada, con las exigencias del gate externo: cuatro relays, verificados por handshake,
 // con latencia medida y protocolo v1. `leerRelays` ya rechaza el fichero entero si una fila no
 // cumple; aquí solo se añade el número, que es lo que se acordó medir.
 export function revisarRelays(datos, { esperados = RELAYS_ESPERADOS } = {}) {

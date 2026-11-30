@@ -6489,7 +6489,7 @@ async function conductor() {
       avisoBoton && avisoBoton.abierto === true && avisoBoton.recordar === false,
       JSON.stringify(avisoBoton).slice(0, 200));
 
-    // activar sin recordar: el selector aparece con los seis relays y su latencia, y no se guarda
+    // activar sin recordar: el selector aparece con los cuatro relays y su latencia, y no se guarda
     await evaluar(`(() => { document.getElementById("wisp-aviso-activar").click(); return true; })()`);
     let activo = null;
     for (let i = 0; i < 60; i++) {
@@ -6503,12 +6503,12 @@ async function conductor() {
           guardado: localStorage.getItem(${JSON.stringify(claveWisp)}),
         };
       })()`);
-      if (activo.opciones.length === 6) break;
+      if (activo.opciones.length === 4) break;
       await esperar(300);
     }
-    comprueba("activar sin recordar muestra los 6 relays con su latencia y no guarda la elección",
+    comprueba("activar sin recordar muestra los 4 relays con su latencia y no guarda la elección",
       activo && activo.abierto === false && activo.selectorVisible === true &&
-      activo.opciones.length === 6 && /400 ms/.test(String(activo.opciones[0])) &&
+      activo.opciones.length === 4 && /400 ms/.test(String(activo.opciones[0])) &&
       /tercero/.test(String(activo.opciones[0])) && activo.guardado === null &&
       /activo/.test(String(activo.estado)),
       JSON.stringify({ opciones: activo && activo.opciones.slice(0, 2), guardado: activo && activo.guardado,
@@ -6760,7 +6760,7 @@ async function conductor() {
       const antesExterno = peticiones.length + webSockets.length;
       let leidos = null;
       try { leidos = gates.revisarRelays(datosRelays); } catch (e) { leidos = null; }
-      comprueba("modo externo: wisp-relays.json trae 6 relays verificados, con latencia y protocolo v1",
+      comprueba("modo externo: wisp-relays.json trae 4 relays verificados, con latencia y protocolo v1",
         !!leidos && leidos.relays.length === gates.RELAYS_ESPERADOS,
         leidos ? leidos.relays.length + " relays" : "lista no válida: " + String(datosRelays ? "" : "no se pudo leer"));
 
@@ -6785,7 +6785,7 @@ async function conductor() {
           datos: datosRelays, nucleo: true, puerto: PUERTO,
           abrir: (url) => gates.sondearRelay(url, { plazoMs: 10000 }),
         });
-        comprueba("modo externo: el handshake inicial de los 6 relays solo abre hosts de la lista",
+        comprueba("modo externo: el handshake inicial de los 4 relays solo abre hosts de la lista",
           resultado.ok === true,
           JSON.stringify({ motivo: resultado.motivo, sockets: resultado.sockets }).slice(0, 320));
         const { ajenas: wsAjenos } = gates.clasificarUrls(webSockets,

@@ -69,13 +69,19 @@ que opera ese servidor. Viene **apagada** y la sección de dependencias sigue le
 
 El usuario puede activarla **expresamente** con el aviso del panel: hay un consentimiento separado
 para Maven y para la red general, y cada uno se guarda solo si se marca «recordar». La lista
-`wisp-relays.json` trae un relay general y seis relays **de terceros no auditados** —nadie revisó
-quién los opera— que están ahí para probar el módulo opt-in; el uso previsto es un WISP propio con
-la URL personalizada. El código acota el tamaño de la petición (`MAX_*`) y valida la ruta dos veces
-antes de abrir un socket, pero eso **no** convierte a esos relays en servicios de confianza: los
-bytes que devuelven pasan por la persona que los opera. Si no se da el consentimiento, no se abre
-ninguna conexión y el gate de la pestaña sigue exigiendo cero peticiones y cero WebSockets fuera
-del origen.
+`wisp-relays.json` trae un relay general y cuatro relays **de terceros, parcialmente auditados** el
+2026-11-30: `wisp.mercurywork.shop` (demo de Mercury Workshop, contacto `@ading2210`) y
+`terbiumon.top` (TerbiumOS, dominio verificado en GitHub) tienen operador atribuible con fuente
+pública; `anura.pro` y `lichology.com` solo muestran afiliación de proyecto o marca sin prueba de
+operador. Se retiraron dos: `wisp.waved.site` estaba caído (404 y apex sin resolución) y
+`gointospace.app` mostró identidades de sitio contradictorias, RDAP incompleto y una señal de
+reputación adversa. Los cuatro restantes dieron TLS válido y upgrade WebSocket 101 ese día, pero
+esos metadatos **no** prueban quién los opera ni que sean de confianza: los bytes pasan por el
+relay. Están ahí para probar el módulo opt-in; el uso previsto es un WISP propio con la URL
+personalizada. El código acota el tamaño de la petición (`MAX_*`), valida la ruta dos veces antes
+de abrir un socket y usa CAs fijadas; los destinos siguen limitados a Maven. Si no se da el
+consentimiento, no se abre ninguna conexión y el gate de la pestaña sigue exigiendo cero peticiones
+y cero WebSockets fuera del origen.
 
 ## Recortes de la captura del cell en la vista previa
 

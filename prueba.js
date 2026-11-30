@@ -6764,7 +6764,7 @@ public final class R {
   //      contrato con el núcleo. Aquí no se abre ningún socket: el núcleo no existe en esta
   //      compilación y `resolverPorWisp` tiene que decirlo, no intentarlo.
   {
-    // la lista versionada: seis relays medidos el 2026-11-23, con su latencia y sin auditoría
+    // la lista versionada: cuatro relays medidos el 2026-11-23, con auditoría parcial del 2026-11-30
     const crudoRelays = JSON.parse(fs.readFileSync(path.join(__dirname, "wisp-relays.json"), "utf8"));
     if (!/^\d{4}-\d{2}-\d{2}/.test(String(crudoRelays.generated))) {
       mal("wisp-relays.json no lleva la fecha de la medición");
@@ -6780,13 +6780,12 @@ public final class R {
       mal("wisp-relays.json no registra el rango observado de bufferPackets (128..2147483647)");
     }
     const verificado = wispMod.leerRelays(crudoRelays);
-    if (verificado.relays.length !== 6) {
-      mal("wisp-relays.json debería traer los 6 relays medidos: " + verificado.relays.length);
+    if (verificado.relays.length !== 4) {
+      mal("wisp-relays.json debería traer los 4 relays medidos: " + verificado.relays.length);
     }
     const latencias = {
       "wss://wisp.mercurywork.shop/wisp/": 400, "wss://terbiumon.top/wisp/": 430,
       "wss://anura.pro/wisp/": 447, "wss://lichology.com/wisp/": 509,
-      "wss://wisp.waved.site/w/": 515, "wss://gointospace.app/wisp/": 519,
     };
     for (const relay of verificado.relays) {
       if (latencias[relay.url] !== relay.latencyMs) {
@@ -7517,8 +7516,8 @@ public final class R {
       }
 
       porId["wisp-url"].value = "";
-      if (porId["wisp-relay"].children.length !== 6) {
-        mal("el selector de relays no lista los 6 conocidos: " + porId["wisp-relay"].children.length);
+      if (porId["wisp-relay"].children.length !== 4) {
+        mal("el selector de relays no lista los 4 conocidos: " + porId["wisp-relay"].children.length);
       }
       if (!/400 ms/.test(String(porId["wisp-relay"].children[0].textContent))) {
         mal("el selector no muestra la latencia medida del primer relay");

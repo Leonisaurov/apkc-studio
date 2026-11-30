@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generated": "2026-11-23",
-  "note": "Relays WISP de terceros, verificados con un handshake real y NO auditados: nadie revisó quién los opera. Están aquí para probar el módulo opt-in; el uso normal es un WISP propio, con la URL personalizada del panel.",
+  "note": "Relays WISP de terceros, parcialmente auditados el 2026-11-30: cuatro dieron TLS válido y handshake WebSocket 101 hoy. Retirados: wisp.waved.site/w/ (404 «Application not found» y apex sin resolución: relay caído) y gointospace.app/wisp/ (identidades de sitio contradictorias, RDAP «Incomplete Data» y señal adversa de reputación). De los cuatro restantes, wisp.mercurywork.shop (demo de Mercury Workshop, contacto @ading2210) y terbiumon.top (TerbiumOS, dominio verificado en GitHub) tienen operador atribuible con fuente pública; anura.pro y lichology.com solo muestran afiliación de proyecto o marca sin prueba de operador. Un certificado válido o un upgrade 101 NO prueban identidad ni confianza: los bytes pasan por quien opera el relay. Latencias medidas el 2026-11-23. Lista para probar el módulo opt-in; el uso normal es un WISP propio con la URL personalizada del panel.",
   "spec": "wisp v1.2 (CC-BY-4.0, github.com/MercuryWorkshop/wisp-protocol, rama v1)",
   "bufferPackets": {
     "medidoPorRelay": false,
@@ -34,20 +34,6 @@
       "url": "wss://lichology.com/wisp/",
       "verified": true,
       "latencyMs": 509,
-      "protocol": "v1",
-      "bufferPackets": null
-    },
-    {
-      "url": "wss://wisp.waved.site/w/",
-      "verified": true,
-      "latencyMs": 515,
-      "protocol": "v1",
-      "bufferPackets": null
-    },
-    {
-      "url": "wss://gointospace.app/wisp/",
-      "verified": true,
-      "latencyMs": 519,
       "protocol": "v1",
       "bufferPackets": null
     }

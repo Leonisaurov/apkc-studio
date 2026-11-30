@@ -28,7 +28,7 @@ export function hostDeUrlPropia(url) {
   } catch (e) { return ""; }
 }
 
-// `hosts` son los permitidos por otro motivo (los seis relays del modo externo, con esquema, o el
+// `hosts` son los permitidos por otro motivo (los cuatro relays del modo externo, con esquema, o el
 // propio origen del sitio, como host suelto). El relay propio se añade **solo** con consentimiento
 // explícito y con su esquema. `consentimiento === true` evita que un texto suelto o un "0" abran
 // el gate por accidente.
