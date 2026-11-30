@@ -2356,11 +2356,34 @@ async function conductor() {
       comprueba("el tecleo del emulador no cambia el XML del editor",
         escrito.xml === xmlAntesTexto,
         JSON.stringify({ xmlIgual: escrito.xml === xmlAntesTexto }).slice(0, 120));
+      // El primer `--escribir` deja el campo abierto: su `<input>` se agranda hasta 18 px y tapa el
+      // EditText de al lado. Al pulsar ahí, el panel cierra el campo, REPINTA con el modelo escalado
+      // al framebuffer (cuyos rects son más altos que los del modelo crudo de `baseTexto`) y entrega
+      // el toque: el centro viejo de `id/apellido` cae dentro de `id/nombre`, que se reabre y recibe
+      // «García». Cerrar antes con Escape deja el emulador repintado sin campo y permite medir el
+      // segundo punto sobre `__modeloPintado`, el MISMO modelo que usará el hit-test. La aserción no
+      // se toca: sigue exigiendo dos idRef distintos, dos pasos `--escribir` y los dos textos.
+      await exec("Input.dispatchKeyEvent",
+        { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+      await exec("Input.dispatchKeyEvent",
+        { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+      const apellidoTrasEscribir = await evaluar(`(async () => {
+        const vp = await import("/vista-previa.js");
+        const canvas = document.getElementById("previa-lateral-canvas");
+        const espacio = canvas.__espacio || { ancho: canvas.clientWidth, alto: canvas.clientHeight };
+        const caja = canvas.getBoundingClientRect();
+        const r = vp.rectsEscalados(canvas.__modeloPintado || vp.modeloActual(), espacio.ancho, espacio.alto)
+          .find((x) => x.id === "id/apellido");
+        if (!r) return null;
+        return { x: caja.left + (r.x + r.ancho / 2) * (caja.width / espacio.ancho),
+          y: caja.top + (r.y + r.alto / 2) * (caja.height / espacio.alto) };
+      })()`);
+      const puntoApellido = apellidoTrasEscribir || { x: -1, y: -1 };
       // el segundo EditText conserva el primero: dos pasos `--escribir`, uno por vista
       await exec("Input.dispatchMouseEvent",
-        { type: "mousePressed", x: baseTexto.apellido.x, y: baseTexto.apellido.y, button: "left", clickCount: 1 });
+        { type: "mousePressed", x: puntoApellido.x, y: puntoApellido.y, button: "left", clickCount: 1 });
       await exec("Input.dispatchMouseEvent",
-        { type: "mouseReleased", x: baseTexto.apellido.x, y: baseTexto.apellido.y, button: "left", clickCount: 1 });
+        { type: "mouseReleased", x: puntoApellido.x, y: puntoApellido.y, button: "left", clickCount: 1 });
       const segundoAbierto = await evaluar(`(typeof PREVIA_PANEL !== "undefined" ? PREVIA_PANEL.campoTexto() : null)`);
       await exec("Input.insertText", { text: "García" });
       const dosCampos = await evaluar(`(async () => {
@@ -2389,11 +2412,17 @@ async function conductor() {
         dosCampos.xml === xmlAntesTexto,
         JSON.stringify({ segundo: segundoAbierto && segundoAbierto.idRef, dosCampos,
           pasosEscritura, xmlIgual: dosCampos.xml === xmlAntesTexto }).slice(0, 400));
+      // «Tocar fuera» se hace en el lateral del lienzo, lejos de los dos EditText y del `<input>`
+      // que los tapa: el punto crudo de `id/enviar` caía sobre el campo con el foco y no lo cerraba.
+      const puntoEnviar = await evaluar(`(() => {
+        const caja = document.getElementById("previa-lateral-canvas").getBoundingClientRect();
+        return { x: caja.left + 8, y: caja.top + caja.height / 2 };
+      })()`);
       // tocar fuera quita el foco sin tocar el documento; apagar limpia también lo tecleado
       await exec("Input.dispatchMouseEvent",
-        { type: "mousePressed", x: baseTexto.enviar.x, y: baseTexto.enviar.y, button: "left", clickCount: 1 });
+        { type: "mousePressed", x: puntoEnviar.x, y: puntoEnviar.y, button: "left", clickCount: 1 });
       await exec("Input.dispatchMouseEvent",
-        { type: "mouseReleased", x: baseTexto.enviar.x, y: baseTexto.enviar.y, button: "left", clickCount: 1 });
+        { type: "mouseReleased", x: puntoEnviar.x, y: puntoEnviar.y, button: "left", clickCount: 1 });
       const trasFuera = await evaluar(`(typeof PREVIA_PANEL !== "undefined" ? PREVIA_PANEL.campoTexto() : null)`);
       await evaluar(`document.getElementById("previa-energia").click()`);
       const trasApagar = await evaluar(`(typeof PREVIA_PANEL !== "undefined" ? PREVIA_PANEL.campoTexto() : null)`);
