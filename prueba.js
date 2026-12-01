@@ -3995,6 +3995,13 @@ else {
   }
   if (resumen.error !== "") mal("resumenEjecucion inventa un error");
 }
+const resumenConDex = previaPanel.resumenEjecucion({
+  dexCargados: ["classes.dex", "classes2.dex", "classes10.dex"], ejecucion: ejecucionContador,
+});
+if (!resumenConDex || JSON.stringify(resumenConDex.dexCargados) !==
+    JSON.stringify(["classes.dex", "classes2.dex", "classes10.dex"])) {
+  mal("resumenEjecucion pierde el inventario ordenado de DEX cargados: " + JSON.stringify(resumenConDex));
+}
 if (previaPanel.resumenEjecucion({ raiz: {} }) !== null) mal("resumenEjecucion inventa ejecución sin bloque");
 if (previaPanel.resumenEjecucion({ ejecucion: { capturas: [{ texto: "<script>x</script>" }] } })
   .capturas[0].texto !== "<script>x</script>") {

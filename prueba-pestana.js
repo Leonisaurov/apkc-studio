@@ -1751,6 +1751,7 @@ async function conductor() {
         paquete: "com.hola.contador", version: "0.1", actividad: ".MainActivity",
         layout: "res/layout/main.xml",
         pantalla: { x: 0, y: 0, ancho: 360, alto: 640 }, aproximado: true, nodos: 3,
+        dexCargados: ["classes.dex", "classes2.dex"],
         raiz: { tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
           { tipo: "TextView", id: "id/total", texto: "Pulsos: 0", textoDinamico: "Pulsos: 1",
             rect: { x: 0, y: 0, ancho: 176, alto: 48 } },
@@ -1798,22 +1799,23 @@ async function conductor() {
     const lineasLog = logContador.lineas || [];
     comprueba("el registro del emulador pinta las capturas del Contador con su origen y su id",
       /onCreate/.test(String(logContador.cabecera)) && /137 pasos/.test(String(logContador.cabecera)) &&
-      /1 clic/.test(String(logContador.cabecera)) &&
-      lineasLog.length === 4 &&
-      /TextView\.setText id\/total:.*Pulsos: 1/.test(String(lineasLog[0] && lineasLog[0].texto)) &&
-      /Log\.d:.*onClick/.test(String(lineasLog[1] && lineasLog[1].texto)) &&
-      /println:.*hola/.test(String(lineasLog[2] && lineasLog[2].texto)),
+      /1 clic/.test(String(logContador.cabecera)) && /2 DEX/.test(String(logContador.cabecera)) &&
+      lineasLog.length === 5 &&
+      /DEX cargados:.*classes\.dex, classes2\.dex/.test(String(lineasLog[0] && lineasLog[0].texto)) &&
+      /TextView\.setText id\/total:.*Pulsos: 1/.test(String(lineasLog[1] && lineasLog[1].texto)) &&
+      /Log\.d:.*onClick/.test(String(lineasLog[2] && lineasLog[2].texto)) &&
+      /println:.*hola/.test(String(lineasLog[3] && lineasLog[3].texto)),
       JSON.stringify({ cabecera: logContador.cabecera, lineas: lineasLog }).slice(0, 400));
     comprueba("los avisos del intérprete van aparte y el vacío no tapa la lista",
-      /aviso/.test(String(lineasLog[3] && lineasLog[3].clase)) &&
-      /Toast/.test(String(lineasLog[3] && lineasLog[3].texto)) && logContador.vacio === true,
-      JSON.stringify({ clase: lineasLog[3] && lineasLog[3].clase, texto: lineasLog[3] && lineasLog[3].texto }));
+      /aviso/.test(String(lineasLog[4] && lineasLog[4].clase)) &&
+      /Toast/.test(String(lineasLog[4] && lineasLog[4].texto)) && logContador.vacio === true,
+      JSON.stringify({ clase: lineasLog[4] && lineasLog[4].clase, texto: lineasLog[4] && lineasLog[4].texto }));
     comprueba("la consola de la app pinta la salida de Log y println, separada del registro",
       (logContador.consola || []).length === 2 &&
       /^1\s*Log\.d.*onClick$/.test(String(logContador.consola[0])) &&
       /^2\s*println.*hola$/.test(String(logContador.consola[1])) &&
       /2 líneas/.test(String(logContador.consolaCabecera)) && logContador.consolaVacio === true &&
-      !/hola/.test(String(lineasLog[3] && lineasLog[3].texto)),
+      !/hola/.test(String(lineasLog[4] && lineasLog[4].texto)),
       JSON.stringify({ consola: logContador.consola, cabecera: logContador.consolaCabecera }).slice(0, 320));
     comprueba("el emulador ofrece el botón de la vista que responde a un clic y cuenta los clics",
       (logContador.botones || []).length === 1 &&

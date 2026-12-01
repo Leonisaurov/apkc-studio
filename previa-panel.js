@@ -236,6 +236,8 @@ export function resumenEjecucion(modelo) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
   };
+  const dexCargados = (Array.isArray(modelo.dexCargados) ? modelo.dexCargados : [])
+    .filter((nombre) => typeof nombre === "string" && nombre.trim() !== "");
   // Sin recortes: el emulador conserva toda la ejecución, como un dispositivo. Lo que se muestra
   // es lo que ocurrió, desde el primer clic hasta el último.
   const capturas = (Array.isArray(ejecucion.capturas) ? ejecucion.capturas : [])
@@ -290,6 +292,7 @@ export function resumenEjecucion(modelo) {
   return {
     actividad: comoTexto(ejecucion.actividad),
     metodo: comoTexto(ejecucion.metodo),
+    dexCargados,
     pasos: comoCuenta(ejecucion.pasos),
     interacciones: comoCuenta(ejecucion.interacciones),
     capturas,
@@ -2373,6 +2376,10 @@ export function crearPreviaPanel({
   function pintarLog(modelo) {
     const resumen = resumenEjecucion(modelo);
     if (resumen) {
+      if (resumen.dexCargados.length) {
+        registrarEvento("INFO", "DEX cargados:", resumen.dexCargados.join(", "),
+          { canal: "registro", claveBase: "dex-cargados:0", clase: "diagnostico" });
+      }
       // La base lleva el índice de emisión: dos avisos idénticos del mismo modelo son dos entradas.
       resumen.capturas.forEach((captura, i) => {
         const origen = captura.origen || "captura";
@@ -2412,6 +2419,9 @@ export function crearPreviaPanel({
         if (resumen.metodo) partes.push(resumen.metodo);
         if (resumen.actividad) partes.push(resumen.actividad);
         partes.push(resumen.pasos + (resumen.pasos === 1 ? " paso" : " pasos"));
+        if (resumen.dexCargados.length) {
+          partes.push(resumen.dexCargados.length + " DEX");
+        }
         if (resumen.interacciones) {
           // la misma palabra que el contador de pulsos: el registro y la cuenta hablan de lo mismo
           partes.push(resumen.interacciones + (resumen.interacciones === 1 ? " clic" : " clics"));
