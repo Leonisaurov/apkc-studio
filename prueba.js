@@ -4029,6 +4029,16 @@ if (JSON.stringify(inventarioNativo) !== JSON.stringify([
 ])) {
   mal("inventarioNativoDeModelo no limita y normaliza la metadata de .so: " + JSON.stringify(inventarioNativo));
 }
+const relacionNativa = previaPanel.relacionaIntentosNativos([
+  { funcion: "loadLibrary", solicitada: "motor", biblioteca: "libmotor.so", estado: "no_cargada" },
+  { funcion: "load", solicitada: "/data/app/libausente.so", biblioteca: "libausente.so", estado: "no_cargada" },
+], inventarioNativo);
+if (relacionNativa.length !== 2 || relacionNativa[0].relacion !== "incluida-no-cargada" ||
+    JSON.stringify(relacionNativa[0].coincidencias.map((e) => e.abi)) !==
+      JSON.stringify(["arm64-v8a", "armeabi-v7a"]) ||
+    relacionNativa[1].relacion !== "ausente-en-apk" || relacionNativa[1].coincidencias.length !== 0) {
+  mal("relacionaIntentosNativos no distingue archivo y ABI presentes/ausentes: " + JSON.stringify(relacionNativa));
+}
 if (previaPanel.resumenEjecucion({ raiz: {} }) !== null) mal("resumenEjecucion inventa ejecución sin bloque");
 if (previaPanel.resumenEjecucion({ ejecucion: { capturas: [{ texto: "<script>x</script>" }] } })
   .capturas[0].texto !== "<script>x</script>") {

@@ -246,6 +246,31 @@ export function inventarioNativoDeModelo(modelo) {
     .filter((entrada) => entrada.ruta.startsWith("lib/") && entrada.ruta.endsWith(".so") && entrada.abi);
 }
 
+// Relaciona la solicitud de carga registrada por el intérprete con el inventario de nombres/ABI
+// del ZIP. Solo usa metadatos del directorio central; una coincidencia tampoco implica ejecución.
+export function relacionaIntentosNativos(intentos, nativos) {
+  const archivos = Array.isArray(nativos) ? nativos : [];
+  return (Array.isArray(intentos) ? intentos : [])
+    .filter((intento) => intento && typeof intento === "object")
+    .map((intento) => {
+      const biblioteca = typeof intento.biblioteca === "string" ? intento.biblioteca : "";
+      const coincidencias = biblioteca
+        ? archivos.filter((entrada) => entrada && entrada.ruta.split("/").pop() === biblioteca)
+        : [];
+      return {
+        funcion: typeof intento.funcion === "string" ? intento.funcion : "",
+        solicitada: typeof intento.solicitada === "string" ? intento.solicitada : "",
+        biblioteca,
+        actividad: typeof intento.actividad === "string" ? intento.actividad : "",
+        metodo: typeof intento.metodo === "string" ? intento.metodo : "",
+        estado: typeof intento.estado === "string" ? intento.estado : "no_cargada",
+        coincidencias: coincidencias.map((entrada) => ({ ruta: entrada.ruta, abi: entrada.abi })),
+        relacion: biblioteca ? (coincidencias.length ? "incluida-no-cargada" : "ausente-en-apk") : "sin-nombre",
+      };
+    })
+    .filter((intento) => intento.funcion || intento.solicitada);
+}
+
 export function resumenEjecucion(modelo) {
   const ejecucion = modelo && typeof modelo === "object" ? modelo.ejecucion : null;
   if (!ejecucion || typeof ejecucion !== "object") return null;
@@ -257,6 +282,7 @@ export function resumenEjecucion(modelo) {
   const dexCargados = (Array.isArray(modelo.dexCargados) ? modelo.dexCargados : [])
     .filter((nombre) => typeof nombre === "string" && nombre.trim() !== "");
   const nativos = inventarioNativoDeModelo(modelo);
+  const intentosNativos = relacionaIntentosNativos(ejecucion.intentosNativos, nativos);
   // Sin recortes: el emulador conserva toda la ejecución, como un dispositivo. Lo que se muestra
   // es lo que ocurrió, desde el primer clic hasta el último.
   const capturas = (Array.isArray(ejecucion.capturas) ? ejecucion.capturas : [])
@@ -335,6 +361,7 @@ export function resumenEjecucion(modelo) {
     metodo: comoTexto(ejecucion.metodo),
     dexCargados,
     nativos,
+    intentosNativos,
     pasos: comoCuenta(ejecucion.pasos),
     interacciones: comoCuenta(ejecucion.interacciones),
     capturas,
@@ -2432,6 +2459,21 @@ export function crearPreviaPanel({
         { canal: "registro", claveBase: "nativo:" + i + ":" + libreria.ruta, clase: "aviso" });
     });
     if (resumen) {
+      resumen.intentosNativos.forEach((intento, i) => {
+        const llamada = "System." + intento.funcion + "(\"" + intento.solicitada + "\")";
+        const coincidencias = intento.coincidencias.map((entrada) =>
+          entrada.ruta + " · ABI " + entrada.abi).join(" | ");
+        const relacion = intento.relacion === "incluida-no-cargada"
+          ? "coincide con " + coincidencias + "; no se cargó"
+          : intento.relacion === "ausente-en-apk"
+            ? "no hay coincidencia en el APK inspeccionado; no se cargó"
+            : "no se pudo identificar un nombre .so; no se cargó";
+        const contexto = [intento.actividad ? "actividad " + intento.actividad : "",
+          intento.metodo ? "desde " + intento.metodo : ""].filter(Boolean).join(" · ");
+        registrarEvento("WARN", "intento JNI:",
+          [llamada, intento.biblioteca, contexto, relacion].filter(Boolean).join(" · "),
+          { canal: "registro", claveBase: "intento-nativo:" + i, clase: "aviso" });
+      });
       // La base lleva el índice de emisión: dos avisos idénticos del mismo modelo son dos entradas.
       resumen.capturas.forEach((captura, i) => {
         const origen = captura.origen || "captura";

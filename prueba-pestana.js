@@ -1761,6 +1761,8 @@ async function conductor() {
         ] },
         ejecucion: { actividad: "com.hola.contador.MainActivity", metodo: "onCreate", pasos: 137,
           interacciones: 1,
+          intentosNativos: [{ funcion: "loadLibrary", solicitada: "motor", biblioteca: "libmotor.so",
+            actividad: "com.hola.contador.MainActivity", metodo: "MainActivity.onCreate()V", estado: "no_cargada" }],
           capturas: [
             { origen: "TextView.setText", id: "id/total", idRef: "0x7f010001", texto: "Pulsos: 1" },
             { origen: "Log.d", texto: "onClick" },
@@ -1812,31 +1814,32 @@ async function conductor() {
       /onCreate/.test(String(logContador.cabecera)) && /137 pasos/.test(String(logContador.cabecera)) &&
       /1 clic/.test(String(logContador.cabecera)) && /2 DEX/.test(String(logContador.cabecera)) &&
       /1 \.so sin ejecutar/.test(String(logContador.cabecera)) &&
-      /1 corte/.test(String(logContador.cabecera)) && lineasLog.length === 7 &&
+      /1 corte/.test(String(logContador.cabecera)) && lineasLog.length === 8 &&
       /DEX cargados:.*classes\.dex, classes2\.dex/.test(String(lineasLog[0] && lineasLog[0].texto)) &&
       /nativa no ejecutada:lib\/arm64-v8a\/libmotor\.so.*ABI arm64-v8a.*4096 bytes/.test(String(lineasLog[1] && lineasLog[1].texto)) &&
-      /TextView\.setText id\/total:.*Pulsos: 1/.test(String(lineasLog[2] && lineasLog[2].texto)) &&
-      /Log\.d:.*onClick/.test(String(lineasLog[3] && lineasLog[3].texto)) &&
-      /println:.*hola/.test(String(lineasLog[4] && lineasLog[4].texto)),
+      /intento JNI:.*System\.loadLibrary\("motor"\).*libmotor\.so.*ABI arm64-v8a.*no se cargó/.test(String(lineasLog[2] && lineasLog[2].texto)) &&
+      /TextView\.setText id\/total:.*Pulsos: 1/.test(String(lineasLog[3] && lineasLog[3].texto)) &&
+      /Log\.d:.*onClick/.test(String(lineasLog[4] && lineasLog[4].texto)) &&
+      /println:.*hola/.test(String(lineasLog[5] && lineasLog[5].texto)),
       JSON.stringify({ cabecera: logContador.cabecera, lineas: lineasLog }).slice(0, 400));
     comprueba("el Registro explica la causa del corte con actividad, método, ejecutados y límite",
       /límite de pasos:com\.hola\.contador\.MainActivity.*MainActivity\.bucle\(\)V.*256000\/256000/.test(
-        String(lineasLog[6] && lineasLog[6].texto)),
-      JSON.stringify(lineasLog[6]).slice(0, 360));
+        String(lineasLog[7] && lineasLog[7].texto)),
+      JSON.stringify(lineasLog[7]).slice(0, 360));
     comprueba("el registro clasifica APIs sin stub y muestra su actividad, método y objetivo",
-      /aviso/.test(String(lineasLog[5] && lineasLog[5].clase)) &&
-      /API no soportada:/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
-      /MainActivity\.onCreate\(\)V/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
-      /MainActivity\.onClick\(Landroid\/view\/View;\)V/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
-      /android\.widget\.Toast\.show\(\)V/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
+      /aviso/.test(String(lineasLog[6] && lineasLog[6].clase)) &&
+      /API no soportada:/.test(String(lineasLog[6] && lineasLog[6].texto)) &&
+      /MainActivity\.onCreate\(\)V/.test(String(lineasLog[6] && lineasLog[6].texto)) &&
+      /MainActivity\.onClick\(Landroid\/view\/View;\)V/.test(String(lineasLog[6] && lineasLog[6].texto)) &&
+      /android\.widget\.Toast\.show\(\)V/.test(String(lineasLog[6] && lineasLog[6].texto)) &&
       logContador.vacio === true,
-      JSON.stringify({ clase: lineasLog[5] && lineasLog[5].clase, texto: lineasLog[5] && lineasLog[5].texto }));
+      JSON.stringify({ clase: lineasLog[6] && lineasLog[6].clase, texto: lineasLog[6] && lineasLog[6].texto }));
     comprueba("la consola de la app pinta la salida de Log y println, separada del registro",
       (logContador.consola || []).length === 2 &&
       /^1\s*Log\.d.*onClick$/.test(String(logContador.consola[0])) &&
       /^2\s*println.*hola$/.test(String(logContador.consola[1])) &&
       /2 líneas/.test(String(logContador.consolaCabecera)) && logContador.consolaVacio === true &&
-      !/println/.test(String(lineasLog[5] && lineasLog[5].texto)),
+      !/println/.test(String(lineasLog[6] && lineasLog[6].texto)),
       JSON.stringify({ consola: logContador.consola, cabecera: logContador.consolaCabecera }).slice(0, 320));
     comprueba("el emulador ofrece el botón de la vista que responde a un clic y cuenta los clics",
       (logContador.botones || []).length === 1 &&
