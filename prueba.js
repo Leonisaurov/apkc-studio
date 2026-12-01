@@ -3979,6 +3979,9 @@ const ejecucionContador = {
     { origen: "println", texto: "hola" },
   ],
   avisos: ["stub sin resolver: android.widget.Toast", ""],
+  diagnosticos: [{ categoria: "api-no-soportada", codigo: "stub-no-encontrado",
+    origen: "android.widget.Toast.show()V", actividad: "com.hola.contador.MainActivity",
+    metodo: "MainActivity.onCreate()V", mensaje: "stub sin resolver: android.widget.Toast" }],
 };
 const resumen = previaPanel.resumenEjecucion({ ejecucion: ejecucionContador });
 if (!resumen) mal("resumenEjecucion no ve el bloque ejecucion");
@@ -3992,6 +3995,10 @@ else {
   }
   if (resumen.avisos.length !== 1 || !/Toast/.test(resumen.avisos[0])) {
     mal("resumenEjecucion no filtra los avisos vacíos: " + JSON.stringify(resumen.avisos));
+  }
+  if (resumen.diagnosticos.length !== 1 || resumen.diagnosticos[0].origen !== "android.widget.Toast.show()V" ||
+      resumen.diagnosticos[0].metodo !== "MainActivity.onCreate()V") {
+    mal("resumenEjecucion pierde el origen estructurado del aviso: " + JSON.stringify(resumen.diagnosticos));
   }
   if (resumen.error !== "") mal("resumenEjecucion inventa un error");
 }

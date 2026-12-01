@@ -266,6 +266,13 @@ export function resumenEjecucion(modelo) {
   const avisos = (Array.isArray(ejecucion.avisos) ? ejecucion.avisos : [])
     .map(comoTexto)
     .filter((a) => a.trim() !== "");
+  const diagnosticos = (Array.isArray(ejecucion.diagnosticos) ? ejecucion.diagnosticos : [])
+    .filter((d) => d && typeof d === "object")
+    .map((d) => ({
+      categoria: comoTexto(d.categoria), codigo: comoTexto(d.codigo), origen: comoTexto(d.origen),
+      actividad: comoTexto(d.actividad), metodo: comoTexto(d.metodo), mensaje: comoTexto(d.mensaje),
+    }))
+    .filter((d) => d.categoria || d.codigo || d.mensaje);
   const cortes = (Array.isArray(ejecucion.cortes) ? ejecucion.cortes : [])
     .filter((c) => c && typeof c === "object")
     .map((c) => ({
@@ -338,6 +345,7 @@ export function resumenEjecucion(modelo) {
     menu,
     toast,
     avisos,
+    diagnosticos,
     cortes,
     error: comoTexto(ejecucion.error),
   };
@@ -2433,7 +2441,18 @@ export function crearPreviaPanel({
       });
       resumen.avisos.forEach((aviso, i) => {
         if (resumen.cortes.some((corte) => corte.detalle === aviso)) return;
-        registrarEvento("WARN", "aviso:", aviso,
+        const diagnosticos = resumen.diagnosticos.filter((d) => d.mensaje === aviso);
+        const diagnostico = diagnosticos[0];
+        const etiquetasDiagnostico = { "api-no-soportada": "API no soportada" };
+        const etiqueta = diagnostico
+          ? (etiquetasDiagnostico[diagnostico.categoria] || "diagnóstico") + ":"
+          : "aviso:";
+        const contexto = [...new Set(diagnosticos.map((d) => [
+          d.actividad ? "actividad " + d.actividad : "",
+          d.metodo ? "desde " + d.metodo : "",
+          d.origen ? "objetivo " + d.origen : "",
+        ].filter(Boolean).join(" · ")).filter(Boolean))].join(" | ");
+        registrarEvento("WARN", etiqueta, [contexto, aviso].filter(Boolean).join(" · "),
           { canal: "registro", claveBase: "aviso:" + i, clase: "aviso" });
       });
       resumen.cortes.forEach((corte, i) => {

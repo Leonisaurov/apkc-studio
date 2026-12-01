@@ -1773,6 +1773,13 @@ async function conductor() {
           oyentes: [{ id: "id/pulsar", idRef: "0x7f010000" }],
           pulsaciones: ["id/pulsar"],
           avisos: ["stub sin resolver: android.widget.Toast"],
+          diagnosticos: [{ categoria: "api-no-soportada", codigo: "stub-no-encontrado",
+            origen: "android.widget.Toast.show()V", actividad: "com.hola.contador.MainActivity",
+            metodo: "MainActivity.onCreate()V", mensaje: "stub sin resolver: android.widget.Toast" },
+          { categoria: "api-no-soportada", codigo: "stub-no-encontrado",
+            origen: "android.widget.Toast.show()V", actividad: "com.hola.contador.MainActivity",
+            metodo: "MainActivity.onClick(Landroid/view/View;)V",
+            mensaje: "stub sin resolver: android.widget.Toast" }],
           cortes: [{ tipo: "limite_pasos", actividad: "com.hola.contador.MainActivity",
             metodo: "MainActivity.bucle()V", ejecutados: 256000, limite: 256000,
             detalle: "el intérprete se detuvo a los 256000 pasos (posible bucle sin salida)" }] },
@@ -1816,16 +1823,20 @@ async function conductor() {
       /límite de pasos:com\.hola\.contador\.MainActivity.*MainActivity\.bucle\(\)V.*256000\/256000/.test(
         String(lineasLog[6] && lineasLog[6].texto)),
       JSON.stringify(lineasLog[6]).slice(0, 360));
-    comprueba("los avisos del intérprete van aparte y el vacío no tapa la lista",
+    comprueba("el registro clasifica APIs sin stub y muestra su actividad, método y objetivo",
       /aviso/.test(String(lineasLog[5] && lineasLog[5].clase)) &&
-      /Toast/.test(String(lineasLog[5] && lineasLog[5].texto)) && logContador.vacio === true,
+      /API no soportada:/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
+      /MainActivity\.onCreate\(\)V/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
+      /MainActivity\.onClick\(Landroid\/view\/View;\)V/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
+      /android\.widget\.Toast\.show\(\)V/.test(String(lineasLog[5] && lineasLog[5].texto)) &&
+      logContador.vacio === true,
       JSON.stringify({ clase: lineasLog[5] && lineasLog[5].clase, texto: lineasLog[5] && lineasLog[5].texto }));
     comprueba("la consola de la app pinta la salida de Log y println, separada del registro",
       (logContador.consola || []).length === 2 &&
       /^1\s*Log\.d.*onClick$/.test(String(logContador.consola[0])) &&
       /^2\s*println.*hola$/.test(String(logContador.consola[1])) &&
       /2 líneas/.test(String(logContador.consolaCabecera)) && logContador.consolaVacio === true &&
-      !/hola/.test(String(lineasLog[5] && lineasLog[5].texto)),
+      !/println/.test(String(lineasLog[5] && lineasLog[5].texto)),
       JSON.stringify({ consola: logContador.consola, cabecera: logContador.consolaCabecera }).slice(0, 320));
     comprueba("el emulador ofrece el botón de la vista que responde a un clic y cuenta los clics",
       (logContador.botones || []).length === 1 &&
