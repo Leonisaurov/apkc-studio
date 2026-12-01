@@ -4016,6 +4016,31 @@ else {
   }
   if (resumen.error !== "") mal("resumenEjecucion inventa un error");
 }
+const indiceDeDiagnosticos = previaPanel.indiceDiagnosticosPorAviso([
+  { categoria: "api-no-soportada", mensaje: "stub ausente", actividad: "A", metodo: "A.x()V",
+    origen: "android.view.View.x()V" },
+  { categoria: "api-no-soportada", mensaje: "stub ausente", actividad: "B", metodo: "B.y()V",
+    origen: "android.view.View.x()V" },
+  { categoria: "api-no-soportada", mensaje: "stub ausente", actividad: "B", metodo: "B.y()V",
+    origen: "android.view.View.x()V" },
+  { categoria: "api-aproximada", mensaje: "sin contexto" },
+]);
+const grupoStubAusente = indiceDeDiagnosticos.get("stub ausente");
+if (!grupoStubAusente || grupoStubAusente.diagnostico.categoria !== "api-no-soportada" ||
+    [...grupoStubAusente.contextos].length !== 2 ||
+    !indiceDeDiagnosticos.has("sin contexto")) {
+  mal("el índice de diagnósticos pierde categoría o callers distintos: " +
+    JSON.stringify([...indiceDeDiagnosticos].map(([aviso, grupo]) =>
+      [aviso, grupo.diagnostico.categoria, [...grupo.contextos]])));
+}
+const diagnosticosDeEscala = Array.from({ length: 24576 }, (_, i) => ({
+  categoria: "api-aproximada", mensaje: "aviso-" + i,
+  actividad: "Actividad" + i, metodo: "Actividad" + i + ".llamar()V",
+}));
+const indiceDeEscala = previaPanel.indiceDiagnosticosPorAviso(diagnosticosDeEscala);
+if (indiceDeEscala.size !== diagnosticosDeEscala.length) {
+  mal("el índice de avisos pierde diagnósticos bajo el volumen multipantalla");
+}
 const resumenConDex = previaPanel.resumenEjecucion({
   dexCargados: ["classes.dex", "classes2.dex", "classes10.dex"], ejecucion: ejecucionContador,
 });

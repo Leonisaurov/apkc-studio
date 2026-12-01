@@ -31,8 +31,9 @@
 //
 // Funciones puras, probadas en node (`prueba.js`): `medidaValida`, `anchoValido`,
 // `cajaRedimensionada`, `esRutaDeLayout`, `candidatosDeLayout`, `resumenEjecucion`,
-// `oyentesDeModelo` y `nodoEnPunto`. El modelo en vivo se prueba en `vista-xml.js`. La carpeta de
-// OPFS y el documento activo llegan por el objeto de dependencias: no importa `pestana.js`.
+// `indiceDiagnosticosPorAviso`, `oyentesDeModelo` y `nodoEnPunto`. El modelo en vivo se prueba en
+// `vista-xml.js`. La carpeta de OPFS y el documento activo llegan por el objeto de dependencias: no
+// importa `pestana.js`.
 import {
   pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados,
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
@@ -376,6 +377,30 @@ export function resumenEjecucion(modelo) {
     cortes,
     error: comoTexto(ejecucion.error),
   };
+}
+
+// Agrupa en una pasada los diagnósticos por el texto del aviso legacy. El panel puede reunir miles
+// de diagnósticos entre pantallas; filtrar el array completo por cada aviso convertía el pintado en
+// O(avisos × diagnósticos). Se conserva el primer diagnóstico para la etiqueta y los contextos
+// distintos en orden de llegada.
+export function indiceDiagnosticosPorAviso(diagnosticos) {
+  const indice = new Map();
+  for (const diagnostico of Array.isArray(diagnosticos) ? diagnosticos : []) {
+    if (!diagnostico || typeof diagnostico !== "object" ||
+        typeof diagnostico.mensaje !== "string" || diagnostico.mensaje === "") continue;
+    let grupo = indice.get(diagnostico.mensaje);
+    if (!grupo) {
+      grupo = { diagnostico, contextos: new Set() };
+      indice.set(diagnostico.mensaje, grupo);
+    }
+    const contexto = [
+      diagnostico.actividad ? "actividad " + diagnostico.actividad : "",
+      diagnostico.metodo ? "desde " + diagnostico.metodo : "",
+      diagnostico.origen ? "objetivo " + diagnostico.origen : "",
+    ].filter(Boolean).join(" · ");
+    if (contexto) grupo.contextos.add(contexto);
+  }
+  return indice;
 }
 
 // Los ítems del menú de opciones que publicó el intérprete, ya acotados y con tipos seguros.
@@ -2447,6 +2472,9 @@ export function crearPreviaPanel({
   function pintarLog(modelo) {
     const resumen = resumenEjecucion(modelo);
     const nativos = inventarioNativoDeModelo(modelo);
+    const diagnosticosPorAviso = resumen
+      ? indiceDiagnosticosPorAviso(resumen.diagnosticos) : new Map();
+    const detallesDeCortes = resumen ? new Set(resumen.cortes.map((corte) => corte.detalle)) : new Set();
     if (resumen) {
       if (resumen.dexCargados.length) {
         registrarEvento("INFO", "DEX cargados:", resumen.dexCargados.join(", "),
@@ -2482,9 +2510,9 @@ export function crearPreviaPanel({
           { canal: "registro", claveBase: "cap:" + i, clase: "captura" });
       });
       resumen.avisos.forEach((aviso, i) => {
-        if (resumen.cortes.some((corte) => corte.detalle === aviso)) return;
-        const diagnosticos = resumen.diagnosticos.filter((d) => d.mensaje === aviso);
-        const diagnostico = diagnosticos[0];
+        if (detallesDeCortes.has(aviso)) return;
+        const grupo = diagnosticosPorAviso.get(aviso);
+        const diagnostico = grupo && grupo.diagnostico;
         const etiquetasDiagnostico = {
           "api-no-soportada": "API no soportada",
           "api-rechazada": "API rechazada",
@@ -2493,11 +2521,7 @@ export function crearPreviaPanel({
         const etiqueta = diagnostico
           ? (etiquetasDiagnostico[diagnostico.categoria] || "diagnóstico") + ":"
           : "aviso:";
-        const contexto = [...new Set(diagnosticos.map((d) => [
-          d.actividad ? "actividad " + d.actividad : "",
-          d.metodo ? "desde " + d.metodo : "",
-          d.origen ? "objetivo " + d.origen : "",
-        ].filter(Boolean).join(" · ")).filter(Boolean))].join(" | ");
+        const contexto = grupo ? [...grupo.contextos].join(" | ") : "";
         registrarEvento("WARN", etiqueta, [contexto, aviso].filter(Boolean).join(" · "),
           { canal: "registro", claveBase: "aviso:" + i, clase: "aviso" });
       });
