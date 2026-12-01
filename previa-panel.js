@@ -230,6 +230,8 @@ export function candidatosDeLayout({ abierta, layout, nodos, proyecto } = {}) {
 // El bloque `ejecucion` del modelo, acotado y con tipos seguros. Devuelve null cuando no hay
 // ejecución (modelo sin `ejecucion`), que es distinto de «ejecutó y no capturó nada».
 const ESTADOS_INSPECCION_ELF = new Set(["compatible", "mismatch", "malformada", "no_inspeccionada"]);
+const ESTADOS_ANALISIS_ELF = new Set(["completo", "omitido_tamano", "omitido_presupuesto",
+  "omitido_limite_real", "error"]);
 
 export function inventarioNativoDeModelo(modelo) {
   const entradas = modelo && typeof modelo === "object" && Array.isArray(modelo.nativos)
@@ -256,6 +258,13 @@ export function inventarioNativoDeModelo(modelo) {
           tipo: entero(elf.tipo),
           maquina: entero(elf.maquina),
           motivo: typeof elf.motivo === "string" ? elf.motivo.slice(0, 240) : "",
+          analisis: ESTADOS_ANALISIS_ELF.has(elf.analisis) ? elf.analisis : "",
+          dependencias: Array.isArray(elf.dependencias)
+            ? elf.dependencias.filter((e) => typeof e === "string").slice(0, 32).map((e) => e.slice(0, 256)) : [],
+          jniOnLoad: elf.jniOnLoad === true,
+          simbolosJava: Array.isArray(elf.simbolosJava)
+            ? elf.simbolosJava.filter((e) => typeof e === "string").slice(0, 64).map((e) => e.slice(0, 256)) : [],
+          detallesRecortados: elf.detallesRecortados === true,
         };
       }
       return normalizada;
@@ -274,7 +283,17 @@ export function resumenInspeccionELF(elf) {
   };
   if (!elf || typeof elf !== "object") return "cabecera ELF no informada";
   const estado = etiquetas[elf.estado] || etiquetas.no_inspeccionada;
-  return estado + (typeof elf.motivo === "string" && elf.motivo ? " · " + elf.motivo : "");
+  const partes = [estado];
+  if (typeof elf.analisis === "string" && elf.analisis === "completo") {
+    partes.push("DT_NEEDED: " + (Array.isArray(elf.dependencias) ? elf.dependencias.join(", ") || "ninguna" : "ninguna"));
+    partes.push("JNI_OnLoad: " + (elf.jniOnLoad === true ? "presente" : "no hallado"));
+    partes.push("Java_*: " + (Array.isArray(elf.simbolosJava) ? elf.simbolosJava.join(", ") || "ninguno" : "ninguno"));
+    if (elf.detallesRecortados) partes.push("listas recortadas");
+  } else if (typeof elf.analisis === "string" && elf.analisis) {
+    partes.push("análisis de símbolos " + elf.analisis);
+  }
+  if (typeof elf.motivo === "string" && elf.motivo) partes.push(elf.motivo);
+  return partes.join(" · ");
 }
 
 // Relaciona la solicitud de carga registrada por el intérprete con el inventario de nombres/ABI

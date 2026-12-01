@@ -4059,7 +4059,9 @@ if (!resumenConCorte || resumenConCorte.cortes.length !== 1 ||
 }
 const inventarioNativo = previaPanel.inventarioNativoDeModelo({ nativos: [
   { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096,
-    elf: { estado: "compatible", formato: "ELF64", orden: "little", tipo: 3, maquina: 183 } },
+    elf: { estado: "compatible", formato: "ELF64", orden: "little", tipo: 3, maquina: 183,
+      analisis: "completo", dependencias: ["libc.so"], jniOnLoad: true,
+      simbolosJava: ["Java_example_ping"] } },
   { ruta: "assets/leeme.txt", abi: "arm64-v8a", tamano: 10 },
   { ruta: "lib/armeabi-v7a/libmotor.so", abi: "armeabi-v7a", tamano: "2048" },
   { ruta: "lib/mips/libdesconocida.so", abi: "mips", tamano: 7,
@@ -4067,15 +4069,21 @@ const inventarioNativo = previaPanel.inventarioNativoDeModelo({ nativos: [
 ] });
 if (JSON.stringify(inventarioNativo) !== JSON.stringify([
   { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096,
-    elf: { estado: "compatible", formato: "ELF64", orden: "little", tipo: 3, maquina: 183, motivo: "" } },
+    elf: { estado: "compatible", formato: "ELF64", orden: "little", tipo: 3, maquina: 183, motivo: "",
+      analisis: "completo", dependencias: ["libc.so"], jniOnLoad: true,
+      simbolosJava: ["Java_example_ping"], detallesRecortados: false } },
   { ruta: "lib/armeabi-v7a/libmotor.so", abi: "armeabi-v7a", tamano: 2048 },
   { ruta: "lib/mips/libdesconocida.so", abi: "mips", tamano: 7,
     elf: { estado: "no_inspeccionada", formato: "", orden: "", tipo: null, maquina: null,
-      motivo: "x".repeat(240) } },
+      motivo: "x".repeat(240), analisis: "", dependencias: [], jniOnLoad: false,
+      simbolosJava: [], detallesRecortados: false } },
 ])) {
   mal("inventarioNativoDeModelo no limita y normaliza la metadata de .so: " + JSON.stringify(inventarioNativo));
 }
 if (!previaPanel.resumenInspeccionELF(inventarioNativo[0].elf).includes("carga no validada") ||
+    !previaPanel.resumenInspeccionELF(inventarioNativo[0].elf).includes("DT_NEEDED: libc.so") ||
+    !previaPanel.resumenInspeccionELF(inventarioNativo[0].elf).includes("JNI_OnLoad: presente") ||
+    !previaPanel.resumenInspeccionELF(inventarioNativo[0].elf).includes("Java_example_ping") ||
     !previaPanel.resumenInspeccionELF({ estado: "mismatch", motivo: "ABI distinta" })
       .includes("no coincide con ABI de ruta") ||
     !previaPanel.resumenInspeccionELF({ estado: "malformada" }).includes("malformada") ||
