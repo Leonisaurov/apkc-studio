@@ -2485,7 +2485,10 @@ export function crearPreviaPanel({
         if (resumen.cortes.some((corte) => corte.detalle === aviso)) return;
         const diagnosticos = resumen.diagnosticos.filter((d) => d.mensaje === aviso);
         const diagnostico = diagnosticos[0];
-        const etiquetasDiagnostico = { "api-no-soportada": "API no soportada" };
+        const etiquetasDiagnostico = {
+          "api-no-soportada": "API no soportada",
+          "api-rechazada": "API rechazada",
+        };
         const etiqueta = diagnostico
           ? (etiquetasDiagnostico[diagnostico.categoria] || "diagnóstico") + ":"
           : "aviso:";

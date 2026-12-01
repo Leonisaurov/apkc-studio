@@ -1774,14 +1774,19 @@ async function conductor() {
           ],
           oyentes: [{ id: "id/pulsar", idRef: "0x7f010000" }],
           pulsaciones: ["id/pulsar"],
-          avisos: ["stub sin resolver: android.widget.Toast"],
+          avisos: ["stub sin resolver: android.widget.Toast",
+            "startActivityForResult()V: no está en el subconjunto: usa startActivity"],
           diagnosticos: [{ categoria: "api-no-soportada", codigo: "stub-no-encontrado",
             origen: "android.widget.Toast.show()V", actividad: "com.hola.contador.MainActivity",
             metodo: "MainActivity.onCreate()V", mensaje: "stub sin resolver: android.widget.Toast" },
           { categoria: "api-no-soportada", codigo: "stub-no-encontrado",
             origen: "android.widget.Toast.show()V", actividad: "com.hola.contador.MainActivity",
             metodo: "MainActivity.onClick(Landroid/view/View;)V",
-            mensaje: "stub sin resolver: android.widget.Toast" }],
+            mensaje: "stub sin resolver: android.widget.Toast" },
+          { categoria: "api-rechazada", codigo: "fuera-del-subconjunto",
+            origen: "android.app.Activity.startActivityForResult(Landroid/content/Intent;I)V",
+            actividad: "com.hola.contador.MainActivity", metodo: "MainActivity.onCreate()V",
+            mensaje: "startActivityForResult()V: no está en el subconjunto: usa startActivity" }],
           cortes: [{ tipo: "limite_pasos", actividad: "com.hola.contador.MainActivity",
             metodo: "MainActivity.bucle()V", ejecutados: 256000, limite: 256000,
             detalle: "el intérprete se detuvo a los 256000 pasos (posible bucle sin salida)" }] },
@@ -1814,7 +1819,7 @@ async function conductor() {
       /onCreate/.test(String(logContador.cabecera)) && /137 pasos/.test(String(logContador.cabecera)) &&
       /1 clic/.test(String(logContador.cabecera)) && /2 DEX/.test(String(logContador.cabecera)) &&
       /1 \.so sin ejecutar/.test(String(logContador.cabecera)) &&
-      /1 corte/.test(String(logContador.cabecera)) && lineasLog.length === 8 &&
+      /1 corte/.test(String(logContador.cabecera)) && lineasLog.length === 9 &&
       /DEX cargados:.*classes\.dex, classes2\.dex/.test(String(lineasLog[0] && lineasLog[0].texto)) &&
       /nativa no ejecutada:lib\/arm64-v8a\/libmotor\.so.*ABI arm64-v8a.*4096 bytes/.test(String(lineasLog[1] && lineasLog[1].texto)) &&
       /intento JNI:.*System\.loadLibrary\("motor"\).*libmotor\.so.*ABI arm64-v8a.*no se cargó/.test(String(lineasLog[2] && lineasLog[2].texto)) &&
@@ -1824,8 +1829,8 @@ async function conductor() {
       JSON.stringify({ cabecera: logContador.cabecera, lineas: lineasLog }).slice(0, 400));
     comprueba("el Registro explica la causa del corte con actividad, método, ejecutados y límite",
       /límite de pasos:com\.hola\.contador\.MainActivity.*MainActivity\.bucle\(\)V.*256000\/256000/.test(
-        String(lineasLog[7] && lineasLog[7].texto)),
-      JSON.stringify(lineasLog[7]).slice(0, 360));
+        String(lineasLog[8] && lineasLog[8].texto)),
+      JSON.stringify(lineasLog[8]).slice(0, 360));
     comprueba("el registro clasifica APIs sin stub y muestra su actividad, método y objetivo",
       /aviso/.test(String(lineasLog[6] && lineasLog[6].clase)) &&
       /API no soportada:/.test(String(lineasLog[6] && lineasLog[6].texto)) &&
@@ -1834,6 +1839,12 @@ async function conductor() {
       /android\.widget\.Toast\.show\(\)V/.test(String(lineasLog[6] && lineasLog[6].texto)) &&
       logContador.vacio === true,
       JSON.stringify({ clase: lineasLog[6] && lineasLog[6].clase, texto: lineasLog[6] && lineasLog[6].texto }));
+    comprueba("el registro distingue APIs rechazadas y muestra el motivo, caller y objetivo",
+      /API rechazada:/.test(String(lineasLog[7] && lineasLog[7].texto)) &&
+      /no está en el subconjunto/.test(String(lineasLog[7] && lineasLog[7].texto)) &&
+      /MainActivity\.onCreate\(\)V/.test(String(lineasLog[7] && lineasLog[7].texto)) &&
+      /android\.app\.Activity\.startActivityForResult/.test(String(lineasLog[7] && lineasLog[7].texto)),
+      JSON.stringify(lineasLog[7]).slice(0, 360));
     comprueba("la consola de la app pinta la salida de Log y println, separada del registro",
       (logContador.consola || []).length === 2 &&
       /^1\s*Log\.d.*onClick$/.test(String(logContador.consola[0])) &&
