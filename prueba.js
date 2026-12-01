@@ -4058,15 +4058,29 @@ if (!resumenConCorte || resumenConCorte.cortes.length !== 1 ||
   mal("resumenEjecucion pierde el motivo estructurado del corte: " + JSON.stringify(resumenConCorte));
 }
 const inventarioNativo = previaPanel.inventarioNativoDeModelo({ nativos: [
-  { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096 },
+  { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096,
+    elf: { estado: "compatible", formato: "ELF64", orden: "little", tipo: 3, maquina: 183 } },
   { ruta: "assets/leeme.txt", abi: "arm64-v8a", tamano: 10 },
   { ruta: "lib/armeabi-v7a/libmotor.so", abi: "armeabi-v7a", tamano: "2048" },
+  { ruta: "lib/mips/libdesconocida.so", abi: "mips", tamano: 7,
+    elf: { estado: "imposible", motivo: "x".repeat(300), tipo: -1, maquina: 999999 } },
 ] });
 if (JSON.stringify(inventarioNativo) !== JSON.stringify([
-  { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096 },
+  { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096,
+    elf: { estado: "compatible", formato: "ELF64", orden: "little", tipo: 3, maquina: 183, motivo: "" } },
   { ruta: "lib/armeabi-v7a/libmotor.so", abi: "armeabi-v7a", tamano: 2048 },
+  { ruta: "lib/mips/libdesconocida.so", abi: "mips", tamano: 7,
+    elf: { estado: "no_inspeccionada", formato: "", orden: "", tipo: null, maquina: null,
+      motivo: "x".repeat(240) } },
 ])) {
   mal("inventarioNativoDeModelo no limita y normaliza la metadata de .so: " + JSON.stringify(inventarioNativo));
+}
+if (!previaPanel.resumenInspeccionELF(inventarioNativo[0].elf).includes("carga no validada") ||
+    !previaPanel.resumenInspeccionELF({ estado: "mismatch", motivo: "ABI distinta" })
+      .includes("no coincide con ABI de ruta") ||
+    !previaPanel.resumenInspeccionELF({ estado: "malformada" }).includes("malformada") ||
+    !previaPanel.resumenInspeccionELF({ estado: "no_inspeccionada" }).includes("no inspeccionada")) {
+  mal("resumenInspeccionELF no distingue estados o sugiere carga ejecutable");
 }
 const relacionNativa = previaPanel.relacionaIntentosNativos([
   { funcion: "loadLibrary", solicitada: "motor", biblioteca: "libmotor.so", estado: "no_cargada" },

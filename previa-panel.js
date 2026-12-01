@@ -229,6 +229,8 @@ export function candidatosDeLayout({ abierta, layout, nodos, proyecto } = {}) {
 
 // El bloque `ejecucion` del modelo, acotado y con tipos seguros. Devuelve null cuando no hay
 // ejecución (modelo sin `ejecucion`), que es distinto de «ejecutó y no capturó nada».
+const ESTADOS_INSPECCION_ELF = new Set(["compatible", "mismatch", "malformada", "no_inspeccionada"]);
+
 export function inventarioNativoDeModelo(modelo) {
   const entradas = modelo && typeof modelo === "object" && Array.isArray(modelo.nativos)
     ? modelo.nativos : [];
@@ -238,13 +240,41 @@ export function inventarioNativoDeModelo(modelo) {
       const ruta = typeof entrada.ruta === "string" ? entrada.ruta : "";
       const abi = typeof entrada.abi === "string" ? entrada.abi : "";
       const bytes = Number(entrada.tamano);
-      return {
+      const normalizada = {
         ruta,
         abi,
         tamano: Number.isFinite(bytes) && bytes >= 0 ? Math.floor(bytes) : 0,
       };
+      const elf = entrada.elf && typeof entrada.elf === "object" && !Array.isArray(entrada.elf)
+        ? entrada.elf : null;
+      if (elf) {
+        const entero = (valor) => Number.isInteger(valor) && valor >= 0 && valor <= 0xffff ? valor : null;
+        normalizada.elf = {
+          estado: ESTADOS_INSPECCION_ELF.has(elf.estado) ? elf.estado : "no_inspeccionada",
+          formato: typeof elf.formato === "string" ? elf.formato.slice(0, 16) : "",
+          orden: typeof elf.orden === "string" ? elf.orden.slice(0, 16) : "",
+          tipo: entero(elf.tipo),
+          maquina: entero(elf.maquina),
+          motivo: typeof elf.motivo === "string" ? elf.motivo.slice(0, 240) : "",
+        };
+      }
+      return normalizada;
     })
     .filter((entrada) => entrada.ruta.startsWith("lib/") && entrada.ruta.endsWith(".so") && entrada.abi);
+}
+
+// `compatible` describe únicamente la cabecera y la ABI del directorio; nunca promete que dlopen
+// pueda resolver dependencias, relocaciones, Bionic ni símbolos JNI.
+export function resumenInspeccionELF(elf) {
+  const etiquetas = {
+    compatible: "cabecera ELF coincide con ABI de ruta; carga no validada",
+    mismatch: "cabecera ELF no coincide con ABI de ruta",
+    malformada: "cabecera ELF malformada",
+    no_inspeccionada: "cabecera ELF no inspeccionada",
+  };
+  if (!elf || typeof elf !== "object") return "cabecera ELF no informada";
+  const estado = etiquetas[elf.estado] || etiquetas.no_inspeccionada;
+  return estado + (typeof elf.motivo === "string" && elf.motivo ? " · " + elf.motivo : "");
 }
 
 // Relaciona la solicitud de carga registrada por el intérprete con el inventario de nombres/ABI
@@ -2483,7 +2513,8 @@ export function crearPreviaPanel({
     }
     nativos.forEach((libreria, i) => {
       registrarEvento("WARN", "nativa no ejecutada:",
-        libreria.ruta + " · ABI " + libreria.abi + " · " + libreria.tamano + " bytes (metadatos ZIP)",
+        libreria.ruta + " · ABI " + libreria.abi + " · " + libreria.tamano + " bytes (tamaño ZIP) · " +
+          resumenInspeccionELF(libreria.elf),
         { canal: "registro", claveBase: "nativo:" + i + ":" + libreria.ruta, clase: "aviso" });
     });
     if (resumen) {
