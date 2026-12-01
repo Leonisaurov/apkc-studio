@@ -1033,6 +1033,7 @@
             <div class="panel-descargas" id="panel-descargas" hidden>
               <span class="nota">Descargas:</span>
               <a id="descargar-apk-compilada" class="boton-enlace" href="#" download hidden>app.apk</a>
+              <a id="descargar-aab-compilada" class="boton-enlace" href="#" download hidden>app.aab</a>
               <a id="descargar-idsig-compilada" class="boton-enlace" href="#" download hidden>app.apk.idsig</a>
               <a id="descargar-apk" class="boton-enlace" href="#" download hidden>firmado.apk</a>
               <a id="descargar-idsig" class="boton-enlace" href="#" download hidden>firmado.apk.idsig</a>
@@ -1068,6 +1069,15 @@
                 <p class="nota"><strong>Compilar debug</strong> firma con una clave de depuración
                   generada en esta pestaña y no pide keystore. <strong>Compilar release</strong> usa el
                   keystore de «Firma release».</p>
+                <div class="panel-form">
+                  <label>Formato de salida
+                    <select id="tipo-artefacto-compilar" class="ruta">
+                      <option value="apk">APK instalable (.apk)</option>
+                      <option value="aab">Android App Bundle (.aab)</option>
+                    </select>
+                  </label>
+                  <p class="nota" id="ayuda-artefacto-compilar">El APK se puede previsualizar en el emulador.</p>
+                </div>
                 <div class="acciones">
                   <button id="compilar-debug" class="primario" type="button">Compilar debug</button>
                   <button id="compilar-apk" type="button">Compilar release</button>
@@ -1144,7 +1154,7 @@
                   <summary>Opciones avanzadas</summary>
                   <p class="nota">La API de compilación se elige en Inicio, antes de crear el
                     proyecto; aquí solo quedan las opciones del build.</p>
-                  <label><input type="checkbox" id="v4-compilar" checked> escribir el <code>.idsig</code> (firma v4)</label>
+                  <label id="v4-compilar-opcion"><input type="checkbox" id="v4-compilar" checked> escribir el <code>.idsig</code> (firma v4)</label>
                   <label><input type="checkbox" id="inc-compilar" checked> compilación incremental (<code>--inc</code>)</label>
                   <p class="nota">Reutiliza las cachés del build anterior; destildarlo fuerza una compilación completa.</p>
                   <p class="nota">Para intercambiar en caliente sin elegir un <code>.dex</code>, marca

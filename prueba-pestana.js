@@ -6059,6 +6059,90 @@ async function conductor() {
       incremento.entradasEditado === incremento.entradasCompletoEditado &&
       incremento.distintasEditado.length === 0,
       JSON.stringify({ entradas: incremento.entradasEditado, distintas: incremento.distintasEditado }).slice(0, 240));
+
+    // 12d. Studio expone el ensamblado AAB que ya tiene el backend. Un bundle firmado no es una
+    // APK: se comprueba la salida y su verificación sin reemplazar la APK ni llamar al emulador.
+    const bundleCompilado = await evaluar(`(async () => {
+      const selector = document.getElementById("tipo-artefacto-compilar");
+      const v4 = document.getElementById("v4-compilar");
+      const hotswap = document.getElementById("hotswap-compilar");
+      selector.value = "aab";
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+      const modo = { v4Desactivado: v4.disabled, hotswapDesactivado: hotswap.disabled,
+        hotswapDesmarcado: !hotswap.checked,
+        ayuda: document.getElementById("ayuda-artefacto-compilar").textContent };
+      const digest = async (bytes) => {
+        const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return Array.from(d).map((b) => b.toString(16).padStart(2, "0")).join("");
+      };
+      const apkAntes = await hospedador.bytes("/proyecto/build/app.apk");
+      const apkShaAntes = apkAntes ? await digest(apkAntes) : "";
+      const canvas = document.getElementById("vista-previa");
+      const estadoVistaAntes = document.getElementById("vista-previa-estado").textContent;
+      const imagenVistaAntes = canvas ? canvas.toDataURL() : "";
+      const modeloVistaAntes = PREVIA_PANEL.modeloCrudo();
+      // El control visual impide el hot swap; se marca a mano para probar que la ruta AAB también
+      // queda protegida si otro código altera el checkbox mientras el build está en marcha.
+      hotswap.checked = true;
+      const r = await compilarDebug();
+      const bundle = await hospedador.bytes("/proyecto/build/app.aab");
+      const apkDespues = await hospedador.bytes("/proyecto/build/app.apk");
+      const entradas = bundle ? await leerZip(bundle) : [];
+      const rutas = entradas.map((e) => e.ruta);
+      const consola = String(document.getElementById("consola-pestana").textContent);
+      const ordenes = consola.match(/\\$ apkc build[^\\n]*/g) || [];
+      const enlace = document.getElementById("descargar-aab-compilada");
+      return {
+        codigo: r && r.codigo, bytes: bundle ? bundle.length : 0,
+        tieneConfig: rutas.includes("BundleConfig.pb"),
+        tieneManifest: rutas.includes("base/manifest/AndroidManifest.xml"),
+        tieneRecursos: rutas.includes("base/resources.pb"),
+        tieneDex: rutas.includes("base/dex/classes.dex"),
+        comando: ordenes.length ? ordenes[ordenes.length - 1] : "",
+        apkConservada: !!apkAntes && !!apkDespues && apkShaAntes === await digest(apkDespues),
+        vistaConservada: !!canvas && canvas.toDataURL() === imagenVistaAntes &&
+          document.getElementById("vista-previa-estado").textContent === estadoVistaAntes,
+        modeloConservado: modeloVistaAntes !== null && PREVIA_PANEL.modeloCrudo() === modeloVistaAntes,
+        descarga: enlace.download, descargaVisible: !enlace.hidden,
+        apkOculta: document.getElementById("descargar-apk-compilada").hidden,
+        idsigOculto: document.getElementById("descargar-idsig-compilada").hidden,
+        veredicto: document.getElementById("estado-verificacion").textContent,
+        ultimoCodigo: document.getElementById("ultimo-codigo").textContent,
+        modo,
+      };
+    })()`);
+    comprueba("el selector AAB desactiva v4 y hot swap, y explica el límite de ejecución",
+      bundleCompilado.modo.v4Desactivado && bundleCompilado.modo.hotswapDesactivado &&
+        bundleCompilado.modo.hotswapDesmarcado && /convertirlo a uno o más APK/.test(bundleCompilado.modo.ayuda),
+      JSON.stringify(bundleCompilado.modo));
+    comprueba("Studio compila un AAB con enlazador, compilador y firmante Go",
+      bundleCompilado.codigo === 0 && /--aab/.test(bundleCompilado.comando) &&
+        /--signer go/.test(bundleCompilado.comando) && /--v4=false/.test(bundleCompilado.comando),
+      JSON.stringify({ codigo: bundleCompilado.codigo, comando: bundleCompilado.comando }));
+    comprueba("el AAB trae configuración, manifiesto, recursos y DEX del bundle",
+      bundleCompilado.bytes > 1000 && bundleCompilado.tieneConfig && bundleCompilado.tieneManifest &&
+        bundleCompilado.tieneRecursos && bundleCompilado.tieneDex,
+      JSON.stringify({ bytes: bundleCompilado.bytes, config: bundleCompilado.tieneConfig,
+        manifest: bundleCompilado.tieneManifest, resources: bundleCompilado.tieneRecursos,
+        dex: bundleCompilado.tieneDex }));
+    comprueba("la descarga y verificación identifican el AAB y esconden APK e idsig obsoletos",
+      bundleCompilado.descarga === "app.aab" && bundleCompilado.descargaVisible &&
+        bundleCompilado.apkOculta && bundleCompilado.idsigOculto &&
+        /v1 \(JAR signing\): ok/.test(bundleCompilado.veredicto),
+      JSON.stringify({ descarga: bundleCompilado.descarga, veredicto: bundleCompilado.veredicto }));
+    comprueba("compilar AAB conserva la APK previa y mantiene el resultado del build",
+      bundleCompilado.apkConservada && bundleCompilado.ultimoCodigo === "0",
+      JSON.stringify({ apkConservada: bundleCompilado.apkConservada,
+        ultimoCodigo: bundleCompilado.ultimoCodigo }));
+    comprueba("compilar AAB no ejecuta preview ni cambia el modelo, el mensaje o el canvas del emulador",
+      bundleCompilado.vistaConservada && bundleCompilado.modeloConservado,
+      JSON.stringify({ vistaConservada: bundleCompilado.vistaConservada,
+        modeloConservado: bundleCompilado.modeloConservado }));
+    await evaluar(`(() => {
+      const selector = document.getElementById("tipo-artefacto-compilar");
+      selector.value = "apk";
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
   } else {
     console.log("  --- sin ANDROID_JAR en el entorno: no se prueba el build completo en la pestaña");
   }

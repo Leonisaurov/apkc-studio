@@ -3972,12 +3972,53 @@ async function intercambiarTrasCompilar() {
 // (docs/plan-incremental-web.md). El checkbox `#inc-compilar` permite desactivarlo, y
 // `opciones.incremental` manda siempre para que la prueba pueda pedir un build completo sin
 // tener que tocar la casilla.
+function tipoArtefactoSeleccionado() {
+  const selector = document.getElementById("tipo-artefacto-compilar");
+  return selector && selector.value === "aab" ? "aab" : "apk";
+}
+
+function ocultarEnlaceDescarga(id) {
+  const enlace = document.getElementById(id);
+  if (!enlace) return;
+  enlace.hidden = true;
+  if (enlace.dataset.blob) {
+    URL.revokeObjectURL(enlace.dataset.blob);
+    delete enlace.dataset.blob;
+  }
+  enlace.removeAttribute("href");
+  enlace.removeAttribute("download");
+}
+
+function actualizarModoArtefacto() {
+  const esAab = tipoArtefactoSeleccionado() === "aab";
+  const v4 = document.getElementById("v4-compilar");
+  const hotswap = document.getElementById("hotswap-compilar");
+  const firma = document.getElementById("hotswap-firma");
+  const opcionV4 = document.getElementById("v4-compilar-opcion");
+  const ayuda = document.getElementById("ayuda-artefacto-compilar");
+  const verificar = document.getElementById("verificar-apk");
+  if (v4) v4.disabled = esAab;
+  if (opcionV4) opcionV4.title = esAab ? "La firma v4 solo se aplica a APK" : "";
+  if (hotswap) {
+    hotswap.disabled = esAab;
+    if (esAab) hotswap.checked = false;
+  }
+  if (firma) firma.disabled = esAab;
+  if (ayuda) ayuda.textContent = esAab
+    ? "El AAB se compila, firma y verifica aquí. Para instalarlo o abrirlo en el emulador hace falta convertirlo a uno o más APK."
+    : "El APK se puede compilar, verificar y previsualizar en el emulador.";
+  if (verificar) verificar.textContent = esAab ? "Verificar el AAB" : "Verificar el APK";
+}
+
 async function compilarCon(k, tipo, opciones = {}) {
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
   try {
-    const v4 = document.getElementById("v4-compilar").checked;
+    const artefacto = tipoArtefactoSeleccionado();
+    const esAab = artefacto === "aab";
+    const casillaV4 = document.getElementById("v4-compilar");
+    const v4 = !esAab && !!(casillaV4 && casillaV4.checked);
     const version = (document.getElementById("sdk-version").value || "34").trim();
     const codename = (document.getElementById("codename").value || "14").trim();
     const casillaInc = document.getElementById("inc-compilar");
@@ -3990,10 +4031,15 @@ async function compilarCon(k, tipo, opciones = {}) {
     // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
     if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
+    for (const id of ["descargar-apk-compilada", "descargar-aab-compilada", "descargar-idsig-compilada"]) {
+      ocultarEnlaceDescarga(id);
+    }
     await hospedador.cwd(PROYECTO);
     const argv = ["build"];
     if (inc) argv.push("--inc");
-    argv.push("--linker", "go", "--compiler", "go",
+    argv.push("--linker", "go", "--compiler", "go");
+    if (esAab) argv.push("--aab", "--signer", "go");
+    argv.push(
       "--android-jar", RUTA_JAR, "--sdk-version", version, "--codename", codename,
       "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
       "--v4=" + (v4 ? "true" : "false"));
@@ -4009,29 +4055,35 @@ async function compilarCon(k, tipo, opciones = {}) {
     } else if (r.codigo !== 0) {
       nota("la compilación falló; el motivo está en la consola");
     } else {
-      nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
+      nota((esAab ? "aab" : "apk") + " " + tipo + " en build/app." + artefacto +
+        ", firmado; consola con el detalle");
     }
     if (r && r.codigo === 0) {
-      await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
-      await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
-      await verificarLoCompilado();
-      // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
-      // falla se dice en la barra, pero no se invalida un build que ya salió bien
-      try {
-        const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk", { tipo });
-        if (meta && typeof document !== "undefined") {
-          document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+      if (esAab) {
+        await descargar(PROYECTO + "/build/app.aab", "descargar-aab-compilada");
+        await verificarLoCompilado("aab");
+      } else {
+        await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
+        await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
+        await verificarLoCompilado("apk");
+        // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
+        // falla se dice en la barra, pero no se invalida un build que ya salió bien
+        try {
+          const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk", { tipo });
+          if (meta && typeof document !== "undefined") {
+            document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+          }
+        } catch (e) {
+          nota("el build salió bien, pero no se pudo guardar la última apk: " +
+            (e && e.message ? e.message : e));
         }
-      } catch (e) {
-        nota("el build salió bien, pero no se pudo guardar la última apk: " +
-          (e && e.message ? e.message : e));
+        // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
+        // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
+        // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
+        const casillaHotswap = document.getElementById("hotswap-compilar");
+        if (!esAab && casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
+        else if (!esAab) await previsualizarLoCompilado();
       }
-      // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
-      // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
-      // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
-      const casillaHotswap = document.getElementById("hotswap-compilar");
-      if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
-      else await previsualizarLoCompilado();
     }
     return r;
   } finally {
@@ -4087,14 +4139,12 @@ async function compilarDelTodo() {
   return compilarCon(k, "release");
 }
 
-// Verificar lo que se compiló aquí, con el lector de firmas del propio binario: la vuelta al apk se
-// hace sobre el fs de la pestaña, sin apksigner y sin red. Si el verificador dice mal, su motivo es la
-// única frase que le interesa a quien espera una apk utilizable. Es un paso interno: no pisa
-// `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
-async function verificarLoCompilado() {
+// Verifica la salida seleccionada con el lector del binario en la pestaña, sin apksigner ni red.
+// Es un paso interno: no pisa `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
+async function verificarLoCompilado(artefacto = tipoArtefactoSeleccionado()) {
   const aviso = document.getElementById("estado-verificacion");
   await hospedador.cwd(PROYECTO);
-  const r = await correr(["verify", "build/app.apk"], { recordar: false });
+  const r = await correr(["verify", "build/app." + (artefacto === "aab" ? "aab" : "apk")], { recordar: false });
   const lineas = String(r.consola || "")
     .replace(/\u001b\[[0-9]*m/g, "")
     .split("\n")
@@ -4432,11 +4482,14 @@ if (typeof document !== "undefined") {
     en("traer-android-jar", () => traerJarDelSdk(false));
     en("compilar-debug", compilarDebug);
     en("compilar-apk", compilarDelTodo);
+    const selectorArtefacto = document.getElementById("tipo-artefacto-compilar");
+    if (selectorArtefacto) selectorArtefacto.addEventListener("change", actualizarModoArtefacto);
+    actualizarModoArtefacto();
     const casillaHotswap = document.getElementById("hotswap-compilar");
     if (casillaHotswap) casillaHotswap.addEventListener("change", () => {
       if (casillaHotswap.checked) actualizarFirmaAutomatica();
     });
-    en("verificar-apk", verificarLoCompilado);
+    en("verificar-apk", () => verificarLoCompilado());
     en("descargar-debug-keystore", () => descargarRuta(DEBUG_KEY.ruta));
     en("leer-ajustes", () => leerAjustes());
     en("guardar-ajustes", guardarAjustes);
