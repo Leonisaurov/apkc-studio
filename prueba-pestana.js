@@ -6241,6 +6241,7 @@ async function conductor() {
         ultimaAPKEsLaCompanera: !!estable && !!apk && await hash(estable) === await hash(apk),
         previewUsaFuenteNueva: JSON.stringify(modelo).includes("AAB Companion"),
         previewContractVersion: modelo && modelo.contractVersion,
+        previewConfiguracion: modelo && modelo.configuracion,
         descarga: enlace.download, descargaVisible: !enlace.hidden,
         verificaciones: estado, comando: ordenes.length ? ordenes[ordenes.length - 1] : "" };
     })()`);
@@ -6253,12 +6254,17 @@ async function conductor() {
     comprueba("la APK compañera se verifica, se ofrece y queda como la última APK para preview",
       aabConAPKCompanera.descarga === "app-companion.apk" && aabConAPKCompanera.descargaVisible &&
         aabConAPKCompanera.ultimaAPKEsLaCompanera && aabConAPKCompanera.previewUsaFuenteNueva &&
-        aabConAPKCompanera.previewContractVersion === 1 &&
+        aabConAPKCompanera.previewContractVersion === 2 &&
+        aabConAPKCompanera.previewConfiguracion?.perfil === "base-mdpi-360x640" &&
+        aabConAPKCompanera.previewConfiguracion?.densidadDpi === 160 &&
+        aabConAPKCompanera.previewConfiguracion?.nivelApi === null &&
+        aabConAPKCompanera.previewConfiguracion?.runtime === "modelo-apkc" &&
         /AAB:.*v1.*APK compañera:.*v1/.test(aabConAPKCompanera.verificaciones),
       JSON.stringify({ descarga: aabConAPKCompanera.descarga,
         ultima: aabConAPKCompanera.ultimaAPKEsLaCompanera,
         preview: aabConAPKCompanera.previewUsaFuenteNueva,
         contractVersion: aabConAPKCompanera.previewContractVersion,
+        configuracion: aabConAPKCompanera.previewConfiguracion,
         verificaciones: aabConAPKCompanera.verificaciones }).slice(0, 500));
     await evaluar(`(() => {
       const selector = document.getElementById("tipo-artefacto-compilar");

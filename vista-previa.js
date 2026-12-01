@@ -256,8 +256,8 @@ function cajaNula() {
 // Busca, entre las líneas de la consola del comando, la que es el modelo. apkc manda el JSON a
 // stdout (una sola línea) y la línea de cierre a stderr, así que no vale con tomar la última.
 // Devuelve null si no hay ninguna línea que sea un modelo con `raiz` y `pantalla`. La salida
-// histórica sin contractVersion es v0; las versiones futuras se rechazan hasta enseñar a Studio
-// qué cambió, en vez de pintar campos nuevos como si fueran compatibles.
+// histórica sin contractVersion es v0; v1 y v2 son contratos conocidos. Las versiones futuras se
+// rechazan hasta enseñar a Studio qué cambió, en vez de pintar campos nuevos como si fueran compatibles.
 export function modeloDeSalida(salida) {
   for (const linea of String(salida || "").split("\n")) {
     const limpia = linea.trim();
@@ -266,10 +266,25 @@ export function modeloDeSalida(salida) {
     try { modelo = JSON.parse(limpia); } catch (e) { continue; }
     if (!modelo || typeof modelo !== "object") continue;
     const version = modelo.contractVersion === undefined ? 0 : modelo.contractVersion;
-    if (!Number.isInteger(version) || (version !== 0 && version !== 1)) continue;
+    if (!Number.isInteger(version) || (version !== 0 && version !== 1 && version !== 2)) continue;
+    if (version === 2 && !configuracionPreviewValida(modelo.configuracion)) continue;
     if (modelo.raiz && modelo.pantalla) return modelo;
   }
   return null;
+}
+
+function configuracionPreviewValida(configuracion) {
+  if (!configuracion || typeof configuracion !== "object" ||
+      typeof configuracion.perfil !== "string" || configuracion.perfil === "" ||
+      !Number.isInteger(configuracion.densidadDpi) || configuracion.densidadDpi <= 0 ||
+      typeof configuracion.locale !== "string" || configuracion.runtime !== "modelo-apkc" ||
+      !Object.prototype.hasOwnProperty.call(configuracion, "nivelApi") ||
+      (configuracion.nivelApi !== null &&
+        (!Number.isInteger(configuracion.nivelApi) || configuracion.nivelApi <= 0))) return false;
+  const pantalla = configuracion.pantallaDp;
+  return !!pantalla && typeof pantalla === "object" &&
+    Number.isInteger(pantalla.ancho) && pantalla.ancho > 0 &&
+    Number.isInteger(pantalla.alto) && pantalla.alto > 0;
 }
 
 // El texto visible de un nodo. `texto` es el del layout; si la ejecución añadió un texto

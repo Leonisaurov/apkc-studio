@@ -975,7 +975,16 @@ if (vistaPrevia.modeloDeSalida("sin json\n[apkc] finished") !== null) mal("model
 if (vistaPrevia.modeloDeSalida('{"no":"es un modelo"}') !== null) mal("modeloDeSalida acepta un JSON que no es un modelo");
 const modeloVersionado = vistaPrevia.modeloDeSalida(JSON.stringify({ ...modeloPrevia, contractVersion: 1 }));
 if (!modeloVersionado || modeloVersionado.contractVersion !== 1) mal("modeloDeSalida rechaza el contrato v1");
+const modeloV2 = vistaPrevia.modeloDeSalida(JSON.stringify({ ...modeloPrevia, contractVersion: 2,
+  configuracion: { perfil: "base-mdpi-360x640", pantallaDp: { ancho: 360, alto: 640 },
+    densidadDpi: 160, nivelApi: null, locale: "default", runtime: "modelo-apkc" } }));
+if (!modeloV2 || modeloV2.contractVersion !== 2 || !modeloV2.configuracion) {
+  mal("modeloDeSalida rechaza el contrato v2 con configuración explícita");
+}
 if (vistaPrevia.modeloDeSalida(JSON.stringify({ ...modeloPrevia, contractVersion: 2 })) !== null) {
+  mal("modeloDeSalida acepta v2 sin perfil explícito");
+}
+if (vistaPrevia.modeloDeSalida(JSON.stringify({ ...modeloPrevia, contractVersion: 3 })) !== null) {
   mal("modeloDeSalida interpreta un contrato futuro desconocido");
 }
 // el texto: `texto` es el respaldo y un campo de texto dinámico de la Fase 2 gana sin romper nada
