@@ -2488,6 +2488,7 @@ export function crearPreviaPanel({
         const etiquetasDiagnostico = {
           "api-no-soportada": "API no soportada",
           "api-rechazada": "API rechazada",
+          "api-aproximada": "API aproximada",
         };
         const etiqueta = diagnostico
           ? (etiquetasDiagnostico[diagnostico.categoria] || "diagnóstico") + ":"
