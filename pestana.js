@@ -3996,6 +3996,8 @@ function actualizarModoArtefacto() {
   const firma = document.getElementById("hotswap-firma");
   const opcionV4 = document.getElementById("v4-compilar-opcion");
   const ayuda = document.getElementById("ayuda-artefacto-compilar");
+  const companionOption = document.getElementById("aab-apk-companion-opcion");
+  const companion = document.getElementById("aab-apk-companion");
   const verificar = document.getElementById("verificar-apk");
   if (v4) v4.disabled = esAab;
   if (opcionV4) opcionV4.title = esAab ? "La firma v4 solo se aplica a APK" : "";
@@ -4004,8 +4006,12 @@ function actualizarModoArtefacto() {
     if (esAab) hotswap.checked = false;
   }
   if (firma) firma.disabled = esAab;
+  if (companionOption) companionOption.hidden = !esAab;
+  if (!esAab && companion) companion.checked = false;
   if (ayuda) ayuda.textContent = esAab
-    ? "El AAB se compila, firma y verifica aquí. Para instalarlo o abrirlo en el emulador hace falta convertirlo a uno o más APK."
+    ? companion && companion.checked
+      ? "Se compilará el AAB y una APK compañera desde el mismo plan de recursos y DEX. La APK compañera se verificará y se abrirá en el emulador; build/app.apk se conserva."
+      : "El AAB se compila, firma y verifica aquí. Para instalarlo o abrirlo en el emulador hace falta una APK compañera o convertir el bundle."
     : "El APK se puede compilar, verificar y previsualizar en el emulador.";
   if (verificar) verificar.textContent = esAab ? "Verificar el AAB" : "Verificar el APK";
 }
@@ -4017,6 +4023,8 @@ async function compilarCon(k, tipo, opciones = {}) {
   try {
     const artefacto = tipoArtefactoSeleccionado();
     const esAab = artefacto === "aab";
+    const companion = document.getElementById("aab-apk-companion");
+    const crearAPKCompanera = esAab && !!(companion && companion.checked);
     const casillaV4 = document.getElementById("v4-compilar");
     const v4 = !esAab && !!(casillaV4 && casillaV4.checked);
     const version = (document.getElementById("sdk-version").value || "34").trim();
@@ -4038,7 +4046,10 @@ async function compilarCon(k, tipo, opciones = {}) {
     const argv = ["build"];
     if (inc) argv.push("--inc");
     argv.push("--linker", "go", "--compiler", "go");
-    if (esAab) argv.push("--aab", "--signer", "go");
+    if (esAab) {
+      argv.push("--aab", "--signer", "go");
+      if (crearAPKCompanera) argv.push("--aab-apk");
+    }
     argv.push(
       "--android-jar", RUTA_JAR, "--sdk-version", version, "--codename", codename,
       "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
@@ -4062,6 +4073,30 @@ async function compilarCon(k, tipo, opciones = {}) {
       if (esAab) {
         await descargar(PROYECTO + "/build/app.aab", "descargar-aab-compilada");
         await verificarLoCompilado("aab");
+        if (crearAPKCompanera) {
+          const rutaCompanera = PROYECTO + "/build/app-companion.apk";
+          const bytesCompanera = await hospedador.bytes(rutaCompanera);
+          if (!bytesCompanera || !bytesCompanera.length) {
+            nota("el AAB salió bien, pero no se encontró build/app-companion.apk");
+          } else {
+            await descargar(rutaCompanera, "descargar-apk-compilada");
+            const estado = document.getElementById("estado-verificacion");
+            const veredictoAAB = estado ? estado.textContent : "AAB firmado";
+            await verificarLoCompilado("companion");
+            const veredictoAPK = estado ? estado.textContent : "APK compañera firmada";
+            if (estado) estado.textContent = "AAB: " + veredictoAAB + " · APK compañera: " + veredictoAPK;
+            try {
+              const meta = await guardarUltimaApk(hospedador, rutaCompanera, { tipo });
+              if (meta && typeof document !== "undefined") {
+                document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+              }
+            } catch (e) {
+              nota("el AAB y la APK compañera salieron bien, pero no se pudo guardar la última apk: " +
+                (e && e.message ? e.message : e));
+            }
+            await previsualizarLoCompilado("build/app-companion.apk");
+          }
+        }
       } else {
         await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
         await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
@@ -4098,20 +4133,21 @@ async function compilarCon(k, tipo, opciones = {}) {
 // línea de JSON con el modelo de su primera pantalla. Va por `hospedador.ejecutar` y no por
 // `correr()` a propósito: no es una orden de la persona, así que no pisa `#ultimo-codigo` ni la
 // consola, y si falla se queda en un mensaje del panel sin tocar el resultado del build.
-async function previsualizarLoCompilado() {
+async function previsualizarLoCompilado(ruta = "build/app.apk") {
   try {
-    const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
+    const nombre = String(ruta).split("/").pop() || "app.apk";
+    const apk = await hospedador.bytes(PROYECTO + "/" + ruta);
     if (!apk || !apk.length) {
-      mensajeVistaPrevia("No hay build/app.apk que previsualizar: compila el proyecto primero.");
+      mensajeVistaPrevia("No hay " + ruta + " que previsualizar: compila el proyecto primero.");
       return null;
     }
     await hospedador.cwd(PROYECTO);
-    const r = await hospedador.ejecutar(["preview", "build/app.apk"]);
+    const r = await hospedador.ejecutar(["preview", ruta]);
     const modelo = modeloDeSalida(r && r.consola);
     if (!modelo) {
       const lineas = String((r && (r.error || r.consola)) || "").trim().split("\n").filter(Boolean);
       const motivo = lineas.length ? lineas[lineas.length - 1].trim() : "";
-      mensajeVistaPrevia("apkc preview no devolvió un modelo legible" + (motivo ? ": " + motivo : "."));
+      mensajeVistaPrevia("apkc preview no devolvió un modelo legible para " + nombre + (motivo ? ": " + motivo : "."));
       return null;
     }
     return pintarVistaPrevia(modelo);
@@ -4144,7 +4180,9 @@ async function compilarDelTodo() {
 async function verificarLoCompilado(artefacto = tipoArtefactoSeleccionado()) {
   const aviso = document.getElementById("estado-verificacion");
   await hospedador.cwd(PROYECTO);
-  const r = await correr(["verify", "build/app." + (artefacto === "aab" ? "aab" : "apk")], { recordar: false });
+  const ruta = artefacto === "companion" ? "build/app-companion.apk"
+    : "build/app." + (artefacto === "aab" ? "aab" : "apk");
+  const r = await correr(["verify", ruta], { recordar: false });
   const lineas = String(r.consola || "")
     .replace(/\u001b\[[0-9]*m/g, "")
     .split("\n")
@@ -4484,6 +4522,8 @@ if (typeof document !== "undefined") {
     en("compilar-apk", compilarDelTodo);
     const selectorArtefacto = document.getElementById("tipo-artefacto-compilar");
     if (selectorArtefacto) selectorArtefacto.addEventListener("change", actualizarModoArtefacto);
+    const companeraAAB = document.getElementById("aab-apk-companion");
+    if (companeraAAB) companeraAAB.addEventListener("change", actualizarModoArtefacto);
     actualizarModoArtefacto();
     const casillaHotswap = document.getElementById("hotswap-compilar");
     if (casillaHotswap) casillaHotswap.addEventListener("change", () => {

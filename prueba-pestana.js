@@ -6114,10 +6114,13 @@ async function conductor() {
       const selector = document.getElementById("tipo-artefacto-compilar");
       const v4 = document.getElementById("v4-compilar");
       const hotswap = document.getElementById("hotswap-compilar");
+      const companera = document.getElementById("aab-apk-companion");
+      const opcionCompanera = document.getElementById("aab-apk-companion-opcion");
       selector.value = "aab";
       selector.dispatchEvent(new Event("change", { bubbles: true }));
       const modo = { v4Desactivado: v4.disabled, hotswapDesactivado: hotswap.disabled,
         hotswapDesmarcado: !hotswap.checked,
+        opcionCompaneraVisible: !opcionCompanera.hidden, companeraDesmarcada: !companera.checked,
         ayuda: document.getElementById("ayuda-artefacto-compilar").textContent };
       const digest = async (bytes) => {
         const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -6161,7 +6164,8 @@ async function conductor() {
     })()`);
     comprueba("el selector AAB desactiva v4 y hot swap, y explica el límite de ejecución",
       bundleCompilado.modo.v4Desactivado && bundleCompilado.modo.hotswapDesactivado &&
-        bundleCompilado.modo.hotswapDesmarcado && /convertirlo a uno o más APK/.test(bundleCompilado.modo.ayuda),
+        bundleCompilado.modo.hotswapDesmarcado && bundleCompilado.modo.opcionCompaneraVisible &&
+        bundleCompilado.modo.companeraDesmarcada && /APK compañera/.test(bundleCompilado.modo.ayuda),
       JSON.stringify(bundleCompilado.modo));
     comprueba("Studio compila un AAB con enlazador, compilador y firmante Go",
       bundleCompilado.codigo === 0 && /--aab/.test(bundleCompilado.comando) &&
@@ -6186,6 +6190,73 @@ async function conductor() {
       bundleCompilado.vistaConservada && bundleCompilado.modeloConservado,
       JSON.stringify({ vistaConservada: bundleCompilado.vistaConservada,
         modeloConservado: bundleCompilado.modeloConservado }));
+    const rutaFuenteCompanera = "/proyecto/src/com/myapp/MainActivity.java";
+    const fuenteCompanera = [
+      "package com.myapp;",
+      "import android.app.Activity;",
+      "import android.os.Bundle;",
+      "import android.widget.TextView;",
+      "public class MainActivity extends Activity {",
+      "  @Override public void onCreate(Bundle state) {",
+      "    super.onCreate(state);",
+      "    TextView label = new TextView(this);",
+      "    label.setText(\"AAB Companion\");",
+      "    setContentView(label);",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    const aabConAPKCompanera = await evaluar(`(async () => {
+      const selector = document.getElementById("tipo-artefacto-compilar");
+      const check = document.getElementById("aab-apk-companion");
+      selector.value = "aab";
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+      check.checked = true;
+      check.dispatchEvent(new Event("change", { bubbles: true }));
+      await hospedador.escribir(${JSON.stringify(rutaFuenteCompanera)},
+        new TextEncoder().encode(${JSON.stringify(fuenteCompanera)}));
+      const hash = async (bytes) => {
+        const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return Array.from(d).map((b) => b.toString(16).padStart(2, "0")).join("");
+      };
+      const apkAntes = await hospedador.bytes("/proyecto/build/app.apk");
+      const hashAPKAntes = apkAntes ? await hash(apkAntes) : "";
+      const r = await compilarDebug();
+      const bundle = await hospedador.bytes("/proyecto/build/app.aab");
+      const apk = await hospedador.bytes("/proyecto/build/app-companion.apk");
+      const apkDespues = await hospedador.bytes("/proyecto/build/app.apk");
+      const dexAAB = bundle ? (await leerZip(bundle)).find((e) => e.ruta === "base/dex/classes.dex") : null;
+      const dexAPK = apk ? (await leerZip(apk)).find((e) => e.ruta === "classes.dex") : null;
+      const mismoDex = !!dexAAB && !!dexAPK && dexAAB.datos.length === dexAPK.datos.length &&
+        dexAAB.datos.every((b, i) => b === dexAPK.datos[i]);
+      const estable = await hospedador.bytes("/sdk/ultimo.apk");
+      const modelo = PREVIA_PANEL.modeloCrudo();
+      const enlace = document.getElementById("descargar-apk-compilada");
+      const estado = document.getElementById("estado-verificacion").textContent;
+      const consola = String(document.getElementById("consola-pestana").textContent);
+      const ordenes = consola.match(/\\$ apkc build[^\\n]*/g) || [];
+      return { fuenteDeterminista: true, codigo: r && r.codigo, bytesAAB: bundle && bundle.length,
+        bytesAPK: apk && apk.length, mismoDex,
+        apkAnteriorConservada: !!apkAntes && !!apkDespues && hashAPKAntes === await hash(apkDespues),
+        ultimaAPKEsLaCompanera: !!estable && !!apk && await hash(estable) === await hash(apk),
+        previewUsaFuenteNueva: JSON.stringify(modelo).includes("AAB Companion"),
+        descarga: enlace.download, descargaVisible: !enlace.hidden,
+        verificaciones: estado, comando: ordenes.length ? ordenes[ordenes.length - 1] : "" };
+    })()`);
+    comprueba("AAB con opción compañera emite ambos paquetes desde el mismo DEX sin pisar app.apk",
+      aabConAPKCompanera.fuenteDeterminista && aabConAPKCompanera.codigo === 0 &&
+        aabConAPKCompanera.bytesAAB > 1000 && aabConAPKCompanera.bytesAPK > 1000 &&
+        aabConAPKCompanera.mismoDex && aabConAPKCompanera.apkAnteriorConservada &&
+        /--aab-apk/.test(aabConAPKCompanera.comando),
+      JSON.stringify(aabConAPKCompanera).slice(0, 700));
+    comprueba("la APK compañera se verifica, se ofrece y queda como la última APK para preview",
+      aabConAPKCompanera.descarga === "app-companion.apk" && aabConAPKCompanera.descargaVisible &&
+        aabConAPKCompanera.ultimaAPKEsLaCompanera && aabConAPKCompanera.previewUsaFuenteNueva &&
+        /AAB:.*v1.*APK compañera:.*v1/.test(aabConAPKCompanera.verificaciones),
+      JSON.stringify({ descarga: aabConAPKCompanera.descarga,
+        ultima: aabConAPKCompanera.ultimaAPKEsLaCompanera,
+        preview: aabConAPKCompanera.previewUsaFuenteNueva,
+        verificaciones: aabConAPKCompanera.verificaciones }).slice(0, 500));
     await evaluar(`(() => {
       const selector = document.getElementById("tipo-artefacto-compilar");
       selector.value = "apk";
