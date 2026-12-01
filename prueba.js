@@ -973,6 +973,11 @@ if (!leido || leido.layout !== "res/layout/main.xml" || leido.raiz.tipo !== "Lin
 }
 if (vistaPrevia.modeloDeSalida("sin json\n[apkc] finished") !== null) mal("modeloDeSalida inventa un modelo sin JSON");
 if (vistaPrevia.modeloDeSalida('{"no":"es un modelo"}') !== null) mal("modeloDeSalida acepta un JSON que no es un modelo");
+const modeloVersionado = vistaPrevia.modeloDeSalida(JSON.stringify({ ...modeloPrevia, contractVersion: 1 }));
+if (!modeloVersionado || modeloVersionado.contractVersion !== 1) mal("modeloDeSalida rechaza el contrato v1");
+if (vistaPrevia.modeloDeSalida(JSON.stringify({ ...modeloPrevia, contractVersion: 2 })) !== null) {
+  mal("modeloDeSalida interpreta un contrato futuro desconocido");
+}
 // el texto: `texto` es el respaldo y un campo de texto dinámico de la Fase 2 gana sin romper nada
 if (vistaPrevia.textoDeNodo({ texto: "Pulsos: 0" }) !== "Pulsos: 0") mal("textoDeNodo no lee texto");
 if (vistaPrevia.textoDeNodo({ texto: "Pulsos: 0", textoDinamico: "Pulsos: 3" }) !== "Pulsos: 3") {

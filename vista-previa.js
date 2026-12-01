@@ -255,14 +255,19 @@ function cajaNula() {
 
 // Busca, entre las líneas de la consola del comando, la que es el modelo. apkc manda el JSON a
 // stdout (una sola línea) y la línea de cierre a stderr, así que no vale con tomar la última.
-// Devuelve null si no hay ninguna línea que sea un modelo con `raiz` y `pantalla`.
+// Devuelve null si no hay ninguna línea que sea un modelo con `raiz` y `pantalla`. La salida
+// histórica sin contractVersion es v0; las versiones futuras se rechazan hasta enseñar a Studio
+// qué cambió, en vez de pintar campos nuevos como si fueran compatibles.
 export function modeloDeSalida(salida) {
   for (const linea of String(salida || "").split("\n")) {
     const limpia = linea.trim();
     if (!limpia.startsWith("{") || !limpia.endsWith("}")) continue;
     let modelo;
     try { modelo = JSON.parse(limpia); } catch (e) { continue; }
-    if (modelo && typeof modelo === "object" && modelo.raiz && modelo.pantalla) return modelo;
+    if (!modelo || typeof modelo !== "object") continue;
+    const version = modelo.contractVersion === undefined ? 0 : modelo.contractVersion;
+    if (!Number.isInteger(version) || (version !== 0 && version !== 1)) continue;
+    if (modelo.raiz && modelo.pantalla) return modelo;
   }
   return null;
 }
