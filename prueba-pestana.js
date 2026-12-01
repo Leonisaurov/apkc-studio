@@ -1772,7 +1772,10 @@ async function conductor() {
           ],
           oyentes: [{ id: "id/pulsar", idRef: "0x7f010000" }],
           pulsaciones: ["id/pulsar"],
-          avisos: ["stub sin resolver: android.widget.Toast"] },
+          avisos: ["stub sin resolver: android.widget.Toast"],
+          cortes: [{ tipo: "limite_pasos", actividad: "com.hola.contador.MainActivity",
+            metodo: "MainActivity.bucle()V", ejecutados: 256000, limite: 256000,
+            detalle: "el intérprete se detuvo a los 256000 pasos (posible bucle sin salida)" }] },
       };
       vp.pintarVistaPrevia(modelo);
       const lista = document.getElementById("previa-log-lista");
@@ -1801,13 +1804,18 @@ async function conductor() {
     comprueba("el registro del emulador pinta las capturas del Contador con su origen y su id",
       /onCreate/.test(String(logContador.cabecera)) && /137 pasos/.test(String(logContador.cabecera)) &&
       /1 clic/.test(String(logContador.cabecera)) && /2 DEX/.test(String(logContador.cabecera)) &&
-      /1 \.so sin ejecutar/.test(String(logContador.cabecera)) && lineasLog.length === 6 &&
+      /1 \.so sin ejecutar/.test(String(logContador.cabecera)) &&
+      /1 corte/.test(String(logContador.cabecera)) && lineasLog.length === 7 &&
       /DEX cargados:.*classes\.dex, classes2\.dex/.test(String(lineasLog[0] && lineasLog[0].texto)) &&
       /nativa no ejecutada:lib\/arm64-v8a\/libmotor\.so.*ABI arm64-v8a.*4096 bytes/.test(String(lineasLog[1] && lineasLog[1].texto)) &&
       /TextView\.setText id\/total:.*Pulsos: 1/.test(String(lineasLog[2] && lineasLog[2].texto)) &&
       /Log\.d:.*onClick/.test(String(lineasLog[3] && lineasLog[3].texto)) &&
       /println:.*hola/.test(String(lineasLog[4] && lineasLog[4].texto)),
       JSON.stringify({ cabecera: logContador.cabecera, lineas: lineasLog }).slice(0, 400));
+    comprueba("el Registro explica la causa del corte con actividad, método, ejecutados y límite",
+      /límite de pasos:com\.hola\.contador\.MainActivity.*MainActivity\.bucle\(\)V.*256000\/256000/.test(
+        String(lineasLog[6] && lineasLog[6].texto)),
+      JSON.stringify(lineasLog[6]).slice(0, 360));
     comprueba("los avisos del intérprete van aparte y el vacío no tapa la lista",
       /aviso/.test(String(lineasLog[5] && lineasLog[5].clase)) &&
       /Toast/.test(String(lineasLog[5] && lineasLog[5].texto)) && logContador.vacio === true,

@@ -266,6 +266,21 @@ export function resumenEjecucion(modelo) {
   const avisos = (Array.isArray(ejecucion.avisos) ? ejecucion.avisos : [])
     .map(comoTexto)
     .filter((a) => a.trim() !== "");
+  const cortes = (Array.isArray(ejecucion.cortes) ? ejecucion.cortes : [])
+    .filter((c) => c && typeof c === "object")
+    .map((c) => ({
+      tipo: comoTexto(c.tipo),
+      actividad: comoTexto(c.actividad),
+      metodo: comoTexto(c.metodo),
+      destino: comoTexto(c.destino),
+      ejecutados: comoCuenta(c.ejecutados),
+      limite: comoCuenta(c.limite),
+      tarea: comoTexto(c.tarea),
+      relojSolicitado: comoCuenta(c.relojSolicitado),
+      relojAlcanzado: comoCuenta(c.relojAlcanzado),
+      detalle: comoTexto(c.detalle),
+    }))
+    .filter((c) => c.tipo || c.detalle);
   // la consola de la app es un canal aparte del registro: cada línea lleva su origen y el orden en
   // que se emitió, porque el reloj lógico no da una hora de pared y esa hora no se finge
   const consola = (Array.isArray(ejecucion.consola) ? ejecucion.consola : [])
@@ -323,6 +338,7 @@ export function resumenEjecucion(modelo) {
     menu,
     toast,
     avisos,
+    cortes,
     error: comoTexto(ejecucion.error),
   };
 }
@@ -2416,15 +2432,35 @@ export function crearPreviaPanel({
           { canal: "registro", claveBase: "cap:" + i, clase: "captura" });
       });
       resumen.avisos.forEach((aviso, i) => {
+        if (resumen.cortes.some((corte) => corte.detalle === aviso)) return;
         registrarEvento("WARN", "aviso:", aviso,
           { canal: "registro", claveBase: "aviso:" + i, clase: "aviso" });
+      });
+      resumen.cortes.forEach((corte, i) => {
+        const etiquetas = {
+          limite_pasos: "límite de pasos",
+          limite_tareas: "límite de tareas",
+          limite_pantallas: "límite de pantallas",
+        };
+        const contexto = [corte.actividad, corte.metodo].filter(Boolean).join(" · ");
+        const conteo = corte.limite ? corte.ejecutados + "/" + corte.limite : "";
+        const reloj = corte.relojSolicitado || corte.relojAlcanzado
+          ? "reloj " + corte.relojAlcanzado + "/" + corte.relojSolicitado + " ms" : "";
+        const tarea = corte.tarea ? "tarea " + corte.tarea : "";
+        const detalle = [contexto, corte.destino ? "destino " + corte.destino : "", tarea,
+          conteo, reloj, corte.detalle].filter(Boolean).join(" · ");
+        const nivel = corte.tipo === "limite_pasos" ? "ERROR" : "WARN";
+        registrarEvento(nivel, (etiquetas[corte.tipo] || "corte") + ":", detalle,
+          { canal: "registro", claveBase: "corte:" + i, espejoConsola: false,
+            clase: nivel === "ERROR" ? "peligro" : "aviso" });
       });
       resumen.intercambios.forEach((cambio, i) => {
         const id = cambio.clase && cambio.metodo ? cambio.clase + ":" + cambio.metodo : "i" + i;
         registrarEvento("INFO", "swap:", textoDeIntercambio(cambio),
           { canal: "registro", claveBase: "swap:" + id, clase: "intercambio" });
       });
-      if (resumen.error) {
+      const errorEnCorte = resumen.cortes.some((corte) => corte.detalle === resumen.error);
+      if (resumen.error && !errorEnCorte) {
         registrarEvento("ERROR", "error:", resumen.error,
           { canal: "registro", claveBase: "error:0", espejoConsola: true, clase: "peligro" });
       }
@@ -2453,12 +2489,15 @@ export function crearPreviaPanel({
         if (resumen.nativos.length) {
           partes.push(resumen.nativos.length + " .so sin ejecutar");
         }
+        if (resumen.cortes.length) {
+          partes.push(resumen.cortes.length + (resumen.cortes.length === 1 ? " corte" : " cortes"));
+        }
         if (resumen.interacciones) {
           // la misma palabra que el contador de pulsos: el registro y la cuenta hablan de lo mismo
           partes.push(resumen.interacciones + (resumen.interacciones === 1 ? " clic" : " clics"));
         }
         cabecera.textContent = partes.join(" · ");
-        cabecera.classList.toggle("con-error", !!resumen.error);
+        cabecera.classList.toggle("con-error", !!resumen.error || resumen.cortes.length > 0);
         vacio.hidden = visibles.length > 0;
         if (!visibles.length) vacio.textContent = "La ejecución no capturó escrituras ni dejó avisos.";
       }

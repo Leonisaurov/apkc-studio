@@ -4002,6 +4002,15 @@ if (!resumenConDex || JSON.stringify(resumenConDex.dexCargados) !==
     JSON.stringify(["classes.dex", "classes2.dex", "classes10.dex"])) {
   mal("resumenEjecucion pierde el inventario ordenado de DEX cargados: " + JSON.stringify(resumenConDex));
 }
+const resumenConCorte = previaPanel.resumenEjecucion({ ejecucion: { cortes: [{
+  tipo: "limite_pasos", actividad: "com.ejemplo.MainActivity", metodo: "MainActivity.bucle()V",
+  ejecutados: 256000, limite: 256000, detalle: "el intérprete se detuvo a los 256000 pasos",
+}] } });
+if (!resumenConCorte || resumenConCorte.cortes.length !== 1 ||
+    resumenConCorte.cortes[0].metodo !== "MainActivity.bucle()V" ||
+    resumenConCorte.cortes[0].ejecutados !== 256000 || resumenConCorte.cortes[0].limite !== 256000) {
+  mal("resumenEjecucion pierde el motivo estructurado del corte: " + JSON.stringify(resumenConCorte));
+}
 const inventarioNativo = previaPanel.inventarioNativoDeModelo({ nativos: [
   { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096 },
   { ruta: "assets/leeme.txt", abi: "arm64-v8a", tamano: 10 },
