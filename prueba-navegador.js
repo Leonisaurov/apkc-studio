@@ -102,8 +102,8 @@ URL_PAGINA = "http://127.0.0.1:" + HTTP_PORT + "/index.html";
 // muere con SIGKILL y un perfil fijo compartido arrastra el OPFS del intento anterior (su proyecto
 // creado), que es justo lo que falsea el arranque «sin proyecto» de la vista previa.
 // El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
-const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
-  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "navegador");
+const TMP = process.env.STUDIO_TEST_TMP || (process.env.PREFIX ? process.env.PREFIX + "/tmp"
+  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "navegador"));
 fs.mkdirSync(TMP, { recursive: true });
 const PERFIL = path.join(TMP, "studio-chrome-perfil-" + process.pid);
 // brave deja procesos hijos vivos un instante después del SIGKILL y siguen escribiendo en el
