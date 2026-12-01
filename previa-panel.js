@@ -228,6 +228,24 @@ export function candidatosDeLayout({ abierta, layout, nodos, proyecto } = {}) {
 
 // El bloque `ejecucion` del modelo, acotado y con tipos seguros. Devuelve null cuando no hay
 // ejecución (modelo sin `ejecucion`), que es distinto de «ejecutó y no capturó nada».
+export function inventarioNativoDeModelo(modelo) {
+  const entradas = modelo && typeof modelo === "object" && Array.isArray(modelo.nativos)
+    ? modelo.nativos : [];
+  return entradas
+    .filter((entrada) => entrada && typeof entrada === "object")
+    .map((entrada) => {
+      const ruta = typeof entrada.ruta === "string" ? entrada.ruta : "";
+      const abi = typeof entrada.abi === "string" ? entrada.abi : "";
+      const bytes = Number(entrada.tamano);
+      return {
+        ruta,
+        abi,
+        tamano: Number.isFinite(bytes) && bytes >= 0 ? Math.floor(bytes) : 0,
+      };
+    })
+    .filter((entrada) => entrada.ruta.startsWith("lib/") && entrada.ruta.endsWith(".so") && entrada.abi);
+}
+
 export function resumenEjecucion(modelo) {
   const ejecucion = modelo && typeof modelo === "object" ? modelo.ejecucion : null;
   if (!ejecucion || typeof ejecucion !== "object") return null;
@@ -238,6 +256,7 @@ export function resumenEjecucion(modelo) {
   };
   const dexCargados = (Array.isArray(modelo.dexCargados) ? modelo.dexCargados : [])
     .filter((nombre) => typeof nombre === "string" && nombre.trim() !== "");
+  const nativos = inventarioNativoDeModelo(modelo);
   // Sin recortes: el emulador conserva toda la ejecución, como un dispositivo. Lo que se muestra
   // es lo que ocurrió, desde el primer clic hasta el último.
   const capturas = (Array.isArray(ejecucion.capturas) ? ejecucion.capturas : [])
@@ -293,6 +312,7 @@ export function resumenEjecucion(modelo) {
     actividad: comoTexto(ejecucion.actividad),
     metodo: comoTexto(ejecucion.metodo),
     dexCargados,
+    nativos,
     pasos: comoCuenta(ejecucion.pasos),
     interacciones: comoCuenta(ejecucion.interacciones),
     capturas,
@@ -2375,11 +2395,19 @@ export function crearPreviaPanel({
 
   function pintarLog(modelo) {
     const resumen = resumenEjecucion(modelo);
+    const nativos = inventarioNativoDeModelo(modelo);
     if (resumen) {
       if (resumen.dexCargados.length) {
         registrarEvento("INFO", "DEX cargados:", resumen.dexCargados.join(", "),
           { canal: "registro", claveBase: "dex-cargados:0", clase: "diagnostico" });
       }
+    }
+    nativos.forEach((libreria, i) => {
+      registrarEvento("WARN", "nativa no ejecutada:",
+        libreria.ruta + " · ABI " + libreria.abi + " · " + libreria.tamano + " bytes (metadatos ZIP)",
+        { canal: "registro", claveBase: "nativo:" + i + ":" + libreria.ruta, clase: "aviso" });
+    });
+    if (resumen) {
       // La base lleva el índice de emisión: dos avisos idénticos del mismo modelo son dos entradas.
       resumen.capturas.forEach((captura, i) => {
         const origen = captura.origen || "captura";
@@ -2421,6 +2449,9 @@ export function crearPreviaPanel({
         partes.push(resumen.pasos + (resumen.pasos === 1 ? " paso" : " pasos"));
         if (resumen.dexCargados.length) {
           partes.push(resumen.dexCargados.length + " DEX");
+        }
+        if (resumen.nativos.length) {
+          partes.push(resumen.nativos.length + " .so sin ejecutar");
         }
         if (resumen.interacciones) {
           // la misma palabra que el contador de pulsos: el registro y la cuenta hablan de lo mismo

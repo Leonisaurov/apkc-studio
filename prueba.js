@@ -4002,6 +4002,17 @@ if (!resumenConDex || JSON.stringify(resumenConDex.dexCargados) !==
     JSON.stringify(["classes.dex", "classes2.dex", "classes10.dex"])) {
   mal("resumenEjecucion pierde el inventario ordenado de DEX cargados: " + JSON.stringify(resumenConDex));
 }
+const inventarioNativo = previaPanel.inventarioNativoDeModelo({ nativos: [
+  { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096 },
+  { ruta: "assets/leeme.txt", abi: "arm64-v8a", tamano: 10 },
+  { ruta: "lib/armeabi-v7a/libmotor.so", abi: "armeabi-v7a", tamano: "2048" },
+] });
+if (JSON.stringify(inventarioNativo) !== JSON.stringify([
+  { ruta: "lib/arm64-v8a/libmotor.so", abi: "arm64-v8a", tamano: 4096 },
+  { ruta: "lib/armeabi-v7a/libmotor.so", abi: "armeabi-v7a", tamano: 2048 },
+])) {
+  mal("inventarioNativoDeModelo no limita y normaliza la metadata de .so: " + JSON.stringify(inventarioNativo));
+}
 if (previaPanel.resumenEjecucion({ raiz: {} }) !== null) mal("resumenEjecucion inventa ejecución sin bloque");
 if (previaPanel.resumenEjecucion({ ejecucion: { capturas: [{ texto: "<script>x</script>" }] } })
   .capturas[0].texto !== "<script>x</script>") {
