@@ -32,6 +32,9 @@ const APK = process.env.APK_EJEMPLO || "";
 const APK_FIXTURE_I18N = process.env.APK_FIXTURE_I18N || "";
 // APK opcional con una DSO ARM64 real: ejecuta la ruta DEX→JNI→guest Go también dentro de Chromium.
 const APK_FIXTURE_NATIVE = process.env.APK_FIXTURE_NATIVE || "";
+const APK_FIXTURE_NATIVE_EXPECTED = process.env.APK_FIXTURE_NATIVE_EXPECTED
+  ? JSON.parse(process.env.APK_FIXTURE_NATIVE_EXPECTED)
+  : { actividad: "androidx.graphics.path.ConicActivity", salida: ["2", "1.6"], biblioteca: "libandroidx.graphics.path.so" };
 const KS = process.env.KS_EJEMPLO || "";
 // el keystore de release de la prueba: contraseña y alias conocidos, generado por e2e.sh con
 // keytool. Es de usar y tirar; no se versiona ninguna clave.
@@ -7412,11 +7415,13 @@ async function conductor() {
       }
     })()`);
     const intentosNativos = Array.isArray(nativo.nativas) ? nativo.nativas : [];
-    comprueba("Chromium Go/WASM ejecuta JNI de la DSO AndroidX real desde la APK",
+    const salidaEsperada = Array.isArray(APK_FIXTURE_NATIVE_EXPECTED.salida)
+      ? APK_FIXTURE_NATIVE_EXPECTED.salida.map(String) : [];
+    comprueba("Chromium Go/WASM ejecuta JNI ARM64 desde la APK fixture",
       nativo.pintado === true && nativo.aislada === true &&
-        nativo.actividad === "androidx.graphics.path.ConicActivity" && nativo.error === "" &&
-        nativo.salida.slice(-2).join(",") === "2,1.6" &&
-        intentosNativos.some((x) => x.biblioteca === "libandroidx.graphics.path.so" && x.estado === "cargada"),
+        nativo.actividad === APK_FIXTURE_NATIVE_EXPECTED.actividad && nativo.error === "" &&
+        salidaEsperada.length > 0 && nativo.salida.slice(-salidaEsperada.length).join("\0") === salidaEsperada.join("\0") &&
+        intentosNativos.some((x) => x.biblioteca === APK_FIXTURE_NATIVE_EXPECTED.biblioteca && x.estado === "cargada"),
       JSON.stringify(nativo).slice(0, 600));
   }
 
