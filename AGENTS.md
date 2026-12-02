@@ -35,6 +35,9 @@ una comprobación rápida de sintaxis, `node --check <fichero>`.
 `AAB_EJEMPLO` añade release, v4, `.aab` y rotación (es lo que le pasa `e2e.sh`). `prueba.js`
 compara las plantillas contra `APKC_REPO` (`~/Develop/Go/apkc` por defecto): si el repo no está,
 omite la comparación y **no falla**, así que no confundas «reglas: 24» con «plantillas iguales».
+La variable opcional `APK_FIXTURE_NATIVE` agrega una comprobación en Chromium de que una APK con
+una DSO ARM64 real ejecuta `JNI_OnLoad` y devuelve el resultado al DEX mediante el guest Go/WASM
+(§511); no se incluye en el gate por defecto.
 
 Desde la raíz del repo, `tools/entorno.sh gate` construye los binarios y lanza `e2e.sh` con
 `HOME`/`PREFIX`/`ANDROID_HOME` correctos (el shell puede arrancar con otro `HOME`). No declares

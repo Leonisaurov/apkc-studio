@@ -30,6 +30,8 @@ const APK = process.env.APK_EJEMPLO || "";
 // fixture del bloque de idioma: la plantilla «traducido» trae id/saludo y values-es, que la APK
 // general no tiene. Viaja aparte para no cambiar la APK que usan el resto de comprobaciones.
 const APK_FIXTURE_I18N = process.env.APK_FIXTURE_I18N || "";
+// APK opcional con una DSO ARM64 real: ejecuta la ruta DEX→JNI→guest Go también dentro de Chromium.
+const APK_FIXTURE_NATIVE = process.env.APK_FIXTURE_NATIVE || "";
 const KS = process.env.KS_EJEMPLO || "";
 // el keystore de release de la prueba: contraseña y alias conocidos, generado por e2e.sh con
 // keytool. Es de usar y tirar; no se versiona ninguna clave.
@@ -63,6 +65,7 @@ function falta(que) {
 if (!WASM || !fs.existsSync(WASM)) falta("APKC_WASM apuntando al binario wasm");
 if (!APK || !fs.existsSync(APK)) falta("APK_EJEMPLO apuntando a una apk construida por apkc");
 if (!KS || !fs.existsSync(KS)) falta("KS_EJEMPLO apuntando a un keystore");
+if (APK_FIXTURE_NATIVE && !fs.existsSync(APK_FIXTURE_NATIVE)) falta("APK_FIXTURE_NATIVE no existe");
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -7374,6 +7377,47 @@ async function conductor() {
         avisoMovil.boton === true,
       JSON.stringify(avisoMovil));
     await exec("Emulation.clearDeviceMetricsOverride");
+  }
+
+  // La ruta JNI AndroidX ya pasa bajo Go/WASM/Node. Esta fixture opcional comprueba el siguiente
+  // límite real del producto: el mismo guest Go ARM64, dentro del worker WASM de Chromium, abre la
+  // APK desde OPFS, ejecuta onCreate y devuelve los valores escritos por la DSO.
+  if (APK_FIXTURE_NATIVE) {
+    const nativeBase64 = fs.readFileSync(APK_FIXTURE_NATIVE).toString("base64");
+    const nativo = await evaluar(`(async () => {
+      const ruta = "/proyecto/build/app.apk";
+      const anterior = await hospedador.bytes(ruta);
+      const binario = atob(${JSON.stringify(nativeBase64)});
+      const bytes = new Uint8Array(binario.length);
+      for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
+      try {
+        await hospedador.escribir(ruta, bytes);
+        await hospedador.cwd("/proyecto");
+        const pintado = await previsualizarLoCompilado();
+        const vp = await import("/vista-previa.js");
+        const modelo = vp.modeloActual();
+        const ejecucion = modelo && modelo.ejecucion;
+        return {
+          pintado: !!pintado,
+          aislada: globalThis.crossOriginIsolated === true,
+          actividad: ejecucion ? ejecucion.actividad : "",
+          error: ejecucion ? (ejecucion.error || "") : "sin ejecución",
+          salida: ejecucion ? (ejecucion.consola || []).map((x) => String(x.texto || "")) : [],
+          nativas: ejecucion ? (ejecucion.intentosNativos || []) : [],
+          diagnosticos: ejecucion ? (ejecucion.diagnosticos || []) : []
+        };
+      } finally {
+        if (anterior && anterior.length) await hospedador.escribir(ruta, anterior);
+        else await hospedador.limpiar(ruta);
+      }
+    })()`);
+    const intentosNativos = Array.isArray(nativo.nativas) ? nativo.nativas : [];
+    comprueba("Chromium Go/WASM ejecuta JNI de la DSO AndroidX real desde la APK",
+      nativo.pintado === true && nativo.aislada === true &&
+        nativo.actividad === "androidx.graphics.path.ConicActivity" && nativo.error === "" &&
+        nativo.salida.slice(-2).join(",") === "2,1.6" &&
+        intentosNativos.some((x) => x.biblioteca === "libandroidx.graphics.path.so" && x.estado === "cargada"),
+      JSON.stringify(nativo).slice(0, 600));
   }
 
   ws.close();
