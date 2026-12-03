@@ -985,22 +985,29 @@ async function conductor() {
     // hace en una sola evaluación para no medir el ruido de los viajes por CDP.
     // `anterior` es el resumen que ya estaba en pantalla: sin él, la segunda espera se cerraría con el
     // resultado viejo antes de que el diagnóstico nuevo hubiera corrido.
-    const esperarResumen = (ms, anterior) => evaluar(`(async () => {
+    const esperarResumen = (ms, anterior, idioma, detalle) => evaluar(`(async () => {
       const t0 = Date.now();
       const visto = [];
       const antes = ${JSON.stringify(anterior || "")};
+      const idiomaEsperado = ${JSON.stringify(idioma || "")};
+      const detalleEsperado = ${JSON.stringify(detalle || "")};
       let previo = "";
       let cambio = false;
       while (Date.now() - t0 < ${ms}) {
         const e = document.getElementById("diagnostico-vivo-estado").textContent.trim();
+        const lista = document.getElementById("diagnostico-vivo-lista").textContent;
         if (e !== previo) { visto.push((Date.now() - t0) + "ms " + e.slice(0, 60)); previo = e; }
         if (e !== antes) cambio = true;
-        if (cambio && /^([0-9]+ error|sin errores|no se pudo)/.test(e)) return { ms: Date.now() - t0, estado: e, visto };
+        if (cambio && /^([0-9]+ error|sin errores|no se pudo)/.test(e) &&
+            (!idiomaEsperado || e.includes(idiomaEsperado)) &&
+            (!detalleEsperado || lista.includes(detalleEsperado))) {
+          return { ms: Date.now() - t0, estado: e, visto };
+        }
         await new Promise((r) => setTimeout(r, 200));
       }
       return { ms: Date.now() - t0, estado: null, visto };
     })()`);
-    const roto = await esperarResumen(30000, antes4c.estado);
+    const roto = await esperarResumen(30000, antes4c.estado, "Java", "R.layout.noexiste");
     const pintado = await evaluar(`({
       estado: document.getElementById("diagnostico-vivo-estado").textContent,
       lista: document.getElementById("diagnostico-vivo-lista").textContent,
@@ -1023,7 +1030,7 @@ async function conductor() {
       document.getElementById("codigo").dispatchEvent(new Event("input", { bubbles: true }));
       return true;
     })()`);
-    const sano = await esperarResumen(30000, roto && roto.estado);
+    const sano = await esperarResumen(30000, roto && roto.estado, "Java", "Sin errores");
     const sanoLista = await evaluar(`document.getElementById("diagnostico-vivo-lista").textContent`);
     comprueba("setContentView(R.layout.main) no da error en el diagnóstico en vivo",
       sano && /^sin errores/.test(sano.estado) && /Sin errores/.test(String(sanoLista)),
@@ -1098,7 +1105,8 @@ async function conductor() {
       return { salida, linea: lineas[i] };
     })()`);
     const cierre = await esperarResumen(30000, geometria && geometria.salida && geometria.salida.length
-      ? geometria.salida[geometria.salida.length - 1].estado : undefined);
+      ? geometria.salida[geometria.salida.length - 1].estado : undefined,
+      "Java", "Sin errores");
     const astral = geometria && geometria.salida ? geometria.salida.find((c) => c.nombre === "astral") : null;
     const tabs = geometria && geometria.salida ? geometria.salida.find((c) => c.nombre === "tabs") : null;
     comprueba("un astral delante del token no desplaza el subrayado (rune frente a UTF-16)",
@@ -5782,7 +5790,7 @@ async function conductor() {
       enVuelo.xml === 0 && enVuelo.marcas === 0 && !/XML/.test(String(enVuelo.estado)) &&
       enVuelo.ms < 2000,
       JSON.stringify(enVuelo).slice(0, 260));
-    const estadoJava = await esperarResumen(30000, antesJava);
+    const estadoJava = await esperarResumen(30000, antesJava, "Java");
     const trasJava = await evaluar(`({
       estado: document.getElementById("diagnostico-vivo-estado").textContent,
       xml: document.querySelectorAll('#diagnostico-vivo-lista .origen-error[data-origen="XML"]').length,
@@ -5806,7 +5814,7 @@ async function conductor() {
       area.dispatchEvent(new Event("input", { bubbles: true }));
       return true;
     })()`);
-    const estadoXml = await esperarResumen(30000, antesXml);
+    const estadoXml = await esperarResumen(30000, antesXml, "XML", "noexiste");
     const trasXml = await evaluar(`({
       estado: document.getElementById("diagnostico-vivo-estado").textContent,
       xml: document.querySelectorAll('#diagnostico-vivo-lista .origen-error[data-origen="XML"]').length
