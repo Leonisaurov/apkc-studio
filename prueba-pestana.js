@@ -6418,16 +6418,28 @@ async function conductor() {
     const sinRed = await evaluar(`(async () => {
       const r = await fetch("/vista-previa.js");
       const texto = await r.text();
+      const vp = await import("/vista-previa.js");
+      const modelo = !!vp.modeloActual();
       document.querySelector('nav.actividad [data-vista="vista"]').click();
       const canvas = document.getElementById("vista-previa");
       const ctx = canvas.getContext("2d");
-      const datos = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      const colores = new Set();
-      for (let i = 0; i < datos.length; i += 4) colores.add(datos[i] + "," + datos[i + 1] + "," + datos[i + 2]);
+      let colores = new Set();
+      let estado = "";
+      // Cambiar de vista agenda el pintado; esperar a que el canvas reciba ese frame antes de
+      // comprobarlo evita leer el dibujo anterior (o el canvas vacío) por la carrera del RAF.
+      for (let intento = 0; intento < 120; intento++) {
+        await new Promise((ok) => requestAnimationFrame(() => ok()));
+        const datos = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        colores = new Set();
+        for (let i = 0; i < datos.length; i += 4) colores.add(datos[i] + "," + datos[i + 1] + "," + datos[i + 2]);
+        estado = document.getElementById("vista-previa-estado").textContent;
+        if (colores.size > 3 && /nodos/.test(estado)) break;
+      }
       return {
         ok: r.ok, bytes: texto.length, modulo: texto.includes("modeloDeSalida"),
+        modelo,
         cuerpo: document.body.dataset.vista,
-        estado: document.getElementById("vista-previa-estado").textContent,
+        estado,
         colores: colores.size, ancho: canvas.width,
       };
     })()`);
@@ -6435,7 +6447,7 @@ async function conductor() {
       sinRed.ok === true && sinRed.bytes > 1000 && sinRed.modulo === true,
       JSON.stringify(sinRed).slice(0, 240));
     comprueba("sin red, entrar en Vista repinta el último modelo en el canvas",
-      sinRed.cuerpo === "vista" && sinRed.ancho > 0 && sinRed.colores > 3 &&
+      sinRed.modelo === true && sinRed.cuerpo === "vista" && sinRed.ancho > 0 && sinRed.colores > 3 &&
       /nodos/.test(String(sinRed.estado)),
       JSON.stringify(sinRed).slice(0, 240));
     await exec("Page.navigate", { url: URL_PAGINA });
