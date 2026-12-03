@@ -7395,6 +7395,8 @@ async function conductor() {
   // APK desde OPFS, ejecuta onCreate y devuelve los valores escritos por la DSO.
   if (APK_FIXTURE_NATIVE) {
     const nativeBase64 = fs.readFileSync(APK_FIXTURE_NATIVE).toString("base64");
+    const imagenIdRef = APK_FIXTURE_NATIVE_EXPECTED.imagen && APK_FIXTURE_NATIVE_EXPECTED.imagen.idRef
+      ? String(APK_FIXTURE_NATIVE_EXPECTED.imagen.idRef) : "";
     const nativo = await evaluar(`(async () => {
       const ruta = "/proyecto/build/app.apk";
       const anterior = await hospedador.bytes(ruta);
@@ -7408,12 +7410,43 @@ async function conductor() {
         const vp = await import("/vista-previa.js");
         const modelo = vp.modeloActual();
         const ejecucion = modelo && modelo.ejecucion;
+        const imagenIdRef = ${JSON.stringify(imagenIdRef)};
+        const buscaNodo = (nodo) => {
+          if (!nodo || typeof nodo !== "object") return null;
+          if (nodo.idRef === imagenIdRef) return nodo;
+          for (const hijo of Array.isArray(nodo.hijos) ? nodo.hijos : []) {
+            const encontrado = buscaNodo(hijo);
+            if (encontrado) return encontrado;
+          }
+          return null;
+        };
+        const nodoImagen = imagenIdRef && modelo ? buscaNodo(modelo.raiz) : null;
+        const bitmap = nodoImagen && nodoImagen.imagen;
+        let pixelesCanvasRojos = 0;
+        if (bitmap && modelo && typeof vp.pintarModelo === "function") {
+          const lienzoPrueba = document.createElement("canvas");
+          const trazo = vp.pintarModelo(lienzoPrueba, modelo, { ancho: 360, alto: 640 });
+          const ctxPrueba = lienzoPrueba.getContext("2d");
+          if (trazo && ctxPrueba) {
+            const rgba = ctxPrueba.getImageData(0, 0, lienzoPrueba.width, lienzoPrueba.height).data;
+            for (let i = 0; i < rgba.length; i += 4) {
+              if (rgba[i] === 255 && rgba[i + 1] === 0 && rgba[i + 2] === 0 && rgba[i + 3] === 255) {
+                pixelesCanvasRojos++;
+              }
+            }
+          }
+        }
         return {
           pintado: !!pintado,
           aislada: globalThis.crossOriginIsolated === true,
           actividad: ejecucion ? ejecucion.actividad : "",
           error: ejecucion ? (ejecucion.error || "") : "sin ejecución",
           salida: ejecucion ? (ejecucion.consola || []).map((x) => String(x.texto || "")) : [],
+          imagen: bitmap ? {
+            idRef: nodoImagen.idRef || "", ancho: bitmap.ancho, alto: bitmap.alto,
+            pixeles: Array.isArray(bitmap.pixeles) ? bitmap.pixeles : []
+          } : null,
+          pixelesCanvasRojos,
           nativas: ejecucion ? (ejecucion.intentosNativos || []) : [],
           diagnosticos: ejecucion ? (ejecucion.diagnosticos || []) : []
         };
@@ -7425,11 +7458,19 @@ async function conductor() {
     const intentosNativos = Array.isArray(nativo.nativas) ? nativo.nativas : [];
     const salidaEsperada = Array.isArray(APK_FIXTURE_NATIVE_EXPECTED.salida)
       ? APK_FIXTURE_NATIVE_EXPECTED.salida.map(String) : [];
+    const imagenEsperada = APK_FIXTURE_NATIVE_EXPECTED.imagen || null;
+    const imagenCorrecta = !imagenEsperada || !!(nativo.imagen &&
+      nativo.imagen.idRef === imagenEsperada.idRef &&
+      nativo.imagen.ancho === imagenEsperada.ancho &&
+      nativo.imagen.alto === imagenEsperada.alto &&
+      JSON.stringify(nativo.imagen.pixeles) === JSON.stringify(imagenEsperada.pixeles) &&
+      nativo.pixelesCanvasRojos > 0);
     comprueba("Chromium Go/WASM ejecuta JNI ARM64 desde la APK fixture",
       nativo.pintado === true && nativo.aislada === true &&
         nativo.actividad === APK_FIXTURE_NATIVE_EXPECTED.actividad && nativo.error === "" &&
         salidaEsperada.length > 0 && nativo.salida.slice(-salidaEsperada.length).join("\0") === salidaEsperada.join("\0") &&
-        intentosNativos.some((x) => x.biblioteca === APK_FIXTURE_NATIVE_EXPECTED.biblioteca && x.estado === "cargada"),
+        intentosNativos.some((x) => x.biblioteca === APK_FIXTURE_NATIVE_EXPECTED.biblioteca && x.estado === "cargada") &&
+        imagenCorrecta,
       JSON.stringify(nativo).slice(0, 600));
   }
 

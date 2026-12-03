@@ -2447,25 +2447,15 @@ export function pintarModelo(canvas, modelo, medir) {
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
     elipsizados: 0, minPx: null, maxPx: null };
   for (const r of rects) {
-    // el nodo raíz es el contenedor de toda la pantalla: solo se rellena si el layout le dio fondo
+    // La raíz puede ser un contenedor, un ImageView o un widget. Se aplica su fondo aquí y se deja
+    // que el flujo común pinte también su contenido: saltárselo ocultaba una Bitmap en la raíz.
     if (r.profundidad === 0) {
       if (r.fondo) {
         ctx.fillStyle = r.fondo;
         ctx.fillRect(r.x, r.y, r.ancho, r.alto);
       }
-      // La raíz no se perfila: su contorno era azul del editor y el aparato no lo dibuja. El fondo
-      // que el layout declare se respeta igual; sin fondo se ve el tema derivado del modelo.
-      // una vista propia puede ser la raíz del layout: su `onDraw` se pinta igual, recortado a la
-      // pantalla como el de cualquier otro nodo
-      if (r.dibujo) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, r.alto - 2));
-        ctx.clip();
-        operacionesPintadas += pintarOperaciones(ctx, r, marcoRect.escala, tinta);
-        ctx.restore();
-      }
-      continue;
+      // La raíz no lleva contorno de editor. Su fondo y `onDraw` ya pasan por el flujo común, al
+      // igual que la imagen o el texto que el widget raíz contiene.
     }
     // ART decide cuántas líneas caben ANTES de pintar el fondo: una vista `wrap_content`
     // crece con ellas y su color cubre toda la tinta (el amarillo de `t1` mide 66 px en el
@@ -2540,8 +2530,12 @@ export function pintarModelo(canvas, modelo, medir) {
     } else if (esItemDeMenu(r.id)) {
       // los ítems no dibujan fondo: el panel continuo del contenedor ya lo pintó
     } else if (r.fondo && !r.fondoCabecera) {
-      ctx.fillStyle = colorParaPintar(r.fondo, tema.fondo);
-      ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+      // La raíz ya recibió su fondo antes del contenido; repetirlo cambiaría el alfa y podría
+      // tapar una imagen declarada en el propio widget.
+      if (r.profundidad !== 0) {
+        ctx.fillStyle = colorParaPintar(r.fondo, tema.fondo);
+        ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+      }
     } else if (r.boton && !r.fondoCabecera) {
       pintarFondoBoton(ctx, r.creceAlto && altoFondo > r.alto ? { ...r, alto: altoFondo } : r,
         marcoRect.escala);

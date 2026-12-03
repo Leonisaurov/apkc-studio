@@ -38,7 +38,9 @@ omite la comparación y **no falla**, así que no confundas «reglas: 24» con �
 La variable opcional `APK_FIXTURE_NATIVE` agrega una comprobación en Chromium de que una APK con
 una DSO ARM64 ejecuta JNI y devuelve el resultado al DEX mediante el guest Go/WASM (§511-§512);
 por omisión espera la fixture AndroidX, y `APK_FIXTURE_NATIVE_EXPECTED` acepta un JSON con
-`actividad`, `salida` y `biblioteca` para otras fixtures. No se incluye en el gate por defecto.
+`actividad`, `salida` y `biblioteca` para otras fixtures. El campo opcional `imagen` comprueba
+`idRef`, dimensiones, RGBA y píxeles pintados en canvas mediante `pintarModelo` (§517). No se incluye
+en el gate por defecto.
 
 Desde la raíz del repo, `tools/entorno.sh gate` construye los binarios y lanza `e2e.sh` con
 `HOME`/`PREFIX`/`ANDROID_HOME` correctos (el shell puede arrancar con otro `HOME`). No declares
