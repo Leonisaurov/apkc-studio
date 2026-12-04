@@ -122,6 +122,15 @@ de abrir un socket y usa CAs fijadas; los destinos siguen limitados a Maven. Si 
 consentimiento, no se abre ninguna conexión y el gate de la pestaña sigue exigiendo cero peticiones
 y cero WebSockets fuera del origen.
 
+## Bundle de certificados del modo WISP
+
+`cas-wisp.js` incrusta como texto, en el propio origen y sin `fetch` ni CDN, 118 certificados
+extraídos del `cacert.pem` de curl (Mozilla CA store). La sección «CA certificate store license»
+de curl indica que ese PEM convertido se rige por MPL 2.0, y la «Mozilla Root Store Policy» v3.1
+permite redistribuir el store añadiendo o quitando certificados. La huella fija y el recuento se
+registraron en `docs/evidencia.md` §349 y §399. El conjunto no es código propio y se distribuye
+bajo esos términos, no bajo la licencia MIT de este proyecto.
+
 ## Recortes de la captura del cell en la vista previa
 
 `apkc/preview.go` (`recortesCelComprimidos`, `pixelesRecorteCel`, `nodoImagenCel`) incrusta 13 recortes de píxeles tomados por el autor de este repositorio de una captura de su propio cell con `adb exec-out screencap -p` sobre F-Droid, registrada en `docs/evidencia/47-fidelidad-cel-medida.md` y `docs/evidencia/67-paridad-fdroid.md`. Son datos RGB comprimidos en base64/zlib de lo pintado en pantalla: siete iconos de apps del repositorio de F-Droid (Vynody, YooFree, PillMate, Hoverboard Remote, Héméra, Hadith Searcher y StepPony), tres iconos genéricos de la interfaz (repositorios, ajustes y «más opciones»), una pastilla azul de selección y dos flechas de sección. No se incluye el logotipo ni la marca F-Droid, ni código fuente de F-Droid: el cliente de F-Droid es GPL-3.0-o-posterior y el contenido de su sitio es AGPL-3.0-o-posterior; ninguno se redistribuye aquí. La captura la hizo el propio autor en su dispositivo; no se descargó ni se copió de un tercero. Fuentes consultadas el 2026-11-30: https://f-droid.org/en/docs/Licenses y https://f-droid.org/en/docs/Badges/.
