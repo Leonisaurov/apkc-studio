@@ -39,8 +39,9 @@ export function crearFs(carpeta) {
   // descubre la entrada; Date.now() se queda para lo que nace en esta sesión.
   function nuevoNodo(calle, esDir, fechaMs) {
     const ahora = typeof fechaMs === "number" && Number.isFinite(fechaMs) ? fechaMs : Date.now();
+    const datos = esDir ? null : new Uint8Array(0);
     const n = {
-      dir: esDir, data: esDir ? null : new Uint8Array(0), mode: esDir ? MODO_DIR : MODO_FICHERO,
+      dir: esDir, data: datos, almacen: datos, mode: esDir ? MODO_DIR : MODO_FICHERO,
       mtimeMs: ahora, atimeMs: ahora, ctimeMs: ahora, uid: 1000, gid: 1000, acceso: null,
       // Un mismo nodo puede tener varios fd abiertos. El handle exclusivo es del nodo, no del fd:
       // se cuenta cuántos fd lo usan para no cerrarlo cuando todavía queda uno escribiendo.
@@ -60,6 +61,39 @@ export function crearFs(carpeta) {
 
   const err = (code, calle) => Object.assign(new Error(code + ": " + code + ", " + calle), { code, path: calle });
   const limpiar = (calle) => { const p = calle.replace(/\/+$/, ""); return p === "" ? "/" : p; };
+
+  // `data` conserva siempre el tamaño lógico que ven las APIs del FS. `almacen` es la capacidad
+  // interna: crecer de forma geométrica evita asignar y copiar el prefijo completo por cada
+  // fragmento que escribe Go (un zip/AAB grande puede llegar en miles de writes pequeños).
+  function reemplazarDatos(n, bytes) {
+    n.almacen = bytes;
+    n.data = bytes;
+  }
+  function escribirDatos(n, bytes, desde) {
+    const largoPrevio = n.data.length;
+    const fin = desde + bytes.length;
+    if (!Number.isSafeInteger(desde) || desde < 0 || !Number.isSafeInteger(fin)) {
+      throw new RangeError("posición de escritura no válida");
+    }
+    if (fin > n.almacen.length) {
+      let capacidad = Math.max(256, n.almacen.length);
+      while (capacidad < fin) capacidad = Math.max(capacidad * 2, fin);
+      const nuevo = new Uint8Array(capacidad);
+      nuevo.set(n.data);
+      n.almacen = nuevo;
+    }
+    // La capacidad puede haber pertenecido a bytes anteriores si hubo un hueco. Los huecos de
+    // un fichero POSIX leen como cero y nunca deben filtrar contenido viejo de la reserva.
+    if (desde > largoPrevio) n.almacen.fill(0, largoPrevio, desde);
+    n.almacen.set(bytes, desde);
+    n.data = n.almacen.subarray(0, Math.max(largoPrevio, fin));
+    return bytes.length;
+  }
+  function truncarDatos(n, largo) {
+    const nuevo = new Uint8Array(largo);
+    nuevo.set(n.data.subarray(0, Math.min(largo, n.data.length)));
+    reemplazarDatos(n, nuevo);
+  }
 
   let cwd = "/";
   function absoluta(calle) {
@@ -140,7 +174,7 @@ export function crearFs(carpeta) {
       // el acceso exclusivo puede estar en otra pestaña; la lectura no tiene por qué perderse
       try {
         const copia = await fh.getFile();
-        n.data = new Uint8Array(await copia.arrayBuffer());
+        reemplazarDatos(n, new Uint8Array(await copia.arrayBuffer()));
         n.descubierto = false;
       } catch (e) { /* se queda descubierto: se reintentará al volver a abrir */ }
       return;
@@ -149,7 +183,7 @@ export function crearFs(carpeta) {
     if (largo > 0) {
       const buf = new Uint8Array(largo);
       n.acceso.read(buf, { at: 0 });
-      n.data = buf;
+      reemplazarDatos(n, buf);
     }
     n.descubierto = false;
   }
@@ -258,11 +292,12 @@ export function crearFs(carpeta) {
         if (n.dir && (flags & (N.O_WRONLY | N.O_RDWR))) return void r(err("EISDIR", a));
         if (!n.sinCargar) await asegurarAcceso(n, a, !!(flags & (N.O_WRONLY | N.O_RDWR | N.O_APPEND | N.O_TRUNC)));
         if (!n.dir && (flags & N.O_TRUNC)) {
-          n.data = new Uint8Array(0);
+          reemplazarDatos(n, new Uint8Array(0));
           if (n.acceso) { try { n.acceso.truncate(0); } catch (e) { /* en memoria ya está truncado */ } }
         }
         const fd = proximoFd++;
-        descriptores.set(fd, { nodo: n, pos: (flags & N.O_APPEND) ? n.data.length : 0, calle: a, flujo: n.flujo });
+        descriptores.set(fd, { nodo: n, pos: (flags & N.O_APPEND) ? n.data.length : 0,
+          append: !!(flags & N.O_APPEND), calle: a, flujo: n.flujo });
         if (typeof n.abiertos === "number") n.abiertos += 1;
         r(null, fd);
       } catch (e) { r(e); }
@@ -312,11 +347,9 @@ export function crearFs(carpeta) {
         (d.flujo === 1 ? consola.escribir : consola.escribir)(new TextDecoder().decode(trozo));
         return void llamar(cb)(null, trozo.length);
       }
-      const desde = (pos === null || pos === undefined) ? d.nodo.data.length : pos;
-      const salida = new Uint8Array(Math.max(d.nodo.data.length, desde + trozo.length));
-      salida.set(d.nodo.data);
-      salida.set(trozo, desde);
-      d.nodo.data = salida;
+      const desde = (pos === null || pos === undefined)
+        ? (d.append ? d.nodo.data.length : d.pos) : pos;
+      escribirDatos(d.nodo, trozo, desde);
       d.nodo.mtimeMs = Date.now();
       if (pos === null || pos === undefined) d.pos = desde + trozo.length;
       llamar(cb)(null, trozo.length);
@@ -329,11 +362,8 @@ export function crearFs(carpeta) {
       if (!d) throw err("EBADF", "fd" + fd);
       const trozo = buf.subarray(offset, offset + length);
       if (d.flujo) { consola.escribir(new TextDecoder().decode(trozo)); return trozo.length; }
-      const desde = position === null ? d.nodo.data.length : position;
-      const salida = new Uint8Array(Math.max(d.nodo.data.length, desde + trozo.length));
-      salida.set(d.nodo.data);
-      salida.set(trozo, desde);
-      d.nodo.data = salida;
+      const desde = position === null ? (d.append ? d.nodo.data.length : d.pos) : position;
+      escribirDatos(d.nodo, trozo, desde);
       if (position === null) d.pos = desde + trozo.length;
       return trozo.length;
     },
@@ -514,9 +544,7 @@ export function crearFs(carpeta) {
     ftruncate(fd, largo, cb) {
       const d = descriptores.get(fd);
       if (!d) return void llamar(cb)(err("EBADF", "fd" + fd));
-      const s = new Uint8Array(largo);
-      s.set(d.nodo.data.subarray(0, Math.min(largo, d.nodo.data.length)));
-      d.nodo.data = s;
+      truncarDatos(d.nodo, largo);
       if (d.nodo.acceso) { try { d.nodo.acceso.truncate(largo); } catch (e) { /* en memoria ya está */ } }
       llamar(cb)(null);
     },
@@ -524,9 +552,7 @@ export function crearFs(carpeta) {
     truncate(calle, largo, cb) {
       const n = raiz.get(absoluta(String(calle)));
       if (!n) return void llamar(cb)(err("ENOENT", String(calle)));
-      const s = new Uint8Array(largo);
-      s.set(n.data.subarray(0, Math.min(largo, n.data.length)));
-      n.data = s;
+      truncarDatos(n, largo);
       llamar(cb)(null);
     },
 
@@ -617,7 +643,7 @@ export function crearFs(carpeta) {
       }
       const n = nuevoNodo(a, false);
       n.sinCargar = true;
-      n.data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      reemplazarDatos(n, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
       const fh = await ficheroOPFS(a, true);
       // Otra ventana puede sostener el handle exclusivo: createSyncAccessHandle() lanza
       // InvalidStateError sin aviso (B6). Los bytes ya están en el nodo de ESTE worker, así que
