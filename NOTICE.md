@@ -11,10 +11,11 @@ fork se mantienen bajo la misma licencia MIT.
 
 ## Vista previa del APK
 
-**«Emulador» es un nombre de la interfaz, no un emulador de Android.** El modo y la columna
-«Emulador» —el texto viejo decía «vista previa del apk»— pintan el modelo de `apkc preview` con
-este mismo módulo propio: no hay máquina virtual, ni AVD, ni ART de terceros; solo se interpreta
-`onCreate` sobre el dex y los recursos del propio apk.
+El modo y la columna «Emulador» ejecutan en Go un **subconjunto propio** del runtime Android:
+interpretan DEX y APIs modeladas, leen manifiestos y recursos, pintan vistas y pueden cargar una
+DSO ARM64 mediante un procesador invitado y callbacks JNI explícitos. No incluyen un AVD ni ART
+de terceros y no equivalen a un dispositivo Android completo; la matriz del emulador registra qué
+aplicaciones y recorridos se midieron y cuáles siguen pendientes.
 
 El intérprete Go y el pintor de la pestaña (`studio/vista-previa.js`) son **implementación propia**,
 publicada bajo la misma licencia MIT que el resto de este repositorio. Se apoyan en los lectores
@@ -29,8 +30,8 @@ contrastó como **referencia de comportamiento** con NekoDroid, publicado bajo l
 para saber qué esperar de una vista previa, no se copió ni se tradujo su código.
 
 **No se incorporó código de WineDroid (GPL-3.0).** La licencia del proyecto no cambia: no hay
-código GPL en este repositorio ni en el sitio publicado, y la vista previa no es un runtime de
-terceros ni un emulador.
+código GPL en este repositorio ni en el sitio publicado, y el runtime parcial del emulador es
+implementación propia, no un runtime de terceros.
 
 ## Go y `wasm_exec.js`
 
