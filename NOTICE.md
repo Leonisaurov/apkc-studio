@@ -16,11 +16,13 @@ fork se mantienen bajo la misma licencia MIT.
 este mismo módulo propio: no hay máquina virtual, ni AVD, ni ART de terceros; solo se interpreta
 `onCreate` sobre el dex y los recursos del propio apk.
 
-El módulo de vista previa (`apkc/preview.go`, `apkc/previewinterprete.go` y el pintor de la
-pestaña, `studio/vista-previa.js`) es **implementación propia**, publicada bajo la misma licencia
-MIT que el resto de este repositorio. No incorpora código de terceros: se apoya en los lectores
-AXML, `resources.arsc` y DEX que ya vivían en el fork y en la biblioteca estándar de Go, y lee los
-bytes del zip con `archive/zip`. No ejecuta procesos ni hace peticiones de red.
+El intérprete Go y el pintor de la pestaña (`studio/vista-previa.js`) son **implementación propia**,
+publicada bajo la misma licencia MIT que el resto de este repositorio. Se apoyan en los lectores
+AXML, `resources.arsc` y DEX del fork, la biblioteca estándar de Go y `archive/zip`. El shell
+invitado usa `mvdan.cc/sh/v3` v3.12.0 únicamente para analizar sintaxis con el paquete `syntax`;
+no importa ni usa el paquete `interp`. La ejecución del subconjunto de comandos, los procesos y la
+ROM virtuales se implementan en Go. La vista previa no ejecuta procesos del sistema anfitrión ni
+hace peticiones de red.
 
 Su comportamiento (qué se lee de un layout y cómo se ejecuta `onCreate` para capturar el texto) se
 contrastó como **referencia de comportamiento** con NekoDroid, publicado bajo licencia MIT: sirvió
@@ -35,6 +37,43 @@ terceros ni un emulador.
 El ejecutor de WebAssembly que el navegador necesita (`wasm_exec.js`) es parte de la distribución
 de Go y se usa bajo la licencia BSD de tres cláusulas de The Go Authors. No se versiona: cada
 quien lo copia de su `GOROOT` (`$(go env GOROOT)/lib/wasm/wasm_exec.js`).
+
+## `mvdan.cc/sh/v3`
+
+El parser de shell invitado usa `mvdan.cc/sh/v3` v3.12.0, escrito por Daniel Martí, bajo la licencia
+BSD de tres cláusulas. Solo se integra el parser `syntax`; el intérprete de esa dependencia no se
+usa. Este aviso completo se incluye porque `tools/sitio.sh` empaqueta `NOTICE.md` junto con el
+WebAssembly publicado.
+
+```text
+Copyright (c) 2016, Daniel Martí. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## SDK de Android
 
