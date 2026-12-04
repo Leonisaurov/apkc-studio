@@ -261,6 +261,7 @@ const SHELL = ${JSON.stringify(SHELL, null, 2)};
 
 const SOLO_RED = [
   /^\/android-jar/, /^\/android-stub/, /^\/keystore/, /^\/apk-ejemplo$/, /^\/aab-ejemplo$/,
+  /^\/aab-preview-ejemplo$/,
   /^\/apkc-test\.wasm$/, /^\/deps-index\.json$/, /^\/deps\//,
 ];
 
@@ -395,6 +396,9 @@ const servidor = http.createServer((req, res) => {
     fichero = process.env.APK_EJEMPLO;                     // solo para la prueba de la pestaña
   } else if (ruta === "/aab-ejemplo" && process.env.AAB_EJEMPLO && fs.existsSync(process.env.AAB_EJEMPLO)) {
     fichero = process.env.AAB_EJEMPLO;                     // idem: el .aab de la prueba
+  } else if (ruta === "/aab-preview-ejemplo" && process.env.AAB_PREVIEW_EJEMPLO &&
+      fs.existsSync(process.env.AAB_PREVIEW_EJEMPLO)) {
+    fichero = process.env.AAB_PREVIEW_EJEMPLO;             // fixture externa para probar AAB → ROM
   } else if (ruta === "/keystore-ejemplo" && process.env.KS_EJEMPLO && fs.existsSync(process.env.KS_EJEMPLO)) {
     fichero = process.env.KS_EJEMPLO;                      // idem: el keystore de debug del sitio
   } else if (ruta === "/keystore-release" && process.env.KS_RELEASE && fs.existsSync(process.env.KS_RELEASE)) {

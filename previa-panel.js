@@ -53,7 +53,7 @@ import { htmlConfiable } from "./tt.js";
 import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borrarDecision,
   permisosDeApk, permisosDeManifiesto, rutasPermiso } from "./permisos.js";
 // El registro de apks instaladas vive en OPFS y lo escribe la página, no el worker. El panel lo
-// alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
+// alimenta cuando una APK soltada o un AAB convertido da un modelo válido; el launcher lo lee y abre.
 import { registrar, EVENTO_INSTALADAS, romDeInstaladas } from "./instaladas.js";
 import { conBloqueoInstaladas } from "./instaladas-sesion.js";
 import { textoIdioma } from "./idioma.js";
@@ -3928,8 +3928,8 @@ export function crearPreviaPanel({
   }
 
   // Abre bytes de una apk en la zona aislada y ejecuta `apkc preview` sobre ellos, tal cual: sin
-  // descomprimir a mano ni ejecutar nada del sistema. `registrarFicha` es solo del arrastre: el
-  // launcher abre una copia ya registrada y no debe volver a escribir el manifiesto.
+  // descomprimir a mano ni ejecutar nada del sistema. `registrarFicha` se usa al importar una APK
+  // o convertir un AAB; el launcher abre una copia ya registrada y no reescribe el manifiesto.
   // Una apk válida sin `res/layout` se publica como frontera con el motivo de `preview`; no se
   // finge una pantalla vacía. Todo el camino deja rastro en el teléfono, el estado y el registro.
   async function abrirBytesApk(bytes, nombre, { registrarFicha = false, etiqueta = "APK soltado",
@@ -4252,7 +4252,7 @@ export function crearPreviaPanel({
       const apk = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
       if (!apk || !apk.length) return fallar("la conversión terminó sin producir un APK");
       return abrirBytesApk(apk instanceof Uint8Array ? apk : new Uint8Array(apk), nombre,
-        { token, fallar, etiqueta: "AAB convertido" });
+        { token, fallar, etiqueta: "AAB convertido (APK monolítica)", registrarFicha: true });
     } catch (e) {
       return fallar("no se pudo convertir " + nombre + ": " + String((e && e.message) || e));
     }

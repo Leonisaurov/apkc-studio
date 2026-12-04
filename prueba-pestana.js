@@ -41,6 +41,9 @@ const KS = process.env.KS_EJEMPLO || "";
 const KS_RELEASE = process.env.KS_RELEASE || "";
 // el .aab mínimo de la prueba: un zip con BundleConfig.pb y un módulo, creado por e2e.sh
 const AAB = process.env.AAB_EJEMPLO || "";
+// AAB externo real para probar en el worker WASM la conversión, el registro virtual y la apertura
+// desde el launcher. Se separa de AAB_EJEMPLO, que el gate usa para la prueba de firma JAR mínima.
+const AAB_PREVIEW = process.env.AAB_PREVIEW_EJEMPLO || "";
 // el android.jar es opcional: sin él no se puede probar el build completo dentro de la pestaña, y
 // la prueba lo dice en la salida en vez de pasar de largo en silencio
 const JAR_SRC = process.env.ANDROID_JAR || "";
@@ -69,6 +72,7 @@ if (!WASM || !fs.existsSync(WASM)) falta("APKC_WASM apuntando al binario wasm");
 if (!APK || !fs.existsSync(APK)) falta("APK_EJEMPLO apuntando a una apk construida por apkc");
 if (!KS || !fs.existsSync(KS)) falta("KS_EJEMPLO apuntando a un keystore");
 if (APK_FIXTURE_NATIVE && !fs.existsSync(APK_FIXTURE_NATIVE)) falta("APK_FIXTURE_NATIVE no existe");
+if (AAB_PREVIEW && !fs.existsSync(AAB_PREVIEW)) falta("AAB_PREVIEW_EJEMPLO no existe");
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -126,6 +130,7 @@ if (await puertoOcupado(Number(CDP))) falta("el puerto CDP " + CDP + " ya está 
     APKC_WASM: path.resolve(WASM), APK_EJEMPLO: path.resolve(APK), KS_EJEMPLO: path.resolve(KS) };
   if (KS_RELEASE) envServidor.KS_RELEASE = path.resolve(KS_RELEASE);
   if (AAB) envServidor.AAB_EJEMPLO = path.resolve(AAB);
+  if (AAB_PREVIEW) envServidor.AAB_PREVIEW_EJEMPLO = path.resolve(AAB_PREVIEW);
   if (JAR_SRC) envServidor.ANDROID_JAR = path.resolve(JAR_SRC);
   // El sitio de prueba publica el jar AOSP exactamente como lo dejaría tools/sitio.sh (F3): el jar
   // y su JSON con versión, tamaño y SHA-256 calculados del fichero real, nunca inventados.
@@ -748,6 +753,99 @@ async function conductor() {
     comprueba("el .aab no lleva bloque de firmas de apk", !aab.includes(Buffer.from("APK Sig Block 42")));
     comprueba("la pestaña verifica la v1 del .aab", /v1 \(JAR signing\): ok/.test(String(bundle.consola)),
       String(bundle.consola).slice(-160));
+  }
+
+  // 5c-bis. El AAB Watch real se convierte en una APK monolítica dentro del worker Go/WASM,
+  // se registra en OPFS y vuelve a abrirse desde el launcher con su ROM. No conserva splits de Play
+  // ni implementa PackageInstaller.
+  if (AAB_PREVIEW) {
+    const aabRegistrado = await evaluar(`(async () => {
+      const respuesta = await fetch("/aab-preview-ejemplo");
+      if (!respuesta.ok) throw new Error("no se pudo leer la fixture AAB externa: " + respuesta.status);
+      const archivo = new File([await respuesta.arrayBuffer()], "watch-face-from-tool.aab",
+        { type: "application/vnd.android.package-archive" });
+      const original = hospedador.ejecutar;
+      const previews = [];
+      hospedador.ejecutar = async (argv, env) => {
+        if (Array.isArray(argv) && argv[0] === "preview") previews.push(argv.slice());
+        return original(argv, env);
+      };
+      try {
+        const abierto = await PREVIA_PANEL.abrirAABSoltado(archivo, { sdk: 32, incluir: [] });
+        const modelo = PREVIA_PANEL.modeloCrudo();
+        const rutaRomRegistrada = await PREVIA_PANEL.rutaRomDePrevia();
+        const raiz = rutaRomRegistrada.slice(0, rutaRomRegistrada.lastIndexOf("/"));
+        const manifiestoBytes = await hospedador.bytes(raiz + "/manifiesto.json");
+        const manifiesto = manifiestoBytes
+          ? JSON.parse(new TextDecoder().decode(manifiestoBytes)) : null;
+        const ficha = manifiesto && manifiesto.apps.find((app) =>
+          app.paquete === "com.watchfacestudio.testinstall");
+        const guardada = ficha ? await hospedador.bytes(ficha.ruta) : null;
+        const convertida = await hospedador.bytes("/previa-soltada/aab-convertido.apk");
+        const digest = async (bytes) => {
+          if (!bytes) return "";
+          const suma = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+          return Array.from(suma, (b) => b.toString(16).padStart(2, "0")).join("");
+        };
+        const sumaConvertida = await digest(convertida);
+        const sumaGuardada = await digest(guardada);
+        await LAUNCHER.actualizar();
+        const boton = document.querySelector(
+          '#apps-lista button[data-paquete="com.watchfacestudio.testinstall"]');
+        const esperaPreview = new Promise((resolve) => document.addEventListener(
+          "apkc:previa-actualizada", () => resolve(true), { once: true }));
+        if (boton) boton.click();
+        const relanzada = boton ? await Promise.race([esperaPreview,
+          new Promise((resolve) => setTimeout(() => resolve(false), 10000))]) : false;
+        const modeloRelanzado = PREVIA_PANEL.modeloCrudo();
+        const argvRelanzado = previews.length > 1 ? previews[previews.length - 1] : [];
+        const indiceRom = argvRelanzado.indexOf("--rom");
+        const rutaRomArg = indiceRom >= 0 ? argvRelanzado[indiceRom + 1] : "";
+        const romBytes = rutaRomArg ? await hospedador.bytes(rutaRomArg) : null;
+        const rom = romBytes ? JSON.parse(new TextDecoder().decode(romBytes)) : null;
+        const appEnRom = !!(rom && Array.isArray(rom.apps) && rom.apps.some((app) =>
+          app.paquete === "com.watchfacestudio.testinstall" &&
+          app.actividad === "com.samsung.android.wearable.watchfacestudio.editor.EditorActivity"));
+        return {
+          abierto: !!abierto,
+          paquete: modelo && modelo.paquete,
+          actividad: modelo && modelo.actividad,
+          ficha: ficha && { paquete: ficha.paquete, actividad: ficha.actividad,
+            bytes: ficha.bytes, sha256: ficha.sha256, ruta: ficha.ruta },
+          bytesIguales: !!guardada && !!convertida && guardada.length === convertida.length &&
+            sumaGuardada === sumaConvertida && ficha && ficha.sha256 === sumaConvertida,
+          botonLauncher: !!boton,
+          relanzada,
+          paqueteRelanzado: modeloRelanzado && modeloRelanzado.paquete,
+          actividadRelanzada: modeloRelanzado && modeloRelanzado.actividad,
+          pasoRom: rutaRomArg === rutaRomRegistrada &&
+            rutaRomArg.startsWith("/sdk/instaladas/"),
+          appEnRom,
+        };
+      } finally {
+        hospedador.ejecutar = original;
+      }
+    })()`);
+    comprueba("Go/WASM convierte el AAB Watch real y obtiene su identidad en preview",
+      aabRegistrado.abierto && aabRegistrado.paquete === "com.watchfacestudio.testinstall" &&
+        aabRegistrado.actividad ===
+          "com.samsung.android.wearable.watchfacestudio.editor.EditorActivity",
+      JSON.stringify({ abierto: aabRegistrado.abierto, paquete: aabRegistrado.paquete,
+        actividad: aabRegistrado.actividad }));
+    comprueba("la APK monolítica convertida queda guardada en OPFS con ficha y hash coincidentes",
+      aabRegistrado.bytesIguales && aabRegistrado.ficha &&
+        aabRegistrado.ficha.ruta.startsWith("/sdk/instaladas/") &&
+        aabRegistrado.ficha.bytes > 1000000,
+      JSON.stringify(aabRegistrado.ficha).slice(0, 350));
+    comprueba("el launcher vuelve a abrir la APK y la ROM entregada al siguiente preview incluye la app",
+      aabRegistrado.botonLauncher && aabRegistrado.relanzada &&
+        aabRegistrado.paqueteRelanzado === "com.watchfacestudio.testinstall" &&
+        aabRegistrado.actividadRelanzada ===
+          "com.samsung.android.wearable.watchfacestudio.editor.EditorActivity" &&
+        aabRegistrado.pasoRom && aabRegistrado.appEnRom,
+      JSON.stringify({ boton: aabRegistrado.botonLauncher, relanzada: aabRegistrado.relanzada,
+        pasoRom: aabRegistrado.pasoRom, appEnRom: aabRegistrado.appEnRom,
+        paquete: aabRegistrado.paqueteRelanzado }).slice(0, 450));
   }
 
   // 5d. rotación desde la página: el linaje con la clave vieja (debug) y la nueva (release),
