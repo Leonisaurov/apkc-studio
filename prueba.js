@@ -2581,6 +2581,24 @@ for (const [entrada, valido, esperado] of casosLocale) {
     "--pulsar", "id/a", "build/app.apk"])) {
     mal("argvDeGuion no entrega --rom al lanzar preview: " + JSON.stringify(argvGuionRom));
   }
+  const featureWatch = "android.hardware.type.watch";
+  const featureSamsung = "com.samsung.android.watch.watchface.config.vi.launching";
+  const argvFeatures = previaPanel.argvDePrevia([], "build/app.apk", "", [], rutaRom,
+    [featureWatch, " " + featureSamsung + " ", featureWatch]);
+  if (JSON.stringify(argvFeatures) !== JSON.stringify(["preview", "--rom", rutaRom,
+    "--caracteristica", featureWatch, "--caracteristica", featureSamsung, "build/app.apk"])) {
+    mal("argvDePrevia no pasa las características seleccionadas: " + JSON.stringify(argvFeatures));
+  }
+  const argvGuionFeatures = previaPanel.argvDeGuion([{ tipo: "pulsar", valor: "id/a" }],
+    "build/app.apk", rutaRom, featureWatch);
+  if (JSON.stringify(argvGuionFeatures) !== JSON.stringify(["preview", "--rom", rutaRom,
+    "--caracteristica", featureWatch, "--pulsar", "id/a", "build/app.apk"])) {
+    mal("argvDeGuion no conserva el perfil de características: " + JSON.stringify(argvGuionFeatures));
+  }
+  if (JSON.stringify(previaPanel.caracteristicasDeEntrada("a, b; a\nc")) !==
+      JSON.stringify(["a", "b", "c"])) {
+    mal("caracteristicasDeEntrada no recorta ni deduplica la lista del perfil");
+  }
   console.log("ROM de instaladas (manifiesto -> OPFS -> argv): " + JSON.stringify({
     ruta: rutaRom, apps: grabado.apps, argv: argvRom }));
 }

@@ -819,6 +819,14 @@
                       <option value="es-MX">Español (México)</option>
                     </select>
                   </label>
+                  <label class="previa-control-campo">
+                    <span data-i18n="preview.features">Funciones del dispositivo</span>
+                    <input id="previa-caracteristicas" type="text" spellcheck="false"
+                           placeholder="android.hardware.type.watch"
+                           data-i18n-placeholder="preview.featuresPlaceholder"
+                           data-i18n-aria="preview.featuresAria" data-i18n-title="preview.featuresTitle"
+                           aria-label="Funciones del dispositivo disponibles para la app">
+                  </label>
                   <label class="previa-control-campo">Tamaño
                     <select id="previa-pantalla-tamano" aria-label="Tamaño de pantalla del emulador">
                       <option value="360x640">360 × 640 dp</option>
@@ -1266,6 +1274,14 @@
                     <input id="vista-red-url" type="url" inputmode="url" spellcheck="false"
                            placeholder="https://dominio/ruta" aria-label="URL a pedir por la red general">
                   </label>
+                  <label class="previa-control-campo">
+                    <span data-i18n="preview.features">Funciones del dispositivo</span>
+                    <input id="vista-caracteristicas" type="text" spellcheck="false"
+                           placeholder="android.hardware.type.watch"
+                           data-i18n-placeholder="preview.featuresPlaceholder"
+                           data-i18n-aria="preview.featuresAria" data-i18n-title="preview.featuresTitle"
+                           aria-label="Funciones del dispositivo disponibles para la app">
+                  </label>
                   <label class="previa-control-campo">Tamaño
                     <select id="vista-pantalla-tamano" aria-label="Tamaño de pantalla del emulador">
                       <option value="360x640">360 × 640 dp</option>
@@ -1699,6 +1715,34 @@
        aria-controls="previa-flotante-canvas" title="Arrastra para redimensionar; Mayús y flechas cambian la opacidad"
        data-i18n-aria="flotante.esquina" data-i18n-title="flotante.redimensionar"></div>
 </div>
+
+<dialog id="aab-perfil-dialog" class="dialogo-sdk" aria-labelledby="aab-perfil-titulo"
+        aria-describedby="aab-perfil-descripcion">
+  <h2 id="aab-perfil-titulo" data-i18n="aab.perfil.titulo">Convertir un AAB para el emulador</h2>
+  <p id="aab-perfil-descripcion" data-i18n="aab.perfil.descripcion">Elige la API del dispositivo y las features on-demand que quieras incluir. El APK resultante será una conversión de preview.</p>
+  <label class="aab-perfil-sdk"><span data-i18n="aab.perfil.sdk">API del dispositivo</span>
+    <select id="aab-perfil-sdk" aria-label="API del dispositivo para convertir el AAB">
+      <option value="27">27 · Android 8.1</option>
+      <option value="28">28 · Android 9</option>
+      <option value="29">29 · Android 10</option>
+      <option value="30">30 · Android 11</option>
+      <option value="31">31 · Android 12</option>
+      <option value="32">32 · Android 12L</option>
+      <option value="33">33 · Android 13</option>
+      <option value="34">34 · Android 14</option>
+      <option value="35">35 · Android 15</option>
+    </select>
+  </label>
+  <fieldset class="aab-perfil-modulos">
+    <legend data-i18n="aab.perfil.modulos">Módulos del bundle</legend>
+    <div id="aab-perfil-lista" role="group" aria-label="Features y asset packs del AAB"></div>
+  </fieldset>
+  <p id="aab-perfil-estado" class="nota" role="status" aria-live="polite"></p>
+  <div class="acciones">
+    <button id="aab-perfil-confirmar" class="primario" type="button" data-i18n="aab.perfil.convertir">Convertir para preview</button>
+    <button id="aab-perfil-cancelar" type="button" data-i18n="aab.perfil.cancelar">Cancelar</button>
+  </div>
+</dialog>
 
 <dialog id="dialogo-clave" class="dialogo-sdk" aria-labelledby="dialogo-clave-titulo">
   <div id="clave-paso-form">

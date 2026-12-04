@@ -34,6 +34,9 @@ const WASM = process.env.APKC_WASM || "";
 const AAB_IMPORT_FIXTURE = process.env.AAB_IMPORT_FIXTURE || "";
 const AAB_IMPORT_B64 = AAB_IMPORT_FIXTURE
   ? fs.readFileSync(AAB_IMPORT_FIXTURE).toString("base64") : "";
+const AAB_MULTI_IMPORT_FIXTURE = process.env.AAB_MULTI_IMPORT_FIXTURE || "";
+const AAB_MULTI_IMPORT_B64 = AAB_MULTI_IMPORT_FIXTURE
+  ? fs.readFileSync(AAB_MULTI_IMPORT_FIXTURE).toString("base64") : "";
 let GOROOT = process.env.GOROOT || "";
 if (!GOROOT) {
   try { GOROOT = execSync("go env GOROOT", { encoding: "utf8" }).trim(); } catch (e) { GOROOT = ""; }
@@ -178,6 +181,7 @@ const conductor = `(async () => {
   const r = {};
   const HAY_WASM = ${WASM ? "true" : "false"};
   const AAB_IMPORT = ${JSON.stringify(AAB_IMPORT_B64)};
+  const AAB_MULTI_IMPORT = ${JSON.stringify(AAB_MULTI_IMPORT_B64)};
   const sa = (f) => { try { return f(); } catch (e) { return "EXCEPCION: " + e.message; } };
   // Abre un desplegable de menú y espera a que la lista tenga contenido. El modelo de la compilación
   // puede llegar un instante después de #ultimo-codigo: si la lista sigue cerrada se reintenta; si
@@ -203,6 +207,42 @@ const conductor = `(async () => {
       await new Promise((ok) => setTimeout(ok, 400));
     }
     return false;
+  };
+  const importarAABConDialogo = async (base64, nombre, sdk, modulos = []) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const apertura = PREVIA_PANEL.abrirAABSoltado(new File([bytes], nombre,
+      { type: "application/vnd.android.aab" }));
+    const dialogo = document.getElementById("aab-perfil-dialog");
+    const api = document.getElementById("aab-perfil-sdk");
+    const estado = document.getElementById("aab-perfil-estado");
+    const lista = document.getElementById("aab-perfil-lista");
+    const listo = await esperarTexto(() => !!(dialogo && dialogo.open), Boolean, 20);
+    if (!listo) {
+      const resultado = await apertura;
+      const mensaje = document.getElementById("previa-render-estado");
+      throw new Error("no se abrió el selector de perfil AAB: " +
+        String((mensaje && mensaje.textContent) || JSON.stringify(resultado)));
+    }
+    api.value = String(sdk);
+    api.dispatchEvent(new Event("change", { bubbles: true }));
+    const planListo = await esperarTexto(() => estado && estado.textContent,
+      (texto) => texto.includes("API " + sdk + ":") || texto.includes("Could not calculate") ||
+        texto.includes("No se pudo calcular"), 20);
+    if (!planListo || !estado.textContent.includes("API " + sdk + ":")) {
+      throw new Error("el plan AAB no terminó para SDK " + sdk + ": " + (estado && estado.textContent));
+    }
+    const elegidos = [];
+    for (const nombreModulo of modulos) {
+      const check = Array.from(lista.querySelectorAll("[data-aab-modulo]"))
+        .find((n) => n.dataset.aabModulo === nombreModulo);
+      if (!check) continue;
+      check.checked = true;
+      check.dispatchEvent(new Event("change", { bubbles: true }));
+      elegidos.push(nombreModulo);
+    }
+    document.getElementById("aab-perfil-confirmar").click();
+    const modelo = await apertura;
+    return { modelo, sdk: Number(api.value), incluir: elegidos };
   };
   r.aislada = crossOriginIsolated;
   r.recarga = sessionStorage.getItem("apkc-coi-reintento");
@@ -1344,16 +1384,45 @@ const conductor = `(async () => {
   }
   if (modeloAnterior) arte.pintarVistaPrevia(modeloAnterior);
   if (HAY_WASM && AAB_IMPORT) {
-    const bytes = Uint8Array.from(atob(AAB_IMPORT), (c) => c.charCodeAt(0));
-    await PREVIA_PANEL.abrirAABSoltado(new File([bytes], "fixture-aab-import.aab",
-      { type: "application/vnd.android.aab" }));
+    const importacion = await importarAABConDialogo(AAB_IMPORT, "fixture-aab-import.aab", 35);
     const modeloAAB = PREVIA_PANEL.modeloCrudo();
     r.aabImport = modeloAAB ? {
       paquete: modeloAAB.paquete,
       actividad: modeloAAB.actividad,
       layout: modeloAAB.layout,
       ruta: PREVIA_PANEL.apkDePrevia(),
+      sdk: importacion.sdk,
+      dialogoEjecutado: !!importacion.modelo,
     } : null;
+    const campoCaracteristicas = document.getElementById("previa-caracteristicas");
+    const caracteristica = "android.hardware.type.watch";
+    if (campoCaracteristicas) {
+      campoCaracteristicas.value = caracteristica;
+      campoCaracteristicas.dispatchEvent(new Event("change", { bubbles: true }));
+      await esperarTexto(() => PREVIA_PANEL.modeloCrudo()?.configuracion?.caracteristicas || [],
+        (lista) => lista.includes(caracteristica));
+    }
+    const perfil = PREVIA_PANEL.modeloCrudo()?.configuracion;
+    r.deviceFeatures = {
+      control: !!campoCaracteristicas,
+      valor: campoCaracteristicas && campoCaracteristicas.value,
+      perfil: perfil && perfil.caracteristicas,
+      sdk: PREVIA_PANEL.modeloCrudo()?.configuracion?.nivelApi,
+    };
+  }
+  if (HAY_WASM && AAB_MULTI_IMPORT) {
+    const importacion = await importarAABConDialogo(AAB_MULTI_IMPORT,
+      "fixture-aab-multimodulo.aab", 35, ["java"]);
+    const apk = await hospedador.bytes("/previa-soltada/aab-convertido.apk");
+    const zipComoTexto = apk ? new TextDecoder().decode(apk) : "";
+    const modeloAAB = PREVIA_PANEL.modeloCrudo();
+    r.aabMultiImport = {
+      paquete: modeloAAB && modeloAAB.paquete,
+      sdk: importacion.sdk,
+      incluir: importacion.incluir,
+      dialogoEjecutado: !!importacion.modelo,
+      recursoJavaIncluido: zipComoTexto.includes("res/layout/activity_feature_java.xml"),
+    };
   }
   return r;
 })()`;
@@ -1909,9 +1978,25 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       comprueba(!!v.aabImport && v.aabImport.paquete === "com.hola.apkcstudio" &&
         v.aabImport.actividad === ".MainActivity" &&
         v.aabImport.layout === "res/layout/main.xml" &&
-        v.aabImport.ruta === "/previa-soltada/apk-soltado.apk",
-        "la conversión AAB Go/WASM no abrió el módulo base en preview: " + JSON.stringify(v.aabImport));
+        v.aabImport.ruta === "/previa-soltada/apk-soltado.apk" &&
+        v.aabImport.sdk === 35 && v.aabImport.dialogoEjecutado,
+        "el selector de API AAB Go/WASM no abrió el módulo base en preview: " + JSON.stringify(v.aabImport));
       console.log("  AAB Go/WASM → preview:", JSON.stringify(v.aabImport));
+      comprueba(!!v.deviceFeatures && v.deviceFeatures.control &&
+        v.deviceFeatures.valor === "android.hardware.type.watch" &&
+        Array.isArray(v.deviceFeatures.perfil) &&
+        v.deviceFeatures.perfil.includes("android.hardware.type.watch"),
+        "el perfil del emulador no aplicó la función de dispositivo a través de Go/WASM: " +
+          JSON.stringify(v.deviceFeatures));
+      console.log("  perfil del dispositivo → hasSystemFeature:", JSON.stringify(v.deviceFeatures));
+    }
+    if (AAB_MULTI_IMPORT_FIXTURE) {
+      comprueba(!!v.aabMultiImport && v.aabMultiImport.paquete ===
+        "com.google.android.samples.dynamicfeatures.ondemand" && v.aabMultiImport.sdk === 35 &&
+        v.aabMultiImport.incluir.includes("java") && v.aabMultiImport.dialogoEjecutado &&
+        v.aabMultiImport.recursoJavaIncluido,
+        "el selector AAB no incluyó la feature on-demand java: " + JSON.stringify(v.aabMultiImport));
+      console.log("  AAB multi-módulo → feature seleccionada:", JSON.stringify(v.aabMultiImport));
     }
     comprueba(fk.cerrado === true, "el campo no se cierra al perder el foco");
   }

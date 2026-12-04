@@ -13,6 +13,22 @@ const TEXTO = {
     "crear.icono": "Icono (opcional, PNG)", "crear.plantilla": "Plantilla",
     "crear.api": "API de compilación",
     "crear.boton": "Crear proyecto y editar", "crear.instalar": "Instalar apkc studio",
+    "aab.perfil.titulo": "Convertir un AAB para el emulador",
+    "aab.perfil.descripcion": "Elige la API del dispositivo y las features on-demand que quieras incluir. El APK resultante será una conversión de preview.",
+    "aab.perfil.sdk": "API del dispositivo", "aab.perfil.modulos": "Módulos del bundle",
+    "aab.perfil.convertir": "Convertir para preview", "aab.perfil.cancelar": "Cancelar",
+    "aab.perfil.cargando": "Calculando módulos para API {sdk}…",
+    "aab.perfil.resumen": "API {sdk}: se incluirán {modulos}.",
+    "aab.perfil.sin-modulos": "El AAB no declara módulos adicionales.",
+    "aab.modulo.on-demand": "Feature on-demand; marca para incluirla en esta conversión.",
+    "aab.modulo.install-time": "Se incluye automáticamente para esta API.",
+    "aab.modulo.asset-pack": "Los asset packs no se convierten a una APK de preview.",
+    "aab.modulo.no-seleccionable": "No está disponible para este perfil: {motivo}",
+    "aab.perfil.error": "No se pudo calcular el plan para API {sdk}: {error}",
+    "preview.features": "Funciones del dispositivo",
+    "preview.featuresPlaceholder": "android.hardware.type.watch",
+    "preview.featuresAria": "Funciones del dispositivo disponibles para la app",
+    "preview.featuresTitle": "Nombres separados por comas para PackageManager.hasSystemFeature; al cambiar reinicia onCreate.",
     "crear.almacenamiento": "El proyecto vive en el almacenamiento de este navegador (OPFS), en este origen y en este dispositivo. Cambiar de puerto o dominio, abrirlo en otro navegador o borrar los datos del sitio lo elimina. Usa Archivo → Exportar proyecto (.zip) para guardar una copia y poder importarla después.",
     "ayudas.titulo": "Atajos de teclado", "ajustes.idioma": "Idioma",
     "atajo.guardar": "guarda el fichero abierto", "atajo.repetir": "repite el último comando",
@@ -51,6 +67,22 @@ const TEXTO = {
     "crear.icono": "Icon (optional, PNG)", "crear.plantilla": "Template",
     "crear.api": "Build API",
     "crear.boton": "Create project and edit", "crear.instalar": "Install apkc studio",
+    "aab.perfil.titulo": "Convert an AAB for the emulator",
+    "aab.perfil.descripcion": "Choose the device API and any on-demand features to include. The resulting APK is a preview conversion.",
+    "aab.perfil.sdk": "Device API", "aab.perfil.modulos": "Bundle modules",
+    "aab.perfil.convertir": "Convert for preview", "aab.perfil.cancelar": "Cancel",
+    "aab.perfil.cargando": "Calculating modules for API {sdk}…",
+    "aab.perfil.resumen": "API {sdk}: these modules will be included: {modulos}.",
+    "aab.perfil.sin-modulos": "The AAB has no additional modules.",
+    "aab.modulo.on-demand": "On-demand feature; select to include it in this conversion.",
+    "aab.modulo.install-time": "Included automatically for this API.",
+    "aab.modulo.asset-pack": "Asset packs cannot be converted to a preview APK.",
+    "aab.modulo.no-seleccionable": "Unavailable for this profile: {motivo}",
+    "aab.perfil.error": "Could not calculate the plan for API {sdk}: {error}",
+    "preview.features": "Device features",
+    "preview.featuresPlaceholder": "android.hardware.type.watch",
+    "preview.featuresAria": "Device features available to the app",
+    "preview.featuresTitle": "Comma-separated names for PackageManager.hasSystemFeature; changing this restarts onCreate.",
     "crear.almacenamiento": "The project lives in this browser's storage (OPFS), on this origin and this device. Changing port or domain, opening it in another browser or clearing site data removes it. Use File → Export project (.zip) to keep a copy and import it later.",
     "ayudas.titulo": "Keyboard shortcuts", "ajustes.idioma": "Language",
     "atajo.guardar": "saves the open file", "atajo.repetir": "runs the last command again",
@@ -238,8 +270,8 @@ export function aplicarIdioma(cual) {
   return idioma;
 }
 
-(() => {
+if (typeof document !== "undefined") {
   aplicarIdioma(lee());
   const selector = document.getElementById("idioma-ui");
   if (selector) selector.addEventListener("change", () => aplicarIdioma(selector.value));
-})();
+}

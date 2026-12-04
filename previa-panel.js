@@ -56,6 +56,7 @@ import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borra
 // alimenta cuando una apk soltada dio un modelo válido; el launcher solo lo lee y lo abre.
 import { registrar, EVENTO_INSTALADAS, romDeInstaladas } from "./instaladas.js";
 import { conBloqueoInstaladas } from "./instaladas-sesion.js";
+import { textoIdioma } from "./idioma.js";
 // Geometría y constantes compartidas con los módulos flotantes (§340). Se importan, no se
 // redefinen: `paneles.js` es puro y no importa de aquí, así que no hay ciclo ESM.
 import {
@@ -467,6 +468,11 @@ export function localeValido(valor) {
   return typeof valor === "string" && LOCALES_DE_LA_APP.includes(valor);
 }
 
+export function caracteristicasDeEntrada(valor) {
+  const lista = Array.isArray(valor) ? valor : String(valor || "").split(/[\n,;]/);
+  return [...new Set(lista.map((x) => String(x || "").trim()).filter(Boolean))];
+}
+
 // La identidad de una decisión de permisos es paquete y SHA-256 de la apk, NUNCA la ruta: todas
 // las apks instaladas se escriben en `/previa-soltada/apk-soltado.apk`, así que buscar por ruta
 // heredaba la decisión más reciente de otra app. Es función pura para que el diálogo, el arranque
@@ -481,13 +487,14 @@ export function identidadPermisos(paquete, hash) {
 // ignora a propósito para que ninguna orden pueda reenviar los clics anteriores por aquí. El cuarto
 // argumento, opcional, son los permisos concedidos: viajan como `--permiso` repetible, delante de
 // la apk, igual que en el comando de una pasada.
-export function argvDePrevia(guion, apk, locale = "", concedidos = [], rom = "") {
+export function argvDePrevia(guion, apk, locale = "", concedidos = [], rom = "", features = []) {
   const argv = ["preview"];
   if (localeValido(locale) && locale !== "") argv.push("--locale", locale);
   argv.push(...banderasPermisos(concedidos));
   // La ROM de las instaladas viaja como `--rom <ruta>` delante de la apk. Sin ruta no se añade
   // nada: los llamadores antiguos producen exactamente el mismo argv que antes.
   if (typeof rom === "string" && rom) argv.push("--rom", rom);
+  for (const feature of caracteristicasDeEntrada(features)) argv.push("--caracteristica", feature);
   argv.push(String(apk));
   return argv;
 }
@@ -630,11 +637,12 @@ export function crearBombeoReloj({
 // Solo para el arranque clásico sin sesión (y para las pruebas de fixture con un binario anterior
 // que no entiende `--sesion`). Nadie lo llama cuando ya hay un modelo vivo: ahí se reenviarían los
 // pasos anteriores y el timeline volvería a contarlos.
-export function argvDeGuion(pasos, apk, rom = "") {
+export function argvDeGuion(pasos, apk, rom = "", features = []) {
   const argv = ["preview"];
   // El mismo `--rom` opcional que en el arranque con banderas: la ROM se entrega al nacer la
   // máquina, no se reenvía en cada paso de una sesión ya viva.
   if (typeof rom === "string" && rom) argv.push("--rom", rom);
+  for (const feature of caracteristicasDeEntrada(features)) argv.push("--caracteristica", feature);
   argv.push(...argvDePasos(pasos), String(apk));
   return argv;
 }
@@ -1592,6 +1600,9 @@ export function crearPreviaPanel({
   // idioma de la APP en el emulador (no el de la interfaz, que vive en idioma.js). Viaja en el
   // arranque de `apkc preview` y se hereda en las órdenes vivas sin reempaquetar la apk.
   let locale = "";
+  // Características de hardware del perfil: se aplican al nacer la máquina y se conservan al abrir
+  // otra APK, igual que el idioma. Un perfil vacío no anuncia funciones que no configuró el usuario.
+  let caracteristicas = [];
   // el apk que llegó por arrastre y respalda el modelo en pantalla; se conserva para que los clics
   // sigan pidiendo `apkc preview` sobre el mismo fichero hasta que un build o otra APK lo sustituya
   let rutaApkSoltada = RUTA_APK_SOLTADA;
@@ -2741,9 +2752,9 @@ export function crearPreviaPanel({
       // que cuatro clics se ejecutaran ocho veces y que el swap repitiera los cuatro anteriores
       const paso = guion[guion.length - 1];
       return paso ? argvDeOrden(paso, idSesion)
-        : argvDePrevia(guion, apkActual, locale, permisosConcedidos, rom);
+        : argvDePrevia(guion, apkActual, locale, permisosConcedidos, rom, caracteristicas);
     }
-    return argvDeGuion(guion, apkActual, rom);
+    return argvDeGuion(guion, apkActual, rom, caracteristicas);
   }
 
   // Corre la orden y pinta el modelo que devuelva. Si la orden no se pudo entregar, deshace
@@ -3800,7 +3811,8 @@ export function crearPreviaPanel({
     try {
       await hospedador.cwd(carpeta);
       const rom = await rutaRomDePrevia();
-      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos, rom));
+      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos, rom,
+        caracteristicas));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -3833,6 +3845,20 @@ export function crearPreviaPanel({
     locale = valor;
     if (selector && selector.value !== valor) selector.value = valor;
     reiniciarGuion(false, "idioma");
+    return ejecutarPreviewDe(apkActual);
+  }
+
+  // Cambia las características que ve PackageManager. Es una nueva ejecución desde onCreate, con
+  // una lista explícita de nombres separada por comas en los controles del emulador.
+  async function cambiarCaracteristicas(valor) {
+    const nuevas = caracteristicasDeEntrada(valor);
+    if (JSON.stringify(nuevas) === JSON.stringify(caracteristicas)) return null;
+    caracteristicas = nuevas;
+    for (const prefijo of ["previa", "vista"]) {
+      const campo = el(prefijo + "-caracteristicas");
+      if (campo) campo.value = caracteristicas.join(", ");
+    }
+    reiniciarGuion(false, "características del dispositivo");
     return ejecutarPreviewDe(apkActual);
   }
 
@@ -3892,7 +3918,7 @@ export function crearPreviaPanel({
       await hospedador.cwd(carpeta);
       const rom = await rutaRomDePrevia();
       const r = await hospedador.ejecutar(
-        argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos, rom));
+        argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos, rom, caracteristicas));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -3966,7 +3992,163 @@ export function crearPreviaPanel({
       { registrarFicha: true, etiqueta: "APK soltado", token, fallar });
   }
 
-  async function abrirAABSoltado(archivo) {
+  function textoAAB(clave, valores = {}) {
+    let texto = textoIdioma(clave);
+    for (const [nombre, valor] of Object.entries(valores)) {
+      texto = texto.replaceAll("{" + nombre + "}", String(valor));
+    }
+    return texto;
+  }
+
+  function sdkAABPorDefecto() {
+    const campo = el("sdk-version");
+    const sdk = Number.parseInt(campo && campo.value, 10);
+    return Number.isInteger(sdk) && sdk > 0 ? sdk : 34;
+  }
+
+  function errorDeOrdenAAB(resultado, predeterminado) {
+    const salida = String((resultado && (resultado.error || resultado.consola)) || "")
+      .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trim();
+    const lineas = salida.split("\n").filter(Boolean);
+    return lineas.length ? lineas[lineas.length - 1].trim() : predeterminado;
+  }
+
+  async function calcularPlanAAB(sdk) {
+    const resultado = await hospedador.ejecutar([
+      "aab-plan", "--sdk", String(sdk), RUTA_AAB_SOLTADO,
+    ]);
+    if (!resultado || resultado.codigo !== 0) {
+      throw new Error(errorDeOrdenAAB(resultado, "aab-plan terminó sin código cero"));
+    }
+    const json = String(resultado.consola || "").split(/\r?\n/)
+      .map((linea) => linea.trim()).find((linea) => linea.startsWith("{"));
+    if (!json) throw new Error("aab-plan no devolvió el JSON del perfil");
+    const plan = JSON.parse(json);
+    if (plan.version !== 1 || plan.sdk !== sdk || !Array.isArray(plan.seleccionados) ||
+      (plan.modulos !== null && plan.modulos !== undefined && !Array.isArray(plan.modulos))) {
+      throw new Error("aab-plan devolvió una estructura desconocida");
+    }
+    if (!Array.isArray(plan.modulos)) plan.modulos = [];
+    return plan;
+  }
+
+  function pintarPlanAAB(plan, previamenteMarcados) {
+    const lista = el("aab-perfil-lista");
+    const estado = el("aab-perfil-estado");
+    const confirmar = el("aab-perfil-confirmar");
+    if (!lista || !estado) return;
+    lista.replaceChildren();
+    if (plan.modulos.length === 0) {
+      const vacio = document.createElement("p");
+      vacio.className = "nota";
+      vacio.textContent = textoAAB("aab.perfil.sin-modulos");
+      lista.appendChild(vacio);
+    }
+    for (const modulo of plan.modulos) {
+      const etiqueta = document.createElement("label");
+      etiqueta.className = "aab-perfil-modulo";
+      const opcionable = modulo.tipo === "feature" && modulo.entrega === "on-demand";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.disabled = !opcionable;
+      check.checked = opcionable
+        ? previamenteMarcados.has(modulo.nombre)
+        : modulo.incluido === true;
+      check.setAttribute("aria-label", modulo.nombre);
+      if (opcionable) check.dataset.aabModulo = modulo.nombre;
+      const texto = document.createElement("span");
+      const nombre = document.createElement("span");
+      nombre.className = "aab-perfil-modulo-nombre";
+      nombre.textContent = modulo.nombre;
+      const detalle = document.createElement("span");
+      detalle.className = "aab-perfil-modulo-detalle";
+      if (opcionable) {
+        detalle.textContent = textoAAB("aab.modulo.on-demand");
+      } else if (modulo.tipo === "asset pack") {
+        detalle.textContent = textoAAB("aab.modulo.asset-pack");
+      } else if (modulo.incluido) {
+        detalle.textContent = textoAAB("aab.modulo.install-time");
+      } else {
+        detalle.textContent = textoAAB("aab.modulo.no-seleccionable", {
+          motivo: modulo.motivo || modulo.entrega || "sin motivo",
+        });
+      }
+      texto.append(nombre, detalle);
+      etiqueta.append(check, texto);
+      lista.appendChild(etiqueta);
+    }
+    const incluidos = plan.seleccionados.slice();
+    for (const check of lista.querySelectorAll("[data-aab-modulo]:checked")) {
+      if (!incluidos.includes(check.dataset.aabModulo)) incluidos.push(check.dataset.aabModulo);
+    }
+    estado.textContent = textoAAB("aab.perfil.resumen", {
+      sdk: plan.sdk, modulos: incluidos.join(", ") || "base",
+    });
+    if (confirmar) confirmar.disabled = false;
+  }
+
+  function seleccionarPerfilAAB(planInicial) {
+    const dialogo = el("aab-perfil-dialog");
+    const api = el("aab-perfil-sdk");
+    const lista = el("aab-perfil-lista");
+    const estado = el("aab-perfil-estado");
+    const confirmar = el("aab-perfil-confirmar");
+    const cancelar = el("aab-perfil-cancelar");
+    if (!dialogo || !api || !lista || typeof dialogo.showModal !== "function") {
+      return Promise.resolve({ sdk: planInicial.sdk, incluir: [] });
+    }
+    api.value = String(planInicial.sdk);
+    let plan = planInicial;
+    let terminado = false;
+    let calculando = false;
+    const resolver = (resolve) => (seleccion) => {
+      if (terminado) return;
+      terminado = true;
+      api.onchange = null;
+      lista.onchange = null;
+      if (confirmar) confirmar.onclick = null;
+      if (cancelar) cancelar.onclick = null;
+      dialogo.oncancel = null;
+      dialogo.onclose = null;
+      if (dialogo.open) dialogo.close();
+      resolve(seleccion);
+    };
+    return new Promise((resolve) => {
+      const terminar = resolver(resolve);
+      const marcados = () => new Set(Array.from(
+        lista.querySelectorAll("[data-aab-modulo]:checked"), (check) => check.dataset.aabModulo));
+      pintarPlanAAB(plan, new Set());
+      lista.onchange = () => pintarPlanAAB(plan, marcados());
+      api.onchange = async () => {
+        const sdk = Number.parseInt(api.value, 10);
+        if (!Number.isInteger(sdk) || calculando) return;
+        calculando = true;
+        const conservar = marcados();
+        if (confirmar) confirmar.disabled = true;
+        if (estado) estado.textContent = textoAAB("aab.perfil.cargando", { sdk });
+        try {
+          plan = await calcularPlanAAB(sdk);
+          pintarPlanAAB(plan, conservar);
+        } catch (error) {
+          if (estado) estado.textContent = textoAAB("aab.perfil.error", {
+            sdk, error: String((error && error.message) || error),
+          });
+        } finally {
+          calculando = false;
+        }
+      };
+      if (confirmar) confirmar.onclick = () => {
+        if (calculando || confirmar.disabled) return;
+        terminar({ sdk: plan.sdk, incluir: Array.from(marcados()) });
+      };
+      if (cancelar) cancelar.onclick = () => terminar(null);
+      dialogo.oncancel = (evento) => { evento.preventDefault(); terminar(null); };
+      dialogo.onclose = () => terminar(null);
+      dialogo.showModal();
+    });
+  }
+
+  async function abrirAABSoltado(archivo, perfilElegido = null) {
     if (!archivo) return null;
     const nombre = String(archivo.name || "el AAB");
     const { token, fallar } = prepararApertura(nombre);
@@ -3981,9 +4163,32 @@ export function crearPreviaPanel({
       }
       await hospedador.cwd(carpeta);
       await hospedador.limpiar(RUTA_APK_DE_AAB);
-      mensajeEmulador("Convirtiendo " + nombre + " en Go…");
-      registrarSoltada("Convirtiendo " + nombre + " con el empaquetador Go/WASM", "aviso");
-      const r = await hospedador.ejecutar(["aab-apk", "-o", RUTA_APK_DE_AAB, RUTA_AAB_SOLTADO]);
+      const sdkInicial = perfilElegido && Number.isInteger(Number(perfilElegido.sdk))
+        ? Number(perfilElegido.sdk) : sdkAABPorDefecto();
+      mensajeEmulador("Calculando módulos de " + nombre + " para API " + sdkInicial + "…");
+      let planInicial;
+      try {
+        planInicial = await calcularPlanAAB(sdkInicial);
+      } catch (e) {
+        return fallar("no se pudo planificar " + nombre + ": " + String((e && e.message) || e));
+      }
+      const perfil = perfilElegido
+        ? { sdk: sdkInicial, incluir: Array.isArray(perfilElegido.incluir) ? perfilElegido.incluir : [] }
+        : await seleccionarPerfilAAB(planInicial);
+      if (!perfil) {
+        mensajeEmulador("Conversión de " + nombre + " cancelada");
+        registrarSoltada("Conversión cancelada", "aviso");
+        cerrarProgresoApk();
+        return null;
+      }
+      const argv = ["aab-apk", "--sdk", String(perfil.sdk)];
+      const incluir = perfil.incluir.filter((modulo) => typeof modulo === "string" && modulo !== "base");
+      if (incluir.length) argv.push("--incluir", incluir.join(","));
+      argv.push("-o", RUTA_APK_DE_AAB, RUTA_AAB_SOLTADO);
+      mensajeEmulador("Convirtiendo " + nombre + " para API " + perfil.sdk + " en Go…");
+      registrarSoltada("AAB → APK: SDK " + perfil.sdk + "; módulos " +
+        (incluir.length ? incluir.join(", ") : "install-time"), "aviso");
+      const r = await hospedador.ejecutar(argv);
       if (!r || r.codigo !== 0) {
         const lineas = String((r && (r.error || r.consola)) || "").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
           .trim().split("\n").filter(Boolean);
@@ -4437,6 +4642,10 @@ export function crearPreviaPanel({
       if (ultima) ultima.addEventListener("click", () => encenderDesdeUltima());
       const idioma = el(prefijo + "-idioma-app");
       if (idioma) idioma.addEventListener("change", () => { void cambiarLocale(idioma.value); });
+      const funciones = el(prefijo + "-caracteristicas");
+      if (funciones) funciones.addEventListener("change", () => {
+        void cambiarCaracteristicas(funciones.value);
+      });
       const select = el(prefijo + "-pantalla-tamano");
       if (select) select.addEventListener("change", () => {
         if (select.value === "personalizado") {
@@ -7500,6 +7709,7 @@ export function crearPreviaPanel({
     escribir: enviarEscritura,
     // idioma de la app desde fuera (pruebas CDP): la misma validación que el selector
     cambiarLocale,
+    cambiarCaracteristicas,
     // lectura para las pruebas: el campo real y el EditText con el foco en este momento
     campoTexto: () => ({
       montado: !!campoTexto,
@@ -7545,7 +7755,7 @@ export function crearPreviaPanel({
       ancho: caja.ancho, alto: caja.alto, arriba: caja.arriba,
       lado: cajaLado.ancho, ladoAlto: cajaLado.alto,
       visible, modo, ruta: rutaViva, pulsos: [...pulsos], editando,
-      sesion: idSesion, locale, instanciasWasm, instanciasSesion,
+      sesion: idSesion, locale, caracteristicas: [...caracteristicas], instanciasWasm, instanciasSesion,
       // el paso de escritura lleva su idRef para que la prueba distinga dos EditText aunque el
       // texto sea el mismo: `escribir:0x…/texto`, el mismo formato de `--escribir` del intérprete
       guion: guion.map((p) => p.tipo === "escribir"

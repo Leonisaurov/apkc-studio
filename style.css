@@ -3074,6 +3074,17 @@ pre {
 .dialogo-sdk h2 { margin: 0 0 10px; font-size: 16px; }
 .dialogo-sdk p { margin: 8px 0; color: var(--texto-medio); font-size: 12px; line-height: 1.55; }
 .dialogo-sdk code { color: var(--sintaxis-cadena); }
+.aab-perfil-sdk { display: grid; gap: 6px; margin: 12px 0; color: var(--texto); font-size: 12px; }
+.aab-perfil-sdk select { min-height: 36px; }
+.aab-perfil-modulos { min-width: 0; margin: 12px 0; padding: 10px; border: 1px solid var(--borde2); border-radius: 5px; }
+.aab-perfil-modulos legend { padding: 0 5px; color: var(--texto); font-size: 12px; }
+.aab-perfil-modulo { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--borde); }
+.aab-perfil-modulo:last-child { border-bottom: 0; }
+.aab-perfil-modulo input { margin-top: 3px; }
+.aab-perfil-modulo-nombre { color: var(--texto); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.aab-perfil-modulo-detalle { display: block; margin-top: 3px; color: var(--texto-medio); font-size: 11px; line-height: 1.4; }
+.aab-perfil-modulo input:disabled + span { opacity: .82; }
+.aab-perfil-modulo input:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
 .dialogo-check {
   display: flex;
   align-items: flex-start;
