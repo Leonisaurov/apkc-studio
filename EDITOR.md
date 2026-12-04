@@ -81,7 +81,7 @@ el del panel.
 | `#vista-layout`, `#vista-layout-canvas`, `#vista-layout-estado` | el modo Vista previa: el layout del editor dibujado, sin compilar |
 | `#vista-emulador`, `#vista-previa` | el modo Emulador: el canvas del modelo de `apkc preview` (pulsable, `tabindex="0"`) |
 | `#vista-previa-estado` | la línea de estado del emulador; la escribe `vista-previa.js` con el modelo |
-| `#vista-seccion-*`, `#vista-pulsos`, `#vista-log`, `#vista-consola` | las tres secciones del emulador en Pantalla, con los mismos ids que la del panel al revés (`vista-` en vez de `previa-`) |
+| `#vista-seccion-*`, `#vista-pulsos`, `#vista-log`, `#vista-consola`, `#vista-terminal` | las cuatro secciones del emulador en Pantalla, con los mismos ids que la del panel al revés (`vista-` en vez de `previa-`) |
 | `#marco-vista-lado` y sus ocho `#vista-tirador-*` | la columna de estado y consola, redimensionable |
 | `#vista-lado` | la columna; su ancho y su alto viven en `--previa-ancho`/`--previa-alto` |
 
@@ -226,16 +226,18 @@ del panel, que a su vez contiene los ocho tiradores y el `<aside>`:
 | `#previa-destino-linea`, `#previa-destino-hueco` | las dos formas del **indicador de destino** del arrastre (línea en un lineal, hueco discontinuo en un marco); `hidden` fuera del gesto |
 | `#previa-imagen-archivo` | el `<input type="file" accept="image/*">` oculto del campo de imagen |
 | `#previa-lateral-canvas`, `#previa-render-estado` | el canvas del emulador (enfocable y pulsable) y su línea de estado |
-| `#previa-seccion-pulsos`, `#previa-seccion-registro`, `#previa-seccion-consola` | las tres secciones del emulador en el panel (`role="tab"`, `aria-selected`, `aria-controls`); Pulsar es la de por defecto |
+| `#previa-seccion-pulsos`, `#previa-seccion-registro`, `#previa-seccion-consola`, `#previa-seccion-terminal` | las cuatro secciones del emulador en el panel (`role="tab"`, `aria-selected`, `aria-controls`); Pulsar es la de por defecto |
 | `#previa-pulsos`, `#previa-oyentes`, `#previa-pulsos-cuenta`, `#previa-pulsos-nota` | la sección de pulsar: los botones de las vistas con `OnClickListener`, la cuenta de clics y la nota cuando no hay a quién pulsar |
 | `#previa-menu-opciones`, `#previa-menu-lista` | el **menú de opciones**: el botón de tres puntos de la barra del emulador (`aria-haspopup="menu"`, `aria-expanded`, `aria-controls`) y su desplegable (`role="menu"`), que `previa-panel.js` **monta en `iniciar()`** porque el HTML no los trae; los ítems son `button.previa-menu-item` con `data-idref="menu/N"` |
 | `#previa-toast`, `#vista-toast` | el **Toast efímero** sobre el marco del teléfono (`role="status"`, `aria-live="polite"`, `hidden` sin aviso y `pointer-events: none`): lo pinta `previa-panel.js` desde `ejecucion.toast` y se retira a los 3 s sin cambiar el tamaño del canvas |
 | `#vista-menu-opciones`, `#vista-menu-lista` | los mismos dos, montados en la barra del emulador de la vista Pantalla |
 | `#previa-log`, `#previa-log-cabecera`, `#previa-log-lista`, `#previa-log-vacio` | la sección **registro del emulador** (`role="log"`) |
 | `#previa-consola`, `#previa-consola-cabecera`, `#previa-consola-lista`, `#previa-consola-vacio` | la sección **consola de la app** (`role="log"`): `println` y `Log.*` |
-| `#vista-seccion-pulsos`, `#vista-seccion-registro`, `#vista-seccion-consola` | las mismas tres secciones en la vista Pantalla |
+| `#previa-terminal-sesion`, `#previa-terminal-estado`, `#previa-terminal-salida`, `#previa-terminal-form`, `#previa-terminal-entrada`, `#previa-terminal-enviar` | selector y control de sesión PTY. Enter manda una orden UTF-8 con retorno de carro por `preview --sesion --pty-escribir FD:PID:base64`; el proceso debe estar activo |
+| `#vista-seccion-pulsos`, `#vista-seccion-registro`, `#vista-seccion-consola`, `#vista-seccion-terminal` | las mismas cuatro secciones en la vista Pantalla |
 | `#vista-pulsos`, `#vista-oyentes`, `#vista-pulsos-cuenta`, `#vista-pulsos-nota` | la sección de pulsar de Pantalla |
 | `#vista-consola`, `#vista-consola-cabecera`, `#vista-consola-lista`, `#vista-consola-vacio` | la consola de la app de Pantalla |
+| `#vista-terminal-sesion`, `#vista-terminal-estado`, `#vista-terminal-salida`, `#vista-terminal-form`, `#vista-terminal-entrada`, `#vista-terminal-enviar` | la sesión PTY de Pantalla; el resultado acotado se muestra con `textContent` y el estado de la máquina permanece en Go/WASM |
 | `#previa-modo-vivo`/`-render` y los ids `vista-*` | las dos superficies: Editor y Pantalla comparten modelo y consola |
 | `#consola-pestana` | la consola de los **comandos** de compilación; no es la de la app |
 
@@ -480,14 +482,14 @@ en el `android.jar`, y no hay recorte (`scaleType`): el PNG se escala para caber
 ### Emulador, clics y consola de la ejecución
 
 La pestaña **Emulador** pinta el modelo real de `apkc preview` en `#previa-lateral-canvas` y debajo
-lleva **tres secciones con pestañas**, igual que el panel inferior de compilación (Consola,
-Diagnóstico, Historial, Compilar, Firmar): **Pulsar**, **Registro** y **Consola**. No son tres
-bloques apilados: una sección visible cada vez, y las otras dos siguen en el DOM con su contenido y
+lleva **cuatro secciones con pestañas**, igual que el panel inferior de compilación (Consola,
+Diagnóstico, Historial, Compilar, Firmar): **Pulsar**, **Registro**, **Consola** y **Terminal**. No son cuatro
+bloques apilados: una sección visible cada vez, y las otras siguen en el DOM con su contenido y
 su scroll, así que alternar no vuelve a ejecutar nada ni pierde líneas. La sección activa se guarda
 en `apkc-studio/previa-seccion` (y `apkc-studio/vista-seccion` en Pantalla); las pestañas se
 recorren con `←`/`→`, `Home` y `End`, con `role="tab"`, `aria-selected` y `aria-controls`.
 `#consola-pestana` sigue siendo la de los comandos de compilación y no se ensucia con texto de la
-app. El mismo modelo y las tres secciones se pintan en la vista **Pantalla**, sin segunda ejecución.
+app. El mismo modelo y las cuatro secciones se pintan en la vista **Pantalla**, sin segunda ejecución.
 
 **El emulador no pulsa solo.** `apkc preview` ejecuta `onCreate` y se detiene (`Pulsos: 0`); los
 `OnClickListener` quedan publicados en `ejecucion.oyentes`. Un clic —en el canvas o en un botón de
@@ -584,6 +586,13 @@ Los tres paneles no son el mismo canal:
   salida estándar de la app —`System.out.println`/`print` y `Log.*`—, una línea por llamada, con su
   número de `secuencia` (el orden real de emisión; el reloj no existe en el intérprete y no se
   finge) y su origen. Su cabecera cuenta líneas y clics (`2 líneas · 1 clic`).
+- **Terminal** (`#previa-terminal`/`#vista-terminal`): enumera hasta 16 PTY que el resultado JSON de
+  `preview --sesion` conserva. Seleccionar una muestra su transcripción UTF-8 o la salida binaria
+  codificada; la vista deja solo las últimas 128 KiB en el DOM. Enter codifica la orden como UTF-8,
+  agrega retorno de carro y manda FD/PID en una llamada aislada. El formulario se desactiva si la
+  sesión se cerró, el proceso terminó o la pantalla está apagada. La transcripción sigue visible
+  tras terminar el proceso. Esto conecta la interfaz con las PTY ya creadas por el emulador Go;
+  todavía no inicia por sí sola servicios Android ni implementa un terminal POSIX completo.
 
 La consola de los **comandos de compilación** es otra: `#consola-pestana`, en el panel inferior. No
 comparte ni ids ni pintor con la de la app, y un clic del emulador no escribe en ella.

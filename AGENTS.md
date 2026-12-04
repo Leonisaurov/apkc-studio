@@ -182,9 +182,11 @@ los imports y no debe depender de ese puente.
 - **El canvas no rotula los nodos.** `pintarModelo` dibuja solo el texto del nodo; el tipo y el id
   van en el modelo, en `rectsEscalados`, en el `resumen` devuelto y en `data-nodos` del canvas.
   No vuelvas a pintar `Button · id/pulsar` encima: la prueba cuenta tinta y exige cero sin texto.
-- **El emulador tiene tres secciones, no tres bloques.** Pulsar, Registro y Consola son pestañas
+- **El emulador tiene cuatro secciones, no cuatro bloques.** Pulsar, Registro, Consola y Terminal son pestañas
   (`#previa-seccion-*` en el panel y `#vista-seccion-*` en Pantalla; paneles `previa-pulsos`/`-log`/
-  `-consola` y `vista-*`). Alternar solo cambia `hidden`: el contenido y el scroll se conservan y no
+  `-consola`/`-terminal` y `vista-*`). Terminal muestra las PTY que `apkc preview --sesion` publicó;
+  su entrada va como bytes UTF-8 por FD/PID y Enter, y la salida solo se pinta como texto seguro.
+  Alternar solo cambia `hidden`: el contenido y el scroll se conservan y no
   se relanza ningún comando; la activa se guarda en `apkc-studio/previa-seccion` y
   `apkc-studio/vista-seccion`. Los **dos** canvas entregan el clic (`#previa-lateral-canvas` y
   `#vista-previa`) y la nota de Pulsar distingue «sin ejecución» de «la ejecución no registró

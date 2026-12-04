@@ -670,7 +670,73 @@ kbd {
 .previa-seccion { min-height: 0; }
 .previa-seccion[hidden] { display: none; }
 .previa-seccion.previa-pulsos,
-.previa-seccion.previa-log { flex: 1 1 auto; }
+.previa-seccion.previa-log,
+.previa-seccion.previa-terminal { flex: 1 1 auto; }
+
+.previa-terminal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--borde);
+}
+.previa-terminal .previa-log-cab { align-items: center; }
+.previa-terminal select {
+  max-width: 45%;
+  color: var(--texto-editor);
+  background: var(--superficie2);
+  border: 1px solid var(--borde2);
+  border-radius: 4px;
+  font: inherit;
+}
+.previa-terminal-salida {
+  box-sizing: border-box;
+  flex: 1 1 120px;
+  min-height: 72px;
+  max-height: 32vh;
+  margin: 0;
+  overflow: auto;
+  padding: 8px;
+  color: var(--texto-editor);
+  background: var(--consola);
+  border: 1px solid var(--borde2);
+  border-radius: 4px;
+  font: var(--ed-fuente);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.previa-terminal-entrada {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.previa-terminal-entrada label,
+.previa-terminal-entrada input,
+.previa-terminal-entrada button { font: inherit; }
+.previa-terminal-entrada label { color: var(--texto-medio); font-size: 11px; }
+.previa-terminal-entrada input {
+  min-width: 0;
+  padding: 5px 7px;
+  color: var(--texto-editor);
+  background: var(--fondo);
+  border: 1px solid var(--borde2);
+  border-radius: 4px;
+}
+.previa-terminal-entrada button {
+  padding: 5px 8px;
+  color: var(--texto-editor);
+  background: var(--superficie2);
+  border: 1px solid var(--borde2);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.previa-terminal-entrada button:disabled,
+.previa-terminal-entrada input:disabled { opacity: .55; cursor: not-allowed; }
 
 /* ---- capas flotantes del emulador ---------------------------------------
    El registro, la consola, la lista de oyentes y los controles no participan en el reparto del

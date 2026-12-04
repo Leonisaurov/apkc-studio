@@ -2718,6 +2718,16 @@ if (JSON.stringify(previaPanel.argvDeOrden({ tipo: "pulsar", valor: "id/pulsar" 
     JSON.stringify(["preview", "--sesion", "s1", "--pulsar", "id/pulsar"])) {
   mal("argvDeOrden no respeta el contrato preview --sesion <id> --pulsar");
 }
+const argvPTY = previaPanel.argvDeEscrituraPTY("s1", 64, 1000, new TextEncoder().encode("pwd\r"));
+if (JSON.stringify(argvPTY) !== JSON.stringify([
+  "preview", "--sesion", "s1", "--pty-escribir", "64:1000:cHdkDQ==",
+])) mal("argvDeEscrituraPTY no conserva la identidad y los bytes codificados");
+for (const [fd, pid, bytes] of [[-1, 1000, new Uint8Array()], [64, 0, new Uint8Array()],
+  [64, 1000, new Uint8Array((1 << 20) + 1)]]) {
+  let rechazo = false;
+  try { previaPanel.argvDeEscrituraPTY("s1", fd, pid, bytes); } catch (e) { rechazo = true; }
+  if (!rechazo) mal("argvDeEscrituraPTY aceptó una identidad inválida o más de 1 MiB");
+}
 // El hot swap del build entrega el dex y los recursos en la MISMA orden de la sesión viva: sin
 // `--intercambiar-recursos build/app.apk` el usuario cambia `main.xml` y la interfaz sigue igual.
 const argvSwapRecursos = previaPanel.argvDeOrden({
@@ -3232,14 +3242,15 @@ if (!/GRUPOS_FILTRO|claveFiltro\(|grupoDeFiltro\(/.test(fuentePreviaEstado) ||
 }
 for (const [boton, panel] of [["previa-seccion-pulsos", "previa-pulsos"],
   ["previa-seccion-registro", "previa-log"], ["previa-seccion-consola", "previa-consola"],
+  ["previa-seccion-terminal", "previa-terminal"],
   ["vista-seccion-pulsos", "vista-pulsos"], ["vista-seccion-registro", "vista-log"],
-  ["vista-seccion-consola", "vista-consola"]]) {
+  ["vista-seccion-consola", "vista-consola"], ["vista-seccion-terminal", "vista-terminal"]]) {
   if (!new RegExp(`id="${boton}"[^>]*aria-controls="${panel}"`).test(html)) {
     mal(`${boton} no controla su sección ${panel}`);
   }
 }
-for (const seccion of ["previa-pulsos", "previa-log", "previa-consola",
-  "vista-pulsos", "vista-log", "vista-consola"]) {
+for (const seccion of ["previa-pulsos", "previa-log", "previa-consola", "previa-terminal",
+  "vista-pulsos", "vista-log", "vista-consola", "vista-terminal"]) {
   if (!new RegExp(`id="${seccion}"[^>]*aria-labelledby="(previa|vista)-seccion-`).test(html)) {
     mal(`${seccion} no declara la pestaña que la etiqueta`);
   }
@@ -4040,6 +4051,23 @@ else {
   }
   if (resumen.error !== "") mal("resumenEjecucion inventa un error");
 }
+const terminalesNormalizadas = previaPanel.terminalesDeEjecucion([
+  { fd: 64, pid: 1000, rows: 37, columns: 113, running: true, connected: true,
+    output: "Termux$ ", outputBase64: "ignorar" },
+  { fd: -1, pid: 1001, running: true, connected: true },
+  { fd: 65, pid: 0, running: true, connected: true },
+]);
+if (terminalesNormalizadas.length !== 1 || terminalesNormalizadas[0].output !== "Termux$ " ||
+    terminalesNormalizadas[0].outputBase64 !== "" || terminalesNormalizadas[0].fd !== 64) {
+  mal("terminalesDeEjecucion no valida ni normaliza la PTY: " + JSON.stringify(terminalesNormalizadas));
+}
+const resumenTerminales = previaPanel.resumenEjecucion({ ejecucion: { terminales: [
+  { fd: 64, pid: 1000, running: true, connected: true, output: "Termux$ " },
+] } });
+if (!resumenTerminales || resumenTerminales.terminales.length !== 1 ||
+    resumenTerminales.terminales[0].pid !== 1000) {
+  mal("resumenEjecucion pierde la sesión PTY: " + JSON.stringify(resumenTerminales));
+}
 const indiceDeDiagnosticos = previaPanel.indiceDiagnosticosPorAviso([
   { categoria: "api-no-soportada", mensaje: "stub ausente", actividad: "A", metodo: "A.x()V",
     origen: "android.view.View.x()V" },
@@ -4717,9 +4745,25 @@ for (const [id, donde] of [
   ["previa-seccion-pulsos", "la pestaña Pulsar del emulador"],
   ["previa-seccion-registro", "la pestaña Registro del emulador"],
   ["previa-seccion-consola", "la pestaña Consola de la app del emulador"],
+  ["previa-seccion-terminal", "la pestaña Terminal del emulador"],
+  ["previa-seccion-terminal", "la pestaña Terminal del emulador"],
   ["vista-seccion-pulsos", "la pestaña Pulsar del emulador en la vista Pantalla"],
   ["vista-seccion-registro", "la pestaña Registro del emulador en la vista Pantalla"],
   ["vista-seccion-consola", "la pestaña Consola de la app en la vista Pantalla"],
+  ["vista-seccion-terminal", "la pestaña Terminal en la vista Pantalla"],
+  ["previa-terminal-sesion", "el selector de sesión PTY"],
+  ["previa-terminal-estado", "el estado de la sesión PTY"],
+  ["previa-terminal-salida", "la salida de la sesión PTY"],
+  ["previa-terminal-form", "el formulario de entrada PTY"],
+  ["previa-terminal-entrada", "la orden de entrada PTY"],
+  ["previa-terminal-enviar", "el botón para enviar entrada PTY"],
+  ["vista-terminal-sesion", "el selector de sesión PTY en Pantalla"],
+  ["vista-terminal-estado", "el estado de la sesión PTY en Pantalla"],
+  ["vista-terminal-salida", "la salida de la sesión PTY en Pantalla"],
+  ["vista-terminal-form", "el formulario de entrada PTY en Pantalla"],
+  ["vista-terminal-entrada", "la orden de entrada PTY en Pantalla"],
+  ["vista-terminal-enviar", "el botón para enviar entrada PTY en Pantalla"],
+  ["vista-seccion-terminal", "la pestaña Terminal en la vista Pantalla"],
   ["vista-pulsos", "los controles de clic en la vista Pantalla"],
   ["vista-oyentes", "los botones de las vistas que responden a un clic en la vista Pantalla"],
   ["vista-pulsos-cuenta", "la cuenta de clics entregados en la vista Pantalla"],
@@ -4782,14 +4826,14 @@ if (!/<input type="file" id="abrir-paquete-emulador"[^>]*accept="[^"]*\.apk,[^"]
   mal("el selector del emulador no acepta APK y AAB");
 }
 
-// Las secciones del emulador son contrato: tres pestañas por superficie, cada una apuntando a su
+// Las secciones del emulador son contrato: cuatro pestañas por superficie, cada una apuntando a su
 // panel con aria-controls, y exactamente una activa. Así alternar no esconde contenido perdido: los
-// tres paneles siguen en el DOM y solo cambia `hidden`.
+// cuatro paneles siguen en el DOM y solo cambia `hidden`.
 for (const [nombre, botones, paneles] of [
-  ["panel", ["previa-seccion-pulsos", "previa-seccion-registro", "previa-seccion-consola"],
-    { pulsos: "previa-pulsos", registro: "previa-log", consola: "previa-consola" }],
-  ["Pantalla", ["vista-seccion-pulsos", "vista-seccion-registro", "vista-seccion-consola"],
-    { pulsos: "vista-pulsos", registro: "vista-log", consola: "vista-consola" }],
+  ["panel", ["previa-seccion-pulsos", "previa-seccion-registro", "previa-seccion-consola", "previa-seccion-terminal"],
+    { pulsos: "previa-pulsos", registro: "previa-log", consola: "previa-consola", terminal: "previa-terminal" }],
+  ["Pantalla", ["vista-seccion-pulsos", "vista-seccion-registro", "vista-seccion-consola", "vista-seccion-terminal"],
+    { pulsos: "vista-pulsos", registro: "vista-log", consola: "vista-consola", terminal: "vista-terminal" }],
 ]) {
   let activos = 0;
   for (const id of botones) {
@@ -4903,7 +4947,9 @@ const panelPrevia = /<aside id="previa-lateral"[^]*?<\/aside>/.exec(html);
 if (!panelPrevia) {
   mal("no se encuentra el panel de la vista previa en index.html");
 } else {
-  if (/<pre\b/.test(panelPrevia[0])) mal("el panel de la previa enseña un <pre>: eso es código, no un layout");
+  const inicioEmulador = panelPrevia[0].indexOf('id="previa-render"');
+  const layoutEnVivo = inicioEmulador < 0 ? panelPrevia[0] : panelPrevia[0].slice(0, inicioEmulador);
+  if (/<pre\b/.test(layoutEnVivo)) mal("la vista previa del layout enseña un <pre>: eso es código, no un layout");
   if (/previa-xml/.test(panelPrevia[0])) mal("el panel de la previa conserva el visor de XML");
   if (!/<canvas id="previa-vivo-canvas"/.test(panelPrevia[0])) mal("el modo en vivo no tiene canvas propio");
 }

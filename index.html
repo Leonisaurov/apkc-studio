@@ -937,6 +937,8 @@
                             aria-selected="false" aria-controls="previa-log" data-seccion="registro">Registro</button>
                     <button id="previa-seccion-consola" class="previa-modo" type="button" role="tab"
                             aria-selected="false" aria-controls="previa-consola" data-seccion="consola">Consola</button>
+                    <button id="previa-seccion-terminal" class="previa-modo" type="button" role="tab"
+                            aria-selected="false" aria-controls="previa-terminal" data-seccion="terminal">Terminal</button>
                   </div>
                   <section id="previa-pulsos" class="previa-pulsos previa-seccion" role="tabpanel"
                            aria-label="Pulsar en la app" aria-labelledby="previa-seccion-pulsos"
@@ -987,6 +989,23 @@
                         <code>System.out.println</code> y <code>Log.*</code>. La consola de los comandos de
                         compilación es la del panel inferior.</p>
                     </div>
+                  </section>
+                  <section id="previa-terminal" class="previa-terminal previa-seccion" role="tabpanel"
+                           aria-label="Terminal de la app" aria-labelledby="previa-seccion-terminal"
+                           data-seccion="terminal" hidden>
+                    <div class="previa-log-cab">
+                      <label class="previa-log-titulo" for="previa-terminal-sesion">Sesión PTY</label>
+                      <select id="previa-terminal-sesion" aria-label="Sesión de terminal"></select>
+                      <span id="previa-terminal-estado" class="nota" aria-live="polite">sin sesión PTY</span>
+                    </div>
+                    <pre id="previa-terminal-salida" class="previa-terminal-salida" tabindex="0"
+                         aria-label="Salida de la terminal"></pre>
+                    <form id="previa-terminal-form" class="previa-terminal-entrada">
+                      <label for="previa-terminal-entrada">Orden para la terminal</label>
+                      <input id="previa-terminal-entrada" type="text" autocomplete="off" spellcheck="false"
+                             aria-label="Orden para la terminal" placeholder="Escribe una orden y pulsa Enter">
+                      <button id="previa-terminal-enviar" type="submit">Enviar</button>
+                    </form>
                   </section>
                 </div>
                 <button id="previa-inspector-abrir" class="previa-inspector-abrir" type="button" hidden
@@ -1431,6 +1450,8 @@
                           aria-selected="false" aria-controls="vista-log" data-seccion="registro">Registro</button>
                   <button id="vista-seccion-consola" class="previa-modo" type="button" role="tab"
                           aria-selected="false" aria-controls="vista-consola" data-seccion="consola">Consola</button>
+                  <button id="vista-seccion-terminal" class="previa-modo" type="button" role="tab"
+                          aria-selected="false" aria-controls="vista-terminal" data-seccion="terminal">Terminal</button>
                 </div>
                 <section id="vista-pulsos" class="previa-pulsos previa-seccion" role="tabpanel"
                          aria-label="Pulsar en la app" aria-labelledby="vista-seccion-pulsos"
@@ -1480,6 +1501,23 @@
                     <p id="vista-consola-vacio" class="nota">Aquí sale lo que la app imprime:
                       <code>System.out.println</code> y <code>Log.*</code>.</p>
                   </div>
+                </section>
+                <section id="vista-terminal" class="previa-terminal previa-seccion" role="tabpanel"
+                         aria-label="Terminal de la app" aria-labelledby="vista-seccion-terminal"
+                         data-seccion="terminal" hidden>
+                  <div class="previa-log-cab">
+                    <label class="previa-log-titulo" for="vista-terminal-sesion">Sesión PTY</label>
+                    <select id="vista-terminal-sesion" aria-label="Sesión de terminal"></select>
+                    <span id="vista-terminal-estado" class="nota" aria-live="polite">sin sesión PTY</span>
+                  </div>
+                  <pre id="vista-terminal-salida" class="previa-terminal-salida" tabindex="0"
+                       aria-label="Salida de la terminal"></pre>
+                  <form id="vista-terminal-form" class="previa-terminal-entrada">
+                    <label for="vista-terminal-entrada">Orden para la terminal</label>
+                    <input id="vista-terminal-entrada" type="text" autocomplete="off" spellcheck="false"
+                           aria-label="Orden para la terminal" placeholder="Escribe una orden y pulsa Enter">
+                    <button id="vista-terminal-enviar" type="submit">Enviar</button>
+                  </form>
                 </section>
               </div>
             </div>

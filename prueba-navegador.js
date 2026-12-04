@@ -343,7 +343,7 @@ const conductor = `(async () => {
       canvas: !!document.getElementById("previa-vivo-canvas"),
       modoGuardado: localStorage.getItem("apkc-studio/previa-modo"),
     };
-    const codigo = document.querySelector("#previa-lateral pre");
+    const codigo = document.querySelector("#previa-vivo pre");
     boton.click();
     const oculto = {
       panel: panel.hidden,
@@ -1084,6 +1084,7 @@ const conductor = `(async () => {
       pulsos: document.getElementById("previa-pulsos") ? !document.getElementById("previa-pulsos").hidden : null,
       registro: document.getElementById("previa-log") ? !document.getElementById("previa-log").hidden : null,
       consola: document.getElementById("previa-consola") ? !document.getElementById("previa-consola").hidden : null,
+      terminal: document.getElementById("previa-terminal") ? !document.getElementById("previa-terminal").hidden : null,
       activas: [...document.querySelectorAll(".previa-secciones [role=tab]")]
         .filter((b) => b.id.startsWith("previa-seccion-") && b.getAttribute("aria-selected") === "true")
         .map((b) => b.id),
@@ -1100,8 +1101,10 @@ const conductor = `(async () => {
       const registro = estado();
       document.getElementById("previa-seccion-consola").click();
       const consola = estado();
+      document.getElementById("previa-seccion-terminal").click();
+      const terminal = estado();
       document.getElementById("previa-seccion-pulsos").click();
-      return { nacimiento, abierta, registro, consola, vuelta: estado(), llamadas };
+      return { nacimiento, abierta, registro, consola, terminal, vuelta: estado(), llamadas };
     } finally {
       hospedador.ejecutar = ejecutarReal;
     }
@@ -1861,11 +1864,13 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "el registro y la consola no nacen cerrados con su botón de apertura: " +
       JSON.stringify(ce.nacimiento));
     comprueba(ce.abierta && ce.abierta.pulsos === true && ce.abierta.registro === false &&
-      ce.abierta.consola === false && ce.abierta.activas.join() === "previa-seccion-pulsos",
+      ce.abierta.consola === false && ce.abierta.terminal === false &&
+      ce.abierta.activas.join() === "previa-seccion-pulsos",
       "al abrir la capa, el registro y la consola siguen cerrados y manda Pulsar: " +
       JSON.stringify(ce.abierta));
     comprueba(ce.registro && ce.registro.registro === true && ce.registro.pulsos === false &&
       ce.consola && ce.consola.consola === true && ce.consola.registro === false &&
+      ce.terminal && ce.terminal.terminal === true && ce.terminal.consola === false &&
       ce.vuelta && ce.vuelta.pulsos === true && ce.vuelta.activas.join() === "previa-seccion-pulsos" &&
       Array.isArray(ce.llamadas) && ce.llamadas.length === 0,
       "alternar secciones cambió algo más que hidden o relanzó un comando: " +

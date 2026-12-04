@@ -330,6 +330,7 @@ export function resumenEjecucion(modelo) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
   };
+  const terminales = terminalesDeEjecucion(ejecucion.terminales);
   const dexCargados = (Array.isArray(modelo.dexCargados) ? modelo.dexCargados : [])
     .filter((nombre) => typeof nombre === "string" && nombre.trim() !== "");
   const nativos = inventarioNativoDeModelo(modelo);
@@ -421,6 +422,7 @@ export function resumenEjecucion(modelo) {
     oyentes,
     intercambios,
     menu,
+    terminales,
     toast,
     avisos,
     diagnosticos,
@@ -544,6 +546,51 @@ function argvDePasos(pasos) {
 // la misma máquina para todos los pasos, sin repetir los anteriores.
 export function argvDeOrden(paso, idSesion) {
   return ["preview", "--sesion", String(idSesion), ...argvDePasos([paso])];
+}
+
+export const LIMITE_PTY_BYTES = 1 << 20;
+
+export function terminalesDeEjecucion(terminales) {
+  return (Array.isArray(terminales) ? terminales : []).slice(-16)
+    .filter((terminal) => terminal && typeof terminal === "object" &&
+      Number.isSafeInteger(terminal.fd) && terminal.fd >= 0 &&
+      Number.isSafeInteger(terminal.pid) && terminal.pid > 0)
+    .map((terminal) => {
+      const output = typeof terminal.output === "string"
+        ? terminal.output.slice(-LIMITE_PTY_BYTES) : "";
+      return {
+        fd: terminal.fd,
+        pid: terminal.pid,
+        rows: Number.isInteger(terminal.rows) && terminal.rows > 0 ? terminal.rows : 0,
+        columns: Number.isInteger(terminal.columns) && terminal.columns > 0 ? terminal.columns : 0,
+        xPixels: Number.isInteger(terminal.xPixels) && terminal.xPixels > 0 ? terminal.xPixels : 0,
+        yPixels: Number.isInteger(terminal.yPixels) && terminal.yPixels > 0 ? terminal.yPixels : 0,
+        running: terminal.running === true,
+        connected: terminal.connected === true,
+        output,
+        outputBase64: output ? "" : typeof terminal.outputBase64 === "string"
+          ? terminal.outputBase64.slice(-Math.ceil(LIMITE_PTY_BYTES * 4 / 3)) : "",
+      };
+    });
+}
+
+function base64DeBytes(bytes) {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError("la entrada PTY debe ser Uint8Array");
+  if (bytes.byteLength > LIMITE_PTY_BYTES) throw new RangeError("la entrada PTY supera 1 MiB");
+  if (typeof btoa !== "function") throw new Error("el navegador no ofrece codificación Base64");
+  let binario = "";
+  const bloque = 0x8000;
+  for (let inicio = 0; inicio < bytes.length; inicio += bloque) {
+    binario += String.fromCharCode(...bytes.subarray(inicio, inicio + bloque));
+  }
+  return btoa(binario);
+}
+
+export function argvDeEscrituraPTY(idSesion, fd, pid, bytes) {
+  if (!Number.isSafeInteger(fd) || fd < 0) throw new RangeError("descriptor PTY inválido");
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new RangeError("PID de PTY inválido");
+  return ["preview", "--sesion", String(idSesion), "--pty-escribir",
+    fd + ":" + pid + ":" + base64DeBytes(bytes)];
 }
 
 // Cadencia del pulso de pared que mueve el reloj lógico de la pestaña. Coincide con los 50 ms con
@@ -1159,6 +1206,7 @@ const SUPERFICIES = [
     canvasRender: "previa-lateral-canvas", estadoRender: "previa-render-estado",
     log: { lista: "previa-log-lista", cabecera: "previa-log-cabecera", vacio: "previa-log-vacio" },
     consola: { lista: "previa-consola-lista", cabecera: "previa-consola-cabecera", vacio: "previa-consola-vacio" },
+    terminal: { selector: "previa-terminal-sesion", estado: "previa-terminal-estado", salida: "previa-terminal-salida", formulario: "previa-terminal-form", entrada: "previa-terminal-entrada", enviar: "previa-terminal-enviar" },
     pulsos: { caja: "previa-oyentes", cuenta: "previa-pulsos-cuenta", nota: "previa-pulsos-nota" },
     controles: "previa-emulador-controles",
     menu: { control: "previa-menu-opciones", lista: "previa-menu-lista" },
@@ -1175,6 +1223,7 @@ const SUPERFICIES = [
     canvasRender: "vista-previa", estadoRender: "vista-previa-estado",
     log: { lista: "vista-log-lista", cabecera: "vista-log-cabecera", vacio: "vista-log-vacio" },
     consola: { lista: "vista-consola-lista", cabecera: "vista-consola-cabecera", vacio: "vista-consola-vacio" },
+    terminal: { selector: "vista-terminal-sesion", estado: "vista-terminal-estado", salida: "vista-terminal-salida", formulario: "vista-terminal-form", entrada: "vista-terminal-entrada", enviar: "vista-terminal-enviar" },
     pulsos: { caja: "vista-oyentes", cuenta: "vista-pulsos-cuenta", nota: "vista-pulsos-nota" },
     controles: "vista-emulador-controles",
     menu: { control: "vista-menu-opciones", lista: "vista-menu-lista" },
@@ -1190,13 +1239,13 @@ const SUPERFICIES = [
 const SECCIONES = [
   {
     clave: "apkc-studio/previa-seccion",
-    botones: { pulsos: "previa-seccion-pulsos", registro: "previa-seccion-registro", consola: "previa-seccion-consola" },
-    paneles: { pulsos: "previa-pulsos", registro: "previa-log", consola: "previa-consola" },
+    botones: { pulsos: "previa-seccion-pulsos", registro: "previa-seccion-registro", consola: "previa-seccion-consola", terminal: "previa-seccion-terminal" },
+    paneles: { pulsos: "previa-pulsos", registro: "previa-log", consola: "previa-consola", terminal: "previa-terminal" },
   },
   {
     clave: "apkc-studio/vista-seccion",
-    botones: { pulsos: "vista-seccion-pulsos", registro: "vista-seccion-registro", consola: "vista-seccion-consola" },
-    paneles: { pulsos: "vista-pulsos", registro: "vista-log", consola: "vista-consola" },
+    botones: { pulsos: "vista-seccion-pulsos", registro: "vista-seccion-registro", consola: "vista-seccion-consola", terminal: "vista-seccion-terminal" },
+    paneles: { pulsos: "vista-pulsos", registro: "vista-log", consola: "vista-consola", terminal: "vista-terminal" },
   },
 ];
 const SECCION_POR_DEFECTO = "pulsos";
@@ -1400,6 +1449,7 @@ export function crearPreviaPanel({
   // `argvDeOrden` y se renueva cuando cambia el apk o el build (`reiniciarGuion`): dos ejecuciones
   // distintas no deben compartir máquina. Es un identificador local de la pestaña, no un secreto.
   let idSesion = "previa-" + (++contadorSesiones);
+  let terminalSeleccionadaPTY = "";
   // Instancias de WebAssembly que el worker ha creado. Lo publica el propio worker en cada
   // `terminado` y el panel lo guarda para que la prueba pueda comprobar que un swap NO crea otra.
   let instanciasWasm = 0;
@@ -5300,6 +5350,110 @@ export function crearPreviaPanel({
     return capturasSinTecleo(escalado);
   }
 
+  function pintarTerminales(modelo) {
+    const resumen = resumenEjecucion(modelo);
+    const terminales = resumen ? resumen.terminales : [];
+    let terminal = terminales.find((candidato) => candidato.pid + ":" + candidato.fd === terminalSeleccionadaPTY);
+    if (!terminal && terminales.length) {
+      terminal = [...terminales].reverse().find((candidato) => candidato.running && candidato.connected) ||
+        terminales[terminales.length - 1];
+      terminalSeleccionadaPTY = terminal.pid + ":" + terminal.fd;
+    }
+    for (const superficie of SUPERFICIES) {
+      const ui = superficie.terminal;
+      const selector = el(ui.selector);
+      const estado = el(ui.estado);
+      const salida = el(ui.salida);
+      const formulario = el(ui.formulario);
+      const entrada = el(ui.entrada);
+      const enviar = el(ui.enviar);
+      if (!selector || !estado || !salida || !formulario || !entrada || !enviar) continue;
+      const opciones = terminales.map((actual) => {
+        const opcion = document.createElement("option");
+        opcion.value = actual.pid + ":" + actual.fd;
+        opcion.textContent = "PID " + actual.pid + " · fd " + actual.fd;
+        return opcion;
+      });
+      selector.replaceChildren(...opciones);
+      selector.value = terminal ? terminal.pid + ":" + terminal.fd : "";
+      selector.disabled = terminales.length < 2;
+      if (!terminal) {
+        estado.textContent = "la app no ha abierto una PTY";
+        salida.textContent = "No hay una sesión de terminal en esta ejecución.";
+        formulario.hidden = true;
+        continue;
+      }
+      const tamano = terminal.rows && terminal.columns
+        ? " · " + terminal.columns + " × " + terminal.rows : "";
+      estado.textContent = "PID " + terminal.pid + " · fd " + terminal.fd + tamano +
+        (terminal.running ? " · proceso activo" : " · proceso terminado");
+      let texto = terminal.output;
+      if (terminal.outputBase64) texto = "[salida binaria Base64]\n" + terminal.outputBase64;
+      if (texto.length > 131072) texto = "…salida anterior omitida en pantalla…\n" + texto.slice(-131072);
+      salida.textContent = texto || (terminal.running ? "La terminal está abierta." : "La terminal no produjo texto.");
+      formulario.hidden = false;
+      const habilitada = terminal.connected && terminal.running && !apagado && !pulsando;
+      entrada.disabled = !habilitada;
+      enviar.disabled = !habilitada;
+      entrada.placeholder = terminal.running ? "Escribe una orden y pulsa Enter" : "El proceso ya terminó";
+    }
+  }
+
+  function conectarTerminales() {
+    for (const superficie of SUPERFICIES) {
+      const ui = superficie.terminal;
+      const selector = el(ui.selector);
+      const formulario = el(ui.formulario);
+      if (selector) selector.addEventListener("change", () => {
+        terminalSeleccionadaPTY = selector.value;
+        pintarTerminales(modeloActual());
+      });
+      if (formulario) formulario.addEventListener("submit", async (evento) => {
+        evento.preventDefault();
+        const entrada = el(ui.entrada);
+        const estado = el(ui.estado);
+        const enviar = el(ui.enviar);
+        const resumen = resumenEjecucion(modeloActual());
+        const terminal = resumen && resumen.terminales.find((candidato) =>
+          candidato.pid + ":" + candidato.fd === terminalSeleccionadaPTY);
+        if (!terminal || !terminal.connected || !terminal.running) {
+          if (estado) estado.textContent = "no hay una PTY activa para recibir entrada";
+          return;
+        }
+        if (pulsando || apagado || !entrada) return;
+        const bytes = new TextEncoder().encode(entrada.value + "\r");
+        if (bytes.byteLength > 65536) {
+          if (estado) estado.textContent = "la orden supera el límite de 64 KiB";
+          return;
+        }
+        pulsando = true;
+        if (enviar) enviar.disabled = true;
+        try {
+          await hospedador.cwd(carpeta);
+          const respuesta = await hospedador.ejecutar(
+            argvDeEscrituraPTY(idSesion, terminal.fd, terminal.pid, bytes));
+          recordarInstancias(respuesta);
+          const modelo = modeloDeSalida(respuesta && respuesta.consola);
+          if (!modelo) {
+            const motivo = String((respuesta && (respuesta.error || respuesta.consola)) || "").trim();
+            if (estado) estado.textContent = motivo || "la orden PTY no devolvió un modelo legible";
+            return;
+          }
+          modeloDeClics = modelo;
+          pintarVistaPrevia(modelo);
+          entrada.value = "";
+          if (estado) estado.textContent = "entrada enviada a PID " + terminal.pid;
+        } catch (error) {
+          if (estado) estado.textContent = "no se pudo escribir en la PTY: " +
+            (error && error.message ? error.message : error);
+        } finally {
+          pulsando = false;
+          pintarTerminales(modeloActual());
+        }
+      });
+    }
+  }
+
   function pintarRender(motivo) {
     if (!conDocumento()) return null;
     if (apagado) cerrarCampoTexto();
@@ -5356,6 +5510,7 @@ export function crearPreviaPanel({
       pintarConsola(modelo);
       pintarOyentes(modelo);
     }
+    pintarTerminales(modeloActual());
     // el menú de opciones sale del modelo, no del árbol: sin ejecución se cierra en vez de quedarse
     // con los ítems de una pantalla anterior
     pintarMenu(modelo);
@@ -7526,6 +7681,7 @@ export function crearPreviaPanel({
 
     conectarModos();
     conectarSecciones();
+    conectarTerminales();
     // Chips Todo/INFO/WARN/ERROR: ocultan filas ya pintadas, sin repintar ni tocar el buffer.
     for (const boton of document.querySelectorAll(".previa-log-cab [data-nivel-filtro]")) {
       boton.addEventListener("click", () =>
