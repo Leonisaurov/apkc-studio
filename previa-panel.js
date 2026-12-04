@@ -1199,6 +1199,8 @@ const SECCION_POR_DEFECTO = "pulsos";
 // OPFS y `apkc preview` lo lee desde ahí. Así un arrastre no pisa `build/app.apk`, ni `res/`, ni
 // el estado de la última APK, y el siguiente build vuelve a su sitio sin limpiar nada.
 const RUTA_APK_SOLTADA = "/previa-soltada/apk-soltado.apk";
+const RUTA_AAB_SOLTADO = "/previa-soltada/aab-soltado.aab";
+const RUTA_APK_DE_AAB = "/previa-soltada/aab-convertido.apk";
 // El dex de un hot swap tampoco entra en el proyecto: va a la misma zona aislada y `apkc preview`
 // lo lee con `--intercambiar`. Un fichero por swap para que el guion, que se repite entero en cada
 // invocación, no acabe leyendo el dex nuevo en los pasos viejos.
@@ -1211,7 +1213,7 @@ const RUTA_DEX_SOLTADO = "/previa-soltada/intercambio-";
 const CANVAS_SOLTABLES = ["previa-vivo-canvas", "previa-lateral-canvas", "vista-previa"];
 // El aviso de que se puede soltar un apk: va en el `title` del canvas, que no ocupa sitio y sirve
 // también de tooltip. `detalleEmulador` lo conserva al reescribir el título con el modelo.
-const PISTA_SOLTAR_APK = "Suelta un .apk (o un .dex para intercambiar un método) aquí";
+const PISTA_SOLTAR_APK = "Suelta un .apk o .aab (o un .dex para intercambiar un método) aquí";
 
 // El progreso de un apk soltado: una barra indeterminada dentro del marco del teléfono, con el
 // texto de la carga, en las tres superficies. Los ids están en index.html y se documentan en
@@ -1227,6 +1229,15 @@ export function esArchivoApk(archivo) {
   if (!archivo) return false;
   if (String(archivo.type || "").toLowerCase() === "application/vnd.android.package-archive") return true;
   return /\.apk$/i.test(String(archivo.name || ""));
+}
+
+// Android App Bundle y APK son ambos ZIP, pero solo el AAB pasa por la conversión Go antes de
+// abrirse en el preview. En Linux el MIME suele ser octet-stream, así que la extensión decide.
+export function esArchivoAAB(archivo) {
+  if (!archivo) return false;
+  const tipo = String(archivo.type || "").toLowerCase();
+  if (tipo === "application/vnd.android.aab" || tipo === "application/vnd.android.app-bundle") return true;
+  return /\.aab$/i.test(String(archivo.name || ""));
 }
 
 // motivoApkInvalido es la puerta previa a `apkc preview`: un fichero vacío o que no empiece por la
@@ -3955,6 +3966,43 @@ export function crearPreviaPanel({
       { registrarFicha: true, etiqueta: "APK soltado", token, fallar });
   }
 
+  async function abrirAABSoltado(archivo) {
+    if (!archivo) return null;
+    const nombre = String(archivo.name || "el AAB");
+    const { token, fallar } = prepararApertura(nombre);
+    if (Number(archivo.size) > 512 * 1024 * 1024) {
+      return fallar("no se convirtió " + nombre + ": supera el límite de 512 MiB para la conversión en el navegador");
+    }
+    try {
+      const bytes = new Uint8Array(await archivo.arrayBuffer());
+      const escrito = await hospedador.escribir(RUTA_AAB_SOLTADO, bytes);
+      if (escrito && escrito.tipo === "error") {
+        return fallar("no se pudo guardar " + nombre + ": " + escrito.error);
+      }
+      await hospedador.cwd(carpeta);
+      await hospedador.limpiar(RUTA_APK_DE_AAB);
+      mensajeEmulador("Convirtiendo " + nombre + " en Go…");
+      registrarSoltada("Convirtiendo " + nombre + " con el empaquetador Go/WASM", "aviso");
+      const r = await hospedador.ejecutar(["aab-apk", "-o", RUTA_APK_DE_AAB, RUTA_AAB_SOLTADO]);
+      if (!r || r.codigo !== 0) {
+        const lineas = String((r && (r.error || r.consola)) || "").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
+          .trim().split("\n").filter(Boolean);
+        const porque = lineas.length ? lineas[lineas.length - 1].trim() : "la conversión Go terminó sin código cero";
+        return fallar("no se pudo convertir " + nombre + ": " + porque);
+      }
+      const respuesta = await hospedador.leer(RUTA_APK_DE_AAB);
+      if (respuesta && respuesta.tipo === "error") {
+        return fallar("la conversión terminó, pero no se pudo leer el APK: " + respuesta.error);
+      }
+      const apk = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
+      if (!apk || !apk.length) return fallar("la conversión terminó sin producir un APK");
+      return abrirBytesApk(apk instanceof Uint8Array ? apk : new Uint8Array(apk), nombre,
+        { token, fallar, etiqueta: "AAB convertido" });
+    } catch (e) {
+      return fallar("no se pudo convertir " + nombre + ": " + String((e && e.message) || e));
+    }
+  }
+
   // Abre una ficha del launcher: lee la copia de OPFS y vuelve a medir el SHA-256 en la página
   // antes de tocar la zona de prueba. Un cambio en los bytes bloquea la apertura sin reescribir
   // el manifiesto ni pintar una pantalla falsa. El fallo se dice también en el marco del teléfono.
@@ -6638,6 +6686,13 @@ export function crearPreviaPanel({
       const archivo = archivos[0];
       if (!archivo) return;
       const atenderPrimero = () => {
+        if (esArchivoAAB(archivo)) {
+          abrirAABSoltado(archivo).catch((err) => {
+            mensajeEmulador("no se pudo convertir el AAB soltado: " +
+              (err && err.message ? err.message : err));
+          });
+          return;
+        }
         if (esArchivoApk(archivo)) {
           abrirApkSoltada(archivo).catch((err) => {
             mensajeEmulador("no se pudo cargar el apk soltado: " +
@@ -6694,6 +6749,30 @@ export function crearPreviaPanel({
       canvasesConSoltar.add(canvas);
       conectarSoltarCanvas(canvas, { editable: id === "previa-vivo-canvas" });
     }
+  }
+
+  function conectarSelectorPaquete() {
+    if (!conDocumento()) return;
+    const input = document.getElementById("abrir-paquete-emulador");
+    if (!input) return;
+    for (const id of ["previa-abrir-paquete", "vista-abrir-paquete"]) {
+      const boton = document.getElementById(id);
+      if (boton) boton.addEventListener("click", () => input.click());
+    }
+    input.addEventListener("change", () => {
+      const archivo = input.files && input.files[0];
+      input.value = "";
+      if (!archivo) return;
+      if (esArchivoAAB(archivo)) {
+        abrirAABSoltado(archivo).catch((err) => mensajeEmulador(
+          "no se pudo convertir el AAB: " + (err && err.message ? err.message : err)));
+      } else if (esArchivoApk(archivo)) {
+        abrirApkSoltada(archivo).catch((err) => mensajeEmulador(
+          "no se pudo abrir el APK: " + (err && err.message ? err.message : err)));
+      } else {
+        mensajeEmulador("elige un archivo .apk o .aab");
+      }
+    });
   }
 
   // Supr borra y Esc suelta, solo con el modo editar y una selección. Esc también cierra la ficha
@@ -6853,6 +6932,7 @@ export function crearPreviaPanel({
     }
     conectarCanvasEditable();
     conectarSoltarApk();
+    conectarSelectorPaquete();
     conectarTecladoEditable();
   }
 
@@ -7409,6 +7489,9 @@ export function crearPreviaPanel({
     // la misma entrada que el evento de arrastre, para que una prueba pueda soltar una apk con un
     // objeto File falso y comprobar que su decisión se migra a la clave canónica de la ficha
     abrirApkSoltada,
+    // conversión Go/WASM y apertura del módulo base de un AAB soltado en el emulador
+    abrirAABSoltado,
+    esArchivoAAB,
     // un clic desde fuera (la prueba de chromium): la misma orden que el puntero del canvas
     pulsar,
     // avanzar el reloj a mano sobre la sesión viva, sin tocar el guion de clics

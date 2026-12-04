@@ -809,6 +809,8 @@
                   <button id="previa-usar-ultima" class="previa-control" type="button"
                           title="Ejecutar el emulador con la última apk guardada, sin compilar"
                           aria-label="Usar la última apk guardada">Usar última APK</button>
+                  <button id="previa-abrir-paquete" class="previa-control" type="button"
+                          title="Abrir un APK o convertir un AAB para el preview">Abrir APK/AAB</button>
                   <label class="previa-control-campo">Idioma de la app
                     <select id="previa-idioma-app" aria-label="Idioma de la app en el emulador"
                             title="Cambia solo los textos de la app; reinicia la ejecución desde onCreate">
@@ -1211,7 +1213,8 @@
               <strong>Vista previa</strong> dibuja el <code>res/layout</code> del editor sin compilar y
               <strong>Emulador</strong> pinta el modelo de <code>apkc preview</code> con lo que ejecutó
               la app. Es una aproximación declarada y de solo lectura: el layout no se arrastra ni se
-              edita, aunque sobre el emulador se puede soltar un <code>.apk</code> para abrirlo.</p>
+              edita, aunque sobre el emulador se puede abrir o soltar un <code>.apk</code> o un
+              <code>.aab</code> para convertir su módulo base y previsualizarlo.</p>
             <button id="modo-telefono" class="previa-control telefono-entrar" type="button"
                     title="Abrir el emulador a pantalla completa, como un teléfono"
                     aria-label="Abrir el emulador en modo teléfono">
@@ -1252,6 +1255,8 @@
                   <button id="vista-usar-ultima" class="previa-control" type="button"
                           title="Ejecutar el emulador con la última apk guardada, sin compilar"
                           aria-label="Usar la última apk guardada">Usar última APK</button>
+                  <button id="vista-abrir-paquete" class="previa-control" type="button"
+                          title="Abrir un APK o convertir un AAB para el preview">Abrir APK/AAB</button>
                   <button id="vista-pedir-red" class="previa-control" type="button"
                           title="Pedir una URL por el túnel general, solo tras aceptar su aviso"
                           aria-label="Pedir red general">
@@ -1647,6 +1652,7 @@
 <input type="file" id="subir-ficheros" multiple hidden aria-label="Subir archivos al proyecto">
 <input type="file" id="subir-carpeta" webkitdirectory hidden aria-label="Subir una carpeta al proyecto">
 <input type="file" id="importar-archivo" accept=".zip,application/zip,application/x-zip-compressed" hidden aria-label="Importar un proyecto desde un zip">
+<input type="file" id="abrir-paquete-emulador" accept=".apk,.aab,application/vnd.android.package-archive,application/vnd.android.aab" hidden aria-label="Abrir APK o AAB en el emulador">
 
 <div id="menu-archivo" class="menu-archivo" role="menu" aria-label="Acciones del fichero" hidden></div>
 

@@ -551,6 +551,13 @@ en ese mismo sitio y queda en la línea de estado y en el Registro hasta que se 
 apague o reinicie el emulador, se compile otra apk o se suelte otro fichero. Un fichero que no es
 zip se rechaza con su nombre y el motivo sin escribir nada en OPFS.
 
+**Abrir un AAB en el preview.** Los botones `Abrir APK/AAB` del emulador y de Pantalla comparten
+el selector `#abrir-paquete-emulador`; también se puede soltar un `.aab` en cualquiera de los tres
+canvas. Studio limita la entrada a 512 MiB y llama al comando Go/WASM `aab-apk`, que convierte el
+módulo base a un APK temporal antes de pasar por el mismo `apkc preview`. La conversión no firma ni
+registra el resultado como app instalada. AAB con módulos adicionales se rechazan con sus nombres;
+no se seleccionan splits ni se instala el bundle en Android. Medición base-only y límites: §568.
+
 **La nota de «Pulsar» no miente.** Sin modelo (antes de compilar o con el preview fallido) dice que
 compiles; con la ejecución detenida, el error; y solo cuando `onCreate` corrió de verdad y no
 registró ningún listener con id dice «Esta ejecución no registró ningún OnClickListener sobre una

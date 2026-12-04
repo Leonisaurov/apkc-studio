@@ -3276,6 +3276,12 @@ if (!previaPanel.esArchivoApk({ name: "sin-extension", type: "application/vnd.an
 if (previaPanel.esArchivoApk({ name: "foto.png", type: "image/png" }) || previaPanel.esArchivoApk(null)) {
   mal("esArchivoApk acepta algo que no es un apk");
 }
+if (!previaPanel.esArchivoAAB({ name: "app.aab", type: "" }) ||
+    !previaPanel.esArchivoAAB({ name: "sin-extension", type: "application/vnd.android.aab" }) ||
+    previaPanel.esArchivoAAB({ name: "app.apk", type: "application/vnd.android.package-archive" }) ||
+    previaPanel.esArchivoAAB(null)) {
+  mal("esArchivoAAB confunde el bundle con un APK u otro fichero");
+}
 const apkValido = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
 if (previaPanel.motivoApkInvalido(apkValido) !== "") {
   mal("motivoApkInvalido rechaza una cabecera de zip válida");
@@ -4709,6 +4715,7 @@ for (const [id, donde] of [
   ["previa-energia", "el control de energía del emulador"],
   ["previa-reiniciar", "el botón de reiniciar el emulador"],
   ["previa-usar-ultima", "el botón de usar la última apk guardada"],
+  ["previa-abrir-paquete", "el botón para abrir APK/AAB en el emulador"],
   ["previa-pantalla-tamano", "el selector de tamaño de pantalla del emulador"],
   ["previa-pantalla-personalizada", "los campos del tamaño personalizado del emulador"],
   ["previa-pantalla-ancho", "el ancho personalizado del emulador"],
@@ -4733,6 +4740,7 @@ for (const [id, donde] of [
   ["vista-energia", "el control de energía del emulador en Pantalla"],
   ["vista-reiniciar", "el botón de reiniciar el emulador en Pantalla"],
   ["vista-usar-ultima", "el botón de usar la última apk guardada en Pantalla"],
+  ["vista-abrir-paquete", "el botón para abrir APK/AAB en Pantalla"],
   ["vista-pantalla-tamano", "el selector de tamaño de pantalla en Pantalla"],
   ["vista-pantalla-personalizada", "los campos del tamaño personalizado en Pantalla"],
   ["vista-pantalla-ancho", "el ancho personalizado en Pantalla"],
@@ -4751,6 +4759,9 @@ for (const [id, donde] of [
   ["vista-lado-soltar", "el botón que suelta la consola y la deja flotante"],
 ]) {
   if (!ids.has(id)) mal(`${donde} (${id}) no está en index.html`);
+}
+if (!/<input type="file" id="abrir-paquete-emulador"[^>]*accept="[^"]*\.apk,[^"]*\.aab/.test(html)) {
+  mal("el selector del emulador no acepta APK y AAB");
 }
 
 // Las secciones del emulador son contrato: tres pestañas por superficie, cada una apuntando a su

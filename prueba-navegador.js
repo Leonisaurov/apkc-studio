@@ -31,6 +31,9 @@ const MIME = {
 // El SW recupera el aislamiento y el create llega al worker: este servidor mínimo tiene que
 // saber servir lo que el worker importa, o el fallo parecería un problema de OPFS.
 const WASM = process.env.APKC_WASM || "";
+const AAB_IMPORT_FIXTURE = process.env.AAB_IMPORT_FIXTURE || "";
+const AAB_IMPORT_B64 = AAB_IMPORT_FIXTURE
+  ? fs.readFileSync(AAB_IMPORT_FIXTURE).toString("base64") : "";
 let GOROOT = process.env.GOROOT || "";
 if (!GOROOT) {
   try { GOROOT = execSync("go env GOROOT", { encoding: "utf8" }).trim(); } catch (e) { GOROOT = ""; }
@@ -174,6 +177,7 @@ async function target() {
 const conductor = `(async () => {
   const r = {};
   const HAY_WASM = ${WASM ? "true" : "false"};
+  const AAB_IMPORT = ${JSON.stringify(AAB_IMPORT_B64)};
   const sa = (f) => { try { return f(); } catch (e) { return "EXCEPCION: " + e.message; } };
   // Abre un desplegable de menú y espera a que la lista tenga contenido. El modelo de la compilación
   // puede llegar un instante después de #ultimo-codigo: si la lista sigue cerrada se reintenta; si
@@ -1339,6 +1343,18 @@ const conductor = `(async () => {
     }
   }
   if (modeloAnterior) arte.pintarVistaPrevia(modeloAnterior);
+  if (HAY_WASM && AAB_IMPORT) {
+    const bytes = Uint8Array.from(atob(AAB_IMPORT), (c) => c.charCodeAt(0));
+    await PREVIA_PANEL.abrirAABSoltado(new File([bytes], "fixture-aab-import.aab",
+      { type: "application/vnd.android.aab" }));
+    const modeloAAB = PREVIA_PANEL.modeloCrudo();
+    r.aabImport = modeloAAB ? {
+      paquete: modeloAAB.paquete,
+      actividad: modeloAAB.actividad,
+      layout: modeloAAB.layout,
+      ruta: PREVIA_PANEL.apkDePrevia(),
+    } : null;
+  }
   return r;
 })()`;
 
@@ -1516,8 +1532,8 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       comprueba(uno && uno.sobre === true && uno.marca === true && uno.marcaTrasSalir === false,
         "soltar un fichero no se engancha en " + id + " (dragover sin preventDefault o sin marca): " +
         JSON.stringify(uno));
-      comprueba(/Suelta un \.apk/.test(String(sl[id + "-pista"])),
-        "el canvas " + id + " no avisa de que se puede soltar un apk: " + String(sl[id + "-pista"]));
+      comprueba(/Suelta un \.apk o \.aab/.test(String(sl[id + "-pista"])),
+        "el canvas " + id + " no avisa de que se puede soltar APK y AAB: " + String(sl[id + "-pista"]));
     }
     // un fichero que no es apk no puede cambiar nada: se mide el efecto, no el flag
     comprueba(sl.imagenSoltada === true,
@@ -1888,6 +1904,14 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       comprueba(Array.isArray(fk.guion) && fk.guion.length === 0,
         "sin wasm no hay sesión que registre --escribir, pero el guion no está vacío: " +
         JSON.stringify(fk.guion));
+    }
+    if (AAB_IMPORT_FIXTURE) {
+      comprueba(!!v.aabImport && v.aabImport.paquete === "com.hola.apkcstudio" &&
+        v.aabImport.actividad === ".MainActivity" &&
+        v.aabImport.layout === "res/layout/main.xml" &&
+        v.aabImport.ruta === "/previa-soltada/apk-soltado.apk",
+        "la conversión AAB Go/WASM no abrió el módulo base en preview: " + JSON.stringify(v.aabImport));
+      console.log("  AAB Go/WASM → preview:", JSON.stringify(v.aabImport));
     }
     comprueba(fk.cerrado === true, "el campo no se cierra al perder el foco");
   }
