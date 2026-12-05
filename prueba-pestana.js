@@ -35,6 +35,8 @@ const APK_FIXTURE_NATIVE = process.env.APK_FIXTURE_NATIVE || "";
 const APK_FIXTURE_NATIVE_EXPECTED = process.env.APK_FIXTURE_NATIVE_EXPECTED
   ? JSON.parse(process.env.APK_FIXTURE_NATIVE_EXPECTED)
   : { actividad: "androidx.graphics.path.ConicActivity", salida: ["2", "1.6"], biblioteca: "libandroidx.graphics.path.so" };
+// Paquete ZIP opcional de bibliotecas Android: comprueba importación a OPFS y carga desde preview WASM.
+const APK_FIXTURE_SYSTEM_PROFILE = process.env.APK_FIXTURE_SYSTEM_PROFILE || "";
 const KS = process.env.KS_EJEMPLO || "";
 // el keystore de release de la prueba: contraseña y alias conocidos, generado por e2e.sh con
 // keytool. Es de usar y tirar; no se versiona ninguna clave.
@@ -72,6 +74,7 @@ if (!WASM || !fs.existsSync(WASM)) falta("APKC_WASM apuntando al binario wasm");
 if (!APK || !fs.existsSync(APK)) falta("APK_EJEMPLO apuntando a una apk construida por apkc");
 if (!KS || !fs.existsSync(KS)) falta("KS_EJEMPLO apuntando a un keystore");
 if (APK_FIXTURE_NATIVE && !fs.existsSync(APK_FIXTURE_NATIVE)) falta("APK_FIXTURE_NATIVE no existe");
+if (APK_FIXTURE_SYSTEM_PROFILE && !fs.existsSync(APK_FIXTURE_SYSTEM_PROFILE)) falta("APK_FIXTURE_SYSTEM_PROFILE no existe");
 if (AAB_PREVIEW && !fs.existsSync(AAB_PREVIEW)) falta("AAB_PREVIEW_EJEMPLO no existe");
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -6508,6 +6511,17 @@ async function conductor() {
   })()`);
   comprueba("el service worker queda listo", sw.ok === true, JSON.stringify(sw));
   if (sw.ok) {
+    const previaSembrada = await evaluar(`(async () => {
+      const apk = await (await fetch("/apk-ejemplo")).arrayBuffer();
+      await hospedador.escribir("/proyecto/build/app.apk", new Uint8Array(apk));
+      await hospedador.cwd("/proyecto");
+      const pintada = await previsualizarLoCompilado();
+      const vp = await import("/vista-previa.js");
+      return { pintada: !!pintada, modelo: !!vp.modeloActual(), error: vp.modeloActual()?.error || "" };
+    })()`);
+    comprueba("se prepara un modelo antes de probar el repintado offline",
+      previaSembrada.pintada === true && previaSembrada.modelo === true && !previaSembrada.error,
+      JSON.stringify(previaSembrada));
     await exec("Network.emulateNetworkConditions", {
       offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
     });
@@ -7582,6 +7596,46 @@ async function conductor() {
         intentosNativos.some((x) => x.biblioteca === APK_FIXTURE_NATIVE_EXPECTED.biblioteca && x.estado === "cargada") &&
         imagenCorrecta,
       JSON.stringify(nativo).slice(0, 600));
+  }
+
+  if (APK_FIXTURE_SYSTEM_PROFILE) {
+    const profileBytesEsperados = fs.statSync(APK_FIXTURE_SYSTEM_PROFILE).size;
+    const doc = await exec("DOM.getDocument");
+    const input = await exec("DOM.querySelector", {
+      nodeId: doc.result.root.nodeId, selector: "#previa-perfil-sistema-archivo",
+    });
+    const elegido = await exec("DOM.setFileInputFiles", {
+      files: [path.resolve(APK_FIXTURE_SYSTEM_PROFILE)], nodeId: input.result.nodeId,
+    });
+    comprueba("Chromium permite seleccionar el paquete ZIP del perfil Android",
+      !!input.result.nodeId && !elegido.error && !elegido.result.exceptionDetails,
+      JSON.stringify(elegido).slice(0, 160));
+    const perfilWasm = await evaluar(`(async () => {
+      const campo = document.getElementById("previa-perfil-sistema-archivo");
+      campo.dispatchEvent(new Event("change", { bubbles: true }));
+      const vp = await import("/vista-previa.js");
+      for (let i = 0; i < 180; i++) {
+        const modelo = vp.modeloActual();
+        const archivo = await hospedador.leer("/sdk/android-system-profile.zip");
+        const nivel = modelo && modelo.configuracion && modelo.configuracion.nivelApi;
+        if (archivo && archivo.bytes && nivel === 26) {
+          return { nivelApi: nivel, bytes: archivo.bytes.length,
+            estado: document.getElementById("previa-perfil-sistema-estado").textContent,
+            error: modelo.error || (modelo.ejecucion && modelo.ejecucion.error) || "" };
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const modelo = vp.modeloActual();
+      const archivo = await hospedador.leer("/sdk/android-system-profile.zip");
+      return { nivelApi: modelo && modelo.configuracion && modelo.configuracion.nivelApi,
+        bytes: archivo && archivo.bytes ? archivo.bytes.length : 0,
+        estado: document.getElementById("previa-perfil-sistema-estado").textContent,
+        error: modelo && (modelo.error || (modelo.ejecucion && modelo.ejecucion.error)) || "timeout" };
+    })()`);
+    comprueba("preview Go/WASM carga desde OPFS el perfil Android API 26 seleccionado",
+      perfilWasm.nivelApi === 26 && perfilWasm.bytes === profileBytesEsperados &&
+        perfilWasm.estado.includes("Perfil cargado") && !perfilWasm.error,
+      JSON.stringify(perfilWasm).slice(0, 260));
   }
 
   ws.close();

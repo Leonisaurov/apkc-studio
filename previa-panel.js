@@ -77,6 +77,9 @@ const CLAVE_ALTO = "apkc-studio/previa-alto";
 const CLAVE_ARRIBA = "apkc-studio/previa-arriba";
 const CLAVE_VISIBLE = "apkc-studio/previa-visible";
 const CLAVE_MODO = "apkc-studio/previa-modo";
+const CLAVE_PERFIL_SISTEMA = "apkc-studio/preview-system-profile";
+const RUTA_PERFIL_SISTEMA = "/sdk/android-system-profile.zip";
+const MAX_PERFIL_SISTEMA_BYTES = 257 * 1024 * 1024;
 // Filtro de nivel de la consola tipo LogCat: oculta filas ya pintadas, sin repintar el buffer.
 // La clave antigua se lee como migración; la nueva serie separa las cuatro consolas (registro y
 // salida de la app, en el panel y en Pantalla). Un solo filtro global hacía que elegir ERROR en el
@@ -489,13 +492,14 @@ export function identidadPermisos(paquete, hash) {
 // ignora a propósito para que ninguna orden pueda reenviar los clics anteriores por aquí. El cuarto
 // argumento, opcional, son los permisos concedidos: viajan como `--permiso` repetible, delante de
 // la apk, igual que en el comando de una pasada.
-export function argvDePrevia(guion, apk, locale = "", concedidos = [], rom = "", features = []) {
+export function argvDePrevia(guion, apk, locale = "", concedidos = [], rom = "", features = [], perfilSistema = "") {
   const argv = ["preview"];
   if (localeValido(locale) && locale !== "") argv.push("--locale", locale);
   argv.push(...banderasPermisos(concedidos));
   // La ROM de las instaladas viaja como `--rom <ruta>` delante de la apk. Sin ruta no se añade
   // nada: los llamadores antiguos producen exactamente el mismo argv que antes.
   if (typeof rom === "string" && rom) argv.push("--rom", rom);
+  if (typeof perfilSistema === "string" && perfilSistema) argv.push("--perfil-sistema", perfilSistema);
   for (const feature of caracteristicasDeEntrada(features)) argv.push("--caracteristica", feature);
   argv.push(String(apk));
   return argv;
@@ -684,11 +688,12 @@ export function crearBombeoReloj({
 // Solo para el arranque clásico sin sesión (y para las pruebas de fixture con un binario anterior
 // que no entiende `--sesion`). Nadie lo llama cuando ya hay un modelo vivo: ahí se reenviarían los
 // pasos anteriores y el timeline volvería a contarlos.
-export function argvDeGuion(pasos, apk, rom = "", features = []) {
+export function argvDeGuion(pasos, apk, rom = "", features = [], perfilSistema = "") {
   const argv = ["preview"];
   // El mismo `--rom` opcional que en el arranque con banderas: la ROM se entrega al nacer la
   // máquina, no se reenvía en cada paso de una sesión ya viva.
   if (typeof rom === "string" && rom) argv.push("--rom", rom);
+  if (typeof perfilSistema === "string" && perfilSistema) argv.push("--perfil-sistema", perfilSistema);
   for (const feature of caracteristicasDeEntrada(features)) argv.push("--caracteristica", feature);
   argv.push(...argvDePasos(pasos), String(apk));
   return argv;
@@ -1404,6 +1409,7 @@ export function crearPreviaPanel({
   const queridaLado = { ancho: LADO_POR_DEFECTO, alto: null, arriba: 0 };
   let visible = true;
   let modo = "vivo";
+  let perfilSistema = leerClave(CLAVE_PERFIL_SISTEMA, "");
   let flotanteActivo = false;
   let flotanteModo = "adicional";
   let flotanteMinimizado = false;
@@ -2802,9 +2808,9 @@ export function crearPreviaPanel({
       // que cuatro clics se ejecutaran ocho veces y que el swap repitiera los cuatro anteriores
       const paso = guion[guion.length - 1];
       return paso ? argvDeOrden(paso, idSesion)
-        : argvDePrevia(guion, apkActual, locale, permisosConcedidos, rom, caracteristicas);
+        : argvDePrevia(guion, apkActual, locale, permisosConcedidos, rom, caracteristicas, perfilSistema);
     }
-    return argvDeGuion(guion, apkActual, rom, caracteristicas);
+    return argvDeGuion(guion, apkActual, rom, caracteristicas, perfilSistema);
   }
 
   // Corre la orden y pinta el modelo que devuelva. Si la orden no se pudo entregar, deshace
@@ -3862,7 +3868,7 @@ export function crearPreviaPanel({
       await hospedador.cwd(carpeta);
       const rom = await rutaRomDePrevia();
       const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos, rom,
-        caracteristicas));
+        caracteristicas, perfilSistema));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -3968,7 +3974,7 @@ export function crearPreviaPanel({
       await hospedador.cwd(carpeta);
       const rom = await rutaRomDePrevia();
       const r = await hospedador.ejecutar(
-        argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos, rom, caracteristicas));
+        argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos, rom, caracteristicas, perfilSistema));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -7139,6 +7145,75 @@ export function crearPreviaPanel({
     });
   }
 
+  function pintarEstadoPerfilSistema(nombre = "") {
+    const activo = typeof perfilSistema === "string" && perfilSistema !== "";
+    for (const prefijo of ["previa", "vista"]) {
+      const boton = document.getElementById(prefijo + "-perfil-sistema");
+      const quitar = document.getElementById(prefijo + "-perfil-sistema-quitar");
+      const estado = document.getElementById(prefijo + "-perfil-sistema-estado");
+      if (boton) {
+        boton.textContent = activo ? "Cambiar perfil Android" : "Perfil Android";
+        boton.title = activo ? "Reemplazar el paquete ZIP de bibliotecas Android del sistema"
+          : "Cargar un paquete ZIP de bibliotecas Android del sistema";
+      }
+      if (quitar) quitar.hidden = !activo;
+      if (estado) estado.textContent = activo
+        ? "Perfil cargado" + (nombre ? ": " + nombre : "; se aplica al reiniciar el preview")
+        : "Perfil predeterminado";
+    }
+  }
+
+  function conectarPerfilSistema() {
+    if (!conDocumento()) return;
+    const input = document.getElementById("previa-perfil-sistema-archivo");
+    if (!input) return;
+    pintarEstadoPerfilSistema();
+    for (const prefijo of ["previa", "vista"]) {
+      const boton = document.getElementById(prefijo + "-perfil-sistema");
+      const quitar = document.getElementById(prefijo + "-perfil-sistema-quitar");
+      if (boton) boton.addEventListener("click", () => input.click());
+      if (quitar) quitar.addEventListener("click", async () => {
+        if (pulsando) return;
+        perfilSistema = "";
+        borrarClave(CLAVE_PERFIL_SISTEMA);
+        try { await hospedador.limpiar(RUTA_PERFIL_SISTEMA); } catch (e) { /* el archivo puede no existir */ }
+        pintarEstadoPerfilSistema();
+        reiniciarGuion(false, "perfil Android");
+        if (apkActual) await ejecutarPreviewDe(apkActual);
+      });
+    }
+    input.addEventListener("change", async () => {
+      const archivo = input.files && input.files[0];
+      input.value = "";
+      if (!archivo) return;
+      if (pulsando) {
+        mensajeEmulador("espera a que termine la ejecución actual antes de cambiar el perfil Android");
+        return;
+      }
+      if (!archivo.name.toLowerCase().endsWith(".zip") || archivo.size <= 0 ||
+          archivo.size > MAX_PERFIL_SISTEMA_BYTES) {
+        mensajeEmulador("el perfil Android debe ser un ZIP de hasta " +
+          Math.floor(MAX_PERFIL_SISTEMA_BYTES / (1024 * 1024)) + " MiB");
+        return;
+      }
+      try {
+        const bytes = new Uint8Array(await archivo.arrayBuffer());
+        const escrito = await hospedador.escribir(RUTA_PERFIL_SISTEMA, bytes);
+        if (!escrito || escrito.ok === false) {
+          throw new Error((escrito && escrito.error) || "no se pudo guardar el perfil en OPFS");
+        }
+        perfilSistema = RUTA_PERFIL_SISTEMA;
+        guardarClave(CLAVE_PERFIL_SISTEMA, perfilSistema);
+        pintarEstadoPerfilSistema(archivo.name);
+        reiniciarGuion(false, "perfil Android");
+        if (apkActual) await ejecutarPreviewDe(apkActual);
+      } catch (error) {
+        mensajeEmulador("no se pudo cargar el perfil Android: " +
+          (error && error.message ? error.message : error));
+      }
+    });
+  }
+
   // Supr borra y Esc suelta, solo con el modo editar y una selección. Esc también cierra la ficha
   // desde dentro de un campo (es un panel superpuesto, no una columna). Se ignoran las
   // combinaciones con Ctrl/Alt/Meta: el autocompletado, `Ctrl+Mayús+P`, `Ctrl+G` y la búsqueda
@@ -7297,6 +7372,7 @@ export function crearPreviaPanel({
     conectarCanvasEditable();
     conectarSoltarApk();
     conectarSelectorPaquete();
+    conectarPerfilSistema();
     conectarTecladoEditable();
   }
 

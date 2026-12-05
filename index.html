@@ -811,6 +811,13 @@
                           aria-label="Usar la última apk guardada">Usar última APK</button>
                   <button id="previa-abrir-paquete" class="previa-control" type="button"
                           title="Abrir un APK o convertir un AAB para el preview">Abrir APK/AAB</button>
+                  <button id="previa-perfil-sistema" class="previa-control" type="button"
+                          title="Cargar un paquete ZIP de bibliotecas Android del sistema">Perfil Android</button>
+                  <button id="previa-perfil-sistema-quitar" class="previa-control" type="button" hidden
+                          title="Quitar el perfil Android seleccionado">Quitar perfil</button>
+                  <input id="previa-perfil-sistema-archivo" type="file" accept=".zip,application/zip" hidden
+                         aria-label="Paquete ZIP del perfil Android del sistema">
+                  <span id="previa-perfil-sistema-estado" class="previa-estado" role="status" aria-live="polite">Perfil predeterminado</span>
                   <label class="previa-control-campo">Idioma de la app
                     <select id="previa-idioma-app" aria-label="Idioma de la app en el emulador"
                             title="Cambia solo los textos de la app; reinicia la ejecución desde onCreate">
@@ -1284,6 +1291,11 @@
                           aria-label="Usar la última apk guardada">Usar última APK</button>
                   <button id="vista-abrir-paquete" class="previa-control" type="button"
                           title="Abrir un APK o convertir un AAB para el preview">Abrir APK/AAB</button>
+                  <button id="vista-perfil-sistema" class="previa-control" type="button"
+                          title="Cargar un paquete ZIP de bibliotecas Android del sistema">Perfil Android</button>
+                  <button id="vista-perfil-sistema-quitar" class="previa-control" type="button" hidden
+                          title="Quitar el perfil Android seleccionado">Quitar perfil</button>
+                  <span id="vista-perfil-sistema-estado" class="previa-estado" role="status" aria-live="polite">Perfil predeterminado</span>
                   <button id="vista-pedir-red" class="previa-control" type="button"
                           title="Pedir una URL por el túnel general, solo tras aceptar su aviso"
                           aria-label="Pedir red general">

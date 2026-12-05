@@ -1324,6 +1324,10 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
 - **El render es el modelo de `apkc preview`, no la app ejecutándose.** La consola muestra lo que
   el intérprete capturó en `onCreate` y en los clics registrados; no es un `logcat` ni hay hilos,
   JNI ni excepciones fuera del subconjunto que el intérprete resuelve.
+- **Perfil Android.** «Perfil Android» importa un ZIP `profile.json` + bibliotecas ELF ARM64
+  declaradas a OPFS y lo pasa al preview Go/WASM. La API seleccionada cambia el nivel API modelado;
+  el perfil de prueba solo contiene `libc.so` API 26. El sitio no distribuye bibliotecas del sistema,
+  y esta opción no convierte el preview en Android ni arranca Termux desde Chromium (§608).
 - **La búsqueda y el reemplazo son del editor.** `Ctrl+F`/`Ctrl+H` abren `#buscar-barra`,
   `Enter`/`Shift+Enter` recorren las coincidencias, `Esc` la cierra y reemplazar usa
   `EDITOR.cambiar()` para no perder el undo tree; `Ctrl+G` pide una línea con `irALinea()`.

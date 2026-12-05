@@ -2581,6 +2581,19 @@ for (const [entrada, valido, esperado] of casosLocale) {
     "--pulsar", "id/a", "build/app.apk"])) {
     mal("argvDeGuion no entrega --rom al lanzar preview: " + JSON.stringify(argvGuionRom));
   }
+  const perfilSistema = "/sdk/android-system-profile.zip";
+  const argvPerfilSistema = previaPanel.argvDePrevia([], "build/app.apk", "", [], rutaRom, [], perfilSistema);
+  if (JSON.stringify(argvPerfilSistema) !== JSON.stringify(["preview", "--rom", rutaRom,
+    "--perfil-sistema", perfilSistema, "build/app.apk"])) {
+    mal("argvDePrevia no entrega el perfil del sistema: " + JSON.stringify(argvPerfilSistema));
+  }
+  const argvGuionPerfilSistema = previaPanel.argvDeGuion([{ tipo: "pulsar", valor: "id/a" }],
+    "build/app.apk", rutaRom, [], perfilSistema);
+  if (JSON.stringify(argvGuionPerfilSistema) !== JSON.stringify(["preview", "--rom", rutaRom,
+    "--perfil-sistema", perfilSistema, "--pulsar", "id/a", "build/app.apk"])) {
+    mal("argvDeGuion no entrega el perfil del sistema en el arranque clásico: " +
+      JSON.stringify(argvGuionPerfilSistema));
+  }
   const featureWatch = "android.hardware.type.watch";
   const featureSamsung = "com.samsung.android.watch.watchface.config.vi.launching";
   const argvFeatures = previaPanel.argvDePrevia([], "build/app.apk", "", [], rutaRom,
