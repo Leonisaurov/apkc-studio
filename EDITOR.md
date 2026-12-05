@@ -1327,7 +1327,8 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
 - **Perfil Android.** «Perfil Android» importa un ZIP `profile.json` + bibliotecas ELF ARM64
   declaradas a OPFS y lo pasa al preview Go/WASM. La API seleccionada cambia el nivel API modelado;
   el perfil de prueba solo contiene `libc.so` API 26. El sitio no distribuye bibliotecas del sistema,
-  y esta opción no convierte el preview en Android ni arranca Termux desde Chromium (§608).
+  y esta opción no convierte el preview en Android. La fixture Termux real abre en Chromium y carga
+  `libtermux-bootstrap.so`, pero aún no inicia su PTY desde la interfaz (§608-§609).
 - **La búsqueda y el reemplazo son del editor.** `Ctrl+F`/`Ctrl+H` abren `#buscar-barra`,
   `Enter`/`Shift+Enter` recorren las coincidencias, `Esc` la cierra y reemplazar usa
   `EDITOR.cambiar()` para no perder el undo tree; `Ctrl+G` pide una línea con `irALinea()`.

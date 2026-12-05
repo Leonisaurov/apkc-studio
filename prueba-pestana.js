@@ -37,6 +37,8 @@ const APK_FIXTURE_NATIVE_EXPECTED = process.env.APK_FIXTURE_NATIVE_EXPECTED
   : { actividad: "androidx.graphics.path.ConicActivity", salida: ["2", "1.6"], biblioteca: "libandroidx.graphics.path.so" };
 // Paquete ZIP opcional de bibliotecas Android: comprueba importación a OPFS y carga desde preview WASM.
 const APK_FIXTURE_SYSTEM_PROFILE = process.env.APK_FIXTURE_SYSTEM_PROFILE || "";
+// APK Termux oficial opcional para comprobar en Chromium la ruta de perfil y carga DSO real.
+const APK_FIXTURE_TERMUX = process.env.APK_FIXTURE_TERMUX || "";
 const KS = process.env.KS_EJEMPLO || "";
 // el keystore de release de la prueba: contraseña y alias conocidos, generado por e2e.sh con
 // keytool. Es de usar y tirar; no se versiona ninguna clave.
@@ -75,6 +77,7 @@ if (!APK || !fs.existsSync(APK)) falta("APK_EJEMPLO apuntando a una apk construi
 if (!KS || !fs.existsSync(KS)) falta("KS_EJEMPLO apuntando a un keystore");
 if (APK_FIXTURE_NATIVE && !fs.existsSync(APK_FIXTURE_NATIVE)) falta("APK_FIXTURE_NATIVE no existe");
 if (APK_FIXTURE_SYSTEM_PROFILE && !fs.existsSync(APK_FIXTURE_SYSTEM_PROFILE)) falta("APK_FIXTURE_SYSTEM_PROFILE no existe");
+if (APK_FIXTURE_TERMUX && !fs.existsSync(APK_FIXTURE_TERMUX)) falta("APK_FIXTURE_TERMUX no existe");
 if (AAB_PREVIEW && !fs.existsSync(AAB_PREVIEW)) falta("AAB_PREVIEW_EJEMPLO no existe");
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -7636,6 +7639,49 @@ async function conductor() {
       perfilWasm.nivelApi === 26 && perfilWasm.bytes === profileBytesEsperados &&
         perfilWasm.estado.includes("Perfil cargado") && !perfilWasm.error,
       JSON.stringify(perfilWasm).slice(0, 260));
+
+    if (APK_FIXTURE_TERMUX) {
+      const docTermux = await exec("DOM.getDocument");
+      const inputTermux = await exec("DOM.querySelector", {
+        nodeId: docTermux.result.root.nodeId, selector: "#abrir-paquete-emulador",
+      });
+      const seleccionadoTermux = await exec("DOM.setFileInputFiles", {
+        files: [path.resolve(APK_FIXTURE_TERMUX)], nodeId: inputTermux.result.nodeId,
+      });
+      comprueba("Chromium permite abrir la APK ARM64 real de Termux en el emulador",
+        !!inputTermux.result.nodeId && !seleccionadoTermux.error && !seleccionadoTermux.result.exceptionDetails,
+        JSON.stringify(seleccionadoTermux).slice(0, 160));
+      const termuxWasm = await evaluar(`(async () => {
+        const campo = document.getElementById("abrir-paquete-emulador");
+        campo.dispatchEvent(new Event("change", { bubbles: true }));
+        const vp = await import("/vista-previa.js");
+        for (let i = 0; i < 180; i++) {
+          const modelo = vp.modeloActual();
+          const ejecucion = modelo && modelo.ejecucion || {};
+          if (modelo && modelo.paquete === "com.termux" && modelo.actividad === "com.termux.app.TermuxActivity") {
+            const biblioteca = (modelo.nativos || []).find((x) => x.ruta === "lib/arm64-v8a/libtermux-bootstrap.so");
+            return { paquete: modelo.paquete, actividad: modelo.actividad,
+              nivelApi: modelo.configuracion && modelo.configuracion.nivelApi,
+              error: modelo.error || ejecucion.error || "",
+              biblioteca: biblioteca && biblioteca.tamano || 0,
+              intentosNativos: ejecucion.intentosNativos || [],
+              terminales: ejecucion.terminales || [] };
+          }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        const modelo = vp.modeloActual();
+        return { paquete: modelo && modelo.paquete || "",
+          actividad: modelo && modelo.actividad || "",
+          nivelApi: modelo && modelo.configuracion && modelo.configuracion.nivelApi,
+          error: modelo && (modelo.error || (modelo.ejecucion && modelo.ejecucion.error)) || "timeout" };
+      })()`);
+      const cargaBootstrap = Array.isArray(termuxWasm.intentosNativos) &&
+        termuxWasm.intentosNativos.some((x) => x.biblioteca === "libtermux-bootstrap.so" && x.estado === "cargada");
+      comprueba("Chromium abre Termux API 26 y ejecuta su DSO ARM64 libtermux-bootstrap.so en Go/WASM",
+        termuxWasm.paquete === "com.termux" && termuxWasm.actividad === "com.termux.app.TermuxActivity" &&
+          termuxWasm.nivelApi === 26 && termuxWasm.biblioteca === 29392992 && !termuxWasm.error && cargaBootstrap,
+        JSON.stringify(termuxWasm).slice(0, 640));
+    }
   }
 
   ws.close();
