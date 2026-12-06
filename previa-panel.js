@@ -578,6 +578,24 @@ export function terminalesDeEjecucion(terminales) {
     });
 }
 
+// Las PTY ARM64 pueden emitir controles C1 junto con texto UTF-8 (por ejemplo al escribir el
+// prompt de Termux). Un byte inválido no vuelve binario todo el transcript: decodifica con U+FFFD
+// para conservar legible el resto, y deja textContent a cargo del DOM.
+export function textoDeTerminal(terminal) {
+  if (!terminal || typeof terminal !== "object") return "";
+  if (typeof terminal.output === "string" && terminal.output) return terminal.output;
+  const encoded = typeof terminal.outputBase64 === "string" ? terminal.outputBase64 : "";
+  if (!encoded) return "";
+  try {
+    const raw = atob(encoded);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch (error) {
+    return "[salida binaria Base64]\n" + encoded;
+  }
+}
+
 function base64DeBytes(bytes) {
   if (!(bytes instanceof Uint8Array)) throw new TypeError("la entrada PTY debe ser Uint8Array");
   if (bytes.byteLength > LIMITE_PTY_BYTES) throw new RangeError("la entrada PTY supera 1 MiB");
@@ -595,6 +613,15 @@ export function argvDeEscrituraPTY(idSesion, fd, pid, bytes) {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new RangeError("PID de PTY inválido");
   return ["preview", "--sesion", String(idSesion), "--pty-escribir",
     fd + ":" + pid + ":" + base64DeBytes(bytes)];
+}
+
+// La vista previa clásica termina su instancia al publicar el modelo. El botón de terminal abre
+// una instancia Go/WASM persistente desde el mismo argv guardado por el hospedador y publica la PTY
+// que crea la actividad, sin inventar un descriptor desde JavaScript.
+export function argvDeActivacionPTY(idSesion) {
+  const id = String(idSesion || "").trim();
+  if (!id) throw new TypeError("id de sesión PTY vacío");
+  return ["preview", "--sesion", id];
 }
 
 // Cadencia del pulso de pared que mueve el reloj lógico de la pestaña. Coincide con los 50 ms con
@@ -1211,7 +1238,7 @@ const SUPERFICIES = [
     canvasRender: "previa-lateral-canvas", estadoRender: "previa-render-estado",
     log: { lista: "previa-log-lista", cabecera: "previa-log-cabecera", vacio: "previa-log-vacio" },
     consola: { lista: "previa-consola-lista", cabecera: "previa-consola-cabecera", vacio: "previa-consola-vacio" },
-    terminal: { selector: "previa-terminal-sesion", estado: "previa-terminal-estado", salida: "previa-terminal-salida", formulario: "previa-terminal-form", entrada: "previa-terminal-entrada", enviar: "previa-terminal-enviar" },
+    terminal: { selector: "previa-terminal-sesion", estado: "previa-terminal-estado", salida: "previa-terminal-salida", iniciar: "previa-terminal-iniciar", formulario: "previa-terminal-form", entrada: "previa-terminal-entrada", enviar: "previa-terminal-enviar" },
     pulsos: { caja: "previa-oyentes", cuenta: "previa-pulsos-cuenta", nota: "previa-pulsos-nota" },
     controles: "previa-emulador-controles",
     menu: { control: "previa-menu-opciones", lista: "previa-menu-lista" },
@@ -1228,7 +1255,7 @@ const SUPERFICIES = [
     canvasRender: "vista-previa", estadoRender: "vista-previa-estado",
     log: { lista: "vista-log-lista", cabecera: "vista-log-cabecera", vacio: "vista-log-vacio" },
     consola: { lista: "vista-consola-lista", cabecera: "vista-consola-cabecera", vacio: "vista-consola-vacio" },
-    terminal: { selector: "vista-terminal-sesion", estado: "vista-terminal-estado", salida: "vista-terminal-salida", formulario: "vista-terminal-form", entrada: "vista-terminal-entrada", enviar: "vista-terminal-enviar" },
+    terminal: { selector: "vista-terminal-sesion", estado: "vista-terminal-estado", salida: "vista-terminal-salida", iniciar: "vista-terminal-iniciar", formulario: "vista-terminal-form", entrada: "vista-terminal-entrada", enviar: "vista-terminal-enviar" },
     pulsos: { caja: "vista-oyentes", cuenta: "vista-pulsos-cuenta", nota: "vista-pulsos-nota" },
     controles: "vista-emulador-controles",
     menu: { control: "vista-menu-opciones", lista: "vista-menu-lista" },
@@ -5370,6 +5397,7 @@ export function crearPreviaPanel({
       const selector = el(ui.selector);
       const estado = el(ui.estado);
       const salida = el(ui.salida);
+      const iniciar = el(ui.iniciar);
       const formulario = el(ui.formulario);
       const entrada = el(ui.entrada);
       const enviar = el(ui.enviar);
@@ -5384,17 +5412,23 @@ export function crearPreviaPanel({
       selector.value = terminal ? terminal.pid + ":" + terminal.fd : "";
       selector.disabled = terminales.length < 2;
       if (!terminal) {
-        estado.textContent = "la app no ha abierto una PTY";
+        estado.textContent = resumen
+          ? "La ejecución de vista previa terminó; inicia una sesión viva para abrir la PTY de la app."
+          : "la app no ha abierto una PTY";
         salida.textContent = "No hay una sesión de terminal en esta ejecución.";
+        if (iniciar) {
+          iniciar.hidden = !resumen || apagado;
+          iniciar.disabled = pulsando;
+        }
         formulario.hidden = true;
         continue;
       }
+      if (iniciar) iniciar.hidden = true;
       const tamano = terminal.rows && terminal.columns
         ? " · " + terminal.columns + " × " + terminal.rows : "";
       estado.textContent = "PID " + terminal.pid + " · fd " + terminal.fd + tamano +
         (terminal.running ? " · proceso activo" : " · proceso terminado");
-      let texto = terminal.output;
-      if (terminal.outputBase64) texto = "[salida binaria Base64]\n" + terminal.outputBase64;
+      let texto = textoDeTerminal(terminal);
       if (texto.length > 131072) texto = "…salida anterior omitida en pantalla…\n" + texto.slice(-131072);
       salida.textContent = texto || (terminal.running ? "La terminal está abierta." : "La terminal no produjo texto.");
       formulario.hidden = false;
@@ -5409,10 +5443,45 @@ export function crearPreviaPanel({
     for (const superficie of SUPERFICIES) {
       const ui = superficie.terminal;
       const selector = el(ui.selector);
+      const iniciar = el(ui.iniciar);
       const formulario = el(ui.formulario);
       if (selector) selector.addEventListener("change", () => {
         terminalSeleccionadaPTY = selector.value;
         pintarTerminales(modeloActual());
+      });
+      if (iniciar) iniciar.addEventListener("click", async () => {
+        const estado = el(ui.estado);
+        if (pulsando || apagado) return;
+        if (!resumenEjecucion(modeloActual())) {
+          if (estado) estado.textContent = "abre una APK antes de iniciar su sesión interactiva";
+          return;
+        }
+        pulsando = true;
+        iniciar.disabled = true;
+        if (estado) estado.textContent = "iniciando la sesión persistente de la app…";
+        try {
+          await hospedador.cwd(carpeta);
+          const respuesta = await hospedador.ejecutar(argvDeActivacionPTY(idSesion));
+          recordarInstancias(respuesta);
+          const modelo = modeloDeSalida(respuesta && respuesta.consola);
+          if (!modelo || (respuesta && respuesta.codigo !== 0)) {
+            const motivo = String((respuesta && (respuesta.error || respuesta.consola)) || "").trim();
+            if (estado) estado.textContent = motivo || "no se pudo iniciar la sesión interactiva";
+            return;
+          }
+          modeloDeClics = modelo;
+          pintarVistaPrevia(modelo);
+          const actual = resumenEjecucion(modelo);
+          if (estado && !(actual && actual.terminales.length)) {
+            estado.textContent = "la sesión está activa, pero la app no abrió una PTY";
+          }
+        } catch (error) {
+          if (estado) estado.textContent = "no se pudo iniciar la sesión interactiva: " +
+            (error && error.message ? error.message : error);
+        } finally {
+          pulsando = false;
+          pintarTerminales(modeloActual());
+        }
       });
       if (formulario) formulario.addEventListener("submit", async (evento) => {
         evento.preventDefault();

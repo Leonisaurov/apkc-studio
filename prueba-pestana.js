@@ -3199,7 +3199,7 @@ async function conductor() {
         nodos: PREVIA_PANEL.modeloVivo() ? PREVIA_PANEL.modeloVivo().nodos : 0,
         firma: firma(canvas),
         estado: estado.textContent,
-        pre: !!panel.querySelector("pre"),
+        pre: [...panel.querySelectorAll("pre")].some((n) => /<LinearLayout|android:layout_width/.test(n.textContent)),
         codigo: document.getElementById("ultimo-codigo").textContent,
       };
       const ponerTexto = (valor) => {
@@ -7681,6 +7681,60 @@ async function conductor() {
         termuxWasm.paquete === "com.termux" && termuxWasm.actividad === "com.termux.app.TermuxActivity" &&
           termuxWasm.nivelApi === 26 && termuxWasm.biblioteca === 29392992 && !termuxWasm.error && cargaBootstrap,
         JSON.stringify(termuxWasm).slice(0, 640));
+
+      const terminalWasm = await evaluar(`(async () => {
+        const abrir = document.getElementById("previa-seccion-terminal");
+        if (abrir) abrir.click();
+        const iniciar = document.getElementById("previa-terminal-iniciar");
+        const botonVisible = !!iniciar && !iniciar.hidden;
+        if (botonVisible) iniciar.click();
+        const vp = await import("/vista-previa.js");
+        let modelo = null;
+        let terminal = null;
+        for (let i = 0; i < 180; i++) {
+          modelo = vp.modeloActual();
+          const terminales = modelo && modelo.ejecucion && modelo.ejecucion.terminales || [];
+          terminal = terminales.find((x) => x.connected && x.running) || null;
+          if (terminal) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        const entrada = document.getElementById("previa-terminal-entrada");
+        const formulario = document.getElementById("previa-terminal-form");
+        const salida = document.getElementById("previa-terminal-salida");
+        const estado = document.getElementById("previa-terminal-estado");
+        const comando = "APKC_TERMUX_BROWSER_PTY_OK";
+        if (terminal && entrada && formulario) {
+          entrada.value = "printf '" + comando + "\\\\n'";
+          formulario.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          for (let i = 0; i < 120; i++) {
+            await new Promise((r) => setTimeout(r, 250));
+            if (salida && salida.textContent.includes(comando)) break;
+          }
+        }
+        modelo = vp.modeloActual();
+        const actuales = modelo && modelo.ejecucion && modelo.ejecucion.terminales || [];
+        terminal = actuales.find((x) => x.fd === (terminal && terminal.fd) && x.pid === (terminal && terminal.pid)) || terminal;
+        return {
+          botonVisible,
+          terminal: terminal ? { fd: terminal.fd, pid: terminal.pid, connected: terminal.connected,
+            running: terminal.running, rows: terminal.rows, columns: terminal.columns,
+            salida: terminal.output || "" } : null,
+          salidaDOM: salida ? salida.textContent : "",
+          estadoDOM: estado ? estado.textContent : "",
+          codigo: PREVIA_PANEL.estado().instanciasSesion,
+          comando,
+        };
+      })()`);
+      comprueba("Studio inicia la sesión Go/WASM persistente desde el panel Terminal y publica la PTY real",
+        terminalWasm.botonVisible && terminalWasm.terminal && terminalWasm.terminal.connected &&
+          terminalWasm.terminal.running && terminalWasm.terminal.fd >= 0 && terminalWasm.terminal.pid > 0 &&
+          terminalWasm.terminal.rows > 0 && terminalWasm.terminal.columns > 0,
+        JSON.stringify(terminalWasm).slice(0, 520));
+      comprueba("la entrada DOM de Studio escribe en Bash de la APK Termux y recibe su salida por PTY",
+        terminalWasm.salidaDOM.includes("APKC_TERMUX_BROWSER_PTY_OK") &&
+          terminalWasm.terminal && terminalWasm.terminal.running,
+        JSON.stringify({ estado: terminalWasm.estadoDOM, salida: terminalWasm.salidaDOM.slice(-300),
+          instanciasSesion: terminalWasm.codigo }));
     }
   }
 

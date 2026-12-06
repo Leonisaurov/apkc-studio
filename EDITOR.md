@@ -233,11 +233,11 @@ del panel, que a su vez contiene los ocho tiradores y el `<aside>`:
 | `#vista-menu-opciones`, `#vista-menu-lista` | los mismos dos, montados en la barra del emulador de la vista Pantalla |
 | `#previa-log`, `#previa-log-cabecera`, `#previa-log-lista`, `#previa-log-vacio` | la sección **registro del emulador** (`role="log"`) |
 | `#previa-consola`, `#previa-consola-cabecera`, `#previa-consola-lista`, `#previa-consola-vacio` | la sección **consola de la app** (`role="log"`): `println` y `Log.*` |
-| `#previa-terminal-sesion`, `#previa-terminal-estado`, `#previa-terminal-salida`, `#previa-terminal-form`, `#previa-terminal-entrada`, `#previa-terminal-enviar` | selector y control de sesión PTY. Enter manda una orden UTF-8 con retorno de carro por `preview --sesion --pty-escribir FD:PID:base64`; el proceso debe estar activo |
+| `#previa-terminal-sesion`, `#previa-terminal-estado`, `#previa-terminal-iniciar`, `#previa-terminal-salida`, `#previa-terminal-form`, `#previa-terminal-entrada`, `#previa-terminal-enviar` | botón para iniciar la instancia persistente `preview --sesion` y conectar la PTY creada por la app; Enter manda una orden UTF-8 con retorno de carro por `preview --sesion --pty-escribir FD:PID:base64`; el proceso debe estar activo |
 | `#vista-seccion-pulsos`, `#vista-seccion-registro`, `#vista-seccion-consola`, `#vista-seccion-terminal` | las mismas cuatro secciones en la vista Pantalla |
 | `#vista-pulsos`, `#vista-oyentes`, `#vista-pulsos-cuenta`, `#vista-pulsos-nota` | la sección de pulsar de Pantalla |
 | `#vista-consola`, `#vista-consola-cabecera`, `#vista-consola-lista`, `#vista-consola-vacio` | la consola de la app de Pantalla |
-| `#vista-terminal-sesion`, `#vista-terminal-estado`, `#vista-terminal-salida`, `#vista-terminal-form`, `#vista-terminal-entrada`, `#vista-terminal-enviar` | la sesión PTY de Pantalla; el resultado acotado se muestra con `textContent` y el estado de la máquina permanece en Go/WASM |
+| `#vista-terminal-sesion`, `#vista-terminal-estado`, `#vista-terminal-iniciar`, `#vista-terminal-salida`, `#vista-terminal-form`, `#vista-terminal-entrada`, `#vista-terminal-enviar` | la sesión PTY de Pantalla; el botón inicia el estado vivo Go/WASM, el resultado acotado se muestra con `textContent` y el proceso/PTY permanecen en Go |
 | `#previa-modo-vivo`/`-render` y los ids `vista-*` | las dos superficies: Editor y Pantalla comparten modelo y consola |
 | `#consola-pestana` | la consola de los **comandos** de compilación; no es la de la app |
 
@@ -586,13 +586,14 @@ Los tres paneles no son el mismo canal:
   salida estándar de la app —`System.out.println`/`print` y `Log.*`—, una línea por llamada, con su
   número de `secuencia` (el orden real de emisión; el reloj no existe en el intérprete y no se
   finge) y su origen. Su cabecera cuenta líneas y clics (`2 líneas · 1 clic`).
-- **Terminal** (`#previa-terminal`/`#vista-terminal`): enumera hasta 16 PTY que el resultado JSON de
-  `preview --sesion` conserva. Seleccionar una muestra su transcripción UTF-8 o la salida binaria
+- **Terminal** (`#previa-terminal`/`#vista-terminal`): el botón **Iniciar sesión interactiva** abre
+  la instancia persistente `preview --sesion`; la app se inicia otra vez dentro de Go/WASM y publica
+  hasta 16 PTY. Seleccionar una muestra su transcripción UTF-8 o la salida binaria
   codificada; la vista deja solo las últimas 128 KiB en el DOM. Enter codifica la orden como UTF-8,
   agrega retorno de carro y manda FD/PID en una llamada aislada. El formulario se desactiva si la
   sesión se cerró, el proceso terminó o la pantalla está apagada. La transcripción sigue visible
-  tras terminar el proceso. Esto conecta la interfaz con las PTY ya creadas por el emulador Go;
-  todavía no inicia por sí sola servicios Android ni implementa un terminal POSIX completo.
+  tras terminar el proceso. La prueba Chromium usa la APK real de Termux y manda `printf` desde el
+  formulario DOM. No implementa todavía un terminal POSIX completo ni cubre las señales y el resize.
 
 La consola de los **comandos de compilación** es otra: `#consola-pestana`, en el panel inferior. No
 comparte ni ids ni pintor con la de la app, y un clic del emulador no escribe en ella.
@@ -1327,8 +1328,10 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
 - **Perfil Android.** «Perfil Android» importa un ZIP `profile.json` + bibliotecas ELF ARM64
   declaradas a OPFS y lo pasa al preview Go/WASM. La API seleccionada cambia el nivel API modelado;
   el perfil de prueba solo contiene `libc.so` API 26. El sitio no distribuye bibliotecas del sistema,
-  y esta opción no convierte el preview en Android. La fixture Termux real abre en Chromium y carga
-  `libtermux-bootstrap.so`, pero aún no inicia su PTY desde la interfaz (§608-§609).
+  y esta opción no convierte el preview en Android. Con la APK Termux oficial, **Iniciar sesión
+  interactiva** abre la instancia persistente, crea la PTY desde la Activity y permite ejecutar
+  comandos Bash desde Chromium. La cobertura medida no equivale aún a un terminal POSIX completo ni
+  incluye señales/resize (§626).
 - **La búsqueda y el reemplazo son del editor.** `Ctrl+F`/`Ctrl+H` abren `#buscar-barra`,
   `Enter`/`Shift+Enter` recorren las coincidencias, `Esc` la cierra y reemplazar usa
   `EDITOR.cambiar()` para no perder el undo tree; `Ctrl+G` pide una línea con `irALinea()`.

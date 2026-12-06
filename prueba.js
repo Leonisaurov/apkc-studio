@@ -2735,6 +2735,13 @@ const argvPTY = previaPanel.argvDeEscrituraPTY("s1", 64, 1000, new TextEncoder()
 if (JSON.stringify(argvPTY) !== JSON.stringify([
   "preview", "--sesion", "s1", "--pty-escribir", "64:1000:cHdkDQ==",
 ])) mal("argvDeEscrituraPTY no conserva la identidad y los bytes codificados");
+if (JSON.stringify(previaPanel.argvDeActivacionPTY("s1")) !==
+    JSON.stringify(["preview", "--sesion", "s1"])) {
+  mal("argvDeActivacionPTY no abre la sesión persistente sin repetir la apk");
+}
+let rechazoIdPTY = false;
+try { previaPanel.argvDeActivacionPTY(""); } catch (e) { rechazoIdPTY = true; }
+if (!rechazoIdPTY) mal("argvDeActivacionPTY aceptó un id de sesión vacío");
 for (const [fd, pid, bytes] of [[-1, 1000, new Uint8Array()], [64, 0, new Uint8Array()],
   [64, 1000, new Uint8Array((1 << 20) + 1)]]) {
   let rechazo = false;
@@ -4074,6 +4081,11 @@ if (terminalesNormalizadas.length !== 1 || terminalesNormalizadas[0].output !== 
     terminalesNormalizadas[0].outputBase64 !== "" || terminalesNormalizadas[0].fd !== 64) {
   mal("terminalesDeEjecucion no valida ni normaliza la PTY: " + JSON.stringify(terminalesNormalizadas));
 }
+const ptyConC1 = btoa("\u009b[32mTermux$ \u001b[0m");
+const textoPTYConC1 = previaPanel.textoDeTerminal({ output: "", outputBase64: ptyConC1 });
+if (!textoPTYConC1.includes("Termux$ ") || textoPTYConC1.includes("[salida binaria Base64]")) {
+  mal("textoDeTerminal descarta el transcript UTF-8 por un control C1: " + JSON.stringify(textoPTYConC1));
+}
 const resumenTerminales = previaPanel.resumenEjecucion({ ejecucion: { terminales: [
   { fd: 64, pid: 1000, running: true, connected: true, output: "Termux$ " },
 ] } });
@@ -4766,12 +4778,14 @@ for (const [id, donde] of [
   ["vista-seccion-terminal", "la pestaña Terminal en la vista Pantalla"],
   ["previa-terminal-sesion", "el selector de sesión PTY"],
   ["previa-terminal-estado", "el estado de la sesión PTY"],
+  ["previa-terminal-iniciar", "el botón para iniciar la sesión PTY persistente"],
   ["previa-terminal-salida", "la salida de la sesión PTY"],
   ["previa-terminal-form", "el formulario de entrada PTY"],
   ["previa-terminal-entrada", "la orden de entrada PTY"],
   ["previa-terminal-enviar", "el botón para enviar entrada PTY"],
   ["vista-terminal-sesion", "el selector de sesión PTY en Pantalla"],
   ["vista-terminal-estado", "el estado de la sesión PTY en Pantalla"],
+  ["vista-terminal-iniciar", "el botón para iniciar la sesión PTY en Pantalla"],
   ["vista-terminal-salida", "la salida de la sesión PTY en Pantalla"],
   ["vista-terminal-form", "el formulario de entrada PTY en Pantalla"],
   ["vista-terminal-entrada", "la orden de entrada PTY en Pantalla"],
