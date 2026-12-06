@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import * as gates from "./wisp-gates.js";
+import { permisosDeApk } from "./permisos.js";
 import { hostsPermitidos, consentimientoDelEscenario } from "./wisp-gate-propia.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2237,14 +2238,14 @@ async function conductor() {
         JSON.stringify({ texto: segundoClic.texto, interacciones: segundoClic.interacciones,
           consola: segundoClic.consola, cuenta: segundoClic.cuentaPulsos }).slice(0, 400));
 
-      // 12a-ter-septies-bis. las tres secciones del emulador (Pulsar, Registro y Consola) alternan
+      // 12a-ter-septies-bis. las cuatro secciones del emulador alternan
       // como las del panel de compilación: una visible cada vez y el contenido de la que se oculta
       // sigue en el DOM, sin volver a compilar ni perder líneas.
       const secciones = await evaluar(`(() => {
         const visible = (id) => { const e = document.getElementById(id); return e ? !e.hidden : null; };
         const estado = () => ({
           pulsos: visible("previa-pulsos"), registro: visible("previa-log"),
-          consola: visible("previa-consola"),
+          consola: visible("previa-consola"), terminal: visible("previa-terminal"),
           activa: [...document.querySelectorAll(".previa-secciones [role=tab]")]
             .filter((b) => b.id.startsWith("previa-seccion-") && b.getAttribute("aria-selected") === "true")
             .map((b) => b.id),
@@ -2257,25 +2258,31 @@ async function conductor() {
         const registro = estado();
         document.getElementById("previa-seccion-consola").click();
         const consola = estado();
+        document.getElementById("previa-seccion-terminal").click();
+        const terminal = estado();
         document.getElementById("previa-seccion-pulsos").click();
-        return { antes, registro, consola, vuelta: estado(),
+        return { antes, registro, consola, terminal, vuelta: estado(),
           guardada: (() => { try { return localStorage.getItem("apkc-studio/previa-seccion"); } catch (e) { return null; } })() };
       })()`);
       comprueba("las secciones del emulador alternan sin perder lo que tenían dentro",
         secciones.antes.pulsos === true && secciones.antes.registro === false &&
-        secciones.antes.consola === false && secciones.antes.activa.join() === "previa-seccion-pulsos" &&
+        secciones.antes.consola === false && secciones.antes.terminal === false &&
+        secciones.antes.activa.join() === "previa-seccion-pulsos" &&
         secciones.registro.pulsos === false && secciones.registro.registro === true &&
         secciones.registro.consola === false && secciones.registro.activa.join() === "previa-seccion-registro" &&
         secciones.consola.consola === true && secciones.consola.registro === false &&
         secciones.consola.activa.join() === "previa-seccion-consola" &&
-        secciones.vuelta.pulsos === true && secciones.vuelta.activa.join() === "previa-seccion-pulsos" &&
+        secciones.terminal.terminal === true && secciones.terminal.consola === false &&
+        secciones.terminal.activa.join() === "previa-seccion-terminal" &&
+        secciones.vuelta.pulsos === true && secciones.vuelta.terminal === false &&
+        secciones.vuelta.activa.join() === "previa-seccion-pulsos" &&
         secciones.vuelta.pulsosBotones === secciones.antes.pulsosBotones &&
         secciones.vuelta.logLineas === secciones.antes.logLineas &&
         secciones.vuelta.consolaLineas === secciones.antes.consolaLineas &&
         secciones.guardada === "pulsos",
         JSON.stringify(secciones).slice(0, 600));
 
-      // 12a-ter-septies-ter. la vista Pantalla tiene las mismas tres secciones y su canvas también
+      // 12a-ter-septies-ter. la vista Pantalla tiene las mismas cuatro secciones y su canvas también
       // entrega el clic: el dedo sobre el teléfono grande ejecuta el mismo `--pulsar`.
       await evaluar(`(() => {
         document.querySelector('nav.actividad [data-vista="vista"]').click();
@@ -2298,27 +2305,35 @@ async function conductor() {
           caja.left + (rect.x + rect.ancho / 2) * (caja.width / espacio.ancho),
           caja.top + (rect.y + rect.alto / 2) * (caja.height / espacio.alto));
           return el ? (el.id || el.tagName) : null; })(),
-        secciones: ["vista-pulsos", "vista-log", "vista-consola"]
+        secciones: ["vista-pulsos", "vista-log", "vista-consola", "vista-terminal"]
           .map((id) => (document.getElementById(id) ? !document.getElementById(id).hidden : null)) };
       })()`);
       const seccionesVista = await evaluar(`(() => {
         const visible = (id) => { const e = document.getElementById(id); return e ? !e.hidden : null; };
-        const antes = { pulsos: visible("vista-pulsos"), registro: visible("vista-log"), consola: visible("vista-consola"),
+        const antes = { pulsos: visible("vista-pulsos"), registro: visible("vista-log"),
+          consola: visible("vista-consola"), terminal: visible("vista-terminal"),
           activa: [...document.querySelectorAll("#vista-lado .previa-secciones [role=tab]")]
             .filter((b) => b.getAttribute("aria-selected") === "true").map((b) => b.id) };
         document.getElementById("vista-seccion-registro").click();
         const registro = { pulsos: visible("vista-pulsos"), registro: visible("vista-log"),
-          consola: visible("vista-consola"),
+          consola: visible("vista-consola"), terminal: visible("vista-terminal"),
           lineas: document.getElementById("vista-log-lista").children.length };
+        document.getElementById("vista-seccion-terminal").click();
+        const terminal = { terminal: visible("vista-terminal"), pulsos: visible("vista-pulsos"),
+          activa: [...document.querySelectorAll("#vista-lado .previa-secciones [role=tab]")]
+            .filter((b) => b.getAttribute("aria-selected") === "true").map((b) => b.id) };
         document.getElementById("vista-seccion-pulsos").click();
-        return { antes, registro, vuelta: visible("vista-pulsos") };
+        return { antes, registro, terminal, vuelta: visible("vista-pulsos"), terminalVuelta: visible("vista-terminal") };
       })()`);
-      comprueba("la vista Pantalla tiene las mismas tres secciones y alterna igual",
+      comprueba("la vista Pantalla tiene las mismas cuatro secciones y alterna igual",
         seccionesVista.antes.pulsos === true && seccionesVista.antes.registro === false &&
-        seccionesVista.antes.consola === false &&
+        seccionesVista.antes.consola === false && seccionesVista.antes.terminal === false &&
         seccionesVista.antes.activa.join() === "vista-seccion-pulsos" &&
         seccionesVista.registro.registro === true && seccionesVista.registro.pulsos === false &&
-        seccionesVista.registro.lineas > 0 && seccionesVista.vuelta === true,
+        seccionesVista.registro.lineas > 0 && seccionesVista.terminal.terminal === true &&
+        seccionesVista.terminal.pulsos === false &&
+        seccionesVista.terminal.activa.join() === "vista-seccion-terminal" &&
+        seccionesVista.vuelta === true && seccionesVista.terminalVuelta === false,
         JSON.stringify(seccionesVista).slice(0, 400));
       if (!puntoVista.punto) {
         comprueba("el canvas de Pantalla tiene un rectángulo pulsable para id/pulsar", false,
@@ -7641,6 +7656,12 @@ async function conductor() {
       JSON.stringify(perfilWasm).slice(0, 260));
 
     if (APK_FIXTURE_TERMUX) {
+      const hashTermux = createHash("sha256").update(fs.readFileSync(APK_FIXTURE_TERMUX)).digest("hex");
+      const permisosDeclaradosTermux = await permisosDeApk(
+        new Uint8Array(fs.readFileSync(APK_FIXTURE_TERMUX)));
+      const permisosStorageTermux = permisosDeclaradosTermux.filter((permiso) =>
+        permiso === "android.permission.READ_EXTERNAL_STORAGE" ||
+        permiso === "android.permission.WRITE_EXTERNAL_STORAGE");
       const docTermux = await exec("DOM.getDocument");
       const inputTermux = await exec("DOM.querySelector", {
         nodeId: docTermux.result.root.nodeId, selector: "#abrir-paquete-emulador",
@@ -7653,6 +7674,11 @@ async function conductor() {
         JSON.stringify(seleccionadoTermux).slice(0, 160));
       const termuxWasm = await evaluar(`(async () => {
         const campo = document.getElementById("abrir-paquete-emulador");
+        // Preparar la decisión normal para el permiso de almacenamiento declarado por la APK.
+        // El hash ata la concesión a esta APK exacta; no debe convertirse en permiso helper.
+        const permisosUI = await import("/permisos.js");
+        const permisosStorage = ${JSON.stringify(permisosStorageTermux)};
+        const decisionGuardada = permisosUI.guardarDecision("com.termux|${hashTermux}", permisosStorage);
         campo.dispatchEvent(new Event("change", { bubbles: true }));
         const vp = await import("/vista-previa.js");
         for (let i = 0; i < 180; i++) {
@@ -7664,6 +7690,8 @@ async function conductor() {
               nivelApi: modelo.configuracion && modelo.configuracion.nivelApi,
               error: modelo.error || ejecucion.error || "",
               biblioteca: biblioteca && biblioteca.tamano || 0,
+              permisosStorage, decisionGuardada,
+              solicitudesPermisos: ejecucion.solicitudesPermisos || [],
               intentosNativos: ejecucion.intentosNativos || [],
               terminales: ejecucion.terminales || [] };
           }
@@ -7673,8 +7701,12 @@ async function conductor() {
         return { paquete: modelo && modelo.paquete || "",
           actividad: modelo && modelo.actividad || "",
           nivelApi: modelo && modelo.configuracion && modelo.configuracion.nivelApi,
-          error: modelo && (modelo.error || (modelo.ejecucion && modelo.ejecucion.error)) || "timeout" };
+          error: modelo && (modelo.error || (modelo.ejecucion && modelo.ejecucion.error)) || "timeout",
+          solicitudesPermisos: modelo && modelo.ejecucion && modelo.ejecucion.solicitudesPermisos || [] };
       })()`);
+      comprueba("la fixture de Termux concede solo permisos de storage bajo el hash de la APK",
+        termuxWasm.decisionGuardada && termuxWasm.permisosStorage.length > 0,
+        JSON.stringify({ permisos: termuxWasm.permisosStorage, guardada: termuxWasm.decisionGuardada }));
       const cargaBootstrap = Array.isArray(termuxWasm.intentosNativos) &&
         termuxWasm.intentosNativos.some((x) => x.biblioteca === "libtermux-bootstrap.so" && x.estado === "cargada");
       comprueba("Chromium abre Termux API 26 y ejecuta su DSO ARM64 libtermux-bootstrap.so en Go/WASM",
@@ -7683,15 +7715,27 @@ async function conductor() {
         JSON.stringify(termuxWasm).slice(0, 640));
 
       const terminalWasm = await evaluar(`(async () => {
+        const peticion = document.getElementById("dialogo-peticion-permisos");
+        const helperVisible = !!peticion && peticion.open &&
+          !!document.getElementById("dialogo-peticion-permisos-helper");
+        const permisosPendientes = peticion ? [...peticion.querySelectorAll("#dialogo-peticion-permisos-lista code")]
+          .map((codigo) => codigo.textContent) : [];
+        const permisoResuelto = !peticion || !peticion.open;
+        const peticionVisible = !permisoResuelto;
+        // Las preferencias de prueba suelen dejar cerrado el inspector. Abrir la capa antes de
+        // medir el campo reproduce el flujo real; un control dentro de un panel oculto tiene caja 0.
+        const inspector = document.getElementById("previa-inspector");
+        const abrirInspector = document.getElementById("previa-inspector-abrir");
+        if (inspector && inspector.hidden && abrirInspector && !abrirInspector.hidden) abrirInspector.click();
         const abrir = document.getElementById("previa-seccion-terminal");
         if (abrir) abrir.click();
         const iniciar = document.getElementById("previa-terminal-iniciar");
-        const botonVisible = !!iniciar && !iniciar.hidden;
+        const botonVisible = !peticionVisible && !!iniciar && !iniciar.hidden;
         if (botonVisible) iniciar.click();
         const vp = await import("/vista-previa.js");
         let modelo = null;
         let terminal = null;
-        for (let i = 0; i < 180; i++) {
+        for (let i = 0; !peticionVisible && i < 180; i++) {
           modelo = vp.modeloActual();
           const terminales = modelo && modelo.ejecucion && modelo.ejecucion.terminales || [];
           terminal = terminales.find((x) => x.connected && x.running) || null;
@@ -7699,42 +7743,91 @@ async function conductor() {
           await new Promise((r) => setTimeout(r, 250));
         }
         const entrada = document.getElementById("previa-terminal-entrada");
-        const formulario = document.getElementById("previa-terminal-form");
-        const salida = document.getElementById("previa-terminal-salida");
-        const estado = document.getElementById("previa-terminal-estado");
-        const comando = "APKC_TERMUX_BROWSER_PTY_OK";
-        if (terminal && entrada && formulario) {
-          entrada.value = "printf '" + comando + "\\\\n'";
-          formulario.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-          for (let i = 0; i < 120; i++) {
-            await new Promise((r) => setTimeout(r, 250));
-            if (salida && salida.textContent.includes(comando)) break;
-          }
+        for (let i = 0; !peticionVisible && i < 200 && entrada && entrada.disabled; i++) {
+          await new Promise((r) => setTimeout(r, 50));
         }
-        modelo = vp.modeloActual();
-        const actuales = modelo && modelo.ejecucion && modelo.ejecucion.terminales || [];
-        terminal = actuales.find((x) => x.fd === (terminal && terminal.fd) && x.pid === (terminal && terminal.pid)) || terminal;
+        const caja = entrada && entrada.getBoundingClientRect();
         return {
+          permisoResuelto: !peticion || !peticion.open,
+          peticionVisible,
+          helperVisible,
+          permisosPendientes,
           botonVisible,
           terminal: terminal ? { fd: terminal.fd, pid: terminal.pid, connected: terminal.connected,
-            running: terminal.running, rows: terminal.rows, columns: terminal.columns,
-            salida: terminal.output || "" } : null,
-          salidaDOM: salida ? salida.textContent : "",
-          estadoDOM: estado ? estado.textContent : "",
+            running: terminal.running, rows: terminal.rows, columns: terminal.columns } : null,
+          entradaHabilitada: !!entrada && !entrada.disabled,
+          entradaCaja: caja ? { x: caja.x, y: caja.y, ancho: caja.width, alto: caja.height } : null,
+          inspectorVisible: !!inspector && !inspector.hidden && inspector.getClientRects().length > 0,
           codigo: PREVIA_PANEL.estado().instanciasSesion,
-          comando,
         };
       })()`);
       comprueba("Studio inicia la sesión Go/WASM persistente desde el panel Terminal y publica la PTY real",
-        terminalWasm.botonVisible && terminalWasm.terminal && terminalWasm.terminal.connected &&
+        terminalWasm.permisoResuelto && !terminalWasm.helperVisible && !terminalWasm.peticionVisible &&
+          !terminalWasm.permisosPendientes.includes("android.permission.READ_EXTERNAL_STORAGE") &&
+          terminalWasm.botonVisible && terminalWasm.terminal && terminalWasm.terminal.connected &&
           terminalWasm.terminal.running && terminalWasm.terminal.fd >= 0 && terminalWasm.terminal.pid > 0 &&
-          terminalWasm.terminal.rows > 0 && terminalWasm.terminal.columns > 0,
+          terminalWasm.terminal.rows > 0 && terminalWasm.terminal.columns > 0 && terminalWasm.entradaHabilitada &&
+          terminalWasm.inspectorVisible && terminalWasm.entradaCaja &&
+          terminalWasm.entradaCaja.ancho > 0 && terminalWasm.entradaCaja.alto > 0,
         JSON.stringify(terminalWasm).slice(0, 520));
-      comprueba("la entrada DOM de Studio escribe en Bash de la APK Termux y recibe su salida por PTY",
-        terminalWasm.salidaDOM.includes("APKC_TERMUX_BROWSER_PTY_OK") &&
-          terminalWasm.terminal && terminalWasm.terminal.running,
-        JSON.stringify({ estado: terminalWasm.estadoDOM, salida: terminalWasm.salidaDOM.slice(-300),
-          instanciasSesion: terminalWasm.codigo }));
+
+      let focoTerminal = { hit: false, activo: false, habilitado: false };
+      if (terminalWasm.entradaCaja) {
+        const { x, y, ancho, alto } = terminalWasm.entradaCaja;
+        const px = x + ancho / 2;
+        const py = y + alto / 2;
+        focoTerminal = await evaluar(`(() => {
+          const entrada = document.getElementById("previa-terminal-entrada");
+          const bajo = document.elementFromPoint(${px}, ${py});
+          return { hit: bajo === entrada, idHit: bajo && bajo.id, habilitado: !!entrada && !entrada.disabled };
+        })()`);
+        await exec("Input.dispatchMouseEvent", { type: "mouseMoved", x: px, y: py });
+        await exec("Input.dispatchMouseEvent", { type: "mousePressed", x: px, y: py, button: "left", clickCount: 1 });
+        await exec("Input.dispatchMouseEvent", { type: "mouseReleased", x: px, y: py, button: "left", clickCount: 1 });
+        focoTerminal.activo = await evaluar(
+          `document.activeElement === document.getElementById("previa-terminal-entrada")`);
+      }
+      comprueba("la entrada PTY del inspector flotante recibe clic y conserva el foco",
+        focoTerminal.hit && focoTerminal.activo && focoTerminal.habilitado,
+        JSON.stringify(focoTerminal));
+
+      const comandoTerminal = "APKC_TERMUX_BROWSER_PTY_OK";
+      const lineaTerminal = "echo " + comandoTerminal;
+      const focoAntesDelTeclado = await evaluar(`(() => {
+        const entrada = document.getElementById("previa-terminal-entrada");
+        if (entrada) entrada.focus({ preventScroll: true });
+        return !!entrada && document.activeElement === entrada;
+      })()`);
+      await exec("Input.insertText", { text: lineaTerminal });
+      await exec("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter",
+        windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await exec("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter",
+        windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      const terminalTecleada = await evaluar(`(async () => {
+        const vp = await import("/vista-previa.js");
+        const entrada = document.getElementById("previa-terminal-entrada");
+        const salida = document.getElementById("previa-terminal-salida");
+        const estado = document.getElementById("previa-terminal-estado");
+        for (let i = 0; i < 120; i++) {
+          await new Promise((r) => setTimeout(r, 250));
+          if (salida && salida.textContent.includes("${comandoTerminal}")) break;
+        }
+        const modelo = vp.modeloActual();
+        const terminales = modelo && modelo.ejecucion && modelo.ejecucion.terminales || [];
+        const terminal = terminales.find((x) => x.connected && x.running) || null;
+        return { campoEnfocado: document.activeElement === entrada,
+          focoTrasRespuesta: document.activeElement === entrada, valorLocal: entrada.value,
+          terminal: terminal ? { fd: terminal.fd, pid: terminal.pid, connected: terminal.connected,
+            running: terminal.running } : null,
+          salidaDOM: salida ? salida.textContent : "", estadoDOM: estado ? estado.textContent : "",
+          codigo: PREVIA_PANEL.estado().instanciasSesion };
+      })()`);
+      comprueba("las teclas de Studio llegan a Bash de la APK Termux y devuelven salida por PTY",
+        focoAntesDelTeclado && terminalTecleada.campoEnfocado && terminalTecleada.focoTrasRespuesta &&
+          terminalTecleada.valorLocal === "" && terminalTecleada.salidaDOM.includes(comandoTerminal) &&
+          terminalTecleada.terminal && terminalTecleada.terminal.running,
+        JSON.stringify({ focoAntesDelTeclado, estado: terminalTecleada.estadoDOM, focoTerminal,
+          tecleo: terminalTecleada, salida: terminalTecleada.salidaDOM.slice(-300) }));
     }
   }
 

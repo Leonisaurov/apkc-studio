@@ -874,6 +874,13 @@ kbd {
 .previa-inspector > .tirador-previa.tirador-previa { pointer-events: auto; }
 .previa-inspector > .previa-seccion > .previa-oyentes,
 .previa-inspector > .previa-seccion > .previa-oyentes * { pointer-events: auto; }
+/* El inspector libre deja pasar los clics sobre el canvas, salvo la pestaña y los controles de
+   Terminal: sin esta excepción el campo PTY se ve, pero no se puede enfocar ni enviar con ratón. */
+.previa-inspector[data-modo="libre"] #previa-seccion-terminal,
+.previa-inspector[data-modo="libre"] #previa-terminal-sesion,
+.previa-inspector[data-modo="libre"] #previa-terminal-iniciar,
+.previa-inspector[data-modo="libre"] #previa-terminal-form,
+.previa-inspector[data-modo="libre"] #previa-terminal-form * { pointer-events: auto; }
 .previa-inspector[data-modo="acoplado"] > .previa-secciones,
 .previa-inspector[data-modo="acoplado"] > .previa-seccion { pointer-events: auto; }
 .previa-inspector[hidden] { display: none; }

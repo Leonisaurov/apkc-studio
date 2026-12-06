@@ -491,6 +491,13 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
       if (!salida) return false;
       ignorarSiguienteHelper = true;
       pintarVistaPrevia(salida);
+      // El permiso helper solo se concedió para esta corrida, así que no se persiste. Si la persona
+      // abre la sesión interactiva a continuación, el panel debe llevar la misma concesión al
+      // siguiente `preview --sesion`; de otro modo Termux vuelve a abrir el helper y no llega a la
+      // PTY aunque la persona acaba de aceptarlo.
+      if (gestor && typeof gestor.aceptarPermisosHelper === "function") {
+        gestor.aceptarPermisosHelper(solicitud.permisos);
+      }
       return true;
     } catch (e) {
       return false;

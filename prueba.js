@@ -2739,9 +2739,27 @@ if (JSON.stringify(previaPanel.argvDeActivacionPTY("s1")) !==
     JSON.stringify(["preview", "--sesion", "s1"])) {
   mal("argvDeActivacionPTY no abre la sesión persistente sin repetir la apk");
 }
+if (JSON.stringify(previaPanel.argvDeActivacionPTY("s1", ["android.permission.READ_EXTERNAL_STORAGE"])) !==
+    JSON.stringify(["preview", "--sesion", "s1", "--permiso", "android.permission.READ_EXTERNAL_STORAGE"])) {
+  mal("argvDeActivacionPTY no conserva el permiso helper aceptado al abrir la PTY");
+}
 let rechazoIdPTY = false;
 try { previaPanel.argvDeActivacionPTY(""); } catch (e) { rechazoIdPTY = true; }
 if (!rechazoIdPTY) mal("argvDeActivacionPTY aceptó un id de sesión vacío");
+const tecla = previaPanel.bytesDeTeclaTerminal;
+const decodificaTecla = new TextDecoder();
+const secuenciasTecla = [
+  [{ key: "a" }, "a"], [{ key: "Enter" }, "\r"], [{ key: "Backspace" }, "\x7f"],
+  [{ key: "Tab" }, "\t"], [{ key: "Tab", shiftKey: true }, "\x1b[Z"],
+  [{ key: "ArrowUp" }, "\x1b[A"], [{ key: "Home" }, "\x1b[H"],
+  [{ key: "Delete" }, "\x1b[3~"], [{ key: "F12" }, "\x1b[24~"],
+  [{ key: "c", ctrlKey: true }, "\x03"], [{ key: "x", altKey: true }, "\x1bx"],
+];
+if (secuenciasTecla.some(([evento, esperado]) =>
+    decodificaTecla.decode(tecla(evento)) !== esperado) ||
+    tecla({ key: "x", metaKey: true }) !== null || tecla({ key: "a", isComposing: true }) !== null) {
+  mal("bytesDeTeclaTerminal no traduce texto y controles POSIX o intercepta una tecla Meta");
+}
 for (const [fd, pid, bytes] of [[-1, 1000, new Uint8Array()], [64, 0, new Uint8Array()],
   [64, 1000, new Uint8Array((1 << 20) + 1)]]) {
   let rechazo = false;
@@ -3050,9 +3068,9 @@ if (!/contadorZ = siguienteZ\(contadorZ\)/.test(fuentePreviaEstado) ||
     !/setProperty\("--z", String\(contadorZ\)\)/.test(fuentePreviaEstado)) {
   mal("traerAlFrente no sube `--z` dentro de la banda de módulos");
 }
-const bloqueFlotante = (fuenteEstilo.match(
-  /\.previa-inspector\[data-modo="libre"\]([\s\S]{0,900}?)\}/) || [])[1] || "";
-if (!/z-index:\s*calc\(40 \+ var\(--z, 0\)\)/.test(bloqueFlotante)) {
+const bloquesFlotante = [...fuenteEstilo.matchAll(
+  /\.previa-inspector\[data-modo="libre"\][^{]*\{([^}]*)\}/g)];
+if (!bloquesFlotante.some((bloque) => /z-index:\s*calc\(40 \+ var\(--z, 0\)\)/.test(bloque[1]))) {
   mal("style.css no coloca las capas flotantes en la banda 40 + --z");
 }
 

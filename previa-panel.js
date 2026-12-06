@@ -10,7 +10,8 @@
 //     los botones de las vistas que responden a un clic, el registro del emulador (escrituras de
 //     view, avisos, pasos y error) y la consola de la app (`System.out.println` y `Log.*`). Arranca
 //     en el estado de `onCreate`: el texto cambia solo al pulsar de verdad, y cada clic se manda a
-//     `apkc preview --pulsar` en orden. La consola de compilación es otra (#consola-pestana).
+//     `apkc preview --pulsar` en orden. La Terminal abre una sesión Go/WASM persistente y conecta
+//     teclado y salida con las PTY que crea la app. La consola de compilación es otra (#consola-pestana).
 //
 // Reglas que no se relajan:
 //   - **Nada muta el modelo.** Los tiradores cambian variables CSS del marco; los canvas solo leen.
@@ -70,6 +71,9 @@ import {
 import { iniciarRegistro, siguienteSesion, reiniciarDedupe, registrarEvento, entradas,
   hayErrorReciente, formatoTiempo } from "./registro-sesion.js";
 iniciarRegistro();
+// TextEncoder no conserva estado entre llamadas: una instancia compartida evita crear un objeto
+// por tecla en la ruta de entrada UTF-8 del terminal.
+const CODIFICADOR_UTF8 = new TextEncoder();
 
 // Persistencia de la vista dividida. Son preferencias de esta ventana, no del proyecto.
 const CLAVE_ANCHO = "apkc-studio/previa-ancho";
@@ -618,10 +622,37 @@ export function argvDeEscrituraPTY(idSesion, fd, pid, bytes) {
 // La vista previa clásica termina su instancia al publicar el modelo. El botón de terminal abre
 // una instancia Go/WASM persistente desde el mismo argv guardado por el hospedador y publica la PTY
 // que crea la actividad, sin inventar un descriptor desde JavaScript.
-export function argvDeActivacionPTY(idSesion) {
+export function argvDeActivacionPTY(idSesion, permisos = []) {
   const id = String(idSesion || "").trim();
   if (!id) throw new TypeError("id de sesión PTY vacío");
-  return ["preview", "--sesion", id];
+  return ["preview", "--sesion", id, ...banderasPermisos(permisos)];
+}
+
+// Traduce teclas comunes del navegador a la secuencia que recibe una terminal POSIX. El proceso
+// invitado sigue decidiendo su eco, edición de línea y señales a través de su PTY.
+export function bytesDeTeclaTerminal(evento) {
+  if (!evento || evento.isComposing || evento.metaKey) return null;
+  const tecla = String(evento.key || "");
+  if (evento.ctrlKey && !evento.altKey) {
+    const minuscula = tecla.toLowerCase();
+    if (minuscula.length === 1 && minuscula >= "a" && minuscula <= "z") {
+      return Uint8Array.of(minuscula.charCodeAt(0) - 96);
+    }
+    const control = { " ": 0, "@": 0, "[": 27, "\\": 28, "]": 29, "^": 30, "_": 31 }[tecla];
+    return control === undefined ? null : Uint8Array.of(control);
+  }
+  const secuencias = {
+    Enter: "\r", Backspace: "\x7f", Tab: evento.shiftKey ? "\x1b[Z" : "\t",
+    Escape: "\x1b", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B",
+    ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Home: "\x1b[H", End: "\x1b[F",
+    Insert: "\x1b[2~", Delete: "\x1b[3~", PageUp: "\x1b[5~", PageDown: "\x1b[6~",
+    F1: "\x1bOP", F2: "\x1bOQ", F3: "\x1bOR", F4: "\x1bOS",
+    F5: "\x1b[15~", F6: "\x1b[17~", F7: "\x1b[18~", F8: "\x1b[19~",
+    F9: "\x1b[20~", F10: "\x1b[21~", F11: "\x1b[23~", F12: "\x1b[24~",
+  };
+  let bytes = secuencias[tecla];
+  if (bytes === undefined && tecla.length === 1) bytes = (evento.altKey ? "\x1b" : "") + tecla;
+  return bytes === undefined ? null : CODIFICADOR_UTF8.encode(bytes);
 }
 
 // Cadencia del pulso de pared que mueve el reloj lógico de la pestaña. Coincide con los 50 ms con
@@ -1494,6 +1525,11 @@ export function crearPreviaPanel({
   let campoTexto = null;
   let focoTexto = null;
   let temporizadorEscritura = 0;
+  // El panel emite una escritura por lote, en orden, para que un tecleo rápido no compita con el
+  // worker de Go/WASM ni pierda bytes mientras una respuesta repinta el transcript.
+  let colaEscriturasPTY = Promise.resolve();
+  let temporizadorBufferPTY = 0;
+  let bufferPTY = [];
   // el pointerdown que abrió el campo: el mismo evento sube al documento y no puede cerrarlo
   let ignorarCierreTexto = null;
   // el número del dex soltado: cada swap escribe su propio fichero en la zona de prueba para que
@@ -1511,6 +1547,10 @@ export function crearPreviaPanel({
   // legible la lista está vacía y el diálogo lo dice.
   let permisosDeclarados = [];
   let permisosConcedidos = new Set();
+  // Una ayuda interna como `canRead` no es una decisión Android persistente, pero debe acompañar
+  // a la sesión PTY que se inicia inmediatamente después de aceptarla. Se limpia al abrir otro
+  // APK/build y nunca se escribe en localStorage.
+  const permisosHelperSesion = new Set();
   // Identidad canónica de la decisión. La fija quien abre la apk, ANTES de mandar la orden, y la
   // consultan tanto el diálogo como el arranque: una sola variable, sin búsqueda por ruta. Para LEER
   // nunca se elige por fecha; la comparación de fechas solo decide la migración de la clave vieja.
@@ -3212,7 +3252,7 @@ export function crearPreviaPanel({
     } catch (e) { /* se prueba el manifiesto de texto */ }
     try {
       const texto = await hospedador.texto(carpeta + "/AndroidManifest.xml");
-      if (texto) return permisosDeManifiesto(new TextEncoder().encode(texto));
+      if (texto) return permisosDeManifiesto(CODIFICADOR_UTF8.encode(texto));
     } catch (e) { /* sin manifiesto legible: la lista queda vacía */ }
     return [];
   }
@@ -3662,6 +3702,10 @@ export function crearPreviaPanel({
     // otra apk o otro build: se cierra la máquina anterior y la nueva estrena sesión. El worker
     // libera su instancia al ver el id nuevo; cerrar aquí evita mezclar estados de dos builds.
     idSesion = "previa-" + (++contadorSesiones);
+    if (temporizadorBufferPTY) clearTimeout(temporizadorBufferPTY);
+    temporizadorBufferPTY = 0;
+    bufferPTY = [];
+    permisosHelperSesion.clear();
     modeloDeClics = null;
     menuDesplegado = false;
     claveMenu = "";
@@ -5383,6 +5427,82 @@ export function crearPreviaPanel({
     return capturasSinTecleo(escalado);
   }
 
+  function escribirBytesPTY(bytes, ui) {
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0) return Promise.resolve(false);
+    const entrada = el(ui.entrada);
+    const sesionEntrada = idSesion;
+    const terminalEntrada = terminalSeleccionadaPTY;
+    const restaurarFoco = !!entrada && document.activeElement === entrada;
+    const operacion = colaEscriturasPTY.then(async () => {
+      if (apagado || idSesion !== sesionEntrada || terminalSeleccionadaPTY !== terminalEntrada) return false;
+      const resumen = resumenEjecucion(modeloActual());
+      const terminal = resumen && resumen.terminales.find((candidato) =>
+        candidato.pid + ":" + candidato.fd === terminalEntrada);
+      const estado = el(ui.estado);
+      if (!terminal || !terminal.connected || !terminal.running) {
+        if (estado) estado.textContent = "no hay una PTY activa para recibir entrada";
+        return false;
+      }
+      await hospedador.cwd(carpeta);
+      const respuesta = await hospedador.ejecutar(
+        argvDeEscrituraPTY(sesionEntrada, terminal.fd, terminal.pid, bytes));
+      // Cambiar de APK mientras el worker escribía no debe repintar el modelo viejo sobre el nuevo.
+      if (idSesion !== sesionEntrada || terminalSeleccionadaPTY !== terminalEntrada) return false;
+      recordarInstancias(respuesta);
+      const modelo = modeloDeSalida(respuesta && respuesta.consola);
+      if (!modelo || (respuesta && respuesta.codigo !== 0)) {
+        const motivo = String((respuesta && (respuesta.error || respuesta.consola)) || "").trim();
+        throw new Error(motivo || "la escritura PTY no devolvió un modelo legible");
+      }
+      modeloDeClics = modelo;
+      pintarVistaPrevia(modelo);
+      // La respuesta WASM repinta el panel y puede dejar el foco en body. Si la persona estaba
+      // escribiendo en esta terminal, conserva el campo para que la siguiente tecla siga llegando.
+      if (restaurarFoco && document.activeElement !== entrada) entrada.focus({ preventScroll: true });
+      if (estado) estado.textContent = "PTY activa · PID " + terminal.pid;
+      return true;
+    });
+    colaEscriturasPTY = operacion.catch((error) => {
+      const estado = el(ui.estado);
+      if (estado) estado.textContent = "no se pudo escribir en la PTY: " +
+        (error && error.message ? error.message : error);
+    });
+    return operacion;
+  }
+
+  function vaciarBufferPTY(ui) {
+    if (temporizadorBufferPTY) clearTimeout(temporizadorBufferPTY);
+    temporizadorBufferPTY = 0;
+    if (!bufferPTY.length) return Promise.resolve(false);
+    const bytes = Uint8Array.from(bufferPTY);
+    bufferPTY = [];
+    return escribirBytesPTY(bytes, ui);
+  }
+
+  function encolarBytesPTY(bytes, ui, inmediato = false) {
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0) return;
+    if (bufferPTY.length + bytes.length > 65536) {
+      const estado = el(ui.estado);
+      if (estado) estado.textContent = "la entrada PTY pendiente supera el límite de 64 KiB";
+      return;
+    }
+    for (const byte of bytes) bufferPTY.push(byte);
+    if (inmediato) {
+      void vaciarBufferPTY(ui).catch(() => {});
+    } else if (!temporizadorBufferPTY) {
+      temporizadorBufferPTY = setTimeout(() => {
+        void vaciarBufferPTY(ui).catch(() => {});
+      }, 20);
+    }
+  }
+
+  function textoDesdeEntradaPTY(entrada, ui) {
+    const texto = entrada && entrada.value;
+    if (!texto) return;
+    entrada.value = "";
+    encolarBytesPTY(CODIFICADOR_UTF8.encode(texto), ui);
+  }
+
   function pintarTerminales(modelo) {
     const resumen = resumenEjecucion(modelo);
     const terminales = resumen ? resumen.terminales : [];
@@ -5435,7 +5555,7 @@ export function crearPreviaPanel({
       const habilitada = terminal.connected && terminal.running && !apagado && !pulsando;
       entrada.disabled = !habilitada;
       enviar.disabled = !habilitada;
-      entrada.placeholder = terminal.running ? "Escribe una orden y pulsa Enter" : "El proceso ya terminó";
+      entrada.placeholder = terminal.running ? "Enfoca para escribir en la sesión" : "El proceso ya terminó";
     }
   }
 
@@ -5445,6 +5565,7 @@ export function crearPreviaPanel({
       const selector = el(ui.selector);
       const iniciar = el(ui.iniciar);
       const formulario = el(ui.formulario);
+      const entrada = el(ui.entrada);
       if (selector) selector.addEventListener("change", () => {
         terminalSeleccionadaPTY = selector.value;
         pintarTerminales(modeloActual());
@@ -5461,7 +5582,8 @@ export function crearPreviaPanel({
         if (estado) estado.textContent = "iniciando la sesión persistente de la app…";
         try {
           await hospedador.cwd(carpeta);
-          const respuesta = await hospedador.ejecutar(argvDeActivacionPTY(idSesion));
+          const respuesta = await hospedador.ejecutar(argvDeActivacionPTY(idSesion,
+            [...permisosConcedidos, ...permisosHelperSesion]));
           recordarInstancias(respuesta);
           const modelo = modeloDeSalida(respuesta && respuesta.consola);
           if (!modelo || (respuesta && respuesta.codigo !== 0)) {
@@ -5483,11 +5605,35 @@ export function crearPreviaPanel({
           pintarTerminales(modeloActual());
         }
       });
+      if (entrada) {
+        entrada.addEventListener("keydown", (evento) => {
+          const bytes = bytesDeTeclaTerminal(evento);
+          if (!bytes) return;
+          evento.preventDefault();
+          evento.stopPropagation();
+          encolarBytesPTY(bytes, ui, evento.key.length !== 1 || evento.ctrlKey || evento.altKey);
+        });
+        entrada.addEventListener("beforeinput", (evento) => {
+          if (evento.isComposing || evento.inputType !== "insertText" || !evento.data) return;
+          evento.preventDefault();
+          encolarBytesPTY(CODIFICADOR_UTF8.encode(evento.data), ui);
+        });
+        entrada.addEventListener("input", (evento) => {
+          if (!evento.isComposing) textoDesdeEntradaPTY(entrada, ui);
+        });
+        entrada.addEventListener("compositionend", () => {
+          setTimeout(() => textoDesdeEntradaPTY(entrada, ui), 0);
+        });
+        entrada.addEventListener("paste", (evento) => {
+          const texto = evento.clipboardData && evento.clipboardData.getData("text/plain");
+          if (typeof texto !== "string") return;
+          evento.preventDefault();
+          encolarBytesPTY(CODIFICADOR_UTF8.encode(texto), ui);
+        });
+      }
       if (formulario) formulario.addEventListener("submit", async (evento) => {
         evento.preventDefault();
-        const entrada = el(ui.entrada);
         const estado = el(ui.estado);
-        const enviar = el(ui.enviar);
         const resumen = resumenEjecucion(modeloActual());
         const terminal = resumen && resumen.terminales.find((candidato) =>
           candidato.pid + ":" + candidato.fd === terminalSeleccionadaPTY);
@@ -5496,34 +5642,18 @@ export function crearPreviaPanel({
           return;
         }
         if (pulsando || apagado || !entrada) return;
-        const bytes = new TextEncoder().encode(entrada.value + "\r");
+        const bytes = CODIFICADOR_UTF8.encode(entrada.value + "\r");
         if (bytes.byteLength > 65536) {
           if (estado) estado.textContent = "la orden supera el límite de 64 KiB";
           return;
         }
-        pulsando = true;
-        if (enviar) enviar.disabled = true;
+        entrada.value = "";
         try {
-          await hospedador.cwd(carpeta);
-          const respuesta = await hospedador.ejecutar(
-            argvDeEscrituraPTY(idSesion, terminal.fd, terminal.pid, bytes));
-          recordarInstancias(respuesta);
-          const modelo = modeloDeSalida(respuesta && respuesta.consola);
-          if (!modelo) {
-            const motivo = String((respuesta && (respuesta.error || respuesta.consola)) || "").trim();
-            if (estado) estado.textContent = motivo || "la orden PTY no devolvió un modelo legible";
-            return;
-          }
-          modeloDeClics = modelo;
-          pintarVistaPrevia(modelo);
-          entrada.value = "";
-          if (estado) estado.textContent = "entrada enviada a PID " + terminal.pid;
+          await vaciarBufferPTY(ui);
+          await escribirBytesPTY(bytes, ui);
         } catch (error) {
           if (estado) estado.textContent = "no se pudo escribir en la PTY: " +
             (error && error.message ? error.message : error);
-        } finally {
-          pulsando = false;
-          pintarTerminales(modeloActual());
         }
       });
     }
@@ -7447,7 +7577,7 @@ export function crearPreviaPanel({
 
   // --- arranque -----------------------------------------------------------------------------
   // --- secciones del emulador ---------------------------------------------------------------
-  // Registro, consola de la app y controles de pulsar son tres pestañas en cada superficie, como
+  // Pulsar, Registro, consola de la app y Terminal son cuatro pestañas en cada superficie, como
   // las del panel inferior de compilación. Alternar solo cambia `hidden`: el contenido y el scroll
   // de cada panel se conservan.
   const seccion = { panel: SECCION_POR_DEFECTO, vista: SECCION_POR_DEFECTO };
@@ -8047,6 +8177,15 @@ export function crearPreviaPanel({
       ? Promise.resolve(identidadPreviaPendiente).then(() => idPermisosApk)
       : Promise.resolve(idPermisosApk),
     permisosConcedidos: () => [...permisosConcedidos],
+    // El permiso helper solo vive en esta ejecución de Studio; el diálogo lo añade tras relanzar
+    // el preview y la próxima sesión PTY recibe la misma concesión sin escribirla a disco.
+    aceptarPermisosHelper: (permisos) => {
+      if (!Array.isArray(permisos)) return false;
+      for (const permiso of permisos) {
+        if (typeof permiso === "string" && permiso) permisosHelperSesion.add(permiso);
+      }
+      return true;
+    },
     // falsación del contador: cerrar la sesión obliga a crear otra instancia en la próxima orden
     forzarNuevaInstancia: () => (typeof hospedador.forzarNuevaInstancia === "function"
       ? hospedador.forzarNuevaInstancia() : Promise.resolve(false)),
