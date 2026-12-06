@@ -43,7 +43,8 @@ por omisión espera la fixture AndroidX, y `APK_FIXTURE_NATIVE_EXPECTED` acepta 
 en el gate por defecto. `APK_FIXTURE_SYSTEM_PROFILE` importa un ZIP de sistema a OPFS y
 `APK_FIXTURE_TERMUX` abre la APK oficial Termux ARM64 para comprobar el nivel API, la carga de
 `libtermux-bootstrap.so`, la sesión PTY, el foco/clic del campo y la entrada desde CDP en Chromium
-(§627). Esta fixture es opcional y amplía la prueba cuando se proporciona.
+(§627); el gate además cambia el tamaño visible y verifica el `winsize` de la PTY (§628). Esta
+fixture es opcional y amplía la prueba cuando se proporciona.
 
 Desde la raíz del repo, `tools/entorno.sh gate` construye los binarios y lanza `e2e.sh` con
 `HOME`/`PREFIX`/`ANDROID_HOME` correctos (el shell puede arrancar con otro `HOME`). No declares

@@ -233,7 +233,7 @@ del panel, que a su vez contiene los ocho tiradores y el `<aside>`:
 | `#vista-menu-opciones`, `#vista-menu-lista` | los mismos dos, montados en la barra del emulador de la vista Pantalla |
 | `#previa-log`, `#previa-log-cabecera`, `#previa-log-lista`, `#previa-log-vacio` | la sección **registro del emulador** (`role="log"`) |
 | `#previa-consola`, `#previa-consola-cabecera`, `#previa-consola-lista`, `#previa-consola-vacio` | la sección **consola de la app** (`role="log"`): `println` y `Log.*` |
-| `#previa-terminal-sesion`, `#previa-terminal-estado`, `#previa-terminal-iniciar`, `#previa-terminal-salida`, `#previa-terminal-form`, `#previa-terminal-entrada`, `#previa-terminal-enviar` | botón para iniciar la instancia persistente `preview --sesion` y conectar la PTY creada por la app; el campo enfocado traduce texto/teclas a bytes UTF-8 o secuencias POSIX y los manda por `preview --sesion --pty-escribir FD:PID:base64`; el proceso debe estar activo |
+| `#previa-terminal-sesion`, `#previa-terminal-estado`, `#previa-terminal-iniciar`, `#previa-terminal-salida`, `#previa-terminal-form`, `#previa-terminal-entrada`, `#previa-terminal-enviar` | botón para iniciar la instancia persistente `preview --sesion` y conectar la PTY creada por la app; el campo enfocado traduce texto/teclas a bytes UTF-8 o secuencias POSIX y los manda por `preview --sesion --pty-escribir FD:PID:base64`; `ResizeObserver` mide el área visible y manda filas/columnas con `--pty-redimensionar`; el proceso debe estar activo |
 | `#vista-seccion-pulsos`, `#vista-seccion-registro`, `#vista-seccion-consola`, `#vista-seccion-terminal` | las mismas cuatro secciones en la vista Pantalla |
 | `#vista-pulsos`, `#vista-oyentes`, `#vista-pulsos-cuenta`, `#vista-pulsos-nota` | la sección de pulsar de Pantalla |
 | `#vista-consola`, `#vista-consola-cabecera`, `#vista-consola-lista`, `#vista-consola-vacio` | la consola de la app de Pantalla |
@@ -594,11 +594,13 @@ Los tres paneles no son el mismo canal:
   DEL, las flechas/Home/End/Delete/Page y F1–F12 sus secuencias, Ctrl+A–Z sus bytes de control y
   Alt antepone ESC. La cola se agrupa por 20 ms, serializa las llamadas al worker Go y limita la
   entrada pendiente a 64 KiB; el foco se restaura después de cada repintado. Enviar línea sigue
-  disponible como alternativa. El formulario se desactiva si la sesión se cerró, el proceso terminó
-  o la pantalla está apagada. La transcripción sigue visible tras terminar el proceso. Chromium
+  disponible como alternativa. `ResizeObserver` actualiza filas, columnas y píxeles de la PTY, y
+  serializa el cambio con la cola de entrada. El formulario se desactiva si la sesión se cerró, el
+  proceso terminó o la pantalla está apagada. La transcripción sigue visible tras terminar el proceso. Chromium
   prueba la APK oficial de Termux, hace clic con CDP en el campo, inserta texto y pulsa Enter con
-  CDP; Bash devuelve el marcador por la PTY. No implementa todavía VT/ANSI, edición de línea propia,
-  resize, señales/`SIGWINCH` ni `termios` completo.
+  CDP; Bash devuelve el marcador por la PTY. El `winsize` cambia en Go y `TIOCGWINSZ` lo lee, pero
+  todavía no se envía `SIGWINCH`. Faltan VT/ANSI, edición de línea propia, señales generales y
+  `termios` completo.
 
 La consola de los **comandos de compilación** es otra: `#consola-pestana`, en el panel inferior. No
 comparte ni ids ni pintor con la de la app, y un clic del emulador no escribe en ella.
@@ -1335,8 +1337,8 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
   el perfil de prueba solo contiene `libc.so` API 26. El sitio no distribuye bibliotecas del sistema,
   y esta opción no convierte el preview en Android. Con la APK Termux oficial, **Iniciar sesión
   interactiva** abre la instancia persistente, crea la PTY desde la Activity y permite ejecutar
-  comandos Bash desde Chromium. La cobertura medida no equivale aún a un terminal POSIX completo ni
-  incluye VT/ANSI, resize ni señales/`SIGWINCH` (§627).
+  comandos Bash desde Chromium. El panel mide y actualiza el winsize PTY (§628), pero la cobertura
+  no equivale aún a un terminal POSIX completo: faltan VT/ANSI, edición propia y `SIGWINCH`.
 - **La búsqueda y el reemplazo son del editor.** `Ctrl+F`/`Ctrl+H` abren `#buscar-barra`,
   `Enter`/`Shift+Enter` recorren las coincidencias, `Esc` la cierra y reemplazar usa
   `EDITOR.cambiar()` para no perder el undo tree; `Ctrl+G` pide una línea con `irALinea()`.

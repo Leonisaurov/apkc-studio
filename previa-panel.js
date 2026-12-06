@@ -619,6 +619,35 @@ export function argvDeEscrituraPTY(idSesion, fd, pid, bytes) {
     fd + ":" + pid + ":" + base64DeBytes(bytes)];
 }
 
+export function dimensionarTerminalPTY(ancho, alto, anchoCaracter, altoLinea, pixelRatio = 1) {
+  const numero = (valor, porDefecto) => Number.isFinite(Number(valor)) ? Number(valor) : porDefecto;
+  const columnas = Math.floor(Math.max(0, numero(ancho, 0)) / Math.max(0.01, numero(anchoCaracter, 1)));
+  const filas = Math.floor(Math.max(0, numero(alto, 0)) / Math.max(0.01, numero(altoLinea, 1)));
+  const ratio = Math.max(0.1, Math.min(8, numero(pixelRatio, 1)));
+  const pixelesX = Math.round(Math.max(0, numero(ancho, 0)) * ratio);
+  const pixelesY = Math.round(Math.max(0, numero(alto, 0)) * ratio);
+  return {
+    rows: Math.max(1, Math.min(65535, filas)),
+    columns: Math.max(1, Math.min(65535, columnas)),
+    xPixels: Math.max(0, Math.min(65535, pixelesX)),
+    yPixels: Math.max(0, Math.min(65535, pixelesY)),
+  };
+}
+
+export function argvDeRedimensionarPTY(idSesion, fd, pid, dimensiones) {
+  if (!Number.isSafeInteger(fd) || fd < 0) throw new RangeError("descriptor PTY inválido");
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new RangeError("PID de PTY inválido");
+  if (!dimensiones || !Number.isSafeInteger(dimensiones.rows) || dimensiones.rows < 1 || dimensiones.rows > 65535 ||
+      !Number.isSafeInteger(dimensiones.columns) || dimensiones.columns < 1 || dimensiones.columns > 65535 ||
+      !Number.isSafeInteger(dimensiones.xPixels) || dimensiones.xPixels < 0 || dimensiones.xPixels > 65535 ||
+      !Number.isSafeInteger(dimensiones.yPixels) || dimensiones.yPixels < 0 || dimensiones.yPixels > 65535) {
+    throw new RangeError("tamaño PTY inválido");
+  }
+  return ["preview", "--sesion", String(idSesion), "--pty-redimensionar",
+    fd + ":" + pid + ":" + dimensiones.rows + ":" + dimensiones.columns +
+      ":" + dimensiones.xPixels + ":" + dimensiones.yPixels];
+}
+
 // La vista previa clásica termina su instancia al publicar el modelo. El botón de terminal abre
 // una instancia Go/WASM persistente desde el mismo argv guardado por el hospedador y publica la PTY
 // que crea la actividad, sin inventar un descriptor desde JavaScript.
@@ -1530,6 +1559,9 @@ export function crearPreviaPanel({
   let colaEscriturasPTY = Promise.resolve();
   let temporizadorBufferPTY = 0;
   let bufferPTY = [];
+  let contextoMedicionPTY = null;
+  const temporizadoresRedimensionPTY = new Map();
+  const dimensionesPTYEnviadas = new Map();
   // el pointerdown que abrió el campo: el mismo evento sube al documento y no puede cerrarlo
   let ignorarCierreTexto = null;
   // el número del dex soltado: cada swap escribe su propio fichero en la zona de prueba para que
@@ -3705,6 +3737,9 @@ export function crearPreviaPanel({
     if (temporizadorBufferPTY) clearTimeout(temporizadorBufferPTY);
     temporizadorBufferPTY = 0;
     bufferPTY = [];
+    for (const temporizador of temporizadoresRedimensionPTY.values()) clearTimeout(temporizador);
+    temporizadoresRedimensionPTY.clear();
+    dimensionesPTYEnviadas.clear();
     permisosHelperSesion.clear();
     modeloDeClics = null;
     menuDesplegado = false;
@@ -5496,6 +5531,87 @@ export function crearPreviaPanel({
     }
   }
 
+  function redimensionarPTY(ui, terminal, dimensiones) {
+    const sesionEntrada = idSesion;
+    const identidad = terminal.pid + ":" + terminal.fd;
+    const clave = sesionEntrada + ":" + identidad;
+    const firma = [dimensiones.rows, dimensiones.columns, dimensiones.xPixels, dimensiones.yPixels].join(":");
+    if (dimensionesPTYEnviadas.get(clave) === firma) return Promise.resolve(false);
+    const restaurarFoco = document.activeElement === el(ui.entrada);
+    const operacion = colaEscriturasPTY.then(async () => {
+      if (apagado || idSesion !== sesionEntrada || terminalSeleccionadaPTY !== identidad) return false;
+      const resumen = resumenEjecucion(modeloActual());
+      const actual = resumen && resumen.terminales.find((candidato) =>
+        candidato.pid + ":" + candidato.fd === identidad);
+      const estado = el(ui.estado);
+      if (!actual || !actual.connected || !actual.running) return false;
+      if (actual.rows === dimensiones.rows && actual.columns === dimensiones.columns &&
+          actual.xPixels === dimensiones.xPixels && actual.yPixels === dimensiones.yPixels) {
+        dimensionesPTYEnviadas.set(clave, firma);
+        return false;
+      }
+      await hospedador.cwd(carpeta);
+      const respuesta = await hospedador.ejecutar(argvDeRedimensionarPTY(
+        sesionEntrada, actual.fd, actual.pid, dimensiones));
+      if (idSesion !== sesionEntrada || terminalSeleccionadaPTY !== identidad) return false;
+      recordarInstancias(respuesta);
+      const modelo = modeloDeSalida(respuesta && respuesta.consola);
+      if (!modelo || (respuesta && respuesta.codigo !== 0)) {
+        const motivo = String((respuesta && (respuesta.error || respuesta.consola)) || "").trim();
+        throw new Error(motivo || "el cambio de tamaño PTY no devolvió un modelo legible");
+      }
+      dimensionesPTYEnviadas.set(clave, firma);
+      modeloDeClics = modelo;
+      pintarVistaPrevia(modelo);
+      if (restaurarFoco) {
+        const entrada = el(ui.entrada);
+        if (entrada && document.activeElement !== entrada) entrada.focus({ preventScroll: true });
+      }
+      if (estado) estado.textContent = "PTY activa · PID " + actual.pid + " · " +
+        dimensiones.columns + " × " + dimensiones.rows;
+      return true;
+    });
+    colaEscriturasPTY = operacion.catch((error) => {
+      const estado = el(ui.estado);
+      if (estado) estado.textContent = "no se pudo redimensionar la PTY: " +
+        (error && error.message ? error.message : error);
+    });
+    return operacion;
+  }
+
+  function programarRedimensionTerminal(ui) {
+    const salida = el(ui.salida);
+    if (!salida || !salida.getClientRects().length || salida.closest("[hidden]")) return;
+    const resumen = resumenEjecucion(modeloActual());
+    const terminal = resumen && resumen.terminales.find((candidato) =>
+      candidato.pid + ":" + candidato.fd === terminalSeleccionadaPTY);
+    if (!terminal || !terminal.connected || !terminal.running) return;
+    const rect = salida.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
+    const estilo = getComputedStyle(salida);
+    if (!contextoMedicionPTY) contextoMedicionPTY = document.createElement("canvas").getContext("2d");
+    const contexto = contextoMedicionPTY;
+    if (contexto) contexto.font = estilo.font;
+    const anchoCaracter = contexto ? contexto.measureText("M").width : Number.parseFloat(estilo.fontSize) * 0.6;
+    const altoEstilo = Number.parseFloat(estilo.lineHeight);
+    const altoLinea = Number.isFinite(altoEstilo) ? altoEstilo : Number.parseFloat(estilo.fontSize) * 1.45;
+    const ancho = Math.max(0, salida.clientWidth - Number.parseFloat(estilo.paddingLeft || "0") -
+      Number.parseFloat(estilo.paddingRight || "0"));
+    const alto = Math.max(0, salida.clientHeight - Number.parseFloat(estilo.paddingTop || "0") -
+      Number.parseFloat(estilo.paddingBottom || "0"));
+    const dimensiones = dimensionarTerminalPTY(ancho, alto, anchoCaracter, altoLinea,
+      Number(window.devicePixelRatio) || 1);
+    const clave = idSesion + ":" + terminal.pid + ":" + terminal.fd;
+    const firma = [dimensiones.rows, dimensiones.columns, dimensiones.xPixels, dimensiones.yPixels].join(":");
+    if (dimensionesPTYEnviadas.get(clave) === firma) return;
+    const pendiente = temporizadoresRedimensionPTY.get(clave);
+    if (pendiente) clearTimeout(pendiente);
+    temporizadoresRedimensionPTY.set(clave, setTimeout(() => {
+      temporizadoresRedimensionPTY.delete(clave);
+      void redimensionarPTY(ui, terminal, dimensiones).catch(() => {});
+    }, 100));
+  }
+
   function textoDesdeEntradaPTY(entrada, ui) {
     const texto = entrada && entrada.value;
     if (!texto) return;
@@ -5569,7 +5685,13 @@ export function crearPreviaPanel({
       if (selector) selector.addEventListener("change", () => {
         terminalSeleccionadaPTY = selector.value;
         pintarTerminales(modeloActual());
+        programarRedimensionTerminal(ui);
       });
+      const salidaTerminal = el(ui.salida);
+      if (salidaTerminal && typeof ResizeObserver === "function") {
+        const observadorPTY = new ResizeObserver(() => programarRedimensionTerminal(ui));
+        observadorPTY.observe(salidaTerminal);
+      }
       if (iniciar) iniciar.addEventListener("click", async () => {
         const estado = el(ui.estado);
         if (pulsando || apagado) return;

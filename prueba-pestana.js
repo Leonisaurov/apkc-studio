@@ -7771,6 +7771,57 @@ async function conductor() {
           terminalWasm.entradaCaja.ancho > 0 && terminalWasm.entradaCaja.alto > 0,
         JSON.stringify(terminalWasm).slice(0, 520));
 
+      const termuxResize = await evaluar(`(async () => {
+        const salida = document.getElementById("previa-terminal-salida");
+        const estiloAnterior = salida && salida.getAttribute("style");
+        const panel = await import("/previa-panel.js");
+        const lectura = () => {
+          const estilo = getComputedStyle(salida);
+          const contexto = document.createElement("canvas").getContext("2d");
+          if (contexto) contexto.font = estilo.font;
+          const anchoCaracter = contexto ? contexto.measureText("M").width : parseFloat(estilo.fontSize) * 0.6;
+          const altoEstilo = parseFloat(estilo.lineHeight);
+          const altoLinea = Number.isFinite(altoEstilo) ? altoEstilo : parseFloat(estilo.fontSize) * 1.45;
+          const ancho = Math.max(0, salida.clientWidth - parseFloat(estilo.paddingLeft || "0") -
+            parseFloat(estilo.paddingRight || "0"));
+          const alto = Math.max(0, salida.clientHeight - parseFloat(estilo.paddingTop || "0") -
+            parseFloat(estilo.paddingBottom || "0"));
+          return panel.dimensionarTerminalPTY(ancho, alto, anchoCaracter, altoLinea,
+            Number(window.devicePixelRatio) || 1);
+        };
+        if (salida) {
+          salida.style.flex = "none";
+          salida.style.width = "460px";
+          salida.style.height = "220px";
+        }
+        const esperado = salida ? lectura() : null;
+        let actual = null;
+        for (let i = 0; esperado && i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          const vp = await import("/vista-previa.js");
+          const modelo = vp.modeloActual();
+          const terminales = modelo && modelo.ejecucion && modelo.ejecucion.terminales || [];
+          actual = terminales.find((x) => x.fd === ${terminalWasm.terminal ? terminalWasm.terminal.fd : -1} &&
+            x.pid === ${terminalWasm.terminal ? terminalWasm.terminal.pid : -1}) || null;
+          if (actual && actual.rows === esperado.rows && actual.columns === esperado.columns &&
+              actual.xPixels === esperado.xPixels && actual.yPixels === esperado.yPixels) break;
+        }
+        if (salida) {
+          if (estiloAnterior === null) salida.removeAttribute("style");
+          else salida.setAttribute("style", estiloAnterior);
+        }
+        return { esperado, actual: actual && { rows: actual.rows, columns: actual.columns,
+          xPixels: actual.xPixels, yPixels: actual.yPixels }, caja: salida && {
+          ancho: salida.clientWidth, alto: salida.clientHeight } };
+      })()`);
+      comprueba("cambiar el tamaño del panel Studio actualiza TIOCGWINSZ de la PTY Termux real",
+        termuxResize.esperado && termuxResize.actual &&
+          termuxResize.actual.rows === termuxResize.esperado.rows &&
+          termuxResize.actual.columns === termuxResize.esperado.columns &&
+          termuxResize.actual.xPixels === termuxResize.esperado.xPixels &&
+          termuxResize.actual.yPixels === termuxResize.esperado.yPixels,
+        JSON.stringify(termuxResize));
+
       let focoTerminal = { hit: false, activo: false, habilitado: false };
       if (terminalWasm.entradaCaja) {
         const { x, y, ancho, alto } = terminalWasm.entradaCaja;

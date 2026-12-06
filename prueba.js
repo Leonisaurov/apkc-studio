@@ -2735,6 +2735,20 @@ const argvPTY = previaPanel.argvDeEscrituraPTY("s1", 64, 1000, new TextEncoder()
 if (JSON.stringify(argvPTY) !== JSON.stringify([
   "preview", "--sesion", "s1", "--pty-escribir", "64:1000:cHdkDQ==",
 ])) mal("argvDeEscrituraPTY no conserva la identidad y los bytes codificados");
+const dimensionesPTY = previaPanel.dimensionarTerminalPTY(70, 50, 7, 14, 2);
+if (JSON.stringify(dimensionesPTY) !== JSON.stringify({ rows: 3, columns: 10, xPixels: 140, yPixels: 100 })) {
+  mal("dimensionarTerminalPTY no calcula filas, columnas y píxeles del área visible");
+}
+const argvTamanoPTY = previaPanel.argvDeRedimensionarPTY("s1", 64, 1000, {
+  rows: 31, columns: 97, xPixels: 776, yPixels: 496,
+});
+if (JSON.stringify(argvTamanoPTY) !== JSON.stringify([
+  "preview", "--sesion", "s1", "--pty-redimensionar", "64:1000:31:97:776:496",
+])) mal("argvDeRedimensionarPTY no transporta el tamaño winsize a Go");
+let rechazoTamanoPTY = false;
+try { previaPanel.argvDeRedimensionarPTY("s1", 64, 1000, { rows: 0, columns: 1, xPixels: 0, yPixels: 0 }); }
+catch (e) { rechazoTamanoPTY = true; }
+if (!rechazoTamanoPTY) mal("argvDeRedimensionarPTY aceptó cero filas");
 if (JSON.stringify(previaPanel.argvDeActivacionPTY("s1")) !==
     JSON.stringify(["preview", "--sesion", "s1"])) {
   mal("argvDeActivacionPTY no abre la sesión persistente sin repetir la apk");
