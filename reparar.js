@@ -1,4 +1,4 @@
-// Último recurso del usuario: descarta el service worker y todas las cachés del origen y recarga.
+// Último recurso del usuario: descarta solo el service worker y las cachés del alcance del editor.
 // No se ofrece en la barra principal: vive dentro de Tema → Reparar caché, tras un confirm.
 const boton = document.getElementById("reparar-cache");
 if (boton) {
@@ -6,10 +6,12 @@ if (boton) {
     if (!confirm("Se borrará la copia guardada de apkc studio y se recargará la página. ¿Continuar?")) return;
     boton.disabled = true;
     try {
-      const registro = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registro.map((r) => r.unregister()));
+      const alcance = new URL("./", location.href);
+      const prefijo = "apkc-studio-" + encodeURIComponent(alcance.pathname) + "-";
+      const registro = await navigator.serviceWorker.getRegistration(alcance.href);
+      if (registro?.scope === alcance.href) await registro.unregister();
       const claves = await caches.keys();
-      await Promise.all(claves.map((c) => caches.delete(c)));
+      await Promise.all(claves.filter((c) => c.startsWith(prefijo)).map((c) => caches.delete(c)));
       location.reload();
     } catch (e) {
       boton.disabled = false;

@@ -3,8 +3,9 @@
 // mismo origen, incluidas las que salen de la caché y la navegación inicial. Sin esas dos
 // cabeceras no hay crossOriginIsolated, no hay createSyncAccessHandle y el fs que exige Go no
 // arranca. index.html registra este worker y se recarga una vez cuando la página no está aislada.
-const VERSION = "apkc-studio-__APKC_VERSION__";
-const CACHE = VERSION;
+const ALCANCE = new URL(self.registration.scope);
+const PREFIJO_CACHE = "apkc-studio-" + encodeURIComponent(ALCANCE.pathname) + "-";
+const CACHE = PREFIJO_CACHE + "__APKC_VERSION__";
 
 const CABECERAS = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -163,14 +164,14 @@ self.addEventListener("install", (evento) => {
 self.addEventListener("activate", (evento) => {
   evento.waitUntil(
     caches.keys().then((claves) => {
-      // `caches.match` busca en TODAS las cachés, así que conservar la versión anterior da un
+      // Buscar en la versión anterior de este alcance da un
       // respaldo real si la instalación nueva se queda a medias o no hay red. Solo se guardan dos.
       const versiones = claves
-        .filter((k) => k.indexOf("apkc-studio-") === 0)
+        .filter((k) => k.startsWith(PREFIJO_CACHE))
         .sort(compararVersiones);
       const conservar = new Set([CACHE]);
       if (versiones.length > 1) conservar.add(versiones[versiones.length - 2]);
-      return Promise.all(claves.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
+      return Promise.all(versiones.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
     // `claim()` va dentro de waitUntil: hasta que resuelve, la página puede seguir sin
     // controlador aunque `navigator.serviceWorker.ready` ya haya resuelto. index.html espera el
     // `controllerchange` resultante antes de recargar; no recargar antes es lo que fija el aislamiento.
@@ -178,14 +179,27 @@ self.addEventListener("activate", (evento) => {
   );
 });
 
+// Limitar hasta las lecturas al scope: Cache Storage es compartido por origen.
+async function buscarCache(peticion) {
+  const claves = [CACHE, ...(await caches.keys())
+    .filter((k) => k !== CACHE && k.startsWith(PREFIJO_CACHE))
+    .sort(compararVersiones).reverse()];
+  for (const clave of claves) {
+    const respuesta = await caches.match(peticion, { cacheName: clave, ignoreSearch: true });
+    if (respuesta) return respuesta;
+  }
+  return undefined;
+}
+
 self.addEventListener("fetch", (evento) => {
   const peticion = evento.request;
   if (peticion.method !== "GET") return;
   const url = new URL(peticion.url);
-  if (url.origin !== self.location.origin) return;
-  if (SOLO_RED.some((patron) => patron.test(url.pathname))) return;
+  if (url.origin !== ALCANCE.origin || !url.pathname.startsWith(ALCANCE.pathname)) return;
+  const ruta = "/" + url.pathname.slice(ALCANCE.pathname.length);
+  if (SOLO_RED.some((patron) => patron.test(ruta))) return;
   // `?directo=` pide explícitamente la red: la copia cacheada puede estar truncada y un
-  // `caches.match(..., { ignoreSearch: true })` la devolvería aunque la URL lleve otra query.
+  // una consulta de caché con ignoreSearch la devolvería aunque la URL lleve otra query.
   if (url.searchParams.has("directo")) {
     evento.respondWith(fetch(peticion).then(conCabeceras));
     return;
@@ -207,15 +221,15 @@ self.addEventListener("fetch", (evento) => {
           }
           return conCabeceras(respuesta);
         })
-        .catch(() => caches.match(peticion, { ignoreSearch: true })
-          .then((cacheada) => cacheada || caches.match("./index.html"))
+        .catch(() => buscarCache(peticion)
+          .then((cacheada) => cacheada || buscarCache("./index.html"))
           .then((respuesta) => conCabeceras(respuesta)))
     );
     return;
   }
 
   evento.respondWith(
-    caches.match(peticion, { ignoreSearch: true }).then((cacheada) => {
+    buscarCache(peticion).then((cacheada) => {
       if (cacheada) return conCabeceras(cacheada);
       return fetch(peticion).then(async (respuesta) => {
         if (respuesta && respuesta.ok && await cacheable(respuesta, url.pathname)) {

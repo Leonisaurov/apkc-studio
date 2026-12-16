@@ -171,15 +171,23 @@ La carpeta `studio/` es el sitio: no hay build. `tools/sitio.sh` (en el repo `ap
 solo lo versionado, añade `apkc.wasm` y `wasm_exec.js` y comprueba COOP/COEP. Para que OPFS y el worker funcionen, el host
 tiene que mandar `Cross-Origin-Opener-Policy: same-origin` y
 `Cross-Origin-Embedder-Policy: require-corp`; `_headers` ya las declara para Netlify y Cloudflare
-Pages. **GitHub Pages no permite fijar cabeceras**, así que allí Inicio y el diagnóstico
-funcionan pero el Editor no arranca.
+Pages. En **GitHub Pages** la rama `github-pages-preview` empaqueta el editor y el compilador;
+el service worker recupera el aislamiento dentro de `/apkc-studio/` tras una recarga. La
+caché del editor queda separada por alcance, pero OPFS y el almacenamiento web se rigen por el
+origen: dos sitios de un mismo `usuario.github.io` no son una frontera de seguridad entre sí.
+
+Para publicar este paquete en ese proyecto: **Settings → Pages → Source: GitHub Actions**.
+Cada push a `github-pages-preview` comprueba el paquete y un arranque de Chromium bajo
+`/apkc-studio/`. Solo un push cuyo mensaje de commit incluya `[deploy-pages]` despliega a
+`https://leonisaurov.github.io/apkc-studio/`; si el entorno `github-pages` restringe ramas,
+debe admitir `github-pages-preview`. La versión previa no se descarga ni cambia de host.
+Pages no distribuye el jar de Google, claves, APKs, ni los recortes de pantalla de la
+vista previa. Para **compilar el APK**, importa tu propio `android.jar` desde **Compilar**.
 
 Además:
 
-- sirve `studio/` como **raíz del origen**: el worker pide `/apkc.wasm` y `/wasm_exec.js` con
-  ruta absoluta. Si publicas bajo `/studio/`, cambia esas dos rutas en `hospedador.js`.
-- copia `wasm_exec.js` desde `$(go env GOROOT)/lib/wasm/` junto a `index.html` y deja el
-  `apkc.wasm` construido en `/apkc.wasm`; ninguno de los dos se versiona.
+- coloca `apkc.wasm` y la copia fijada de `wasm_exec.js` junto a `index.html`;
+  ninguno se versiona y sus rutas relativas funcionan en raíz o bajo un subdirectorio.
 - el `android.jar` y los keystores no viajan con la página: salen del SDK local (mismo origen) o
   del selector de fichero, y el paquete oficial de Google es una navegación del usuario tras
   el acuse y la aceptación de los términos en el sitio de Google.

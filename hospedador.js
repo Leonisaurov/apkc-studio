@@ -124,7 +124,7 @@ async function hacerIniciar() {
 async function cargarWasmExec() {
   if (typeof globalThis.Go === "function") return;
   try {
-    await import("/wasm_exec.js");
+    await import("./wasm_exec.js");
   } catch (e) {
     errorWasmExec = "el import de /wasm_exec.js falló: " + String((e && e.message) || e);
     throw e;
@@ -303,7 +303,7 @@ async function ejecutar(argv, env, idSesion) {
     // se reconstruye el fichero con peticiones Range de 256 KB, medida que sí llega entera.
     let manifest = null;
     try {
-      const r = await fetch("/wasm-manifest.json");
+      const r = await fetch("./wasm-manifest.json");
       if (r.ok) manifest = await r.json();
     } catch (e) { /* sin manifiesto: solo se comprueba la cabecera wasm */ }
     const huella = async (bytes) => {
@@ -320,8 +320,8 @@ async function ejecutar(argv, env, idSesion) {
       }
       return true;
     };
-    // Una copia no íntegra se borra de TODAS las cachés, no solo de la activa: `caches.match`
-    // busca en todas y una versión anterior podría seguir sirviendo los mismos bytes malos.
+    // Una copia no íntegra se borra de las cachés de este alcance, no solo de la activa.
+    // Una versión anterior podría seguir sirviendo los mismos bytes malos.
     // En node no hay `caches`; el reintento directo sigue disponible aunque no haya borrado.
     const borrarCopia = async (ruta) => {
       if (typeof caches === "undefined" || !caches || typeof caches.keys !== "function") return;
@@ -330,7 +330,8 @@ async function ejecutar(argv, env, idSesion) {
           : (typeof location !== "undefined" ? location.href : null);
         if (!base) return;
         const objetivo = new URL(ruta, base).pathname;
-        const claves = await caches.keys();
+        const prefijo = "apkc-studio-" + encodeURIComponent(new URL("./", base).pathname) + "-";
+        const claves = (await caches.keys()).filter((c) => c.startsWith(prefijo));
         for (const clave of claves) {
           try {
             const c = await caches.open(clave);
@@ -408,8 +409,8 @@ async function ejecutar(argv, env, idSesion) {
     // Orden: copia normal, descarga COMPLETA forzando la red, reconstrucción por trozos; primero el
     // gz y después el sin comprimir. El mensaje final se conserva como último recurso.
     const caminos = [
-      { ruta: "/apkc.wasm.gz", comprimido: true, total: manifest && manifest.gzBytes },
-      { ruta: "/apkc.wasm", comprimido: false, total: manifest && manifest.bytes },
+      { ruta: "./apkc.wasm.gz", comprimido: true, total: manifest && manifest.gzBytes },
+      { ruta: "./apkc.wasm", comprimido: false, total: manifest && manifest.bytes },
     ];
     for (const camino of caminos) {
       if (await entero(camino.ruta, camino.comprimido)) break;

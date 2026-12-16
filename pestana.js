@@ -3632,7 +3632,7 @@ async function ponerJarDeUrl(url, sha256Esperado) {
 // la SDK no permite versionarla, pero sí leerla de una instalación oficial ya presente.
 async function traerJarDelSdk(silencioso) {
   try {
-    const n = await ponerJarDeUrl(JAR_SDK.url || "/android-jar", JAR_SDK.sha256 || "");
+    const n = await ponerJarDeUrl("." + (JAR_SDK.url || "/android-jar"), JAR_SDK.sha256 || "");
     nota(JAR_SDK.origen === "AOSP"
       ? "android.jar AOSP " + JAR_SDK.tag + " guardado en OPFS (" + n + " bytes)"
       : "android.jar del SDK local guardado en OPFS (" + n + " bytes)");
@@ -3659,7 +3659,7 @@ async function consultarJarDelSdk() {
     // publica (404 en desarrollo), se cae al /android-jar-info de siempre, sin hash.
     let conStub = false;
     try {
-      const respuesta = await fetch("/android-stub.json");
+      const respuesta = await fetch("./android-stub.json");
       if (respuesta.ok) {
         const info = await respuesta.json();
         JAR_SDK.disponible = true;
@@ -3679,7 +3679,7 @@ async function consultarJarDelSdk() {
       JAR_SDK.url = "/android-jar";
       JAR_SDK.origen = "SDK";
       JAR_SDK.tag = "";
-      const respuesta = await fetch("/android-jar-info");
+      const respuesta = await fetch("./android-jar-info");
       if (!respuesta.ok) throw new Error("HTTP " + respuesta.status);
       const info = await respuesta.json();
       JAR_SDK.disponible = !!info.disponible;
