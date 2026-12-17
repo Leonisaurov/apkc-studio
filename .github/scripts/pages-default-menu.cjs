@@ -65,12 +65,23 @@ const server=http.createServer((req,res)=>{
           ? Promise.resolve('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.CAMERA"/></manifest>')
           : leer(ruta,...args);
       });
-      await click(p.locator('#vista-permisos'));
+      const botonPermisos=p.locator('#vista-permisos');
+      await click(botonPermisos);
       const permisos=p.locator('#vista-permisos-dialogo');
       await permisos.waitFor();
       assert.equal(await permisos.locator('input[type=checkbox]').count(),0,
         'The external APK must not inherit permissions from the project manifest');
+      assert.equal(await botonPermisos.getAttribute('aria-expanded'),'true');
+      assert.equal(await botonPermisos.getAttribute('aria-controls'),'vista-permisos-dialogo');
+      await p.keyboard.press('Escape');
+      await permisos.waitFor({state:'hidden'});
+      await p.waitForFunction(()=>document.activeElement?.id==='vista-permisos' &&
+        document.activeElement.getAttribute('aria-expanded')==='false');
+      await click(botonPermisos);
+      await permisos.waitFor();
       await click(permisos.getByRole('button',{name:'Cerrar',exact:true}));
+      await permisos.waitFor({state:'hidden'});
+      await p.waitForFunction(()=>document.activeElement?.id==='vista-permisos');
       assert.equal(await p.evaluate(()=>PREVIA_PANEL.idSesion()),session);
       await click(menu);
       await lista.waitFor();

@@ -350,10 +350,12 @@ async function aplicarDesdeAjustes(documento, solicitud, conceder) {
     if (ajustes && ajustes.open) break;
     await esperar(25);
   }
-  const cajas = ajustes ? [...ajustes.querySelectorAll(".previa-permisos-caja")] : [];
+  if (!ajustes?.open) return false; // Las cajas de una apertura anterior no son una entrega.
+  const cajas = [...ajustes.querySelectorAll(".previa-permisos-caja")];
   let tocada = false;
   for (const caja of cajas) {
-    if (!solicitud.permisos.includes(nombreDeCaja(caja))) continue;
+    if (!ajustes.open) break;
+    if (!caja.isConnected || !ajustes.contains(caja) || !solicitud.permisos.includes(nombreDeCaja(caja))) continue;
     if (caja.checked !== conceder) caja.checked = conceder;
     caja.dispatchEvent(new Event("change", { bubbles: true }));
     tocada = true;

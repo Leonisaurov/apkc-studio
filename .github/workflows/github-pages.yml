@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 765dfea186236123a7e3b0bb5994774e1339644d
+          ref: 8addbd1f1dbc0d38a99ea4e3ea1a5efbc14fb08f
           path: emulator-ui
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -70,6 +70,10 @@ jobs:
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-menu-fixtures"
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
             node studio/.github/scripts/pages-default-menu.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-menu-fixtures/menu.apk" "$RUNNER_TEMP/studio-back-fixture/callback.apk"
+      - name: Verify Studio permission request fallback without stale controls
+        run: |
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
+            node studio/.github/scripts/pages-permissions-fallback.cjs "$RUNNER_TEMP/apkc-studio"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "${{ runner.temp }}/apkc-studio"

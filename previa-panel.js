@@ -47,7 +47,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
-import { mountEmulatorControls as montarControlCompartido, montarVisorAndroid } from "./shared-emulator.mjs";
+import { mountEmulatorControls as montarControlCompartido, montarVisorAndroid, montarDialogoPermisosAndroid } from "./shared-emulator.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
@@ -3124,9 +3124,6 @@ export function crearPreviaPanel({
       boton.className = "previa-control previa-permisos";
       boton.title = "Conceder o denegar los permisos que declara la apk";
       boton.setAttribute("aria-label", "Permisos de la apk");
-      boton.setAttribute("aria-haspopup", "dialog");
-      boton.setAttribute("aria-expanded", "false");
-      boton.setAttribute("aria-controls", superficie.permisos.dialogo);
       boton.innerHTML = htmlConfiable('<svg viewBox="0 0 24 24" aria-hidden="true">' +
         '<path d="M12 3l7 3v5c0 4.4-2.9 8.3-7 10-4.1-1.7-7-5.6-7-10V6l7-3z"/>' +
         '<path d="M9 12l2 2 4-4"/></svg><span class="texto-boton">Permisos</span>');
@@ -3169,42 +3166,39 @@ export function crearPreviaPanel({
       cerrar.type = "button";
       cerrar.className = "previa-control";
       cerrar.textContent = "Cerrar";
-      cerrar.addEventListener("click", () => dialogo.close());
       acciones.append(todos, ninguno, cerrar);
       dialogo.append(titular, lista, acciones);
-      dialogo.addEventListener("close", () => {
-        boton.setAttribute("aria-expanded", "false");
-        boton.focus();
+      const modal = montarDialogoPermisosAndroid(boton, dialogo, {
+        // La petición Android ya confirmada reutiliza este botón de ajustes.
+        soloConfiable: false,
+        primerFoco: () => dialogo.querySelector(".previa-permisos-caja"),
+        alError: () => mensajeEmulador("No se pudieron leer los permisos simulados."),
+        async preparar({ vigente }) {
+          // Cada apertura relee el manifiesto: una compilación o una apk soltada puede cambiarlo.
+          // La decisión se lee con la MISMA identidad que usó el arranque: si el diálogo calculase
+          // su propia clave con el paquete del modelo, una ficha con otro paquete mostraría casas
+          // denegadas y al conmutar escribiría una clave nueva que el lanzamiento nunca encontraría.
+          // Si todavía no se lanzó nada, se mide el SHA de la apk en pantalla y se completa con el
+          // paquete conocido. Sin hash legible no se fija identidad: antes se escribía
+          // `paquete|sin-hash`, una clave que compartían builds de contenido distinto.
+          if (!idPermisosApk) {
+            const modelo = modeloActual();
+            await fijarIdentidadDeApkActual(modelo && modelo.paquete);
+          }
+          const ruta = apkActual;
+          const sesion = idSesion;
+          const identidad = idPermisosApk;
+          const declarados = await declaracionesDeLaApk(ruta);
+          if (!vigente() || ruta !== apkActual || sesion !== idSesion || identidad !== idPermisosApk || dialogo.open) return false;
+          permisosDeclarados = declarados;
+          const decidido = decisionGuardada();
+          permisosConcedidos = new Set(
+            ((decidido && decidido.concedidos) || []).filter((p) => permisosDeclarados.includes(p)));
+          pintarPermisos(dialogo);
+          return true;
+        },
       });
-      boton.addEventListener("click", async (e) => {
-        e.preventDefault();
-        // Cada apertura relee el manifiesto: una compilación o una apk soltada puede cambiarlo.
-        // La decisión se lee con la MISMA identidad que usó el arranque: si el diálogo calculase
-        // su propia clave con el paquete del modelo, una ficha con otro paquete mostraría casas
-        // denegadas y al conmutar escribiría una clave nueva que el lanzamiento nunca encontraría.
-        // Si todavía no se lanzó nada, se mide el SHA de la apk en pantalla y se completa con el
-        // paquete conocido. Sin hash legible no se fija identidad: antes se escribía
-        // `paquete|sin-hash`, una clave que compartían builds de contenido distinto.
-        if (!idPermisosApk) {
-          const modelo = modeloActual();
-          await fijarIdentidadDeApkActual(modelo && modelo.paquete);
-        }
-        const ruta = apkActual;
-        const sesion = idSesion;
-        const identidad = idPermisosApk;
-        const declarados = await declaracionesDeLaApk(ruta);
-        if (ruta !== apkActual || sesion !== idSesion || identidad !== idPermisosApk || dialogo.open) return;
-        permisosDeclarados = declarados;
-        const decidido = decisionGuardada();
-        permisosConcedidos = new Set(
-          ((decidido && decidido.concedidos) || []).filter((p) => permisosDeclarados.includes(p)));
-        pintarPermisos(dialogo);
-        if (typeof dialogo.showModal === "function") dialogo.showModal();
-        else { dialogo.hidden = false; dialogo.setAttribute("open", ""); }
-        boton.setAttribute("aria-expanded", "true");
-        const primera = dialogo.querySelector(".previa-permisos-caja");
-        if (primera) primera.focus();
-      });
+      cerrar.addEventListener("click", modal.cerrar);
 
       barra.appendChild(boton);
       document.body.appendChild(dialogo);
