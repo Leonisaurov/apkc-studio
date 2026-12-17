@@ -1,0 +1,82 @@
+// Opt-in adapter: el controlador compartido nunca recibe el Worker, el
+// almacenamiento de Studio ni una concesión que pueda reutilizar.
+const aperturasRechazadas = new Set([
+  "epoca-obsoleta", "sesion-ocupada", "apertura-invalida", "apk-rechazada", "sesion-no-lista",
+]);
+
+export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
+  if (typeof enviar !== "function" || typeof modeloDeSalida !== "function")
+    throw new TypeError("Falta el transporte de Studio o el lector Android.");
+  const sesiones = new Map();
+
+  async function rpc(tipo, datos = {}) {
+    const respuesta = await enviar({tipo, ...datos});
+    if (respuesta?.tipo !== "android-sesion-v1")
+      throw Error("El hospedador no confirmó el protocolo Android v1.");
+    return respuesta;
+  }
+  const error = r => Error("El hospedador rechazó la sesión Android: " + (r?.motivo || "respuesta-invalida"));
+  function modelo(r) {
+    if (r?.ok !== true || r.codigo !== 0) throw error(r);
+    const m = modeloDeSalida(r.consola);
+    if (!m?.paquete || !m?.actividad) throw Error("El hospedador no devolvió una actividad Android.");
+    return m;
+  }
+
+  return Object.freeze({
+    async abrir({sesion, referencia, signal}) {
+      signal.throwIfAborted();
+      if (typeof sesion !== "string" || sesiones.has(sesion))
+        throw Error("Sesión inválida o ya reservada.");
+      const f = {lease: null, cierre: null, enviada: false, rechazada: false};
+      sesiones.set(sesion, f);
+      f.apertura = (async () => {
+        const c = await rpc("android-sesion-capacidad");
+        if (c.ok !== true || c.version !== 1 || typeof c.epoca !== "string" || !c.epoca) throw error(c);
+        signal.throwIfAborted();
+        f.enviada = true;
+        // Aunque la vista cierre, esperamos la respuesta de apertura: solo el
+        // Worker conoce la concesión exacta que hay que devolver.
+        const r = await rpc("android-sesion-abrir", {epoca: c.epoca, sesion, apk: referencia?.ruta});
+        const l = r.lease;
+        if (r.ok === true && l?.epoca === c.epoca && l?.sesion === sesion &&
+            Number.isSafeInteger(l.instancia) && l.instancia > 0) {
+          f.lease = Object.freeze({epoca: c.epoca, sesion, instancia: l.instancia});
+        } else if (r.ok === false && aperturasRechazadas.has(r.motivo)) {
+          f.rechazada = true;
+        } else {
+          throw error(r);
+        }
+        return modelo(r);
+      })();
+      return f.apertura;
+    },
+
+    async orden({sesion, accion, datos, signal}) {
+      signal.throwIfAborted();
+      const f = sesiones.get(sesion);
+      if (!f?.lease || f.cierre) throw Error("La sesión Android ya no está activa.");
+      const peticion = {lease: f.lease, accion};
+      if (accion === "pulsar") peticion.vista = datos?.vista;
+      else if (accion !== "atras" && accion !== "modelo") throw TypeError("Acción Android no admitida por Studio.");
+      return modelo(await rpc("android-sesion-orden", peticion));
+    },
+
+    async cerrar({sesion}) {
+      const f = sesiones.get(sesion);
+      if (!f) return;
+      if (!f.cierre) f.cierre = (async () => {
+        try { await f.apertura; } catch { /* Una apertura sin modelo puede haber concedido la sesión. */ }
+        if (f.lease) {
+          const r = await rpc("android-sesion-cerrar", {lease: f.lease});
+          if (!(r.ok === true && r.cerrada === true) && !(r.ok === false && r.motivo === "sesion-obsoleta"))
+            throw error(r);
+        } else if (f.enviada && !f.rechazada) {
+          throw Error("No se pudo comprobar el cierre de la sesión Android.");
+        }
+        sesiones.delete(sesion);
+      })();
+      return f.cierre;
+    },
+  });
+}
