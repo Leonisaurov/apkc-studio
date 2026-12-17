@@ -1094,7 +1094,7 @@ const RUTA_DEX_SOLTADO = "/previa-soltada/intercambio-";
 const CANVAS_SOLTABLES = ["previa-vivo-canvas", "previa-lateral-canvas", "vista-previa"];
 // El aviso de que se puede soltar un apk: va en el `title` del canvas, que no ocupa sitio y sirve
 // también de tooltip. `detalleEmulador` lo conserva al reescribir el título con el modelo.
-const PISTA_SOLTAR_APK = "Suelta un .apk (o un .dex para intercambiar un método) aquí";
+const PISTA_SOLTAR_APK = "Suelta un .apk (o un .dex para aplicar sus cambios de código) aquí";
 
 // El progreso de un apk soltado: una barra indeterminada dentro del marco del teléfono, con el
 // texto de la carga, en las tres superficies. Los ids están en index.html y se documentan en
@@ -2767,6 +2767,32 @@ export function crearPreviaPanel({
   // viaja como tercer argumento y se manda en la misma orden para que `main.xml` cambie sin
   // reiniciar; si no llega (quien llama desde la prueba con solo el dex) el swap sigue siendo
   // solo de código, que es el contrato antiguo.
+  function fichaMetodoExacto(anterior) {
+    const paquete = modeloActual()?.paquete;
+    if (apagado || !sesionViva() || !paquete || instanciasSesion < 1 ||
+        apkActual !== "build/app.apk" || origenPrevia !== "build" || !esBuildDelProyecto?.(idSesion)) return null;
+    const ficha = { sesion:idSesion, instancia:instanciasSesion, paquete };
+    return anterior && Object.keys(ficha).some(k => ficha[k] !== anterior[k]) ? null : ficha;
+  }
+
+  async function aplicarMetodoExacto(ficha, firma, datos, vigente) {
+    if (pulsando || !vigente() || !fichaMetodoExacto(ficha)) return { error:"La sesión propia ya no está disponible." };
+    pulsando = true;
+    try {
+      const r = await hospedador.metodoExactoProyecto(ficha, firma, datos);
+      if (!vigente() || !fichaMetodoExacto(ficha)) return { error:"La sesión cambió." };
+      const modelo = modeloDeSalida(r?.consola);
+      if (r?.codigo !== 0 || r.instanciasSesion !== ficha.instancia || modelo?.paquete !== ficha.paquete)
+        return { error:modelo?.ejecucion?.error || r?.error || "El emulador no confirmó el cambio." };
+      modeloDeClics = modelo;
+      pintarVistaPrevia(modelo);
+      return { ok:true };
+    } finally {
+      pulsando = false;
+      bombeoReloj.arrancar();
+    }
+  }
+
   async function intercambiarDelBuild(bytes, firma, apkBytes) {
     const nombre = "build/app.apk";
     registrarSwap("intercambio automático desde " + nombre + ": " + String(firma || ""), "aviso");
@@ -2807,7 +2833,7 @@ export function crearPreviaPanel({
       caja.title = "Descriptor de la clase y, si es un método, /metodo(proto). Sin /metodo se " +
         "cambian todos los métodos que el dex declare para esa clase.";
       const rotulo = document.createElement("span");
-      rotulo.textContent = "swap";
+      rotulo.textContent = "referencia DEX";
       const campo = document.createElement("input");
       campo.id = superficie.intercambio.firma;
       campo.type = "text";
@@ -2817,7 +2843,7 @@ export function crearPreviaPanel({
       // el ancho del CSS de `.previa-control-campo input` es para los números de pantalla: una
       // firma no cabe, y el ancho es de esta pieza, no del tema
       campo.style.width = "15em";
-      campo.setAttribute("aria-label", "Clase y método a intercambiar (clase/metodo(proto))");
+      campo.setAttribute("aria-label", "Firma de referencia del delta DEX");
       caja.appendChild(rotulo);
       caja.appendChild(campo);
       avanzado.appendChild(caja);
@@ -2826,9 +2852,9 @@ export function crearPreviaPanel({
       boton.id = superficie.intercambio.boton;
       boton.type = "button";
       boton.className = "previa-control";
-      boton.textContent = "Intercambiar…";
-      boton.title = "Elegir un .dex y sustituir ese método en la sesión viva, sin reiniciar el emulador";
-      boton.setAttribute("aria-label", "Intercambiar un método con un fichero .dex");
+      boton.textContent = "Aplicar cambios del DEX…";
+      boton.title = "Aplicar el delta completo del DEX en la sesión viva";
+      boton.setAttribute("aria-label", "Aplicar cambios del DEX en la sesión");
       const fichero = document.createElement("input");
       fichero.id = superficie.intercambio.fichero;
       fichero.type = "file";
@@ -7479,7 +7505,7 @@ export function crearPreviaPanel({
     deshacerDiseno,
     rehacerDiseno,
     // el modo cómodo: el dex del build entra en el guion vivo con la firma que manda la pestaña
-    intercambiarDelBuild,
+    intercambiarDelBuild, fichaMetodoExacto, aplicarMetodoExacto,
     intercambiarRecursosDelBuild,
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
     modeloVivo: () => modeloVivo,

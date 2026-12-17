@@ -84,6 +84,7 @@ const hospedador = (() => {
   };
   // cualquier mensaje del worker es una señal de vida: reinicia el vigilante de lo que siga pendiente
   const senalDeVida = () => { for (const id of pendientes.keys()) vigilar(id); };
+  const identidadWorker = () => worker;
   const asegurar = () => {
     if (worker) return worker;
     worker = new Worker(urlConfiable("hospedador.js"), { type: "module" });   // module: el hospedador importa su fs con import
@@ -207,6 +208,11 @@ const hospedador = (() => {
     rango: async (ruta, desde, largo) => { await bajarRaiz(); return pedir({ tipo: "rango", ruta, desde, largo }); },
     escribir: async (ruta, datos) => { await bajarRaiz(); return pedir({ tipo: "montar", ruta, datos }); },
     ejecutar: async (argv, env) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env }); },
+    identidadWorker,
+    previewBuildPropio: (sha, token) => pedir({ tipo:"preview-build-propio", sha, token }),
+    metodoExactoProyecto: (ficha, firma, datos) => pedir({ tipo:"metodo-exacto-proyecto",
+      sesion:ficha.sesion, instancia:ficha.instancia, paquete:ficha.paquete,
+      token:ficha.token, sha:ficha.sha, firma, datos }),
     limpiar: async (ruta) => { await bajarRaiz(); return pedir({ tipo: "limpiar", ruta }); },
     refrescar: async (ruta) => { await bajarRaiz(); return pedir({ tipo: "refrescar", ruta }); },
     renombrar: async (de, a) => { await bajarRaiz(); return pedir({ tipo: "renombrar", de, a }); },
@@ -883,6 +889,7 @@ async function importarProyecto(archivo) {
       const previo = await copiaDelProyecto();
       let resultado = null;
       await conBloqueo(async () => {
+        revocarArtefactoProyecto();
         resultado = await reemplazarProyecto({
           // entran también las carpetas: `escribirEntradas` las recrea, y sin ellas un
           // directorio vacío del zip desaparecería al reemplazar `/proyecto`
@@ -1834,7 +1841,7 @@ async function quitarDocumentosBajo(ruta) {
 
 // crear un proyecto borra /proyecto: las pestañas viejas no pueden quedar apuntando a la nada
 function limpiarEstadoEditor() {
-  artefactoVivo = null;
+  revocarArtefactoProyecto();
   Historial.limpiar(VENTANA).catch((e) => falloSilencioso("limpiar el historial al crear proyecto", e));
   DOCUMENTOS.lista = [];
   DOCUMENTOS.activa = null;
@@ -3908,7 +3915,7 @@ async function decirEstadoDepuracion() {
 // todos los que el dex declare para esa clase y conserva el estado de la sesión. El Contador, sin
 // embargo, pone el `onClick` en una clase anónima: intercambiar solo la exterior deja el clic con
 // el cuerpo viejo, así que la firma tiene que ser la del listener anónimo. Si el usuario escribe
-// `clase/metodo(proto)` en el campo, esa firma gana y se intercambia solo ese método.
+// `clase/metodo(proto)` en el campo, esa firma gana como referencia del delta masivo; no delimita los cuerpos modificados.
 
 // El descriptor de una clase vive en la tabla de cadenas del dex como texto ASCII. Se busca byte
 // a byte, sin parsear el dex: solo se pregunta si está o no está el nombre que ya se derivó.
@@ -4016,6 +4023,76 @@ function firmaDeHotswap() {
 // completo se devuelve junto al dex: la misma orden debe entregar los recursos nuevos para que
 // un cambio en `res/layout/main.xml` repinte la interfaz sin reiniciar la sesión.
 let artefactoVivo = null;
+let metodoExactoOcupado = false, autorizaMetodoExacto = false;
+const CLAVE_GENERACION_PROYECTO = "apkc-studio:generacion-proyecto-v1";
+function generacionProyectoExacto() {
+  try { return localStorage.getItem(CLAVE_GENERACION_PROYECTO) || "inicial"; }
+  catch { return null; }
+}
+function revocarArtefactoProyecto() {
+  artefactoVivo = null;
+  try { localStorage.setItem(CLAVE_GENERACION_PROYECTO, crypto.randomUUID()); }
+  catch { /* sin almacenamiento local no se arma el modo exacto */ }
+}
+async function huellaBytes(bytes) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+}
+function huellaManifiesto(huella) {
+  return huella?.split("|").find(x => x.startsWith("AndroidManifest.xml:")) || "";
+}
+
+async function compilarMetodoExacto(e) {
+  if (!e.isTrusted || metodoExactoOcupado) return;
+  const firmado = document.getElementById("metodo-exacto-firma").value.trim();
+  const propio = document.getElementById("metodo-exacto-propio");
+  const salida = document.getElementById("metodo-exacto-estado");
+  const origen = artefactoVivo;
+  const ficha = PREVIA_PANEL.fichaMetodoExacto();
+  if (!propio.checked || !autorizaMetodoExacto || !origen?.token || !origen.sha || !ficha || origen.sesion !== ficha.sesion ||
+      origen.paquete !== ficha.paquete || !origen.generacion || !navigator.locks?.request) {
+    salida.textContent = "Abre e interactúa con el build de tu proyecto y confirma que es propio.";
+    return;
+  }
+  if (!firmado.startsWith("L" + ficha.paquete.replaceAll(".", "/") + "/") ||
+      !/^L[^;]+;\/[^(/]+\([^)]*\).+$/.test(firmado)) {
+    salida.textContent = "Escribe la firma DEX completa de un método de esta app.";
+    return;
+  }
+  propio.checked = autorizaMetodoExacto = false;
+  const worker = hospedador.identidadWorker();
+  const vigente = () => artefactoVivo === origen && !!worker && hospedador.identidadWorker() === worker &&
+    generacionProyectoExacto() === origen.generacion && PREVIA_PANEL.fichaMetodoExacto(ficha);
+  metodoExactoOcupado = true;
+  e.currentTarget.disabled = true;
+  const boton = e.currentTarget;
+  try {
+    const p = plataformaSdk;
+    salida.textContent = "Compilando solo para preparar el método…";
+    if (!await asegurarJarDelProyecto(p) || !vigente()) throw Error("Falta el SDK o cambió la sesión.");
+    const k = await asegurarDebugKeystore();
+    if (!k || !vigente()) throw Error("Falta la clave de debug o cambió la sesión.");
+    const r = await compilarCon(k, "debug", { metodoExacto:vigente }, p);
+    if (!r || r.codigo !== 0 || !r.buildExacto) throw Error("No se obtuvo un DEX de esta compilación.");
+    const { dex, entradas } = r.buildExacto, huella = await huellaCodigoYManifiesto(entradas);
+    if (!vigente()) throw Error("Cambió el proyecto o la sesión durante la compilación.");
+    if (!huellaManifiesto(huella) || huellaManifiesto(huella) !== huellaManifiesto(origen.huella))
+      throw Error("El manifiesto de esta compilación no coincide con el de la app abierta.");
+    if (!dex?.length || dex.length > 2 * 1024 * 1024 ||
+        entradas.some(e => !e.dir && /^classes[0-9]+\.dex$/.test(e.ruta)))
+      throw Error("Esta función requiere una compilación con un solo DEX de hasta 2 MiB.");
+    const aplicar = await PREVIA_PANEL.aplicarMetodoExacto({ ...ficha, token:origen.token, sha:origen.sha },
+      firmado, Uint8Array.from(dex).buffer, vigente);
+    if (!aplicar?.ok) throw Error(aplicar?.error || "No cambió el método.");
+    salida.textContent = "Solo se cambió este método en la sesión. Solo se actualizó la salida normal build/app.apk; no se sustituyó el APK abierto.";
+  } catch (e) {
+    salida.textContent = "No se cambió el método: " + e.message;
+  } finally {
+    metodoExactoOcupado = false;
+    boton.disabled = false;
+  }
+}
+
 
 async function huellaCodigoYManifiesto(entradas) {
   const archivos = entradas.filter(e => !e.dir && /^(classes(?:[0-9]+)?\.dex|AndroidManifest\.xml)$/.test(e.ruta));
@@ -4108,7 +4185,6 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
     if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
-    await hospedador.cwd(PROYECTO);
     const argv = ["build"];
     if (inc) argv.push("--inc");
     argv.push("--linker", "go", "--compiler", "go",
@@ -4116,7 +4192,19 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
       "--v4=" + (v4 ? "true" : "false"));
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
-    const r = await correr(argv, { build: tipo });
+    const r = await conBloqueo(async () => {
+      if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
+      await hospedador.cwd(PROYECTO);
+      if (!opciones.metodoExacto) {
+        const r = await correr(argv, { build: tipo });
+        return r;
+      }
+      const respuesta = await correr(argv, { build: tipo, recordar:false });
+      if (respuesta?.codigo === 0 && opciones.metodoExacto())
+        respuesta.buildExacto = await dexDelUltimoBuild();
+      return respuesta;
+    });
+    if (opciones.metodoExacto) return r;
     // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
     // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
     // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
@@ -4172,7 +4260,12 @@ async function previsualizarLoCompilado() {
       return null;
     }
     await hospedador.cwd(PROYECTO);
-    const r = await hospedador.ejecutar(["preview", "build/app.apk"]);
+    const generacion = generacionProyectoExacto();
+    const valido = generacion && navigator.locks?.request && crypto.subtle && crypto.randomUUID;
+    const sha = valido ? await huellaBytes(apk) : null, token = valido ? crypto.randomUUID() : null;
+    const r = sha && token
+      ? await hospedador.previewBuildPropio(sha, token)
+      : await hospedador.ejecutar(["preview", "build/app.apk"]);
     const modelo = modeloDeSalida(r && r.consola);
     if (!modelo) {
       const lineas = String((r && (r.error || r.consola)) || "").trim().split("\n").filter(Boolean);
@@ -4183,7 +4276,8 @@ async function previsualizarLoCompilado() {
     let huella = null;
     try { huella = await huellaCodigoYManifiesto(await leerZip(apk)); } catch (e) { /* la vista no depende de la huella */ }
     const pintado = pintarVistaPrevia(modelo);
-    artefactoVivo = huella && pintado ? { sesion: PREVIA_PANEL.idSesion(), huella } : null;
+    artefactoVivo = huella && pintado && generacionProyectoExacto() === generacion
+      ? { sesion:PREVIA_PANEL.idSesion(), huella, sha, token, paquete:modelo.paquete, generacion } : null;
     return pintado;
   } catch (e) {
     mensajeVistaPrevia("no se pudo leer la vista previa: " + (e && e.message ? e.message : e));
@@ -4557,6 +4651,11 @@ if (typeof document !== "undefined") {
     en("usar-android-jar", async () => { await usarJarElegido(); });
     en("traer-android-jar", () => traerJarDelSdk(false));
     en("compilar-debug", compilarDebug);
+    document.getElementById("metodo-exacto-propio")?.addEventListener("change", e => {
+      if (e.isTrusted) autorizaMetodoExacto = e.currentTarget.checked;
+      else e.currentTarget.checked = autorizaMetodoExacto;
+    });
+    document.getElementById("metodo-exacto-aplicar")?.addEventListener("click", compilarMetodoExacto);
     en("compilar-apk", compilarDelTodo);
     const casillaHotswap = document.getElementById("hotswap-compilar");
     if (casillaHotswap) casillaHotswap.addEventListener("change", () => {

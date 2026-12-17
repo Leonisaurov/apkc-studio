@@ -1087,11 +1087,11 @@
                 <p class="nota" id="estado-verificacion">sin verificar todavía</p>
 
                 <div class="panel-form" id="hotswap-controles">
-                  <label><input type="checkbox" id="hotswap-compilar"> compilar e intercambiar en caliente</label>
-                  <label>firma a intercambiar <input type="text" id="hotswap-firma" class="ruta" autocomplete="off" spellcheck="false" placeholder="se deriva del .java activo; p. ej. Lcom/hola/Saludo;/metodo()I"></label>
+                  <label><input type="checkbox" id="hotswap-compilar"> aplicar todos los cambios del build sin reiniciar</label>
+                  <label>firma de referencia <input type="text" id="hotswap-firma" class="ruta" autocomplete="off" spellcheck="false" placeholder="se deriva del .java activo; p. ej. Lcom/hola/Saludo;/metodo()I"></label>
                   <p class="nota" id="hotswap-ayuda">Con un layout abierto y la firma vacía, aplica sus
                     recursos al emulador sin reiniciar si el código y el manifiesto siguen iguales.
-                    Para intercambiar un método, abre su Java o escribe su firma.
+                    En Java, la firma orienta el delta; esta opción aplica todos los cambios de código y puede actualizar recursos.
                     La primera compilación inicia el emulador.</p>
                 </div>
 
@@ -1148,6 +1148,15 @@
                   </div>
                 </details>
 
+                <details id="metodo-exacto">
+                  <summary>Cambiar solo este método</summary>
+                  <div class="panel-form">
+                    <label>Firma DEX exacta <input id="metodo-exacto-firma" type="text" maxlength="1600" autocomplete="off" spellcheck="false" placeholder="Lmi/app/Clase;/metodo()V"></label>
+                    <label><input id="metodo-exacto-propio" type="checkbox"> Es mi proyecto y quiero cambiar solo ese método</label>
+                    <button id="metodo-exacto-aplicar" type="button">Compilar y cambiar solo este método</button>
+                    <p class="nota" id="metodo-exacto-estado" role="status">Solo para el build de tu proyecto ya abierto. Compila a build/app.apk, pero no reemplaza el APK abierto ni sus recursos.</p>
+                  </div>
+                </details>
                 <details id="detalle-avanzado">
                   <summary>Opciones avanzadas</summary>
                   <p class="nota">Esta versión permite compilar con API 34 o 35. Puedes ajustar la API objetivo
@@ -1156,7 +1165,7 @@
                   <label><input type="checkbox" id="inc-compilar" checked> compilación incremental (<code>--inc</code>)</label>
                   <p class="nota">Reutiliza las cachés del build anterior; destildarlo fuerza una compilación completa.</p>
                   <p class="nota">Para intercambiar en caliente sin elegir un <code>.dex</code>, marca
-                    «compilar e intercambiar en caliente» junto a los botones de compilación.</p>
+                    «aplicar todos los cambios del build sin reiniciar» junto a los botones de compilación.</p>
                 </details>
               </div>
 

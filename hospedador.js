@@ -38,7 +38,8 @@ let sesion = null;            // { id, go, corriendo, codigo }
 let ordenes = [];             // órdenes nuevas para el bucle Go, una por invocación
 const finOrdenes = new Map(); // id de orden → { resuelve }; lo llena `ejecutar`, lo vacía `fin-orden`
 let siguienteOrden = 0;
-let ultimoPreview = null;     // argv del `preview` que abrió la sesión: de aquí sale la apk
+let ultimoPreview = null;
+let reciboBuild = null;     // argv del `preview` que abrió la sesión: de aquí sale la apk
 let localeArranque = "";      // idioma de ese arranque: viaja a la sesión por APKC_SESION_LOCALE
 let ocupado = false;
 let cola = [];
@@ -198,6 +199,13 @@ function fallarOrdenes(motivo) {
 
 // Arranca la sesión si no hay una con este id, encola la orden nueva y espera su `fin-orden`.
 // El apk NO viaja en la orden: sale del `preview` anterior que guardó `ultimoPreview`.
+async function huellaBuildActual() {
+  const bytes = await sistema.extraer("/proyecto/build/app.apk");
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 128 * 1024 * 1024) return "";
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function usarSesion(id, argv) {
   const i = argv.indexOf("--sesion");
   const orden = { id: ++siguienteOrden, argv: argv.slice(i + 2) };
@@ -210,6 +218,10 @@ async function usarSesion(id, argv) {
       ordenes.length = 0;
       throw new Error("la sesión necesita un preview anterior con la apk: abre una apk o compila primero");
     }
+    // La ruta del build se reutiliza entre compilaciones. Un recibo de la vista
+    // inicial no autoriza una sesión nacida posteriormente de otros bytes.
+    const candidato = reciboBuild, proyecto = candidato &&
+      await huellaBuildActual().catch(() => "") === candidato.sha ? candidato : null;
     const go = new Go();
     // El locale viaja en el entorno, no como bandera: `preview --sesion` solo registra `-sesion` y
     // un `--locale` repetido en el argv de arranque haría fallar su FlagSet. La sesión lo lee una
@@ -242,7 +254,7 @@ async function usarSesion(id, argv) {
       siguiente: () => (ordenes.length ? JSON.stringify(ordenes.shift()) : ""),
     };
     anunciarNucleo(true);
-    const viva = { id, go, corriendo: null, codigo: null };
+    const viva = { id, go, corriendo: null, codigo: null, proyecto };
     sesion = viva;
     viva.corriendo = go.run(instance).then(
       () => {
@@ -294,6 +306,7 @@ async function ejecutar(argv, env, idSesion) {
     // cerrar aquí convertiría cada clic en un arranque nuevo y el timeline volvería a empezar.
     if (sesion) await cerrarSesion();
     ultimoPreview = argv.slice();
+    reciboBuild = null;
     localeArranque = argumentoDe(argv, "--locale") || "";
   }
 
@@ -637,6 +650,36 @@ self.onmessage = async (evento) => {
       // instancia SIN reiniciar el contador, así que pasa de 1 a 2 (el caso negativo a rechazar).
       const cerrada = await cerrarSesion({ forzar: true });
       return void postMessage({ id: m.id, tipo: "instancia-forzada", cerrada, instanciasWasm, instanciasSesion });
+    }
+    if (m.tipo === "preview-build-propio") {
+      const r = await enCola(async () => {
+        if (typeof m.sha !== "string" || !/^[a-f0-9]{64}$/.test(m.sha) ||
+            typeof m.token !== "string" || !/^[a-f0-9-]{36}$/.test(m.token) ||
+            await huellaBuildActual().catch(() => "") !== m.sha)
+          return { ok:false, error:"El build local cambió antes de abrirlo." };
+        const respuesta = await ejecutar(["preview", "/proyecto/build/app.apk"], undefined, null);
+        if (respuesta.codigo === 0) reciboBuild = { sha:m.sha, token:m.token };
+        return respuesta;
+      });
+      return void postMessage({ id:m.id, tipo:"terminado", ...r });
+    }
+    if (m.tipo === "metodo-exacto-proyecto") {
+      const r = await enCola(async () => {
+        if (!sesion?.proyecto || sesion.id !== m.sesion || instanciasSesion !== m.instancia ||
+            sesion.proyecto.token !== m.token || sesion.proyecto.sha !== m.sha)
+          return { ok:false, error:"La sesión viva ya no corresponde a este build propio." };
+        if (typeof m.paquete !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.]{0,255}$/.test(m.paquete) ||
+            typeof m.firma !== "string" || !m.firma.length || m.firma.length > 1600 ||
+            !(m.datos instanceof ArrayBuffer) || !m.datos.byteLength || m.datos.byteLength > 2 * 1024 * 1024)
+          return { ok:false, error:"La firma o el DEX del build no es compatible." };
+        const bytes = new Uint8Array(m.datos), trozos = [];
+        for (let i = 0; i < bytes.length; i += 8192)
+          trozos.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+        sistema.consola.volcar();
+        return usarSesion(sesion.id, ["preview", "--sesion", sesion.id,
+          "--intercambiar-metodo-v1", m.paquete + ":" + m.firma, btoa(trozos.join(""))]);
+      });
+      return void postMessage({ id:m.id, tipo:"terminado", ...r });
     }
     if (m.tipo === "ejecutar") {
       const idSesion = argumentoDe(m.argv, "--sesion");
