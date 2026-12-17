@@ -4,6 +4,7 @@ const http=require("node:http"), {createHash}=require("node:crypto"), {chromium}
 const [siteArg,jarOwn,jar34,api="33"]=process.argv.slice(2);
 const site=fs.realpathSync(siteArg), prefix="/apkc-studio/";
 const hashes={
+  27:"1e35fd411b9c4fee48e1da540b15e778ae496353988e1ad9d9f38b3f9145c01d",
   28:"27fdb37bd664ed49be8227fb532045f1f3465fd97649eb703a6bae4eb9d41c31",
   29:"c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943",
   30:"c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4",
@@ -63,7 +64,7 @@ function compilacion(axml){
     await p.goto(origin);
     await p.waitForFunction(()=>window.crossOriginIsolated&&!!document.querySelector("#api-version")?.value&&!!navigator.serviceWorker.controller);
     const options=await p.locator("#api-version option").evaluateAll(os=>os.filter(o=>!o.disabled).map(o=>o.value));
-    assert.deepEqual(options,["28","29","30","33","34","35"]);
+    assert.deepEqual(options,["27","28","29","30","33","34","35"]);
     const seleccionar=api=>p.locator("#api-version").selectOption(api);
     const dialogo=async()=>{
       await p.evaluate(async()=>{const m=await import("./pestana.js"); m.mostrarPanel("compilar");document.querySelector("#detalle-sdk").open=true;});
@@ -91,6 +92,10 @@ function compilacion(axml){
     assert.equal(await importar(jar34),true);
     await seleccionar(api);
     assert.deepEqual(await dialogo(),{open:true,google:false,focus:"sdk-elegir-archivo",href:null,fuentes:true});
+    if(api==="27"){
+      assert.match(await p.locator("#sdk-aosp-estado").textContent(),/API 27 parcial/);
+      assert.match(await p.locator("#sdk-aosp-fuentes a").getAttribute("href"),/d6b7162b/);
+    }
     if(api==="28"){
       assert.match(await p.locator("#sdk-aosp-estado").textContent(),/API 28 parcial/);
       assert.match(await p.locator("#sdk-aosp-fuentes a").getAttribute("href"),/884d5703/);
@@ -137,7 +142,7 @@ function compilacion(axml){
       assert.ok(r.bytes>1000);
       assert.equal(r.codigo,0);
       assert.match(r.veredicto,/v2 \(APK Signature Scheme v2\): ok/);
-      assert.deepEqual(compilacion(r.axml),{compileSdkVersion:Number(api),platformBuildVersionCode:Number(api)});
+      assert.deepEqual(compilacion(r.axml),api==="27"?{}:{compileSdkVersion:Number(api),platformBuildVersionCode:Number(api)});
       console.log("APKC_STUDIO_OWN_SDK_UI_COMPILE_SIGNED",api,plantilla,r.bytes);
     }
     await p.evaluate(async()=>{(await import("./vistas.js")).mostrar("crear");});

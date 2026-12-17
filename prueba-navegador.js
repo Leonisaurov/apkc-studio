@@ -478,7 +478,7 @@ const conductor = `(async () => {
       plantilla.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
-  // API 28 (parcial), 29, 30, 33, 34 y 35 se han verificado. Forzar por script el valor deshabilitado 32 no debe
+  // API 27 y 28 (parciales), 29, 30, 33, 34 y 35 se han verificado. Forzar por script el valor deshabilitado 32 no debe
   // reetiquetar el SDK; elegir después 35 sí debe llegar al proyecto y a la configuración.
   const apiVisible = document.getElementById("api-version");
   const api32Bloqueada = !!apiVisible && [...apiVisible.options].some(o => o.value === "32" && o.disabled);

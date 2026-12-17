@@ -3255,8 +3255,10 @@ const RUTA_VIEJO = "/keystore-viejo";
 const RUTA_LINAJE = "/lineage.bin";
 
 // Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
+const GUIA_JAR_27 = "https://github.com/Leonisaurov/apkc-web/blob/d6b7162b7b2d4fe0a56af20374d0884807481c8d/tools/androidjar/README.md#api-27-a-33-compilaci%C3%B3n-local";
 const GUIA_JAR_28 = "https://github.com/Leonisaurov/apkc-web/blob/884d5703adbb26e45c948803645cb59bb4e451f7/tools/androidjar/README.md#proyecci%C3%B3n-optativa-de-m%C3%A9todos-nfc-para-api-28";
 const PLATAFORMAS_SDK = {
+  "27": { api: 27, codename: "8.1", ruta: "/sdk/android-27.jar", paquete: null, guia:GUIA_JAR_27 },
   "28": { api: 28, codename: "9", ruta: "/sdk/android-28.jar", paquete: null, guia:GUIA_JAR_28 },
   "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: null },
   "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: null },
@@ -3313,7 +3315,9 @@ function fijarPlataformaVerificada(evento) {
   if (elegir) elegir.textContent = paquete ? "Ya tengo el .jar o el .zip" : "Importar JAR propio";
   const aosp = document.getElementById("sdk-aosp-estado");
   if (aosp) aosp.textContent = !paquete
-    ? api === 28
+    ? api === 27
+      ? "API 27 parcial: las plantillas compilan, pero aún faltan declaraciones. Genera el JAR de Android 8.1 e impórtalo sin subirlo."
+      : api === 28
       ? "API 28 parcial: las plantillas compilan, pero aún faltan declaraciones. Genera el JAR con los perfiles NFC y texto, e impórtalo sin subirlo."
       : "Importa android-stub-" + api + ".jar generado con APKC. Studio comprueba la huella y no sube el archivo."
     : api === 34
@@ -3334,6 +3338,9 @@ function fijarPlataformaVerificada(evento) {
 // AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
 // el stub no implica que contenga toda la API, ni distribuye su binario.
 const JARS_VERIFICADOS = [
+  // Android 8.1: firma pública AOSP histórica, parcial y sin Google.
+  { api: 27, tipo: "aosp", origen: "JAR propio de APKC (parcial)", bytes: 2539054,
+    sha256: "1e35fd411b9c4fee48e1da540b15e778ae496353988e1ad9d9f38b3f9145c01d" },
   // Android 9: perfiles opcionales NFC y texto. Cobertura parcial explícita.
   { api: 28, tipo: "aosp", origen: "JAR propio de APKC (parcial)", bytes: 2628617,
     sha256: "27fdb37bd664ed49be8227fb532045f1f3465fd97649eb703a6bae4eb9d41c31" },
