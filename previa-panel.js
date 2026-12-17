@@ -47,7 +47,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
-import { mountEmulatorControls as montarControlCompartido } from "./shared-emulator.mjs";
+import { mountEmulatorControls as montarControlCompartido, montarVisorAndroid } from "./shared-emulator.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
@@ -5034,6 +5034,16 @@ export function crearPreviaPanel({
     return capturasSinTecleo(escalado);
   }
 
+  const visoresRender = new WeakMap();
+  function visorDeRender(canvas) {
+    let visor = visoresRender.get(canvas);
+    if (!visor) {
+      visor = montarVisorAndroid(canvas, { pintar: pintarModelo, geometria: publicarGeometriaPintada });
+      visoresRender.set(canvas, visor);
+    }
+    return visor;
+  }
+
   function pintarRender(motivo) {
     for (const avisar of cambiosControlCompartido) avisar();
     pintarMenu(modeloDeClics || modeloActual());
@@ -5045,14 +5055,17 @@ export function crearPreviaPanel({
     for (const superficie of SUPERFICIES) {
       const canvas = el(superficie.canvasRender);
       if (!canvas) continue;
+      const visor = visorDeRender(canvas);
       const estado = superficie.estadoRender ? el(superficie.estadoRender) : null;
       if (apagado) {
+        visor.limpiar();
         dibujarApagado(canvas);
         if (estado) estado.textContent = MENSAJE_APAGADO;
         detalleEmulador(MENSAJE_APAGADO);
         continue;
       }
       if (!modelo) {
+        visor.limpiar();
         // el motivo del último fallo viene del evento: «no hay apk», «el preview falló» o el de arranque
         limpiarCanvas(canvas);
         if (estado) estado.textContent = motivo || MENSAJE_SIN_MODELO;
@@ -5060,7 +5073,7 @@ export function crearPreviaPanel({
         continue;
       }
       geometriaLienzo.pintados++;
-      const pintado = pintarModelo(canvas, modelo, {
+      const pintado = visor.pintar(modelo, {
         desplazamiento: desplazamientoDe(canvas), desplazamientoX: desplazamientoXDe(canvas),
       });
       // El desplazamiento se publica en el lienzo para que una sonda CDP pueda medirlo sin leer
@@ -5068,7 +5081,6 @@ export function crearPreviaPanel({
       if (canvas.dataset) canvas.dataset.desplazamiento = String(desplazamientoDe(canvas));
       // El clic mide en el espacio con el que se pintó, no en el clientWidth del momento: si el panel
       // cambió de tamaño entre pintar y pulsar, el punto se desalinearía con los píxeles visibles.
-      publicarGeometriaPintada(canvas, pintado);
       if (estado) {
         // la misma línea que escribe `vista-previa.js` para Pantalla, más el recordatorio del clic:
         // las dos superficies dicen lo mismo del mismo modelo. Este párrafo está fuera del flujo
