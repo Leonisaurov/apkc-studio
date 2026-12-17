@@ -286,6 +286,31 @@ function textoDe(ficheros, ruta) {
       JSON.stringify({ apps: [{ paquete: "com.rom.probada", etiqueta: "ROM medida", actividad: ".Main" }] }),
     "la ROM espera el cambio de registro y no recrea la carpeta que borró la migración");
 
+  // Solo viajan bytes medidos: igual tamaño o una ficha correcta no bastan.
+  const bytesIcono = apk(5, 6, 7);
+  const fichaIcono = {
+    paquete: "com.icono.real", nombre: "Icono real", actividad: ".Main",
+    bytes: bytesIcono.length, sha256: await hashSha256(bytesIcono),
+  };
+  fichaIcono.ruta = rutaApk(compartido, fichaIcono.paquete, fichaIcono.sha256.slice(0, 12));
+  const fichaInventada = { ...fichaIcono, paquete:"com.no.medido", origen:"nombre-de-fichero" };
+  await hRom.escribir(fichaIcono.ruta, bytesIcono);
+  await hRom.escribir(rutaManifiesto(compartido), new TextEncoder().encode(JSON.stringify({
+    ...dato, apps:[fichaIcono, fichaInventada],
+  })));
+  const opcionesIcono = { hospedador:hRom, sesion:compartido, incluirIconos:true };
+  const conIcono = await romDeInstaladas(opcionesIcono);
+  const romIcono = JSON.parse(textoDe(hRom.ficheros, conIcono.ruta));
+  comprueba(conIcono.catalogo?.nonce?.length === 32 &&
+    conIcono.catalogo.iconos.length === 1 &&
+    romIcono.apps.length === 1 && romIcono.apps[0].iconoSha256 === fichaIcono.sha256 &&
+    !/datos|nonce/.test(textoDe(hRom.ficheros, conIcono.ruta)),
+  "icono verificado por huella local y metadatos sin bytes; la ficha no medida no aparece");
+  await hRom.escribir(fichaIcono.ruta, apk(8, 6, 7));
+  const sinIcono = await romDeInstaladas(opcionesIcono);
+  comprueba(sinIcono.catalogo === null && !/iconoSha256/.test(textoDe(hRom.ficheros, sinIcono.ruta)),
+    "un APK alterado del mismo tamaño no puede aportar píxeles");
+
   if (idaVuelta && huérfanaRechazada) {
     console.log("manifiesto 1 app, sha256 coincide, huérfana rechazada");
   }

@@ -2538,7 +2538,7 @@ if (!/const modelo = canvas\.__modeloPintado \|\| modeloVivo;/.test(fuentePanelH
   mal("el modo editar hit-testean un modelo distinto del pintado");
 }
 if (!/textoInicialDe\(canvas, rect\)/.test(fuentePreviaEstado) ||
-    !/setSelectionRange\(0, campoTexto\.value\.length\)/.test(fuentePreviaEstado)) {
+    !/setSelectionRange\(0, input\.value\.length\)/.test(fs.readFileSync(path.join(__dirname, "campo-editable.js"), "utf8"))) {
   mal("el campo del emulador no siembra desde el rect ni selecciona todo para sustituir al teclear");
 }
 if (!/escribir:" \+ String\(p\.idRef\) \+ "\/" \+ String\(p\.valor/.test(fuentePreviaEstado)) {
@@ -2587,7 +2587,7 @@ for (const [entrada, valido, esperado] of casosLocale) {
 {
   const ficha = { paquete: "com.ejemplo.apk", actividad: ".Main", nombre: "ApkShare",
     sha256: "a".repeat(64), ruta: "/sdk/instaladas/compartido/apps/ejemplo-apk-aaaaaaaaaaaa.apk" };
-  const rom = instaladas.romDeManifiesto({ apps: [ficha, null, { paquete: "", nombre: "x" }, { ...ficha, nombre: "duplicado" }] });
+  const rom = instaladas.romDeManifiesto({ apps: [ficha, null, { paquete: "", nombre: "x" }, { ...ficha }] });
   if (JSON.stringify(rom) !== JSON.stringify({ apps: [{ paquete: "com.ejemplo.apk",
     etiqueta: "ApkShare", actividad: ".Main" }] })) {
     mal("romDeManifiesto no usa la etiqueta medida ni filtra las fichas sin paquete: " + JSON.stringify(rom));

@@ -480,15 +480,19 @@ export function instalarDialogoPeticiones({ documento = typeof document === "und
     // panel la expone se reutiliza LA MISMA ruta que usa `argvDePrevia`; sin ella el repintado de la
     // respuesta caería en la ROM sembrada y la app volvería a pedir el permiso. Es solo la orden:
     // la decisión helper sigue sin escribirse en `localStorage`.
-    const rom = gestor && typeof gestor.rutaRomDePrevia === "function"
-      ? await gestor.rutaRomDePrevia() : "";
-    const argv = ["preview", ...banderasPermisos(concedidos)];
-    if (typeof rom === "string" && rom) argv.push("--rom", rom);
-    argv.push(String(apk));
+    const armar = (rom) => {
+      const argv = ["preview", ...banderasPermisos(concedidos)];
+      if (typeof rom === "string" && rom) argv.push("--rom", rom);
+      argv.push(String(apk));
+      return argv;
+    };
     const hospedador = typeof window === "undefined" ? null : window.hospedador;
     if (!hospedador || typeof hospedador.ejecutar !== "function") return false;
     try {
-      const resultado = await hospedador.ejecutar(argv);
+      const resultado = gestor && typeof gestor.ejecutarConInventario === "function"
+        ? await gestor.ejecutarConInventario(armar)
+        : await hospedador.ejecutar(armar(gestor && typeof gestor.rutaRomDePrevia === "function"
+          ? await gestor.rutaRomDePrevia() : ""));
       const salida = modeloDeSalida(resultado && resultado.consola);
       if (!salida) return false;
       ignorarSiguienteHelper = true;

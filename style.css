@@ -1520,6 +1520,7 @@ body.arrastrando-paleta { cursor: grabbing; }
   caret-color: #30323a;
 }
 .previa-campo-texto[hidden] { display: none; }
+.previa-campo-texto::placeholder { color: var(--android-pista,currentColor); opacity: 1; }
 /* El progreso del apk soltado: una barra indeterminada centrada sobre el marco del teléfono, en
    las tres superficies. No captura el puntero (el emulador se sigue pudiendo pulsar debajo) y su
    texto es el mismo mensaje que la línea de estado. */

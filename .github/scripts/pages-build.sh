@@ -8,7 +8,7 @@ shared="${4:-}"
 test ! -e "$dest"
 if [ -n "$shared" ]; then
   module="$(realpath "$shared")/laboratorio/shared-emulator.mjs"
-  printf '%s  %s\n' 552b290d0273b142a0cdc3566b018ba046768bd3d898fd64c6561a0c161b7dbb "$module" | sha256sum -c -
+  printf '%s  %s\n' 749358f734918b8f6559e59ade8dc1ff5d16bf7c9fcb6a3e00264cbf079512c6 "$module" | sha256sum -c -
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -48,7 +48,7 @@ if [ -n "$shared" ]; then
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
-  printf '%s  %s\n' 6f5c2df0207e486ad78e2d069570c307dc66ba6e7493b8df87014a1eea522b4f "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
+  printf '%s  %s\n' 2a7280355ef7309e22fd6c10ab80bea44da963b32c7ed96bcfd485738f79db20 "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
   cmp "$shared_dir/vendor/vista-previa.js" "$studio/vista-previa.js"
   cp "$shared_dir/vendor/vista-previa.js" "$scratch/dist/"
   cmp "$shared_dir/vendor/lienzo.js" "$studio/lienzo.js"
@@ -65,6 +65,9 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' b0ff478f893b39fb7a3494731e56a1e4900cba61e92818f8733c6a669c112d04 "$shared_dir/android-reproductor.mjs" | sha256sum -c -
   cmp "$shared_dir/android-reproductor.mjs" "$studio/android-reproductor.mjs"
   cmp "$shared_dir/android-reproductor.mjs" "$scratch/dist/android-reproductor.mjs"
+  printf '%s  %s\n' ae5088cb3c622fb685390e32e7a6d1fb1f1dac4925e4a0b2322f63b3acf38497 "$shared_dir/campo-editable.js" | sha256sum -c -
+  cmp "$shared_dir/campo-editable.js" "$studio/campo-editable.js"
+  cmp "$shared_dir/campo-editable.js" "$scratch/dist/campo-editable.js"
   cmp "$module" "$studio/shared-emulator.mjs"
   cmp "$shared_dir/android-session.mjs" "$studio/android-session.mjs"
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"

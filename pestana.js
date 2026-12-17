@@ -210,7 +210,7 @@ const hospedador = (() => {
     // un trozo del fichero, sin copiarlo entero: el android.jar del autocompletado
     rango: async (ruta, desde, largo) => { await bajarRaiz(); return pedir({ tipo: "rango", ruta, desde, largo }); },
     escribir: async (ruta, datos) => { await bajarRaiz(); return pedir({ tipo: "montar", ruta, datos }); },
-    ejecutar: async (argv, env) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env }); },
+    ejecutar: async (argv, env, iconos) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env, iconos }); },
     identidadWorker,
     previewBuildPropio: (sha, token) => pedir({ tipo:"preview-build-propio", sha, token }),
     metodoExactoProyecto: (ficha, firma, datos) => pedir({ tipo:"metodo-exacto-proyecto",

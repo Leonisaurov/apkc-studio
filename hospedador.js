@@ -8,6 +8,7 @@
 //
 // wasm_exec.js viene del GOROOT de quien construyó el binario y lo sirve servidor.js desde
 // /wasm_exec.js: no se copia ni se versiona (regla 2 del repo).
+import { catalogoIconosAndroid } from "./shared-emulator.mjs";
 import { crearFs } from "./fs-fragmento.js";
 
 // Cabecera de un módulo wasm: 00 61 73 6d. Un cuerpo truncado puede venir con 200 y pasar el
@@ -39,6 +40,13 @@ let ordenes = [];             // órdenes nuevas para el bucle Go, una por invoc
 const finOrdenes = new Map(); // id de orden → { resuelve }; lo llena `ejecutar`, lo vacía `fin-orden`
 let siguienteOrden = 0;
 let ultimoPreview = null;
+// RAM-only copy attached to the latest Android startup. A first live command
+// reconstructs that startup, so it needs the same scoped catalog.
+let iconosLocales = null;
+Object.defineProperty(globalThis, "apkcIconoLocal", {
+  value: (nonce, sha) => iconosLocales?.nonce === nonce ? iconosLocales.datos.get(sha) : undefined,
+});
+
 let reciboBuild = null;     // argv del `preview` que abrió la sesión: de aquí sale la apk
 let localeArranque = "";      // idioma de ese arranque: viaja a la sesión por APKC_SESION_LOCALE
 let ocupado = false;
@@ -385,7 +393,7 @@ async function operacionAndroidGuardada(m) {
   return usarSesion(m.lease.sesion, ["preview", "--sesion", m.lease.sesion, ...args]);
 }
 
-async function ejecutar(argv, env, idSesion) {
+async function ejecutar(argv, env, idSesion, catalogo) {
   if ((argv?.[0] === "preview" || idSesion) && androidGuardadaActiva())
     return sesionReservadaAndroid();
   // Un `preview` clásico (sin `--sesion`) abre o sustituye la máquina: cierra la sesión anterior y
@@ -394,6 +402,10 @@ async function ejecutar(argv, env, idSesion) {
     // Solo un preview clásico sustituye la máquina. Una orden con `--sesion` DEBE conservarla:
     // cerrar aquí convertiría cada clic en un arranque nuevo y el timeline volvería a empezar.
     if (sesion) await cerrarSesion();
+    const nonce = argumentoDe(argv, "--iconos-locales");
+    iconosLocales = null;
+    if (catalogo && nonce && nonce === catalogo.nonce)
+      iconosLocales = catalogoIconosAndroid(nonce, catalogo.iconos);
     ultimoPreview = argv.slice();
     reciboBuild = null;
     localeArranque = argumentoDe(argv, "--locale") || "";
@@ -784,7 +796,7 @@ self.onmessage = async (evento) => {
     }
     if (m.tipo === "ejecutar") {
       const idSesion = argumentoDe(m.argv, "--sesion");
-      const r = await enCola(() => ejecutar(m.argv, m.env, idSesion));
+      const r = await enCola(() => ejecutar(m.argv, m.env, idSesion, m.iconos));
       // el resultado de la cola puede ser {ok:false,error}: eso es terminación con fallo, no
       // un fallo del hospedador; codigo=-1 lo deja claro para quien lea la consola
       const conCodigo = r && r.ok === false ? { ...r, codigo: -1 } : r;

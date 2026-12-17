@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 8fdca3df9193798e6c43ccd047f8c782e73c5d7f
+          ref: e9daa2018607338ad777634c2dcb249b87396457
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -83,6 +83,10 @@ jobs:
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-menu-fixtures"
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
             node studio/.github/scripts/pages-default-menu.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-menu-fixtures/menu.apk" "$RUNNER_TEMP/studio-back-fixture/callback.apk"
+      - name: Verify shared EditText in the editor and Android Screen
+        run: |
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
+            node studio/.github/scripts/pages-default-edittext.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-menu-fixtures/edittext.apk"
       - name: List local DEX method references without changing the Android session
         run: |
           f="$RUNNER_TEMP/studio-menu-fixtures"

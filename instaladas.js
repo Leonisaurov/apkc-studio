@@ -17,6 +17,7 @@
 // Solo si aún no hay modelo se toman del nombre de fichero, y `origen` lo rotula como
 // "nombre-de-fichero" para que nadie lo confunda con un paquete medido.
 
+import { conInventarioAndroid, iconosDeInventarioAndroid } from "./shared-emulator.mjs";
 import { hashSha256 } from "./ultima-apk.js";
 
 export const RAIZ_INSTALADAS = "/sdk/instaladas";
@@ -249,24 +250,18 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
 // La ROM se construye SOLO con lo que el manifiesto ya midió al registrar: `paquete` y
 // `actividad` verificados y `nombre`, la etiqueta medida. Ninguna etiqueta se escribe aquí a mano.
 // Un arreglo vacío es autoritativo: omitir `apps` activa las muestras del intérprete antiguo.
+function fichasDeManifiesto(manifiesto) {
+  return (Array.isArray(manifiesto?.apps) ? manifiesto.apps : []).filter(f => f && typeof f === "object" && f.origen !== "nombre-de-fichero")
+    .map(f => ({ ...f, paquete:texto(f.paquete), etiqueta:texto(f.nombre), actividad:texto(f.actividad) }));
+}
 export function romDeManifiesto(manifiesto) {
-  const apps = [];
-  const vistos = new Set();
-  for (const ficha of manifiesto && Array.isArray(manifiesto.apps) ? manifiesto.apps : []) {
-    if (!ficha || typeof ficha !== "object") continue;
-    const paquete = texto(ficha.paquete);
-    const etiqueta = texto(ficha.nombre);
-    if (!paquete || !etiqueta || vistos.has(paquete)) continue;
-    vistos.add(paquete);
-    apps.push({ paquete, etiqueta, actividad: texto(ficha.actividad) });
-  }
-  return { apps };
+  return conInventarioAndroid({}, fichasDeManifiesto(manifiesto));
 }
 
 // Escribe la ROM de las apps registradas y devuelve la ruta para `--rom`. Un manifiesto ilegible
 // o una escritura fallida se lanzan: nunca se entrega una ROM a medias ni se disfraza con una
 // lista vacía la ausencia del registro.
-export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
+export async function romDeInstaladas({ hospedador, sesion, conBloqueo, incluirIconos = false } = {}) {
   if (!hospedador || typeof hospedador.leer !== "function" ||
       typeof hospedador.escribir !== "function") {
     throw new Error("el hospedador no expone leer/escribir");
@@ -277,14 +272,26 @@ export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
     // su mismo candado. No vuelvas a abrir la carpeta que acaba de borrar.
     const id = idDe(sesion);
     const manifiesto = await leerManifiesto(hospedador, id);
-    const rom = romDeManifiesto(manifiesto);
+    const fichas = fichasDeManifiesto(manifiesto);
+    const iconos = incluirIconos && typeof globalThis.crypto?.randomUUID === "function"
+      ? await iconosDeInventarioAndroid(fichas, null, async (sha, ficha) => {
+        const respuesta = await hospedador.leer(rutaDentroDe(id, ficha.ruta));
+        const bytes = respuesta?.bytes;
+        if (!bytes || bytes.byteLength !== ficha.bytes) return null;
+        const datos = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        return (await hashSha256(datos)) === sha ? datos : null;
+      }) : [];
+    const catalogo = iconos.length
+      ? { nonce:globalThis.crypto.randomUUID().replaceAll("-", ""), iconos }
+      : null;
+    const rom = conInventarioAndroid({}, fichas, null, iconos);
     const ruta = rutaRom(id);
     const respuesta = await hospedador.escribir(ruta,
       new TextEncoder().encode(JSON.stringify(rom)));
     if (respuesta && respuesta.tipo === "error") {
       throw new Error(respuesta.error || "no se pudo escribir " + ruta);
     }
-    return ruta;
+    return incluirIconos ? { ruta, catalogo } : ruta;
   });
 }
 

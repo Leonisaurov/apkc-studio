@@ -36,9 +36,10 @@
 import {
   pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados, medirEtiquetaDelLayout,
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
-  modeloConMinimos, mensajeVistaPrevia, recortaACaja, maxDesplazamiento,
+  modeloConMinimos, mensajeVistaPrevia, maxDesplazamiento,
 } from "./vista-previa.js";
 import * as renderAndroid from "./vista-previa.js";
+import { montarCampoEditable, posicionarRectEditable } from "./campo-editable.js";
 import { crearDisenoAndroid, resumenEjecucion, menuDeModelo } from "./android-diseno/index.mjs";
 export { resumenEjecucion, menuDeModelo };
 import { modeloDeLayout, decodificarEntidades, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
@@ -50,7 +51,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, leerUltimaApkVerificada, conBloqueoUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
-import { montarAndroidPredeterminado, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
+import { objetivoDialogoAndroid, montarAndroidPredeterminado, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
 import { montarIntercambioReproductor, montarMenuReproductor, montarReproductorAndroid } from "./android-reproductor.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
 import { listarMetodosDex } from "./metodos-dex.mjs";
@@ -741,6 +742,9 @@ export function crearPreviaPanel({
   const textosEscritos = new Map();
   // El campo real que recibe el teclado del dispositivo. Oculto salvo cuando un EditText tiene foco.
   let campoTexto = null;
+  let editorTexto = null;
+  let escrituraPendiente = null;
+  let cierreTextoPendiente = null;
   let focoTexto = null;
   let temporizadorEscritura = 0;
   // el pointerdown que abrió el campo: el mismo evento sube al documento y no puede cerrarlo
@@ -1981,14 +1985,21 @@ export function crearPreviaPanel({
   // La ROM de las apps instaladas se escribe en OPFS al NACER el intérprete: `--rom` solo la lee
   // en el arranque, no en los pasos de una sesión ya viva. Si el manifiesto no se puede leer, la
   // orden sale sin ROM; nunca se inventa una lista de apps para rellenarla.
-  async function rutaRomDePrevia() {
+  async function rutaRomDePrevia(incluirIconos = false) {
     try {
       return await romDeInstaladas({
-        hospedador, sesion: sesionInstaladas, conBloqueo: bloquearRegistro,
+        hospedador, sesion: sesionInstaladas, conBloqueo: bloquearRegistro, incluirIconos,
       });
     } catch (e) {
-      return "";
+      return incluirIconos ? { ruta:"", catalogo:null } : "";
     }
+  }
+
+  async function ejecutarConInventario(armar) {
+    const { ruta, catalogo } = await rutaRomDePrevia(true);
+    const argv = armar(ruta);
+    if (catalogo) argv.splice(1, 0, "--iconos-locales", catalogo.nonce);
+    return hospedador.ejecutar(argv, undefined, catalogo);
   }
 
   function argvDelGuion(rom = "") {
@@ -2012,8 +2023,9 @@ export function crearPreviaPanel({
     try {
       await hospedador.cwd(carpeta);
       // Solo el arranque lleva `--rom`: en una sesión viva el intérprete ya nació con ella.
-      const rom = (!sesionViva() || !guion.length) ? await rutaRomDePrevia() : "";
-      const r = await hospedador.ejecutar(argvDelGuion(rom));
+      const r = (!sesionViva() || !guion.length)
+        ? await ejecutarConInventario(argvDelGuion)
+        : await hospedador.ejecutar(argvDelGuion());
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo || (validarModelo && !validarModelo(modelo, r))) {
@@ -3185,8 +3197,8 @@ export function crearPreviaPanel({
     origenPrevia = fuente;
     try {
       await hospedador.cwd(carpeta);
-      const rom = await rutaRomDePrevia();
-      const r = await hospedador.ejecutar(argvDePrevia(guion, ruta, locale, permisosConcedidos, rom));
+      const r = await ejecutarConInventario(rom =>
+        argvDePrevia(guion, ruta, locale, permisosConcedidos, rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -3296,8 +3308,7 @@ export function crearPreviaPanel({
     origenPrevia = "soltada";
     try {
       await hospedador.cwd(carpeta);
-      const rom = await rutaRomDePrevia();
-      const r = await hospedador.ejecutar(
+      const r = await ejecutarConInventario(rom =>
         argvDePrevia(guion, RUTA_APK_SOLTADA, locale, permisosConcedidos, rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
@@ -3805,7 +3816,7 @@ export function crearPreviaPanel({
       const raiz = controles[0]?.parentElement;
       const canvas = el(superficieDe(superficie).canvasRender);
       if (canvas && raiz && controles.every(b => raiz.contains(b))) {
-        const control = montarAndroidPredeterminado({canvas, raizControles:raiz,
+        const control = montarAndroidPredeterminado({canvas, raizControles:raiz, gestos:gestosDeCanvas(canvas),
           visor:{pintar:pintarModelo, geometria:publicarGeometriaPintada}, controles:{
             state: {
               read: () => ({ enabled: {
@@ -3924,7 +3935,8 @@ export function crearPreviaPanel({
   // `<input>` y el hit-test tenían que usar la misma caja que se ve, no la del marco crudo.
   function publicarGeometriaPintada(canvas, pintado) {
     if (!canvas || !pintado || !(pintado.ancho > 0) || !(pintado.alto > 0)) return;
-    canvas.__espacio = { ancho: pintado.ancho, alto: pintado.alto };
+    canvas.__espacio = { ancho: pintado.ancho, alto: pintado.alto, escala: pintado.escala };
+    canvas.__rectsPintados = pintado.rects || [];
     canvas.__bajada = pintado.decor && Number.isFinite(pintado.decor.arriba) ? pintado.decor.arriba : 0;
     canvas.__decorAbajo = pintado.decor && Number.isFinite(pintado.decor.abajo) ? pintado.decor.abajo : 0;
     canvas.__modeloPintado = pintado.modelo || null;
@@ -3934,17 +3946,13 @@ export function crearPreviaPanel({
     return canvas && Number.isFinite(canvas.__bajada) ? canvas.__bajada : 0;
   }
 
-  function rectDeIdRef(canvas, idRef) {
-    if (!canvas || !idRef) return null;
-    const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
-    if (!(espacio.ancho > 0) || !(espacio.alto > 0)) return null;
-    const modelo = canvas.__modeloPintado || modeloDelEmulador();
-    if (!modelo) return null;
-    const r = rectsEscalados(modelo, espacio.ancho, espacio.alto, null,
-      desplazamientoDe(canvas), espacio.desplazamientoX || 0).find((x) => x.idRef === idRef);
+  function rectDeCampo(canvas, campo) {
+    if (!campo || !canvas?.__rectsPintados) return null;
+    const r = canvas.__rectsPintados.find(x => x.idRef === campo.idRef &&
+      x.tipo === campo.tipo && x.id === campo.recurso);
     if (!r) return null;
     const bajada = bajadaDe(canvas);
-    return bajada ? { ...r, y: r.y + bajada } : r;
+    return bajada ? { ...r, y: r.y + bajada, clip: r.clip && { ...r.clip, y: r.clip.y + bajada } } : r;
   }
 
   // El texto con el que se abre el campo: lo ya tecleado en esta ejecución, o el texto del EditText
@@ -3967,49 +3975,27 @@ export function crearPreviaPanel({
 
   function colocarCampoTexto() {
     if (!campoTexto || !focoTexto || campoTexto.hidden) return;
-    const { canvas, idRef } = focoTexto;
-    const r = rectDeIdRef(canvas, idRef);
+    const { canvas } = focoTexto;
+    const r = rectDeCampo(canvas, focoTexto);
     if (!r) { cerrarCampoTexto(); return; }
-    const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
-    const caja = typeof canvas.getBoundingClientRect === "function"
-      ? canvas.getBoundingClientRect() : null;
-    if (!caja || !(caja.width > 0) || !(caja.height > 0)) return;
-    const sx = caja.width / espacio.ancho;
-    const sy = caja.height / espacio.alto;
-    // la capa DOM va recortada al canvas: un rect del emulador que se sale por la izquierda o la
-    // derecha no puede dejar el campo visible fuera de la pantalla (§337)
-    const lugar = recortaACaja({ x: caja.left + r.x * sx, y: caja.top + r.y * sy,
-      ancho: Math.max(24, r.ancho * sx), alto: Math.max(18, r.alto * sy) }, caja);
-    if (!lugar) return;
-    campoTexto.style.left = lugar.x + "px";
-    campoTexto.style.top = lugar.y + "px";
-    campoTexto.style.width = lugar.ancho + "px";
-    campoTexto.style.height = lugar.alto + "px";
-    campoTexto.style.fontSize = Math.max(12, Math.min(28, r.alto * sy * 0.7)) + "px";
+    const visible = posicionarRectEditable(campoTexto, canvas, canvas.__espacio || {}, r);
+    campoTexto.style.visibility = visible ? "" : "hidden";
   }
 
-  // Cerrar es perder el foco, no descartar lo tecleado: si quedaba una escritura aplazada se entrega
-  // antes. El campo se oculta y se le quita el foco; `focoTexto` se limpia ANTES del `blur` para que
-  // el manejador no vuelva a entrar aquí.
+  // Primero se retiene el último borrador; después se quita el foco sin reentrar por blur.
   async function cerrarCampoTexto(entregar = true) {
-    if (!campoTexto || !focoTexto) return;
-    if (temporizadorEscritura) {
-      clearTimeout(temporizadorEscritura);
-      temporizadorEscritura = 0;
-      // un reinicio o un apagado descarta la escritura pendiente: entregarla ejecutaría `--escribir`
-      // sobre una apk que ya no es la que hay en pantalla. La escritura es asíncrona: hay que
-      // esperar a que el intérprete publique el modelo con `textoDinamico` antes de repintar,
-      // porque si no el canvas se queda con el modelo anterior y muestra solo la pista.
-      if (entregar) await escribirAhora();
-    }
-    const activo = typeof document !== "undefined" && document.activeElement === campoTexto;
-    campoTexto.hidden = true;
+    if (!campoTexto || !focoTexto) return entregar ? (cierreTextoPendiente || true) : true;
+    const actual = focoTexto;
     focoTexto = null;
-    if (activo) campoTexto.blur();
-    // Sin foco ya no se suprime `textoDinamico`: repintar devuelve al canvas lo tecleado. Solo si
-    // la pantalla sigue encendida, porque `pintarRender()` cierra el campo al apagar y no debe
-    // reentrar aquí.
+    clearTimeout(temporizadorEscritura);
+    temporizadorEscritura = 0;
+    editorTexto.cerrar();
     if (!apagado) pintarRender();
+    if (!entregar) return true;
+    const cierre = confirmarEscritura(actual);
+    cierreTextoPendiente = cierre;
+    try { return await cierre; }
+    finally { if (cierreTextoPendiente === cierre) cierreTextoPendiente = null; }
   }
 
   // Entrega el texto final al intérprete repitiendo el guion completo. Solo se fusiona con el último
@@ -4020,6 +4006,7 @@ export function crearPreviaPanel({
     // La copia se toma ANTES de tocar el guion: si el intérprete rechaza el paso, `ejecutaGuion`
     // lo vacía y hay que devolver los pasos anteriores sin el paso rechazado.
     const copia = guion.map((p) => ({ ...p }));
+    const textoAnterior = textosEscritos.get(idRef);
     textosEscritos.set(idRef, valor);
     const ultimo = guion[guion.length - 1];
     if (ultimo && ultimo.tipo === "escribir" && ultimo.idRef === idRef) ultimo.valor = valor;
@@ -4030,103 +4017,68 @@ export function crearPreviaPanel({
       // que se devuelven los clics y los textos anteriores tal como estaban.
       guion.length = 0;
       guion.push(...copia);
-      textosEscritos.delete(idRef);
+      if (textoAnterior === undefined) textosEscritos.delete(idRef);
+      else textosEscritos.set(idRef,textoAnterior);
     }
     return pintado;
   }
 
-  function escribirAhora() {
-    return focoTexto ? enviarEscritura(focoTexto.idRef, focoTexto.valor) : Promise.resolve(null);
+  async function confirmarEscritura(actual = focoTexto) {
+    if (!actual) return true;
+    if (escrituraPendiente) await escrituraPendiente;
+    if (apagado || actual.sesion !== idSesion) return false;
+    const anterior = textosEscritos.get(actual.idRef) ?? actual.inicial;
+    if (anterior === actual.valor) return true;
+    const escritura = enviarEscritura(actual.idRef,actual.valor);
+    escrituraPendiente = escritura;
+    try { return !!(await escritura); }
+    finally { if (escrituraPendiente === escritura) escrituraPendiente = null; }
   }
 
   function programarEscritura() {
-    if (temporizadorEscritura) clearTimeout(temporizadorEscritura);
+    clearTimeout(temporizadorEscritura);
     temporizadorEscritura = setTimeout(() => {
       temporizadorEscritura = 0;
-      escribirAhora();
+      if (!pulsando) void confirmarEscritura();
     }, ESPERA_ESCRITURA);
   }
 
   function abrirCampoTexto(canvas, rect, evento) {
     if (!campoTexto || apagado || pulsando || !rect || !rect.idRef) return;
-    if (focoTexto && focoTexto.idRef !== rect.idRef) cerrarCampoTexto();
-    focoTexto = { canvas, idRef: rect.idRef, valor: textoInicialDe(canvas, rect) };
-    campoTexto.value = focoTexto.valor;
-    campoTexto.hidden = false;
-    campoTexto.setAttribute("aria-label", "Texto del EditText " + rect.idRef + " del emulador");
-    // el mismo `pointerdown` sube al documento: sin esta marca el cierre de «toca fuera» lo cerraría
-    ignorarCierreTexto = evento || null;
-    colocarCampoTexto();
-    campoTexto.focus();
-    // seleccionar desde el principio: `insertText` sustituye el texto sembrado en vez de concatenar
-    // detrás del caret. Con un campo vacío (0,0) deja el caret donde estaba.
-    if (typeof campoTexto.setSelectionRange === "function") {
-      campoTexto.setSelectionRange(0, campoTexto.value.length);
+    if (focoTexto?.canvas === canvas && focoTexto.idRef === rect.idRef) {
+      campoTexto.focus({preventScroll:true});
+      ignorarCierreTexto = evento || null;
+      return;
     }
-    // Repintar ya: con el foco puesto, `modeloDelEmulador` oculta el `textoDinamico` de este nodo
-    // para que el canvas no pinte debajo del `<input>` el mismo texto que muestra el campo.
+    if (focoTexto) void cerrarCampoTexto();
+    const inicial = textoInicialDe(canvas, rect);
+    focoTexto = { canvas, idRef: rect.idRef, tipo: rect.tipo, recurso: rect.id, inicial, valor: inicial, sesion: idSesion };
+    ignorarCierreTexto = evento || null;
+    editorTexto.abrir({valor: inicial, pista:rect.pista, etiqueta: rect.pista || "Texto del EditText " + rect.idRef + " del emulador"});
     pintarRender();
   }
 
   function montarCampoTexto() {
     if (!conDocumento() || campoTexto) return;
     const campo = document.createElement("input");
-    campo.type = "text";
     campo.className = "previa-campo-texto";
-    campo.autocomplete = "off";
-    campo.spellcheck = false;
-    campo.hidden = true;
-    campo.setAttribute("aria-label", "Texto del EditText del emulador");
     document.body.appendChild(campo);
-    campo.addEventListener("input", () => {
-      if (!focoTexto) return;
-      focoTexto.valor = campo.value;
-      programarEscritura();
-    });
-    campo.addEventListener("keydown", async (e) => {
-      if (!focoTexto) return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        if (temporizadorEscritura) { clearTimeout(temporizadorEscritura); temporizadorEscritura = 0; }
-        // Enter entrega el texto pendiente y espera al modelo nuevo antes de seguir: en la app
-        // real Enter abre el menú de desbordamiento, así que no se modela `onEditorAction`.
-        await escribirAhora();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        cerrarCampoTexto();
-      }
-    });
-    // el IME dispara `input` igual que el teclado físico; `compositionend` solo asegura que un
-    // carácter pendiente quede contado si el navegador no emitió `input` al cerrar la composición
-    campo.addEventListener("compositionend", () => {
-      if (focoTexto) { focoTexto.valor = campo.value; programarEscritura(); }
-    });
-    campo.addEventListener("blur", () => { if (focoTexto) cerrarCampoTexto(); });
-    // El campo se agranda hasta 24×18 px para poder teclear en rects diminutos. Ese margen no debe
-    // robarle el toque al EditText vecino: si el puntero cae fuera del rect dibujado, se cierra el
-    // campo una sola vez y se entrega el mismo pointerdown al canvas para que reparta el toque.
-    campo.addEventListener("pointerdown", (e) => {
-      if (!focoTexto) return;
-      const canvas = focoTexto.canvas;
-      const r = rectDeIdRef(canvas, focoTexto.idRef);
-      const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
-      const caja = typeof canvas.getBoundingClientRect === "function" ? canvas.getBoundingClientRect() : null;
-      if (!r || !caja || !(caja.width > 0) || !(caja.height > 0) ||
-          !(espacio.ancho > 0) || !(espacio.alto > 0)) return;
-      const x = (e.clientX - caja.left) * (espacio.ancho / caja.width);
-      const y = (e.clientY - caja.top) * (espacio.alto / caja.height);
-      if (x >= r.x && x <= r.x + r.ancho && y >= r.y && y <= r.y + r.alto) return;
-      e.preventDefault();
-      cerrarCampoTexto();
-      canvas.dispatchEvent(new PointerEvent("pointerdown", {
-        bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY,
-        pointerId: e.pointerId, pointerType: e.pointerType,
-      }));
+    editorTexto = montarCampoEditable(campo, {
+      activo: () => !!focoTexto,
+      cambiar: valor => { focoTexto.valor = valor; programarEscritura(); },
+      confirmar: () => {
+        clearTimeout(temporizadorEscritura);
+        temporizadorEscritura = 0;
+        void confirmarEscritura();
+      },
+      // Studio conserva su semántica: salir termina de escribir y Enter no quita el foco.
+      cancelar: () => { void cerrarCampoTexto(); },
+      perderFoco: () => { void cerrarCampoTexto(); },
     });
     campoTexto = campo;
   }
 
-  function ponerPulsos(canvas, e) {
+  async function ponerPulsos(canvas, e) {
     // el espacio de la pintura manda: con él se midió el modelo y con él se pinta
     const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
     const ancho = espacio.ancho;
@@ -4144,6 +4096,13 @@ export function crearPreviaPanel({
     // aplicaría dos veces y el clic caería en la fila de al lado. La miniatura del editor sigue
     // midiendo sobre el modelo del layout, que es otro camino.
     const esEmulador = canvas && (canvas.id === "previa-lateral-canvas" || canvas.id === "vista-previa");
+    const modal = esEmulador ? objetivoDialogoAndroid(visoresRender.get(canvas)?.dibujo(), {x,y}) : null;
+    if (modal) {
+      e.preventDefault();
+      // La capa retiene la interacción aun si no se pulsó un control visible.
+      if (modal.zona && !modal.zona.editable) void pulsar(modal.zona.id);
+      return;
+    }
     const modelo = esEmulador ? (canvas.__modeloPintado || modeloDelEmulador())
       : modeloParaFramebuffer(modeloActual(), ancho, alto);
     // El MISMO desplazamiento con el que se pintó: sin él el clic caería en la fila que estaba
@@ -4170,64 +4129,42 @@ export function crearPreviaPanel({
       abrirCampoTexto(canvas, editable, e);
       return;
     }
-    cerrarCampoTexto();
     geometriaLienzo.hitTests++;
     const nodo = oyenteEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
-    if (!nodo) return;
-    e.preventDefault();
-    pulsar(nodo.idRef);
+    if (nodo) e.preventDefault();
+    const sesion = idSesion;
+    if (!(await cerrarCampoTexto()) || sesion !== idSesion) return;
+    if (nodo) void pulsar(nodo.idRef);
   }
 
-  function conectarCanvas(idCanvas) {
-    const canvas = document.getElementById(idCanvas || "previa-lateral-canvas");
-    if (!canvas) return;
-    // El ratón mantiene su clic inmediato. En táctil el pulso se decide AL SOLTAR: si el dedo se
-    // movió lo bastante, fue un desplazamiento y no debe entrar en la carpeta que había debajo.
-    let toque = null;
-    canvas.addEventListener("pointerdown", (e) => {
-      if (e.pointerType === "touch") {
-        toque = { id: e.pointerId, y: e.clientY, base: desplazamientoDe(canvas), movido: false };
-        try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* sin captura, el dedo sigue */ }
-        return;
-      }
-      ponerPulsos(canvas, e);
-    });
-    canvas.addEventListener("pointermove", (e) => {
-      if (!toque || e.pointerId !== toque.id) return;
-      const dy = e.clientY - toque.y;
-      if (!toque.movido && Math.abs(dy) < 6) return;
-      toque.movido = true;
-      e.preventDefault();
-      fijarDesplazamiento(canvas, toque.base - dy / pxPorDpDe(canvas));
-    }, { passive: false });
-    const soltar = (e) => {
-      if (!toque || e.pointerId !== toque.id) return;
-      const gesto = toque;
-      toque = null;
-      if (!gesto.movido) ponerPulsos(canvas, e);
+  function gestosDeCanvas(canvas) {
+    const enModal = () => !!visoresRender.get(canvas)?.dibujo()?.modelo?.dialogoVista;
+    return {
+      // Conserva el clic de ratón inmediato y decide el toque al soltar:
+      // arrastrar una lista no pulsa el componente que quede bajo el dedo.
+      inmediato:e => e.pointerType !== "touch",
+      preparar:() => desplazamientoDe(canvas),
+      esArrastre:(_dx, dy) => Math.abs(dy) >= 6,
+      mover(e, gesto, _dx, dy) {
+        e.preventDefault();
+        if (!enModal()) fijarDesplazamiento(canvas, gesto.datos - dy / pxPorDpDe(canvas));
+      },
+      pulsar:e => ponerPulsos(canvas, e),
+      admiteRueda:() => !apagado && !!modeloActual(),
+      rueda(e) {
+        if (enModal()) return;
+        const espacio = canvas.__espacio || {alto:0};
+        const pixeles = Number(e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? espacio.alto : 1);
+        fijarDesplazamiento(canvas, desplazamientoDe(canvas) + pixeles / pxPorDpDe(canvas));
+      },
+      tecla(e) {
+        if (enModal() || (e.key !== "Enter" && e.key !== " ")) return;
+        const primero = oyentesDeModelo(modeloActual())[0];
+        if (!primero) return;
+        e.preventDefault();
+        pulsar(primero.idRef);
+      },
     };
-    canvas.addEventListener("pointerup", soltar);
-    canvas.addEventListener("pointercancel", (e) => {
-      if (toque && e.pointerId === toque.id) toque = null;
-    });
-    // La rueda no toca el documento ni la consola: solo mueve la pantalla del emulador. Se
-    // registra como no pasiva para poder impedir que la página se desplace detrás del lienzo.
-    canvas.addEventListener("wheel", (e) => {
-      if (apagado || !modeloActual()) return;
-      e.preventDefault();
-      const espacio = canvas.__espacio || { alto: 0 };
-      const modo = e.deltaMode;
-      const pixeles = Number(e.deltaY) * (modo === 1 ? 16 : modo === 2 ? espacio.alto : 1);
-      fijarDesplazamiento(canvas, desplazamientoDe(canvas) + pixeles / pxPorDpDe(canvas));
-    }, { passive: false });
-    // el teclado también puede pulsar la primera vista que responde: es la misma orden, sin puntero
-    canvas.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      const primero = oyentesDeModelo(modeloActual())[0];
-      if (!primero) return;
-      e.preventDefault();
-      pulsar(primero.idRef);
-    });
   }
 
   // --- pintura ------------------------------------------------------------------------------
@@ -6746,8 +6683,6 @@ export function crearPreviaPanel({
       aplicarFiltroNivel(escrito === null ? respaldo : escrito, grupo);
     }
     conectarEntrada();
-    conectarCanvas("previa-lateral-canvas");
-    conectarCanvas("vista-previa");
     conectarMiniatura();
     montarCampoTexto();
     conectarEditable();
@@ -6783,6 +6718,8 @@ export function crearPreviaPanel({
     // el campo es `fixed`: al desplazarse o redimensionarse la ventana su caja de referencia cambia
     window.addEventListener("scroll", colocarCampoTexto, true);
     window.addEventListener("resize", colocarCampoTexto);
+    window.visualViewport?.addEventListener("resize", colocarCampoTexto);
+    window.visualViewport?.addEventListener("scroll", colocarCampoTexto);
     actualizarEnergiaBotones();
     aplicarPantalla(pantalla, false);
     aplicarInspector("panel", inspectorAbierto.panel, false);
@@ -6897,6 +6834,7 @@ export function crearPreviaPanel({
     // necesita para relanzar la respuesta de un helper con la MISMA sesión; sin ella el repintado
     // volvería a la ROM sembrada. Es solo lectura: escribir la ROM sigue siendo trabajo del panel.
     rutaRomDePrevia,
+    ejecutarConInventario,
     // la APK que respalda la ejecución actual: la MISMA variable que recibe `argvDePrevia`, sin
     // volver a resolverla y sin leer la copia de la última compilación. El diálogo helper debe
     // relanzar sobre esta ruta, no sobre `build/app.apk` ni sobre otra sesión.
