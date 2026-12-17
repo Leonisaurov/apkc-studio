@@ -327,7 +327,7 @@ function resolverTexto(valor, strings, resolucion) {
   return decodificar(valor);
 }
 
-function crearNodo(elemento, resolucion, strings, colores, dimenes) {
+function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja) {
   const tipo = elemento.nombre.replace(/^.*\./, "");
   const id = (() => {
     const crudo = local(elemento.atributos, "id");
@@ -358,7 +358,7 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes) {
     // El pintor comparte la apariencia por defecto con el emulador: lo declarado gana y lo que
     // falta cae al tema del aparato (texto de 14sp, botón gris, relleno del botón).
     tamTexto: String(local(elemento.atributos, "textSize") || "").trim(),
-    estilo: String(local(elemento.atributos, "style") || "").trim(),
+    estilo: String(elemento.atributos.style || local(elemento.atributos, "style") || "").trim(),
     estiloTexto: String(local(elemento.atributos, "textStyle") || "").trim(),
     // El panel puede pasar `dimenes` junto a `strings` y `colores` para resolver `@dimen/…`.
     dimenes: dimenes || {},
@@ -373,7 +373,12 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes) {
   resolucion.elementos++;
   for (const hijo of elemento.hijos) {
     if (hijo.nombre === "#texto") continue;
-    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes));
+    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes, medirHoja));
+  }
+  if (!nodo.hijos.length && typeof medirHoja === "function") {
+    const medida = medirHoja(nodo);
+    if (medida && Number.isFinite(medida.ancho) && medida.ancho > 0 &&
+        Number.isFinite(medida.alto) && medida.alto > 0) nodo.medidaHoja = medida;
   }
   return nodo;
 }
@@ -384,6 +389,10 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes) {
 // (`preview.go:3836-3838`). El JSON real da 64 dp para «Pulsar»: 6 × 8 + 16.
 function contenidoHoja(nodo) {
   const pad = paddingDe(nodo);
+  if (nodo.medidaHoja) return {
+    ancho: nodo.medidaHoja.ancho + pad.izq + pad.der,
+    alto: nodo.medidaHoja.alto + pad.arriba + pad.abajo,
+  };
   const visible = nodo.texto || "";
   const sp = aDp(nodo.tamTexto, nodo.dimenes);
   let porCaracter = DP_POR_CARACTER;
@@ -779,7 +788,7 @@ export function modeloDeLayout(xml, opciones = {}) {
   };
   const resolucion = { elementos: 0, sinStrings: 0 };
   const raiz = crearNodo(elemento, resolucion, opciones.strings || {}, opciones.colores || {},
-    opciones.dimenes || {});
+    opciones.dimenes || {}, opciones.medirHoja);
   coloca(raiz, 0, 0, pantalla.ancho, pantalla.alto);
   const modelo = {
     layout: typeof opciones.layout === "string" ? opciones.layout : "",

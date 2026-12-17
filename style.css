@@ -1650,6 +1650,9 @@ body.arrastrando-paleta { cursor: grabbing; }
   padding: 2px 4px;
 }
 .previa-propiedad-campo:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.previa-propiedad-error { color: var(--texto); font-size: .72rem; line-height: 1.2; overflow-wrap: anywhere; }
+.previa-propiedad-error[hidden] { display: none; }
+.previa-propiedad-campo[aria-invalid="true"] { outline: 2px solid var(--error, #d75252); outline-offset: -2px; }
 .previa-propiedad-ancha { grid-column: 1 / -1; }
 .previa-propiedades-vacio { margin: 0; }
 .previa-vivo,

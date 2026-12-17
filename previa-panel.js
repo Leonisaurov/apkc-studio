@@ -34,7 +34,7 @@
 // `oyentesDeModelo` y `nodoEnPunto`. El modelo en vivo se prueba en `vista-xml.js`. La carpeta de
 // OPFS y el documento activo llegan por el objeto de dependencias: no importa `pestana.js`.
 import {
-  pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados,
+  pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados, medirEtiquetaDelLayout,
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
   modeloConMinimos, mensajeVistaPrevia, recortaACaja, maxDesplazamiento,
 } from "./vista-previa.js";
@@ -5041,7 +5041,8 @@ export function crearPreviaPanel({
     const stringsMap = await stringsDelProyecto();
     const coloresMap = await coloresDelProyecto();
     if (turno !== turnoVivo) return;
-    const resultado = modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap });
+    const resultado = modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap,
+      medirHoja: medirEtiquetaDelLayout });
     if (!resultado.ok) {
       // un XML a medias no borra la pantalla que ya estaba bien: se avisa y se conserva
       ponerEstadoVivo("XML inválido" + (resultado.linea ? " (línea " + resultado.linea + ")" : "") +
@@ -5361,6 +5362,7 @@ export function crearPreviaPanel({
       ? previa.slice() : null;
     aplicarXml(paso.antes, "Deshecho el último cambio del diseño.",
       { enfocar: false, historial: false });
+    actualizarPropiedades(false, true);
     actualizarHistorialDiseno();
     if (foco && document.contains(foco)) foco.focus();
     return true;
@@ -5377,6 +5379,7 @@ export function crearPreviaPanel({
       ? objetivo.slice() : null;
     aplicarXml(paso.despues, "Rehecho el último cambio del diseño.",
       { enfocar: false, historial: false });
+    actualizarPropiedades(false, true);
     actualizarHistorialDiseno();
     if (foco && document.contains(foco)) foco.focus();
     return true;
@@ -5740,17 +5743,52 @@ export function crearPreviaPanel({
       orientacion: "previa-valores-orientacion",
     };
     if (listas[def.tipo]) campo.setAttribute("list", listas[def.tipo]);
-    // `change` se dispara al salir del campo o con Enter: un cambio por pulsación llenaría el undo
-    // tree de pasos y robaría el foco en cada letra.
-    campo.addEventListener("change", () => aplicarPropiedad(def.nombre, campo.value, campo));
+    const error = document.createElement("small");
+    error.className = "previa-propiedad-error";
+    error.id = "error-prop-" + def.nombre.replace(/:/g, "-");
+    error.setAttribute("role", "status");
+    error.hidden = true;
+    let confirmando = false;
+    const confirmar = (enfocar) => {
+      // aplicarXml centra el editor para escribir un cambio mínimo; ese movimiento también puede
+      // emitir change. Nunca vuelva a aplicar el mismo campo en el mismo turno.
+      if (confirmando) return;
+      confirmando = true;
+      try { aplicarPropiedad(def.nombre, campo.value, campo, { error, enfocar }); }
+      finally { confirmando = false; }
+    };
+    campo.addEventListener("change", () => confirmar(false));
+    campo.addEventListener("input", () => mostrarErrorPropiedad(campo, error, ""));
     campo.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      campo.blur();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        confirmar(true);
+      } else if (e.key === "Escape" && campo.getAttribute("aria-invalid") === "true") {
+        e.preventDefault();
+        e.stopPropagation();
+        const previa = leerPropiedades(String(editor.texto()), seleccion);
+        if (previa.ok) campo.value = previa.valores[def.nombre] || "";
+        mostrarErrorPropiedad(campo, error, "");
+      }
     });
     caja.appendChild(etiqueta);
     caja.appendChild(campo);
+    caja.appendChild(error);
     return caja;
+  }
+
+  function mostrarErrorPropiedad(campo, error, mensaje) {
+    if (!campo || !error) return;
+    error.hidden = !mensaje;
+    error.textContent = mensaje;
+    if (mensaje) {
+      campo.setAttribute("aria-invalid", "true");
+      campo.setAttribute("aria-describedby", error.id);
+    } else {
+      campo.removeAttribute("aria-invalid");
+      campo.removeAttribute("aria-describedby");
+    }
   }
 
   // El tipo del layout raíz. `RelativeLayout` se ofrece para poder rechazarlo con su nombre y su
@@ -5779,32 +5817,40 @@ export function crearPreviaPanel({
     return caja;
   }
 
-  function aplicarPropiedad(nombre, valor, campo) {
+  function aplicarPropiedad(nombre, valor, campo, opciones) {
+    const error = opciones && opciones.error;
     const motivo = motivoNoEditable();
     if (motivo) {
-      avisarEdicion(motivo);
-      actualizarPropiedades(true);
+      if (error) mostrarErrorPropiedad(campo, error, motivo);
+      else { avisarEdicion(motivo); actualizarPropiedades(true); }
       return false;
     }
     const r = escribirPropiedad(String(editor.texto()), seleccion, nombre, valor);
     if (!r.ok) {
-      avisarEdicion("No se pudo cambiar " + nombre + ": " + r.error);
-      actualizarPropiedades(true);
-      if (campo && typeof campo.focus === "function") campo.focus();
+      if (error) mostrarErrorPropiedad(campo, error, r.error);
+      else { avisarEdicion("No se pudo cambiar " + nombre + ": " + r.error); actualizarPropiedades(true); }
       return false;
     }
+    mostrarErrorPropiedad(campo, error, "");
+    const texto = campo && campo.type === "text";
+    if (texto) campo.value = r.valor; // también si la variante equivalía al XML anterior
     if (!r.cambio) {
       actualizarPropiedades(false);
       return false;
     }
+    const enfocar = opciones ? opciones.enfocar === true : document.activeElement === campo;
+    const origen = document.activeElement;
     const cambiado = aplicarXml(r.xml, "Cambiado " + nombre + " a «" + r.valor + "».",
       { enfocar: false });
-    // el foco vuelve al campo (no al canvas): se sigue editando la misma ficha
-    if (campo && typeof campo.focus === "function" && document.contains(campo)) {
-      campo.focus();
-      if (campo.type === "text" && typeof campo.setSelectionRange === "function") {
+    // Enter sigue en el campo. Al confirmar por tabulador/clic no se recupera el foco desde el
+    // siguiente control, ni se desmonta la ficha al mostrar un valor inválido.
+    if (campo && enfocar && document.contains(campo)) {
+      campo.focus({ preventScroll: true });
+      if (texto && typeof campo.setSelectionRange === "function") {
         try { campo.setSelectionRange(campo.value.length, campo.value.length); } catch (e) { /* sin foco */ }
       }
+    } else if (origen && origen !== campo && origen !== document.body && document.contains(origen)) {
+      origen.focus({ preventScroll: true });
     }
     if (!cambiado) actualizarPropiedades(false);
     return cambiado;
@@ -6163,7 +6209,7 @@ export function crearPreviaPanel({
     return true;
   }
 
-  function actualizarPropiedades(force) {
+  function actualizarPropiedades(force, desdeHistorial = false) {
     const seccion = el("previa-propiedades");
     if (!seccion) return;
     const campos = el("previa-propiedades-campos");
@@ -6226,7 +6272,10 @@ export function crearPreviaPanel({
     }
     // sin cambiar de nodo: se refrescan los valores, menos el campo que tiene el foco
     for (const campo of campos.querySelectorAll("[data-propiedad]")) {
-      if (document.activeElement === campo) continue;
+      if (!desdeHistorial && (document.activeElement === campo || campo.getAttribute("aria-invalid") === "true")) continue;
+      if (desdeHistorial && campo.getAttribute("aria-invalid") === "true") {
+        mostrarErrorPropiedad(campo, campo.closest(".previa-propiedad")?.querySelector(".previa-propiedad-error"), "");
+      }
       const v = leido.valores[campo.getAttribute("data-propiedad")];
       if (typeof v === "string" && campo.value !== v) campo.value = v;
     }

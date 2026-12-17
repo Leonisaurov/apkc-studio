@@ -511,6 +511,64 @@ export function borrarElemento(xml, ruta) {
   };
 }
 
+const NS_ANDROID = "http://schemas.android.com/apk/res/android";
+
+// Conserva el prefijo realmente declarado por cada ancestro y respeta los prefijos redefinidos
+// por el hijo. El lector de XML no resuelve namespaces: una propiedad "tools:layout_width" no
+// equivale a la de Android aunque el nombre local coincida.
+function nombreAndroidEnRuta(raiz, ruta, nombre) {
+  let nodo = raiz;
+  const prefijos = new Map();
+  const recoger = () => {
+    for (const [clave, uri] of Object.entries(nodo.atributos || {})) {
+      if (clave.startsWith("xmlns:")) prefijos.set(clave.slice(6), uri);
+    }
+  };
+  recoger();
+  for (const i of Array.isArray(ruta) ? ruta : []) {
+    nodo = hijosElemento(nodo)[i];
+    if (!nodo) return null;
+    recoger();
+  }
+  const sufijo = nombre.slice("android".length);
+  const validos = [...prefijos].filter(([,uri]) => uri === NS_ANDROID).map(([k]) => k);
+  const actual = validos.find(k => Object.prototype.hasOwnProperty.call(nodo.atributos, k + sufijo));
+  if (actual) return actual + sufijo;
+  if (validos.includes("android")) return nombre;
+  if (validos.length) return validos[0] + sufijo;
+  // Los fragmentos sin declaración conservan la convención anterior, pero un "android" declarado
+  // para una URI ajena no puede recibir ni modificar una propiedad Android.
+  return prefijos.has("android") ? null : nombre;
+}
+
+function cambiarAtributoDeFicha(tag, nombre, valor) {
+  const elemento = /^<[A-Za-z_][\w.:-]*/.exec(tag);
+  if (!elemento) return null;
+  // Tokeniza cada atributo completo: texto que parece un atributo dentro de comillas es dato.
+  const token = /(\s+)([A-Za-z_][\w.:-]*)(\s*=\s*)(?:"([^"]*)"|'([^']*)')/y;
+  let cursor = elemento[0].length, m, anterior;
+  while (true) {
+    token.lastIndex = cursor;
+    m = token.exec(tag);
+    if (!m) break;
+    if (m[2] === nombre) {
+      if (anterior) return null;
+      anterior = { ini: m.index, fin: token.lastIndex, cabeza: m[1] + m[2] + m[3],
+        comilla: m[4] === undefined ? "'" : '"' };
+    }
+    cursor = token.lastIndex;
+  }
+  if (!/^\s*\/?>$/.test(tag.slice(cursor))) return null;
+  if (!anterior) {
+    if (valor === null) return tag;
+    return tag.slice(0, cursor) + " " + nombre + '="' + escaparAtributo(valor) + '"' + tag.slice(cursor);
+  }
+  const escrito = valor === null ? "" : anterior.cabeza + anterior.comilla +
+    (anterior.comilla === "'" ? escaparAtributo(valor).replace(/'/g, "&apos;") : escaparAtributo(valor)) +
+    anterior.comilla;
+  return tag.slice(0, anterior.ini) + escrito + tag.slice(anterior.fin);
+}
+
 // --- propiedades ---------------------------------------------------------------------------
 
 // El id se escribe siempre como `@+id/nombre`: si el campo llega con `@id/x`, `@+id/x` o solo `x`,
@@ -539,6 +597,8 @@ function normalizarDimension(valor) {
   const v = String(valor == null ? "" : valor).trim();
   if (!v) return "";
   if (/^(match_parent|fill_parent|wrap_content)$/.test(v)) return v;
+  if (/^@(?:android:)?dimen\/[A-Za-z_][A-Za-z0-9_]*$/.test(v) ||
+      /^\?(?:(?:android:)?attr\/)?[A-Za-z_][A-Za-z0-9_]*$/.test(v)) return v;
   if (/^\d+(?:\.\d+)?\s*(dp|dip|sp|px)$/.test(v)) return v.replace(/\s+/g, "");
   return null;
 }
@@ -623,8 +683,9 @@ export function leerPropiedades(xml, ruta) {
   const raiz = !Array.isArray(ruta) || ruta.length === 0;
   const valores = {};
   for (const def of PROPIEDADES) {
-    const attr = nodo.atributos && Object.prototype.hasOwnProperty.call(nodo.atributos, def.nombre)
-      ? nodo.atributos[def.nombre] : "";
+    const clave = nombreAndroidEnRuta(leido.raiz, ruta, def.nombre);
+    const attr = clave && nodo.atributos && Object.prototype.hasOwnProperty.call(nodo.atributos, clave)
+      ? nodo.atributos[clave] : "";
     valores[def.nombre] = attr === undefined || attr === null ? "" : String(attr);
   }
   return {
@@ -638,7 +699,7 @@ export function leerPropiedades(xml, ruta) {
 }
 
 // Escribe una propiedad en el nodo. Devuelve el XML nuevo con el cambio mínimo (solo el atributo) y
-// el valor normalizado. Un valor vacío quita el atributo en vez de dejarlo con `""`.
+// el valor normalizado. Un valor vacío solo quita atributos opcionales.
 export function escribirPropiedad(xml, ruta, nombre, valor) {
   const fuente = String(xml == null ? "" : xml);
   const def = definicionPropiedad(String(nombre || ""));
@@ -647,7 +708,19 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
   if (!leido.ok) return leido;
   const nodo = nodoEnRuta(leido.raiz, ruta);
   if (!nodo) return { ok: false, error: "el nodo no está en el layout" };
+  const clave = nombreAndroidEnRuta(leido.raiz, ruta, def.nombre);
+  if (!clave) return { ok: false, error: "el prefijo android pertenece a otro espacio de nombres" };
+  const actual = nodo.atributos && Object.prototype.hasOwnProperty.call(nodo.atributos, clave)
+    ? nodo.atributos[clave] : undefined;
+  if (actual !== undefined && String(valor == null ? "" : valor) === actual &&
+      (actual !== "" || def.tipo !== "dimension")) {
+    return { ok: true, xml: fuente, cambio: false, valor: actual };
+  }
   const normalizado = normalizarPropiedad(def, valor);
+  if (normalizado === "" && def.tipo === "dimension") {
+    return { ok: false, propiedad: def.nombre, error: "La dimensión no puede quedar vacía: " + def.ayuda };
+  }
+  if (normalizado === actual) return { ok: true, xml: fuente, cambio: false, valor: normalizado };
   if (normalizado === null) {
     return {
       ok: false,
@@ -656,13 +729,9 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
         def.ayuda + ")",
     };
   }
-  if (normalizado === "") {
-    // quitar: se compara con el valor ya escrito para no gastar un cambio del undo tree en balde
-    const actual = nodo.atributos ? nodo.atributos[def.nombre] : "";
-    if (!actual) return { ok: true, xml: fuente, cambio: false, valor: "" };
-  }
   const tag = fuente.slice(nodo.desde, nodo.hasta);
-  const nuevoTag = conAtributo(tag, def.nombre, normalizado === "" ? null : escaparAtributo(normalizado));
+  const nuevoTag = cambiarAtributoDeFicha(tag, clave, normalizado === "" ? null : normalizado);
+  if (nuevoTag === null) return { ok: false, error: "la etiqueta contiene atributos ambiguos o mal formados" };
   const nuevo = fuente.slice(0, nodo.desde) + nuevoTag + fuente.slice(nodo.hasta);
   return { ok: true, xml: nuevo, cambio: nuevo !== fuente, valor: normalizado };
 }

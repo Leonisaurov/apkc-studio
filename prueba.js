@@ -3362,6 +3362,31 @@ if (!enVivo.ok) {
 }
 
 // pesos: dos hijos 0dp con weight 1 en un LinearLayout horizontal se reparten la mitad
+// Un tamaño intrínseco medido debe entrar al layout antes de aplicar gravity,
+// no ensanchar una caja ya colocada. La caja fija no toma el tamaño intrínseco.
+const vistaCentrada = `<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ android:layout_width="match_parent" android:layout_height="match_parent"
+ android:orientation="vertical" android:gravity="center">
+ <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+ style="@android:style/TextAppearance.Large" android:text="Árbol rápido 57"/>
+ <Button android:layout_width="100dp" android:layout_height="42dp" android:text="Listo"/>
+ </LinearLayout>`;
+const cajaMedida = vistaXml.modeloDeLayout(vistaCentrada, {
+  medirHoja: (n) => n.tipo === "TextView" ? { ancho: 173, alto: 28, izquierda: 2 } : null,
+}).modelo;
+const [etiquetaMedida, botonMedido] = cajaMedida.raiz.hijos;
+if (vistaPrevia.aparienciaDe(etiquetaMedida).tamanoDp !== 22 || etiquetaMedida.rect.ancho !== 173 ||
+    etiquetaMedida.rect.alto !== 28 || etiquetaMedida.medidaHoja?.izquierda !== 2 ||
+    Math.abs(etiquetaMedida.rect.x + 173 / 2 - botonMedido.rect.x - 100 / 2) > 1) {
+  mal("la etiqueta XML intrínseca debe conservar estilo y centro: " + JSON.stringify(cajaMedida.raiz.hijos));
+}
+const cajaFija = vistaXml.modeloDeLayout(vistaCentrada.replace('android:layout_width="wrap_content"',
+  'android:layout_width="70dp" android:layout_gravity="end" android:textSize="18sp"'), {
+  medirHoja: () => ({ ancho: 173, alto: 28 }),
+}).modelo.raiz.hijos[0];
+if (cajaFija.rect.ancho !== 70 || vistaPrevia.aparienciaDe(cajaFija).tamanoDp !== 18) {
+  mal("la medida intrínseca no debe reemplazar dimensiones ni tamaños de fuente explícitos");
+}
 const conPesos = vistaXml.modeloDeLayout(`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="match_parent">
   <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="A"/>
@@ -3787,6 +3812,30 @@ if (!dimensionEscrita.ok || !/android:layout_width="match_parent"/.test(dimensio
 if (layoutEditor.escribirPropiedad(conProps, [0], "android:layout_width", "ancho").ok) {
   mal("escribirPropiedad acepta «ancho» como dimensión");
 }
+// Dimension drafts round-trip on the exact node without rewriting unknown XML.
+const xmlAliasDimension = `<LinearLayout xmlns:a="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <TextView a:id="@+id/primero" a:layout_width = 'wrap_content' tools:label=' a:layout_width="test" '
+    tools:layout_width="33dp" a:layout_height="wrap_content"/>
+  <Button a:id="@+id/segundo" a:layout_width='@dimen/otro' a:layout_height="wrap_content"/>
+</LinearLayout>`;
+const aliasDimension = layoutEditor.escribirPropiedad(xmlAliasDimension, [0], "android:layout_width", "10 dp");
+if (!aliasDimension.ok || aliasDimension.valor !== "10dp" ||
+    aliasDimension.xml !== xmlAliasDimension.replace("'wrap_content'", "'10dp'") ||
+    layoutEditor.leerPropiedades(aliasDimension.xml, [0]).valores["android:layout_width"] !== "10dp" ||
+    layoutEditor.leerPropiedades(aliasDimension.xml, [1]).valores["android:layout_width"] !== "@dimen/otro")
+  mal("la dimensión aliada cambió fuente ajeno, prefijo, comilla o el hermano");
+const igualDimension = layoutEditor.escribirPropiedad(aliasDimension.xml, [0], "android:layout_width", "10 dp");
+if (igualDimension.cambio || igualDimension.xml !== aliasDimension.xml || igualDimension.valor !== "10dp" ||
+    layoutEditor.escribirPropiedad(aliasDimension.xml, [0], "android:layout_width", "").ok ||
+    layoutEditor.escribirPropiedad(aliasDimension.xml, [0], "android:layout_width", "10 bananas").ok)
+  mal("la dimensión acepta un valor inválido/vacío, o reescribe el no-op normalizado");
+const namespaceAjeno = '<TextView xmlns:android="urn:otro" android:layout_width="33dp"/>';
+if (layoutEditor.escribirPropiedad(namespaceAjeno, [], "android:layout_width", "10dp").ok)
+  mal("la ficha sobrescribe un atributo de otro espacio de nombres");
+const refDimension = layoutEditor.escribirPropiedad(conProps,[0],"android:layout_width","@android:dimen/dialog_min_width_major");
+if (!refDimension.ok || refDimension.valor !== "@android:dimen/dialog_min_width_major")
+  mal("la ficha no acepta una referencia de dimensión válida");
 const pesoEscrito = layoutEditor.escribirPropiedad(conProps, [0], "android:layout_weight", "2");
 if (!pesoEscrito.ok || !/android:layout_weight="2"/.test(pesoEscrito.xml)) {
   mal("escribirPropiedad no escribe el peso: " + (pesoEscrito.error || ""));
