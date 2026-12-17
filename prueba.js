@@ -2710,6 +2710,12 @@ if (JSON.stringify(argvSwapRecursos) !== JSON.stringify([
   mal("argvDeOrden no entrega --intercambiar con el dex y --intercambiar-recursos con build/app.apk: " +
     JSON.stringify(argvSwapRecursos));
 }
+const soloRecursos = ruta => previaPanel.argvDeOrden({ tipo: "recursos", recursosRuta: ruta }, "s1");
+if (JSON.stringify(soloRecursos("build/.previa-recursos-1.apk")) !==
+    JSON.stringify(["preview", "--sesion", "s1", "--intercambiar-recursos", "build/.previa-recursos-1.apk"]) ||
+    JSON.stringify(soloRecursos("build/../otro.apk")) !== JSON.stringify(["preview", "--sesion", "s1"])) {
+  mal("el cambio de recursos necesita su propia orden sin DEX y solo acepta rutas internas de build");
+}
 // El swap avanzado de un dex suelto no inventa recursos: conserva el contrato de solo código.
 if (JSON.stringify(previaPanel.argvDeOrden({
   tipo: "intercambiar", firma: "Lx;/m()V", ruta: "/previa-soltada/intercambio-2.dex",

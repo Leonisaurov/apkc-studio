@@ -1225,6 +1225,7 @@ async function recibirRemotoDirecto(msg) {
     return;
   }
   if (msg.tipo === "proyecto") {
+    artefactoVivo = null;
     await hospedador.refrescar(PROYECTO)
       .catch((e) => falloSilencioso("refrescar el espejo tras crear un proyecto en otra ventana", e));
     const activa = DOCUMENTOS.activa;
@@ -1831,6 +1832,7 @@ async function quitarDocumentosBajo(ruta) {
 
 // crear un proyecto borra /proyecto: las pestañas viejas no pueden quedar apuntando a la nada
 function limpiarEstadoEditor() {
+  artefactoVivo = null;
   Historial.limpiar(VENTANA).catch((e) => falloSilencioso("limpiar el historial al crear proyecto", e));
   DOCUMENTOS.lista = [];
   DOCUMENTOS.activa = null;
@@ -3982,8 +3984,12 @@ function actualizarFirmaAutomatica(dex = null, modeloDado = null) {
       firma = conL.replace(/;$/, "") + ";/onClick(Landroid/view/View;)V";
     }
   }
-  if (!firma) return;
   const actual = campo.value.trim();
+  if (!firma) {
+    if (actual === firmaAutomaticaAnterior) campo.value = "";
+    firmaAutomaticaAnterior = "";
+    return;
+  }
   if (actual && actual !== firmaAutomaticaAnterior) return;
   campo.value = firma;
   firmaAutomaticaAnterior = firma;
@@ -4002,12 +4008,25 @@ function firmaDeHotswap() {
 // aparte porque el build acaba de dejarlo firmado y igual al que ejecuta el emulador. El apk
 // completo se devuelve junto al dex: la misma orden debe entregar los recursos nuevos para que
 // un cambio en `res/layout/main.xml` repinte la interfaz sin reiniciar la sesión.
+let artefactoVivo = null;
+
+async function huellaCodigoYManifiesto(entradas) {
+  const archivos = entradas.filter(e => !e.dir && /^(classes(?:[0-9]+)?\.dex|AndroidManifest\.xml)$/.test(e.ruta));
+  if (new Set(archivos.map(e => e.ruta)).size !== archivos.length) return null;
+  if (!archivos.some(e => e.ruta === "classes.dex") || !archivos.some(e => e.ruta === "AndroidManifest.xml")) return null;
+  const huellas = await Promise.all(archivos.map(async ({ ruta, datos }) => {
+    const hash = await crypto.subtle.digest("SHA-256", datos);
+    return ruta + ":" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+  }));
+  return huellas.sort().join("|");
+}
+
 async function dexDelUltimoBuild() {
   const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
   if (!apk || !apk.length) return null;
   const entradas = await leerZip(apk);
   const claseDex = entradas.find((e) => !e.dir && e.ruta === "classes.dex");
-  return { dex: claseDex ? claseDex.datos : null, apk };
+  return { dex: claseDex ? claseDex.datos : null, apk, entradas };
 }
 
 async function intercambiarTrasCompilar() {
@@ -4028,18 +4047,31 @@ async function intercambiarTrasCompilar() {
   // el campo escrito a mano sigue ganando porque actualizarFirmaAutomatica lo respeta.
   actualizarFirmaAutomatica(dex);
   const firma = firmaDeHotswap();
+  const layout = /^\/proyecto\/res\/layout(?:-[^/]+)?\/[^/]+\.xml$/.test(DOCUMENTOS.activa || "");
+  if (!PREVIA_PANEL.tieneSesion()) {
+    await previsualizarLoCompilado();
+    nota("intercambio en caliente: no había sesión viva; se inició el emulador");
+    return null;
+  }
+  if (!firma && layout) {
+    const sesion = PREVIA_PANEL.idSesion();
+    const huella = await huellaCodigoYManifiesto(build.entradas);
+    if (!artefactoVivo || artefactoVivo.sesion !== sesion || !huella || huella !== artefactoVivo.huella) {
+      nota("No se aplicaron recursos: cambió el código o el manifiesto, o el emulador no ejecuta este build. La partida no se reinició.");
+      return null;
+    }
+    const aplicado = await PREVIA_PANEL.intercambiarRecursosDelBuild(sesion, build.apk);
+    nota(aplicado
+      ? "Recursos actualizados en el emulador sin reiniciar."
+      : "No se pudieron actualizar los recursos; revisa el estado del emulador.");
+    return aplicado;
+  }
   if (!firma) {
     nota("intercambio en caliente: abre un .java o escribe la firma clase/metodo(proto)");
     return null;
   }
-  if (!PREVIA_PANEL.tieneSesion()) {
-    // el primer build no tiene sesión viva: se inicia el emulador como siempre y se dice por qué
-    // no hubo intercambio. Repetir Compilar con la casilla marcada sí lo aplica.
-    await previsualizarLoCompilado();
-    nota("intercambio en caliente: no había sesión viva; se inició el emulador. La próxima " +
-      "compilación intercambiará " + firma);
-    return null;
-  }
+  // Un método puede haber cambiado aunque el DEX completo no sea la base de esa ejecución.
+  artefactoVivo = null;
   const aplicado = await PREVIA_PANEL.intercambiarDelBuild(dex, firma, build.apk);
   nota(aplicado
     ? "intercambio en caliente aplicado: " + firma
@@ -4141,7 +4173,11 @@ async function previsualizarLoCompilado() {
       mensajeVistaPrevia("apkc preview no devolvió un modelo legible" + (motivo ? ": " + motivo : "."));
       return null;
     }
-    return pintarVistaPrevia(modelo);
+    let huella = null;
+    try { huella = await huellaCodigoYManifiesto(await leerZip(apk)); } catch (e) { /* la vista no depende de la huella */ }
+    const pintado = pintarVistaPrevia(modelo);
+    artefactoVivo = huella && pintado ? { sesion: PREVIA_PANEL.idSesion(), huella } : null;
+    return pintado;
   } catch (e) {
     mensajeVistaPrevia("no se pudo leer la vista previa: " + (e && e.message ? e.message : e));
     return null;

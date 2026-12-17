@@ -1086,12 +1086,10 @@
                 <div class="panel-form" id="hotswap-controles">
                   <label><input type="checkbox" id="hotswap-compilar"> compilar e intercambiar en caliente</label>
                   <label>firma a intercambiar <input type="text" id="hotswap-firma" class="ruta" autocomplete="off" spellcheck="false" placeholder="se deriva del .java activo; p. ej. Lcom/hola/Saludo;/metodo()I"></label>
-                  <p class="nota" id="hotswap-ayuda">Sin selector de archivos: al compilar se toma el
-                    <code>classes.dex</code> del apk recién generado y se aplica sobre el emulador
-                    vivo, sin reiniciar la sesión. La firma se rellena con la clase del fichero
-                    activo; puedes escribir <code>clase/metodo(proto)</code> para un método
-                    concreto. En la primera compilación todavía no hay sesión que intercambiar: se
-                    inicia el emulador y el intercambio ocurre en la siguiente.</p>
+                  <p class="nota" id="hotswap-ayuda">Con un layout abierto y la firma vacía, aplica sus
+                    recursos al emulador sin reiniciar si el código y el manifiesto siguen iguales.
+                    Para intercambiar un método, abre su Java o escribe su firma.
+                    La primera compilación inicia el emulador.</p>
                 </div>
 
                 <details id="detalle-ajustes">

@@ -375,7 +375,9 @@ function argvDePasos(pasos) {
       const texto = paso.valor == null ? "" : String(paso.valor);
       argv.push("--escribir", String(paso.idRef) + "/" + texto);
     }
-    else if (tipo === "intercambiar") {
+    else if (tipo === "recursos") {
+      if (rutaDeRecursosValida(paso.recursosRuta)) argv.push("--intercambiar-recursos", paso.recursosRuta);
+    } else if (tipo === "intercambiar") {
       argv.push("--intercambiar", String(paso.firma) + "=" + String(paso.ruta));
       if (paso.recursosRuta && rutaDeRecursosValida(paso.recursosRuta)) {
         argv.push("--intercambiar-recursos", String(paso.recursosRuta));
@@ -2524,7 +2526,7 @@ export function crearPreviaPanel({
   // el último paso para que la lista siga siendo válida y escribe el motivo en la línea del
   // emulador. Es el mismo camino para un clic, para abrir el menú, para elegir un ítem y para el
   // hot swap, que además necesita dejar su rechazo en el registro (`alFallar`).
-  async function ejecutaGuion(desde, mensaje, { alFallar } = {}) {
+  async function ejecutaGuion(desde, mensaje, { alFallar, validarModelo } = {}) {
     pulsando = true;
     mensajeVistaPreviaRender(mensaje);
     try {
@@ -2534,7 +2536,7 @@ export function crearPreviaPanel({
       const r = await hospedador.ejecutar(argvDelGuion(rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
-      if (!modelo) {
+      if (!modelo || (validarModelo && !validarModelo(modelo, r))) {
         guion.length = desde;
         const lineas = String((r && (r.error || r.consola)) || "").trim().split("\n").filter(Boolean);
         const motivo = lineas.length ? lineas[lineas.length - 1].trim()
@@ -2692,6 +2694,39 @@ export function crearPreviaPanel({
       return pintado;
     } finally {
       if (!ejecutando) pulsando = false;
+    }
+  }
+
+  async function intercambiarRecursosDelBuild(sesion, apk) {
+    // Solo la misma ejecución de una compilación local. La copia privada
+    // conserva exactamente los bytes validados aunque otra ventana compile.
+    const esPropia = () => sesionViva() && sesion === idSesion &&
+      apkActual === "build/app.apk" && origenPrevia === "build";
+    if (!esPropia() || pulsando || !apk || !apk.length) return null;
+    const paquete = modeloActual().paquete;
+    const recursosRuta = "build/.previa-recursos-" + crypto.randomUUID() + ".apk";
+    const absoluta = carpeta + "/" + recursosRuta;
+    const paso = { tipo: "recursos", recursosRuta };
+    pulsando = true;
+    try {
+      const escrita = await hospedador.escribir(absoluta, apk);
+      if (escrita && escrita.tipo === "error") return null;
+      const refrescada = await hospedador.refrescar(absoluta);
+      if ((refrescada && refrescada.tipo === "error") || !esPropia()) return null;
+      const antes = guion.length;
+      guion.push(paso);
+      return await ejecutaGuion(antes, "Actualizando recursos sin reiniciar…", {
+        validarModelo: (modelo, r) => r.codigo === 0 && esPropia() && modelo.paquete === paquete,
+      });
+    } catch (e) {
+      falloSilencioso("aplicar recursos del build en la misma sesión", e);
+      return null;
+    } finally {
+      // El fichero vive solo para esta orden; su paso no se puede reproducir.
+      const indice = guion.indexOf(paso);
+      if (indice !== -1) guion.splice(indice, 1);
+      pulsando = false;
+      await hospedador.limpiar(absoluta).catch(e => falloSilencioso("limpiar recursos temporales del build", e));
     }
   }
 
@@ -7291,6 +7326,7 @@ export function crearPreviaPanel({
     rehacerDiseno,
     // el modo cómodo: el dex del build entra en el guion vivo con la firma que manda la pestaña
     intercambiarDelBuild,
+    intercambiarRecursosDelBuild,
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
     modeloVivo: () => modeloVivo,
     // el intérprete solo intercambia sobre una sesión viva; la pestaña lo usa para decidir si
