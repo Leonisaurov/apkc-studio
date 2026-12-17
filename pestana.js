@@ -3262,12 +3262,12 @@ const GUIA_JAR_27 = "https://github.com/Leonisaurov/apkc-web/blob/d6b7162b7b2d4f
 const GUIA_JAR_28 = "https://github.com/Leonisaurov/apkc-web/blob/884d5703adbb26e45c948803645cb59bb4e451f7/tools/androidjar/README.md#proyecci%C3%B3n-optativa-de-m%C3%A9todos-nfc-para-api-28";
 const GUIA_JAR_12 = "https://github.com/Leonisaurov/apkc-web/blob/6942b856b966c71e11accc957c20ab88459e186f/tools/androidjar/README.md#cierre-de-firmas-p%C3%BAblicas-de-android-12-y-12l-perfiles-opcionales";
 const PLATAFORMAS_SDK = {
-  "27": { api: 27, codename: "8.1", ruta: "/sdk/android-27.jar", paquete: null, guia:GUIA_JAR_27 },
-  "28": { api: 28, codename: "9", ruta: "/sdk/android-28.jar", paquete: null, guia:GUIA_JAR_28 },
-  "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: null },
-  "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: null },
-  "31": { api: 31, codename: "12", ruta: "/sdk/android-31.jar", paquete: null, guia:GUIA_JAR_12 },
-  "32": { api: 32, codename: "12.1", ruta: "/sdk/android-32.jar", paquete: null, guia:GUIA_JAR_12 },
+  "27": { api: 27, codename: "8.1", ruta: "/sdk/android-27.jar", paquete: "platform-27_r03.zip", guia:GUIA_JAR_27 },
+  "28": { api: 28, codename: "9", ruta: "/sdk/android-28.jar", paquete: "platform-28_r06.zip", guia:GUIA_JAR_28 },
+  "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: "platform-29_r05.zip" },
+  "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: "platform-30_r03.zip" },
+  "31": { api: 31, codename: "12", ruta: "/sdk/android-31.jar", paquete: "platform-31_r01.zip", guia:GUIA_JAR_12 },
+  "32": { api: 32, codename: "12.1", ruta: "/sdk/android-32.jar", paquete: "platform-32_r01.zip", guia:GUIA_JAR_12 },
   "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: "platform-33-ext3_r03.zip" },
   "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
   "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
@@ -3310,7 +3310,7 @@ function fijarPlataformaVerificada(evento) {
   }
   const fuentes = document.getElementById("sdk-aosp-fuentes");
   if (fuentes) {
-    fuentes.hidden = !!paquete && api !== 33;
+    fuentes.hidden = api >= 34;
     const guia = fuentes.querySelector("a");
     if (guia) {
       const predeterminada = guia.dataset.guiaBase ||= guia.getAttribute("href");
@@ -3320,15 +3320,13 @@ function fijarPlataformaVerificada(evento) {
   const elegir = document.getElementById("sdk-elegir-archivo");
   if (elegir) elegir.textContent = paquete ? "Ya tengo el .jar o el .zip" : "Importar JAR propio";
   const aosp = document.getElementById("sdk-aosp-estado");
-  if (aosp) aosp.textContent = !paquete
+  if (aosp) aosp.textContent = api <= 33
     ? api === 27
       ? "API 27 parcial: las plantillas compilan, pero aún faltan declaraciones. Genera el JAR de Android 8.1 e impórtalo sin subirlo."
       : api === 28
       ? "API 28 parcial: las plantillas compilan, pero aún faltan declaraciones. Genera el JAR con los perfiles NFC y texto, e impórtalo sin subirlo."
-      : "Importa android-stub-" + api + ".jar generado con APKC. Studio comprueba la huella y no sube el archivo."
-    : api === 33
-      ? "Puedes importar el JAR propio de APKC para API 33 o usar el paquete oficial de Google. Studio comprueba la huella de ambos."
-      : api === 34
+      : "Puedes importar android-stub-" + api + ".jar generado con APKC o usar el paquete oficial de Google. Studio comprueba la huella de ambos."
+    : api === 34
       ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
       : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
   const version = document.getElementById("sdk-version");
@@ -3366,6 +3364,25 @@ const JARS_VERIFICADOS = [
   // JAR propio generado de fuentes AOSP, receta comprobada en apkc-web 3e7bddd.
   { api: 33, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3338420,
     sha256: "4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0" },
+  // ZIP oficiales del catálogo repository2-3.xml; solo se guardan huellas, no archivos.
+  // platform-27_r03.zip: 65635348 bytes, SHA-1 35f747e7e70b2d16e0e4246876be28d15ea1c353; android-8.1.0/android.jar.
+  { api: 27, tipo: "google", origen: "SDK de Google", bytes: 29515251,
+    sha256: "c94be7c1b823cd9672636f92d3c995e85cecb3674b2cbd4e8614db731367dc7f" },
+  // platform-28_r06.zip: 75565084 bytes, SHA-1 9a4e52b1d55bd2e24216b150aafae2503d3efba6; android-9/android.jar.
+  { api: 28, tipo: "google", origen: "SDK de Google", bytes: 46784255,
+    sha256: "d20853d289a5161d9cf1c1268d7923076487d4fa68c970b0733e2d5a0ccfc3c5" },
+  // platform-29_r05.zip: 78293913 bytes, SHA-1 9d8a7e0ffa5168dbca6c60355b9129c6c7572aff; android-10/android.jar.
+  { api: 29, tipo: "google", origen: "SDK de Google", bytes: 21171708,
+    sha256: "d4ce0daae1695abc7497009c61237f774f52c6ffdc222784e03f60effb917532" },
+  // platform-30_r03.zip: 52328361 bytes, SHA-1 e7c6280901dcfa511af098d67dd88c4dfcbc6ea2; android-11/android.jar.
+  { api: 30, tipo: "google", origen: "SDK de Google", bytes: 21500314,
+    sha256: "96ccfdc84d15fad4e22d76cbb8ef38b150a4b56327957067875ca7e18113a424" },
+  // platform-31_r01.zip: 56475526 bytes, SHA-1 ca5bcaa565cb37e9d287051d6dd0e49a5426ec29; android-12/android.jar.
+  { api: 31, tipo: "google", origen: "SDK de Google", bytes: 22022041,
+    sha256: "d53c940da56e816deb259c3b43b667b43d82d8615029ee10fa5bff641ef0123d" },
+  // platform-32_r01.zip: 66108299 bytes, SHA-1 afae86ed55d29733d50996ffed832f2d1bd75b9a; android-12/android.jar.
+  { api: 32, tipo: "google", origen: "SDK de Google", bytes: 26713515,
+    sha256: "173d24a7b972769008d3c789073c21b3be6a8ecdbf946bacb9ef261b70fdfa54" },
   // Google repository2-3.xml: platform-33-ext3_r03.zip (67 334 237 bytes,
   // SHA-1 394bc86d8d3452aa4d419b67743025a6fb2cd9d0); aquí solo la huella del JAR.
   { api: 33, tipo: "google", origen: "SDK de Google", bytes: 27139018,
@@ -3387,8 +3404,8 @@ async function identificarJar(bytes) {
   } catch { return null; }
 }
 function apiNoVerificada(p) {
-  if (p.api === 33) {
-    return "No se pudo verificar la API del JAR. Usa el JAR propio de APKC o el paquete de Google de API 33 indicados.";
+  if (p.api <= 33) {
+    return "No se pudo verificar la API del JAR. Usa el JAR propio de APKC o el paquete de Google de API " + p.api + " indicados.";
   }
   return p.paquete
     ? "No se pudo verificar la API del JAR. Elige el paquete Google de API " + p.api + " indicado."
@@ -4614,7 +4631,7 @@ if (typeof document !== "undefined") {
         if (usarServidor) usarServidor.hidden = !sdkServidorCoincide(plataformaSdk);
         if (typeof dialogoSdk.showModal === "function") dialogoSdk.showModal();
         else dialogoSdk.hidden = false;
-        (plataformaSdk.paquete && plataformaSdk.api !== 33 ? entiendo : document.getElementById("sdk-elegir-archivo"))?.focus();
+        (plataformaSdk.api >= 34 ? entiendo : document.getElementById("sdk-elegir-archivo"))?.focus();
       };
       const cerrarDialogo = () => {
         if (typeof dialogoSdk.close === "function") dialogoSdk.close();

@@ -70,8 +70,10 @@ function compilacion(axml){
       await p.locator("#detalle-sdk").evaluate(el=>{el.open=true;});
       await p.locator("#abrir-dialogo-sdk").click();
       assert.ok(await p.locator("#dialogo-sdk").evaluate(el=>el.open));
-      assert.ok(await p.locator("#sdk-google").isHidden());
-      assert.equal(await p.locator("#sdk-descarga").getAttribute("href"),null);
+      assert.ok(await p.locator("#sdk-google").isVisible());
+      assert.equal(await p.locator("#sdk-descarga").getAttribute("href"),
+        "https://dl.google.com/android/repository/platform-"+await p.locator("#api-version").inputValue()+"_r01.zip");
+      assert.equal(await p.locator("#sdk-descarga").getAttribute("aria-disabled"),"true");
       assert.ok(await p.locator("#sdk-usar-servidor").isHidden());
       assert.match(await p.locator("#sdk-aosp-fuentes a").getAttribute("href"),/6942b856b966c71e11accc957c20ab88459e186f/);
       const chooser=p.waitForEvent("filechooser");

@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: c292fa73f8c8361f2871594dadef0d262805d72b
+          ref: 973a25928b2cb59f92ea59bf0ed2db481405bb33
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -62,6 +62,10 @@ jobs:
           npm install --prefix "$browser_deps" --no-audit --no-fund --ignore-scripts playwright@1.62.0
           NODE_PATH="$browser_deps/node_modules" CHROME="$(command -v google-chrome)" \
             node studio/.github/scripts/pages-visible-shared.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-back-fixture/callback.apk"
+      - name: Verify Google SDK chooser and per-platform consent without downloads
+        run: |
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
+            node studio/.github/scripts/pages-google-sdks.cjs "$RUNNER_TEMP/apkc-studio" --solo-opciones
       - name: Verify shared Android image scaling on desktop and touch
         run: |
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROMIUM="$(command -v google-chrome)" \

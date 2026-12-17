@@ -256,13 +256,20 @@ pestaña de compilación. `Ctrl+F` abre buscar, `Ctrl+H` buscar y reemplazar, `C
 línea y `Ctrl+P` al filtro del árbol. El proyecto se exporta con rutas, carpetas y binarios, y al importarlo se
 reemplaza `/proyecto` después de confirmar. En **Tema** puedes activar **Solo iconos en la barra del editor** para
 quedarte con los iconos y sus tooltips; también eliges el **tamaño del editor** (12-16 px). El selector ofrece API 27–35, pero solo acepta JAR verificados para la API elegida.
-Las API 27–32 importan el JAR generado de fuentes AOSP; API 33 permite elegir ese JAR
-o el ZIP oficial de Google. API 34 acepta el SDK de Google o el stub AOSP parcial
+Las API 27–33 permiten elegir el JAR generado de fuentes AOSP o el ZIP oficial de Google
+para la API seleccionada. API 34 acepta el SDK de Google o el stub AOSP parcial,
 y API 35 solo el SDK de Google. No se distribuye ningún JAR ni se descarga
 automáticamente. La aceptación del JAR no certifica todas las declaraciones ni el
 comportamiento de todas las aplicaciones. Si no coincide la huella, no se reemplaza
 el archivo anterior. El SDK local solo se ofrece si coincide la API y se comprueba
-su huella al traerlo. **Ajustes del proyecto** lee y guarda `minSdk`, `targetSdk`,
+su huella al traerlo.
+
+Con un ZIP oficial descargado por separado, puedes verificar importación,
+aislamiento entre APIs y, opcionalmente, Compilar debug en Chromium:
+`node .github/scripts/pages-google-sdks.cjs SITIO API ZIP STUB_AOSP_34 [--compilar]`.
+La prueba no sirve ni sube los SDK ni abre enlaces externos.
+
+**Ajustes del proyecto** lee y guarda `minSdk`, `targetSdk`,
 `versionCode` y `versionName` en el propio `AndroidManifest.xml` (sin fichero paralelo y sin
 `maxSdkVersion`). El tema de interfaz (oscuro, Catppuccin, Rosé Pine, Tokyo Night,
 Gruvbox) y la paleta de la terminal se eligen en **Tema**, en la barra de estado. El árbol arranca

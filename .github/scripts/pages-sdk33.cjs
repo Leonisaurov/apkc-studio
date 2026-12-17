@@ -98,8 +98,9 @@ function compilacion(axml){
     await cerrar();
     assert.equal(await importar(jar34),true);
     await seleccionar(api);
-    assert.deepEqual(await dialogo(),{open:true,google:api==="33",focus:"sdk-elegir-archivo",
-      href:api==="33"?"https://dl.google.com/android/repository/platform-33-ext3_r03.zip":null,fuentes:true});
+    const oficial={27:"27_r03",28:"28_r06",29:"29_r05",30:"30_r03",33:"33-ext3_r03"}[api];
+    assert.deepEqual(await dialogo(),{open:true,google:true,focus:"sdk-elegir-archivo",
+      href:"https://dl.google.com/android/repository/platform-"+oficial+".zip",fuentes:true});
     if(api==="33"){
       assert.equal(await p.locator("#sdk-descarga").getAttribute("aria-disabled"),"true");
       await p.locator("#sdk-entiendo").check();
