@@ -3008,6 +3008,12 @@ export function crearPreviaPanel({
   function pintarPermisos(dialogo) {
     const lista = dialogo && dialogo.querySelector(".previa-permisos-lista");
     if (!lista) return;
+    // Una decisión rechazada vuelve a pintar la misma lista. Conserva el
+    // foco solo si seguía en la fila de esta APK, no al cambiar de sesión.
+    const foco = dialogo.open && lista.contains(document.activeElement) ? document.activeElement : null;
+    const nombreEnFoco = foco?.dataset.permiso;
+    const identidadEnFoco = foco?.dataset.identidadPermiso;
+    let restaurarFoco = null;
     lista.replaceChildren();
     if (!permisosDeclarados.length) {
       const aviso = document.createElement("p");
@@ -3023,6 +3029,9 @@ export function crearPreviaPanel({
       const caja = document.createElement("input");
       caja.type = "checkbox";
       caja.className = "previa-permisos-caja";
+      caja.dataset.permiso = nombre;
+      caja.dataset.identidadPermiso = idPermisosApk;
+      if (idPermisosApk && identidadEnFoco === idPermisosApk && nombreEnFoco === nombre) restaurarFoco = caja;
       caja.checked = permisosConcedidos.has(nombre);
       caja.setAttribute("aria-label", "Conceder " + etiquetaPermiso(nombre));
       caja.addEventListener("change", () => {
@@ -3049,6 +3058,7 @@ export function crearPreviaPanel({
       lista.appendChild(fila);
     }
     resumenPermisos(dialogo);
+    if (dialogo.open) restaurarFoco?.focus({preventScroll: true});
   }
 
   // Persistir y volver a lanzar `apkc preview` desde cero: el arranque lleva `--permiso` y la

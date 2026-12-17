@@ -141,7 +141,14 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
    observer.observe(el,{childList:true});
  },source);
  if(action==='reiniciar') await p.locator('#vista-reiniciar').click();
- else if(action==='permisos') await p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input').click();
+ else if(action==='permisos') {
+   const leer=p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input');
+   if(mode==='green'){
+     await leer.focus();
+     await leer.evaluate(caja=>{window.cajaPermisoAnterior=caja;});
+     await p.keyboard.press('Space');
+   } else await leer.click();
+ }
  else await p.locator('#previa-idioma-app').evaluate(e=>{e.value='es-MX';e.dispatchEvent(new Event('change'));});
  await p.waitForFunction(({mode,before})=>{
   const m=t.v.modeloActual(), list=n=>n?[n,...(n.hijos||[]).flatMap(list)]:[];
@@ -154,7 +161,11 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
    assert.deepEqual({pkg:after.pkg,txt:after.txt,locale:after.locale,session:after.session,permissions:after.permissions},
      {pkg:before.pkg,txt:before.txt,locale:before.locale,session:before.session,permissions:before.permissions});
    if(action==="permisos"){
-     assert.equal(await p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input').isChecked(),true);
+     const leer=p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input');
+     await p.waitForFunction(()=>window.cajaPermisoAnterior.isConnected===false);
+     assert.equal(await leer.isChecked(),true);
+     assert.equal(await leer.evaluate(caja=>document.activeElement===caja),true,'restore focus to the same permission after rollback');
+     console.log('APK_PERMISSION_ROLLBACK_RETAINS_KEYBOARD_FOCUS',source);
      await p.keyboard.press('Escape');
      if(source==='latest'){
        await p.locator('#vista-permisos-dialogo').waitFor({state:'hidden'});
