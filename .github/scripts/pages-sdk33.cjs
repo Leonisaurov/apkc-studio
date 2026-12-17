@@ -1,0 +1,125 @@
+/* Opt-in e2e for exact SDKs supplied locally; no JAR or APK leaves Chromium. */
+const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
+const http=require("node:http"), {createHash}=require("node:crypto"), {chromium}=require("playwright");
+const [siteArg,jar33,jar34]=process.argv.slice(2);
+const site=fs.realpathSync(siteArg), prefix="/apkc-studio/";
+const hash33="4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0";
+const hash34="930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204";
+const sha=file=>createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+assert.deepEqual([sha(jar33),sha(jar34)],[hash33,hash34]);
+const mime={".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",".html":"text/html",".json":"application/json",".wasm":"application/wasm",".webmanifest":"application/manifest+json"};
+const server=http.createServer((req,res)=>{
+  const u=new URL(req.url,"http://127.0.0.1");
+  if(req.method!=="GET"||!u.pathname.startsWith(prefix))return res.writeHead(404).end();
+  const file=path.resolve(site,u.pathname.slice(prefix.length)||"index.html");
+  if(!file.startsWith(site+path.sep))return res.writeHead(404).end();
+  try {res.writeHead(200,{"Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
+    "Content-Type":mime[path.extname(file)]||"application/octet-stream"}).end(fs.readFileSync(file));}
+  catch{if(!res.headersSent)res.writeHead(404);res.end();}
+});
+function compilacion(axml){
+  const b=Buffer.from(axml); let nombres=[];
+  for(let pos=8;pos<b.length;){
+    const kind=b.readUInt16LE(pos),head=b.readUInt16LE(pos+2),size=b.readUInt32LE(pos+4);
+    assert.ok(size>=head&&head>=8&&pos+size<=b.length);
+    if(kind===1){
+      const n=b.readUInt32LE(pos+8),utf8=(b.readUInt32LE(pos+16)&256)!==0,pool=pos+b.readUInt32LE(pos+20);
+      for(let j=0;j<n;j++){
+        let x=pool+b.readUInt32LE(pos+head+4*j);
+        if(utf8){x+=b[x]>127?2:1;let l=b[x++];if(l>127)l=((l&127)<<8)|b[x++];nombres.push(b.toString("utf8",x,x+l));}
+        else{let l=b.readUInt16LE(x);x+=2;if(l>32767){l=((l&32767)<<16)|b.readUInt16LE(x);x+=2;}nombres.push(b.toString("utf16le",x,x+2*l));}
+      }
+    }else if(kind===0x102){
+      const ext=pos+16,base=ext+b.readUInt16LE(ext+8),step=b.readUInt16LE(ext+10),n=b.readUInt16LE(ext+12);
+      if(nombres[b.readUInt32LE(ext+4)]==="manifest"){
+        const nombresMeta=["compileSdkVersion","platformBuildVersionCode"], meta={};
+        for(let i=0;i<n;i++){const u=base+step*i,name=nombres[b.readUInt32LE(u+4)];if(nombresMeta.includes(name))meta[name]=b.readUInt32LE(u+16);}
+        return meta;
+      }
+    }
+    pos+=size;
+  }
+  return null;
+}
+(async()=>{
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));
+  const origin="http://127.0.0.1:"+server.address().port+prefix;
+  let browser;
+  try{
+    browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking","--disable-dev-shm-usage"]});
+    const p=await browser.newPage(),errors=[],outside=[];
+    p.on("pageerror",e=>errors.push(e.message));
+    await p.context().route("**/*",r=>{
+      if(r.request().method()==="GET"&&r.request().url().startsWith(origin))return r.continue();
+      outside.push(r.request().url());return r.abort();
+    });
+    await p.goto(origin);
+    await p.waitForFunction(()=>window.crossOriginIsolated&&!!document.querySelector("#api-version")?.value&&!!navigator.serviceWorker.controller);
+    const options=await p.locator("#api-version option").evaluateAll(os=>os.filter(o=>!o.disabled).map(o=>o.value));
+    assert.deepEqual(options,["33","34","35"]);
+    const seleccionar=api=>p.locator("#api-version").selectOption(api);
+    const dialogo=async()=>{
+      await p.evaluate(async()=>{const m=await import("./pestana.js"); m.mostrarPanel("compilar");document.querySelector("#detalle-sdk").open=true;});
+      await p.locator("#abrir-dialogo-sdk").evaluate(el=>el.click());
+      return p.evaluate(()=>({open:document.querySelector("#dialogo-sdk").open,
+        google:!document.querySelector("#sdk-google").hidden,focus:document.activeElement.id,
+        href:document.querySelector("#sdk-descarga").getAttribute("href"),
+        fuentes:!document.querySelector("#sdk-aosp-fuentes").hidden}));
+    };
+    const cerrar=()=>p.locator("#sdk-cerrar").click();
+    const importar=async file=>{
+      await p.locator("#android-jar").setInputFiles(file);
+      return p.evaluate(async()=>await (await import("./pestana.js")).usarJarElegido().catch(e=>e.message));
+    };
+    const huellas=()=>p.evaluate(async()=>{
+      const {hospedador}=await import("./pestana.js");
+      const digest=async name=>{const b=await hospedador.bytes(name);return b?.length?
+        Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),x=>x.toString(16).padStart(2,"0")).join(""):null;};
+      return Promise.all(["/sdk/android-33.jar","/sdk/android.jar","/sdk/android-35.jar"].map(digest));
+    });
+    assert.equal(await p.locator("#api-version").inputValue(),"34");
+    assert.deepEqual(await dialogo(),{open:true,google:true,focus:"sdk-entiendo",
+      href:"https://dl.google.com/android/repository/platform-34-ext7_r03.zip",fuentes:false});
+    await cerrar();
+    assert.equal(await importar(jar34),true);
+    await seleccionar("33");
+    assert.deepEqual(await dialogo(),{open:true,google:false,focus:"sdk-elegir-archivo",href:null,fuentes:true});
+    await cerrar();
+    assert.match(await importar(jar34),/JAR es de API 34/);
+    assert.deepEqual(await huellas(),[null,hash34,null]);
+    assert.equal(await importar(jar33),true);
+    assert.match(await importar(jar34),/JAR es de API 34/);
+    assert.deepEqual(await huellas(),[hash33,hash34,null]);
+    for(const plantilla of ["contador","lienzo","chatbt"]){
+      await p.evaluate(async()=>{const {hospedador}=await import("./pestana.js");
+        await hospedador.limpiar("/proyecto");(await import("./vistas.js")).mostrar("crear");});
+      await p.locator("#plantilla").selectOption(plantilla);
+      p.once("dialog",dlg=>dlg.accept());
+      await p.locator("#crear-proyecto").click();
+      await p.waitForFunction(()=>document.querySelector("#estado-crear").textContent.includes("proyecto creado"));
+      const r=await p.evaluate(async()=>{
+        const m=await import("./pestana.js");
+        const b=await m.compilarDebug();
+        if(b?.codigo!==0)throw Error(document.querySelector("#consola-pestana").textContent.slice(-2500));
+        const apk=await m.hospedador.bytes("/proyecto/build/app.apk");
+        const axml=(await m.leerZip(apk)).find(f=>f.ruta==="AndroidManifest.xml").datos;
+        const v=await m.verificarLoCompilado();
+        return {axml:Array.from(axml),bytes:apk.length,codigo:v.codigo,veredicto:document.querySelector("#estado-verificacion").textContent};
+      });
+      assert.ok(r.bytes>1000);
+      assert.equal(r.codigo,0);
+      assert.match(r.veredicto,/v2 \(APK Signature Scheme v2\): ok/);
+      assert.deepEqual(compilacion(r.axml),{compileSdkVersion:33,platformBuildVersionCode:33});
+      console.log("APKC_STUDIO_AOSP33_UI_COMPILE_SIGNED",plantilla,r.bytes);
+    }
+    await p.evaluate(async()=>{(await import("./vistas.js")).mostrar("crear");});
+    await seleccionar("35");
+    assert.deepEqual(await dialogo(),{open:true,google:true,focus:"sdk-entiendo",
+      href:"https://dl.google.com/android/repository/platform-35_r02.zip",fuentes:false});
+    await cerrar();
+    assert.match(await importar(jar33),/JAR es de API 33/);
+    assert.deepEqual(await huellas(),[hash33,hash34,null]);
+    assert.deepEqual([outside,errors],[[],[]]);
+    console.log("APKC_STUDIO_AOSP33_IMPORT_ONLY_ISOLATES_ADJACENT_SDKS");
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -3256,6 +3256,7 @@ const RUTA_LINAJE = "/lineage.bin";
 
 // Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
 const PLATAFORMAS_SDK = {
+  "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: null },
   "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
   "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
 };
@@ -3279,15 +3280,32 @@ function fijarPlataformaVerificada(evento) {
     const el = document.getElementById(id);
     if (el) el.textContent = texto;
   }
+  const google = document.getElementById("sdk-google");
+  if (google) google.hidden = !paquete;
+  const titulo = document.getElementById("dialogo-sdk-titulo");
+  if (titulo) titulo.textContent = paquete ? "JAR para compilar · API " + api : "JAR propio de APKC · API 33";
   const enlace = document.getElementById("sdk-descarga");
   if (enlace) {
-    enlace.href = "https://dl.google.com/android/repository/" + paquete;
-    enlace.textContent = "Paquete verificado: Google API " + api + " (ZIP)";
+    if (paquete) {
+      enlace.href = "https://dl.google.com/android/repository/" + paquete;
+      enlace.textContent = "Paquete verificado: Google API " + api + " (ZIP)";
+    } else enlace.removeAttribute("href");
   }
+  const terminos = document.getElementById("sdk-terminos");
+  if (terminos) {
+    if (paquete) terminos.href = "https://developer.android.com/studio/terms";
+    else terminos.removeAttribute("href");
+  }
+  const fuentes = document.getElementById("sdk-aosp-fuentes");
+  if (fuentes) fuentes.hidden = !!paquete;
+  const elegir = document.getElementById("sdk-elegir-archivo");
+  if (elegir) elegir.textContent = paquete ? "Ya tengo el .jar o el .zip" : "Importar JAR propio";
   const aosp = document.getElementById("sdk-aosp-estado");
-  if (aosp) aosp.textContent = api === 34
-    ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
-    : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
+  if (aosp) aosp.textContent = api === 33
+    ? "Importa android-stub-33.jar generado con APKC. Studio comprueba la huella y no sube el archivo."
+    : api === 34
+      ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
+      : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
   const version = document.getElementById("sdk-version");
   const nombre = document.getElementById("codename");
   if (version) version.value = String(api);
@@ -3303,6 +3321,9 @@ function fijarPlataformaVerificada(evento) {
 // AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
 // el stub no implica que contenga toda la API, ni distribuye su binario.
 const JARS_VERIFICADOS = [
+  // JAR propio generado de fuentes AOSP, receta comprobada en apkc-web 3e7bddd.
+  { api: 33, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3338420,
+    sha256: "4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0" },
   { api: 35, tipo: "google", origen: "SDK de Google", bytes: 27092450,
     sha256: "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b" },
   { api: 34, tipo: "google", origen: "SDK de Google", bytes: 26361808,
@@ -3320,7 +3341,9 @@ async function identificarJar(bytes) {
   } catch { return null; }
 }
 function apiNoVerificada(p) {
-  return "No se pudo verificar la API del JAR. Elige el paquete Google de API " + p.api + " indicado.";
+  return p.paquete
+    ? "No se pudo verificar la API del JAR. Elige el paquete Google de API " + p.api + " indicado."
+    : "No se pudo verificar la API del JAR. Importa el JAR propio de APKC para API 33.";
 }
 const sdkAnteriorNoVerificado = new Set();
 let serieEstadoSdk = 0;
@@ -3748,6 +3771,12 @@ async function consultarJarDelSdk(p = plataformaSdk) {
   const sinSdk = "Sin un JAR reconocido para API " + p.api + " en el servidor. Usa el archivo indicado.";
   const vacio = { disponible: false, consultado: true, version: p.api, bytes: 0, sha256: "",
     url: "/android-jar", origen: "SDK", tag: "" };
+  if (!p.paquete) {
+    Object.assign(JAR_SDK, vacio);
+    pintarOfertaSdk();
+    aviso.textContent = "API 33: importa el JAR propio de APKC. No se busca un SDK en el servidor.";
+    return;
+  }
   Object.assign(JAR_SDK, { ...vacio, consultado: false });
   pintarOfertaSdk();
   aviso.textContent = "Buscando un JAR local de API " + p.api + "…";
@@ -3791,7 +3820,10 @@ function sdkServidorCoincide(p) {
 
 async function usarJarElegido(p = plataformaSdk) {
   const entrada = document.getElementById("android-jar");
-  if (!entrada.files.length) { nota("elige el android.jar o el .zip oficial primero"); return false; }
+  if (!entrada.files.length) {
+    nota(p.paquete ? "elige el android.jar o el .zip oficial primero" : "elige el JAR propio de APKC para API 33");
+    return false;
+  }
   const archivo = entrada.files[0];
   return conCarga("Leyendo " + archivo.name + "…", async () => {
     const datos = new Uint8Array(await archivo.arrayBuffer());
@@ -4493,7 +4525,7 @@ if (typeof document !== "undefined") {
     const usarServidor = document.getElementById("sdk-usar-servidor");
     if (dialogoSdk && entiendo) {
       const reflejarAcuse = () => {
-        const listo = !!entiendo.checked;
+        const listo = !!plataformaSdk.paquete && !!entiendo.checked;
         for (const enlace of [enlaceTerminos, enlaceDescarga]) {
           if (!enlace) continue;
           enlace.setAttribute("aria-disabled", String(!listo));
@@ -4507,7 +4539,7 @@ if (typeof document !== "undefined") {
         if (usarServidor) usarServidor.hidden = !sdkServidorCoincide(plataformaSdk);
         if (typeof dialogoSdk.showModal === "function") dialogoSdk.showModal();
         else dialogoSdk.hidden = false;
-        entiendo.focus();
+        (plataformaSdk.paquete ? entiendo : document.getElementById("sdk-elegir-archivo"))?.focus();
       };
       const cerrarDialogo = () => {
         if (typeof dialogoSdk.close === "function") dialogoSdk.close();
@@ -4517,10 +4549,12 @@ if (typeof document !== "undefined") {
       for (const enlace of [enlaceTerminos, enlaceDescarga]) {
         if (!enlace) continue;
         enlace.addEventListener("click", (e) => {
-          if (!entiendo.checked) {
+          if (!plataformaSdk.paquete || !entiendo.checked) {
             e.preventDefault();
-            nota("marca el acuse del SDK antes de abrir la página de Google");
-            entiendo.focus();
+            if (plataformaSdk.paquete) {
+              nota("marca el acuse del SDK antes de abrir la página de Google");
+              entiendo.focus();
+            }
           }
         });
       }

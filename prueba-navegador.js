@@ -478,10 +478,10 @@ const conductor = `(async () => {
       plantilla.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
-  // Solo 34 y 35 se han verificado. Forzar por script el valor deshabilitado 33 no debe
+  // API 33, 34 y 35 se han verificado. Forzar por script el valor deshabilitado 32 no debe
   // reetiquetar el SDK; elegir después 35 sí debe llegar al proyecto y a la configuración.
   const apiVisible = document.getElementById("api-version");
-  const api33Bloqueada = !!apiVisible && [...apiVisible.options].some(o => o.value === "33" && o.disabled);
+  const api32Bloqueada = !!apiVisible && [...apiVisible.options].some(o => o.value === "32" && o.disabled);
   const apiHabilitadas = apiVisible ? [...apiVisible.options].filter(o => !o.disabled).map(o => o.value) : [];
   const seleccionApi = () => [apiVisible ? apiVisible.value : "", document.getElementById("sdk-version").value,
     document.getElementById("codename").value, sa(() => localStorage.getItem("apkc-studio/sdk-verificado"))];
@@ -492,8 +492,15 @@ const conductor = `(async () => {
     apiVisible.dispatchEvent(new Event("change", { bubbles: true }));
     return intento;
   };
-  const intento33 = elegirApi("33");
-  const rechazo33 = seleccionApi();
+  const intento32 = elegirApi("32");
+  const rechazo32 = seleccionApi();
+  elegirApi("33");
+  const seleccion33 = seleccionApi();
+  const dialogo33 = {
+    googleOculto: document.getElementById("sdk-google").hidden,
+    sinGoogle: ["sdk-terminos", "sdk-descarga"].every(id => !document.getElementById(id).hasAttribute("href")),
+    fuenteVisible: !document.getElementById("sdk-aosp-fuentes").hidden,
+  };
   const intento35 = elegirApi("35");
   document.getElementById("crear-proyecto").click();
   // el aviso pasa de «creando…» al resultado: se espera, no se duerme
@@ -504,7 +511,7 @@ const conductor = `(async () => {
   const manifiesto = String(document.getElementById("codigo").value || "");
   const lineaApi = manifiesto.split("\\n").find((l) => /targetSdkVersion/.test(l)) || "";
   r.api = {
-    api33Bloqueada, apiHabilitadas, intento33, rechazo33, intento35,
+    api32Bloqueada, apiHabilitadas, intento32, rechazo32, seleccion33, dialogo33, intento35,
     selector: apiVisible ? apiVisible.value : "",
     ocultos: [document.getElementById("sdk-version").value,
       document.getElementById("codename").value],
@@ -1884,13 +1891,14 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "un solo clic en Compilar no abre la pestaña ni deja el botón listo desde otra pestaña: " +
       JSON.stringify(cu));
     const api = v.api || {};
-    comprueba(api.api33Bloqueada && api.intento33 === "33" &&
-      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "34,35" &&
-      Array.isArray(api.rechazo33) && api.rechazo33.join(",") === "34,34,14,34" &&
-      api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&
+    comprueba(api.api32Bloqueada && api.intento32 === "32" &&
+      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "33,34,35" &&
+      Array.isArray(api.rechazo32) && api.rechazo32.join(",") === "34,34,14,34" &&
+      api.seleccion33?.join(",") === "33,33,13,33" && api.dialogo33?.googleOculto &&
+      api.dialogo33.sinGoogle && api.dialogo33.fuenteVisible && api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&
       Array.isArray(api.ocultos) && api.ocultos.join(",") === "35,15" &&
       api.preferencia === "35" && Array.isArray(api.seleccion34) && api.seleccion34.join(",") === "34,34,14,34",
-      "API 33 no se rechazó o la plataforma 34/35 no coincide en selector, SDK y manifiesto: " + JSON.stringify(api));
+      "API 32 no se rechazó o la plataforma 34/35 no coincide en selector, SDK y manifiesto: " + JSON.stringify(api));
     console.log("  clic único:", JSON.stringify(cu).slice(0, 500), "| api:", JSON.stringify(api));
     const li = v.lienzoInicial || {};
     comprueba(li.ancho === 360 && li.alto === 640 && Array.isArray(li.fondo),

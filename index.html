@@ -370,12 +370,12 @@
                 <option value="30" disabled>30 · Android 11</option>
                 <option value="31" disabled>31 · Android 12</option>
                 <option value="32" disabled>32 · Android 12L</option>
-                <option value="33" disabled>33 · Android 13</option>
+                <option value="33">33 · Android 13 (AOSP propio)</option>
                 <option value="34" selected>34 · Android 14</option>
                 <option value="35">35 · Android 15</option>
               </select>
             </label>
-            <p class="nota" data-i18n="crear.apiAyuda">Esta versión compila con un JAR verificado de API 34 o 35. Las otras plataformas aún no están verificadas.</p>
+            <p class="nota" data-i18n="crear.apiAyuda">Compila con API 33 (JAR propio), 34 o 35. Las demás plataformas aún no están verificadas.</p>
             <!-- Metadatos de la API de compilación elegida. -->
             <input type="hidden" id="sdk-version" value="34">
             <input type="hidden" id="codename" value="14">
@@ -1115,10 +1115,8 @@
                 <details id="detalle-sdk">
                   <summary>SDK y android.jar <span id="sdk-badge" class="badge-sdk" hidden>listo</span></summary>
                   <p class="nota">Para compilar necesitas un <code>android.jar</code> verificado de la API elegida. Pulsa
-                    <strong>Obtener el android.jar</strong>: el diálogo explica la licencia y enlaza a
-                    sus términos y a las herramientas oficiales. Si ya lo tienes, elige el <code>.jar</code>
-                    o el <code>.zip</code>; también puedes usar el SDK local. Se guarda una vez en
-                    OPFS y no sale de la pestaña.</p>
+                    <strong>Obtener el android.jar</strong> para ver las opciones de esa versión.
+                    El JAR verificado se guarda localmente en el navegador y no se sube.</p>
                   <div class="panel-form">
                     <div class="acciones">
                       <button id="abrir-dialogo-sdk" class="primario" type="button">Obtener el android.jar</button>
@@ -1159,7 +1157,7 @@
                 </details>
                 <details id="detalle-avanzado">
                   <summary>Opciones avanzadas</summary>
-                  <p class="nota">Esta versión permite compilar con API 34 o 35. Puedes ajustar la API objetivo
+                  <p class="nota">Esta versión permite compilar con API 33, 34 o 35. Puedes ajustar la API objetivo
                     de tu app por separado en el manifiesto.</p>
                   <label><input type="checkbox" id="v4-compilar" checked> escribir el <code>.idsig</code> (firma v4)</label>
                   <label><input type="checkbox" id="inc-compilar" checked> compilación incremental (<code>--inc</code>)</label>
@@ -1755,7 +1753,8 @@
 </dialog>
 
 <dialog id="dialogo-sdk" class="dialogo-sdk" aria-labelledby="dialogo-sdk-titulo">
-  <h2 id="dialogo-sdk-titulo">El <code>android.jar</code> es del SDK de Android de Google</h2>
+  <h2 id="dialogo-sdk-titulo">JAR para compilar</h2>
+  <div id="sdk-google">
   <p>apkc studio no distribuye ni versiona el SDK. Solo enlaza a la página oficial. Al descargarlo,
     los términos de Google se aceptan en su sitio, no aquí: este diálogo es un acuse de que lo
     entiendes, no una aceptación en nombre de Google.</p>
@@ -1764,7 +1763,6 @@
     <code id="sdk-ruta-local">platforms/android-34/android.jar</code> de tu SDK. También puedes elegir el
     <code>.zip</code> oficial de esa plataforma. Se verifica la huella del JAR; si tu revisión
     no coincide, usa el paquete enlazado abajo.</p>
-  <p class="nota" id="sdk-aosp-estado">AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes.</p>
   <label class="dialogo-check">
     <input type="checkbox" id="sdk-entiendo">
     Entiendo que el SDK es de Google y que sus términos se aceptan en su sitio.
@@ -1776,6 +1774,10 @@
        href="https://dl.google.com/android/repository/platform-34-ext7_r03.zip"
        target="_blank" rel="noopener" aria-disabled="true">Paquete verificado: Google API 34 (ZIP)</a>
   </div>
+  </div>
+  <p class="nota" id="sdk-aosp-estado">AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes.</p>
+  <p class="nota" id="sdk-aosp-fuentes" hidden><a target="_blank" rel="noopener"
+    href="https://github.com/Leonisaurov/apkc-web/blob/3e7bddd652a33191cdbca6ef12b3b8497116deec/tools/androidjar/README.md">Cómo generar el JAR de API 33</a></p>
   <div class="acciones">
     <button id="sdk-elegir-archivo" type="button">Ya tengo el .jar o el .zip</button>
     <button id="sdk-usar-servidor" type="button" hidden>Usar el SDK local</button>
