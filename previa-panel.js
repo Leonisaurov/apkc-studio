@@ -797,6 +797,33 @@ export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, despl
   return elegido;
 }
 
+// Compara el árbol XML de origen con el que está pintado. Interacciones,
+// geometría y texto dinámico no son identidad. Los adaptadores, inclusiones,
+// vistas propias y árboles que no se corresponden se dejan en solo lectura.
+const TIPOS_EDITABLES_DESDE_EMULADOR = new Set([
+  "LinearLayout", "FrameLayout", "RelativeLayout", "ScrollView", "HorizontalScrollView",
+  "TextView", "EditText", "Button", "ImageView", "ImageButton", "CheckBox", "RadioButton",
+  "RadioGroup", "Switch", "Space", "View", "ProgressBar", "SeekBar",
+]);
+export function rutaXmlDeVistaEjecutada(real, xml, objetivo) {
+  if (!objetivo || !/^id\/[a-zA-Z_][a-zA-Z0-9_]*$/.test(objetivo.id || "") ||
+      !/^0x7f[0-9a-f]{6}$/i.test(objetivo.idRef || "")) return null;
+  const rutas = [];
+  let visitados = 0;
+  function mismos(a, b, ruta) {
+    if (!a || !b || ++visitados > 512 || ruta.length > 32 ||
+        !TIPOS_EDITABLES_DESDE_EMULADOR.has(a.tipo) || a.tipo !== b.tipo ||
+        (a.id || "") !== (b.id || "") || a.dibujo) return false;
+    if (a.id === objetivo.id || a.idRef === objetivo.idRef) {
+      if (a.id !== objetivo.id || a.idRef !== objetivo.idRef || a.tipo !== objetivo.tipo) return false;
+      rutas.push(ruta);
+    }
+    const aa = a.hijos || [], bb = b.hijos || [];
+    return aa.length === bb.length && aa.every((n, i) => mismos(n, bb[i], [...ruta, i]));
+  }
+  return mismos(real, xml, []) && rutas.length === 1 ? rutas[0] : null;
+}
+
 // La caja del pintor lleva dos escalas: `escala` manda en X y `escalaY` en Y. Solo coinciden cuando
 // el lienzo guarda la proporción de la pantalla; usar una sola para los dos ejes desplaza el
 // hit-test, el contorno y el arrastre respecto a lo que está pintado. Una caja antigua sin `escalaY`
@@ -1175,6 +1202,7 @@ export function textoDeIntercambio(cambio) {
 
 export function crearPreviaPanel({
   hospedador, proyecto, estadoPestana, editor, conBloqueo, conBloqueoRegistro, sesion,
+  esBuildDelProyecto, abrirLayoutDelProyecto,
 } = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
@@ -2097,6 +2125,7 @@ export function crearPreviaPanel({
   function aplicarModo(valor, persistir) {
     // una preferencia vieja (`xml`) era el nombre anterior del mismo panel dibujado
     modo = valor === "render" ? "render" : "vivo";
+    if (modo !== "render" && elegirVistaEjecutada) elegirEnEmulador(false);
     // salir del emulador no puede dejar su superficie fija tapando la vista previa del layout
     if (modo !== "render") {
       if (completa.panel) aplicarCompleta("panel", false);
@@ -3395,6 +3424,7 @@ export function crearPreviaPanel({
     // otra apk o otro build: se cierra la máquina anterior y la nueva estrena sesión. El worker
     // libera su instancia al ver el id nuevo; cerrar aquí evita mezclar estados de dos builds.
     idSesion = "previa-" + (++contadorSesiones);
+    elegirEnEmulador(false);
     modeloDeClics = null;
     menuDesplegado = false;
     claveMenu = "";
@@ -4541,6 +4571,77 @@ export function crearPreviaPanel({
   // Un clic en un canvas se traduce a la vista que hay debajo, en las coordenadas lógicas del
   // panel. Es la misma orden para el panel, Pantalla y la miniatura flotante: no hay un segundo
   // camino de selección y ningún gesto de mirar escribe en el documento ni en OPFS.
+  let elegirVistaEjecutada = null;
+
+  function elegirEnEmulador(activo, texto = "") {
+    elegirVistaEjecutada = activo ? { sesion: idSesion, pendiente: false } : null;
+    for (const prefijo of ["previa", "vista"]) {
+      const boton = el(prefijo + "-seleccionar-en-emulador");
+      if (boton) boton.setAttribute("aria-pressed", String(!!elegirVistaEjecutada));
+      const aviso = el(prefijo + "-seleccion-runtime-estado");
+      if (aviso) {
+        aviso.textContent = texto;
+        aviso.hidden = !texto;
+      }
+    }
+  }
+
+  function layoutPropioEjecutado() {
+    const modelo = modeloActual();
+    if (apagado || !sesionViva() || !modelo || modelo.dialogo ||
+        apkActual !== "build/app.apk" || origenPrevia !== "build" ||
+        !esBuildDelProyecto?.(idSesion) || modelo.ejecucion.intercambios?.length ||
+        !/^res\/layout\/[a-zA-Z0-9_]+\.xml$/.test(modelo.layout || "")) return "";
+    return carpeta + "/" + modelo.layout;
+  }
+
+  async function abrirVistaEjecutada(objetivo) {
+    const turno = elegirVistaEjecutada;
+    if (!turno || turno.pendiente) return;
+    turno.pendiente = true;
+    const sesionAlPulsar = turno.sesion;
+    const vigente = () => elegirVistaEjecutada === turno && sesionAlPulsar === idSesion;
+    const ruta = layoutPropioEjecutado();
+    const modelo = modeloActual();
+    const sinVinculo = "No se pudo vincular esa vista a un elemento XML único de este proyecto.";
+    if (!objetivo || sesionAlPulsar !== idSesion || !ruta || !abrirLayoutDelProyecto) {
+      elegirEnEmulador(false, sinVinculo);
+      return;
+    }
+    // Se valida antes de abrir para no cambiar de editor si el nodo no tiene
+    // un vínculo. Al abrir manda el buffer, y se verifica otra vez.
+    const comprobar = texto => {
+      const xml = modeloDeLayout(texto, { layout: ruta });
+      return xml.ok ? rutaXmlDeVistaEjecutada(modelo.raiz, xml.modelo.raiz, objetivo) : null;
+    };
+    try {
+      if (!comprobar(await leerLayout(ruta)) || !vigente() ||
+          modeloActual() !== modelo || layoutPropioEjecutado() !== ruta ||
+          !await abrirLayoutDelProyecto(ruta) || !vigente() ||
+          modeloActual() !== modelo || layoutPropioEjecutado() !== ruta ||
+          estadoPestana.ruta !== ruta) {
+        if (vigente()) elegirEnEmulador(false, sinVinculo);
+        return;
+      }
+      const seleccionXml = comprobar(editor.texto());
+      if (!seleccionXml) { elegirEnEmulador(false, sinVinculo); return; }
+      elegirEnEmulador(false);
+      const abrirEditor = document.querySelector('[data-vista="pestana"]');
+      if (document.body.dataset.vista !== "pestana" && abrirEditor) abrirEditor.click();
+      aplicarVisible(true, true);
+      aplicarEditable(true);
+      await refrescarVivo();
+      if (rutaViva === ruta && estadoPestana.ruta === ruta &&
+          sesionAlPulsar === idSesion && modeloActual() === modelo &&
+          JSON.stringify(comprobar(editor.texto())) === JSON.stringify(seleccionXml)) {
+        seleccionar(seleccionXml);
+        avisarEdicion("Vista vinculada al XML del proyecto. Compila en caliente para ver el cambio sin reiniciar.");
+      }
+    } catch (e) {
+      if (vigente()) elegirEnEmulador(false, sinVinculo);
+    }
+  }
+
   function ponerPulsos(canvas, e) {
     // el espacio de la pintura manda: con él se midió el modelo y con él se pinta
     const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
@@ -4576,6 +4677,12 @@ export function crearPreviaPanel({
     const yVisible = y - bajada;
     const bandaAbajo = Number.isFinite(canvas.__decorAbajo) ? canvas.__decorAbajo : 0;
     if (bandaAbajo > 0 && y > alto - bandaAbajo) return;
+    if (elegirVistaEjecutada && esEmulador) {
+      e.preventDefault();
+      const objetivo = nodoEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
+      void abrirVistaEjecutada(objetivo);
+      return;
+    }
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
     // contenedor que pueda tener listener, igual que en el framework.
     geometriaLienzo.hitTests++;
@@ -4637,6 +4744,11 @@ export function crearPreviaPanel({
     }, { passive: false });
     // el teclado también puede pulsar la primera vista que responde: es la misma orden, sin puntero
     canvas.addEventListener("keydown", (e) => {
+      if (elegirVistaEjecutada) {
+        if (e.key === "Escape") elegirEnEmulador(false);
+        if (e.key === "Escape" || e.key === "Enter" || e.key === " ") e.preventDefault();
+        return;
+      }
       if (e.key !== "Enter" && e.key !== " ") return;
       const primero = oyentesDeModelo(modeloActual())[0];
       if (!primero) return;
@@ -6696,6 +6808,18 @@ export function crearPreviaPanel({
   function conectarEditable() {
     const boton = document.getElementById("previa-modo-editar");
     if (boton) boton.addEventListener("click", () => aplicarEditable(!editando));
+    for (const prefijo of ["previa", "vista"]) {
+      const elegir = el(prefijo + "-seleccionar-en-emulador");
+      if (elegir) elegir.addEventListener("click", () => {
+        if (elegirVistaEjecutada) { elegirEnEmulador(false); return; }
+        cerrarCampoTexto();
+        if (!layoutPropioEjecutado()) {
+          elegirEnEmulador(false, "Solo se puede vincular un layout XML del proyecto compilado en esta sesión.");
+          return;
+        }
+        elegirEnEmulador(true, "Toca una vista para editar su XML. No se ejecutará el toque en la app.");
+      });
+    }
     if (conDocumento()) {
       for (const b of document.querySelectorAll("#previa-paleta button[data-tipo]")) {
         b.addEventListener("click", () => anadir(b.dataset.tipo));

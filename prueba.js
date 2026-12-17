@@ -2687,6 +2687,20 @@ if (JSON.stringify(previaPanel.argvDeOrden({ tipo: "pulsar", valor: "id/pulsar" 
     JSON.stringify(["preview", "--sesion", "s1", "--pulsar", "id/pulsar"])) {
   mal("argvDeOrden no respeta el contrato preview --sesion <id> --pulsar");
 }
+const itemVivo = { tipo: "TextView", id: "id/total", idRef: "0x7f010001", textoDinamico: "Pulsos: 9" };
+const itemXml = { tipo: "TextView", id: "id/total", texto: "Pulsos: 0" };
+const padreDe = (...hijos) => ({ tipo: "LinearLayout", hijos });
+const enlazaAlXml = previaPanel.rutaXmlDeVistaEjecutada;
+if (JSON.stringify(enlazaAlXml(padreDe(itemVivo), padreDe(itemXml), itemVivo)) !== "[0]" ||
+    enlazaAlXml(padreDe(itemVivo, itemVivo), padreDe(itemXml, itemXml), itemVivo) !== null ||
+    enlazaAlXml(padreDe(itemVivo, itemVivo), padreDe(itemXml), itemVivo) !== null ||
+    enlazaAlXml(padreDe(itemVivo), padreDe({ ...itemXml, tipo: "Button" }), itemVivo) !== null ||
+    enlazaAlXml(padreDe({ ...itemVivo, dibujo: {} }), padreDe(itemXml), itemVivo) !== null ||
+    enlazaAlXml(padreDe(itemVivo), padreDe(itemXml), { ...itemVivo, idRef: "id/list:0" }) !== null ||
+    enlazaAlXml(padreDe(itemVivo), padreDe(itemXml), { ...itemVivo, idRef: "0x01010001" }) !== null ||
+    enlazaAlXml({ tipo: "ListView", hijos: [itemVivo] }, { tipo: "ListView", hijos: [itemXml] }, itemVivo) !== null) {
+  mal("la selección en emulador solo vincula ID propio único en el mismo árbol XML");
+}
 const pasoAtrasAndroid = { tipo: "atras" };
 if (JSON.stringify(previaPanel.argvDeOrden(pasoAtrasAndroid, "s1")) !==
     JSON.stringify(["preview", "--sesion", "s1", "--atras"]) ||

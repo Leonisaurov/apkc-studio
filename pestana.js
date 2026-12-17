@@ -546,6 +546,8 @@ const EDITOR = {
 // estado del editor ni del modelo de la vista previa.
 const PREVIA_PANEL = crearPreviaPanel({
   hospedador, proyecto: PROYECTO, estadoPestana, editor: EDITOR, conBloqueo,
+  esBuildDelProyecto: sesion => artefactoVivo?.sesion === sesion,
+  abrirLayoutDelProyecto: ruta => abrir(ruta),
   // VENTANA sigue siendo la identidad del editor y su undo tree; el registro de apps apunta al
   // origen compartido cuando la clave de migración está escrita.
   sesion: SESION_INSTALADAS,
