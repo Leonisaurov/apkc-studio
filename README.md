@@ -249,7 +249,7 @@ línea y `Ctrl+P` al filtro del árbol. El proyecto se exporta con rutas, carpet
 reemplaza `/proyecto` después de confirmar. En **Tema** puedes activar **Solo iconos en la barra del editor** para
 quedarte con los iconos y sus tooltips; también eliges el **tamaño del editor** (12-16 px). Inicio muestra todas las plataformas de compilación, pero por ahora solo habilita API 34 y 35
 con huella comprobada. Si tu revisión de `android.jar` no se reconoce, usa el ZIP oficial
-enlazado en el diálogo del SDK; el archivo anterior no se borra. **Ajustes del proyecto** lee y guarda `minSdk`, `targetSdk`,
+enlazado en el diálogo del SDK; el archivo anterior no se borra. El stub AOSP de API 34 se identifica aparte como parcial; no hay un stub propio de API 35 verificado ni se distribuye ningún JAR. El SDK local solo se ofrece para la API elegida y se vuelve a comprobar su huella al traerlo. **Ajustes del proyecto** lee y guarda `minSdk`, `targetSdk`,
 `versionCode` y `versionName` en el propio `AndroidManifest.xml` (sin fichero paralelo y sin
 `maxSdkVersion`). El tema de interfaz (oscuro, Catppuccin, Rosé Pine, Tokyo Night,
 Gruvbox) y la paleta de la terminal se eligen en **Tema**, en la barra de estado. El árbol arranca

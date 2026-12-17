@@ -376,7 +376,7 @@
               </select>
             </label>
             <p class="nota" data-i18n="crear.apiAyuda">Esta versión compila con un JAR verificado de API 34 o 35. Las otras plataformas aún no están verificadas.</p>
-            <!-- Metadatos de la única API de compilación habilitada. -->
+            <!-- Metadatos de la API de compilación elegida. -->
             <input type="hidden" id="sdk-version" value="34">
             <input type="hidden" id="codename" value="14">
             <div class="acciones">
@@ -1114,7 +1114,7 @@
 
                 <details id="detalle-sdk">
                   <summary>SDK y android.jar <span id="sdk-badge" class="badge-sdk" hidden>listo</span></summary>
-                  <p class="nota">El <code>android.jar</code> es de Google. Pulsa
+                  <p class="nota">Para compilar necesitas un <code>android.jar</code> verificado de la API elegida. Pulsa
                     <strong>Obtener el android.jar</strong>: el diálogo explica la licencia y enlaza a
                     sus términos y a las herramientas oficiales. Si ya lo tienes, elige el <code>.jar</code>
                     o el <code>.zip</code>; también puedes usar el SDK local. Se guarda una vez en
@@ -1125,7 +1125,7 @@
                       <button id="traer-android-jar" type="button" hidden>Traer el del SDK local</button>
                     </div>
                     <p class="nota" id="estado-jar-sdk">mirando si el servidor tiene un SDK local…</p>
-                    <label>o elige el .jar o el .zip oficial <input type="file" id="android-jar" accept=".jar,.zip,application/java-archive,application/zip"></label>
+                    <label>Elige tu .jar reconocido o el .zip oficial <input type="file" id="android-jar" accept=".jar,.zip,application/java-archive,application/zip"></label>
                     <div class="acciones">
                       <button id="usar-android-jar" type="button">Guardar el android.jar elegido</button>
                     </div>
@@ -1749,6 +1749,7 @@
     <code id="sdk-ruta-local">platforms/android-34/android.jar</code> de tu SDK. También puedes elegir el
     <code>.zip</code> oficial de esa plataforma. Se verifica la huella del JAR; si tu revisión
     no coincide, usa el paquete enlazado abajo.</p>
+  <p class="nota" id="sdk-aosp-estado">AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes.</p>
   <label class="dialogo-check">
     <input type="checkbox" id="sdk-entiendo">
     Entiendo que el SDK es de Google y que sus términos se aceptan en su sitio.

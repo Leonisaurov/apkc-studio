@@ -3272,6 +3272,10 @@ function fijarPlataformaVerificada(evento) {
     enlace.href = "https://dl.google.com/android/repository/" + paquete;
     enlace.textContent = "Paquete verificado: Google API " + api + " (ZIP)";
   }
+  const aosp = document.getElementById("sdk-aosp-estado");
+  if (aosp) aosp.textContent = api === 34
+    ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
+    : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
   const version = document.getElementById("sdk-version");
   const nombre = document.getElementById("codename");
   if (version) version.value = String(api);
@@ -3287,11 +3291,11 @@ function fijarPlataformaVerificada(evento) {
 // AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
 // el stub no implica que contenga toda la API, ni distribuye su binario.
 const JARS_VERIFICADOS = [
-  { api: 35, origen: "SDK de Google", bytes: 27092450,
+  { api: 35, tipo: "google", origen: "SDK de Google", bytes: 27092450,
     sha256: "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b" },
-  { api: 34, origen: "SDK de Google", bytes: 26361808,
+  { api: 34, tipo: "google", origen: "SDK de Google", bytes: 26361808,
     sha256: "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad" },
-  { api: 34, origen: "stub AOSP parcial (usa el SDK de Google para Lienzo o Chat Bluetooth)", bytes: 3003638,
+  { api: 34, tipo: "aosp", origen: "stub AOSP parcial (usa el SDK de Google para Lienzo o Chat Bluetooth)", bytes: 3003638,
     sha256: "930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204" },
 ];
 async function identificarJar(bytes) {
@@ -3681,7 +3685,7 @@ async function ponerJarDeUrl(url, sha256Esperado, p = plataformaSdk) {
       const suma = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", datos)))
         .map((b) => b.toString(16).padStart(2, "0")).join("");
       if (suma !== String(sha256Esperado).toLowerCase()) {
-        throw new Error("el jar de " + url + " no coincide con el SHA-256 publicado (" +
+        throw new Error("el jar de " + url + " no coincide con el SHA-256 esperado (" +
           suma + " ≠ " + sha256Esperado + ")");
       }
     }
@@ -3694,82 +3698,83 @@ async function ponerJarDeUrl(url, sha256Esperado, p = plataformaSdk) {
 // SDK local (/android-jar); la pestaña lo pide a su propio origen en los dos casos. La licencia de
 // la SDK no permite versionarla, pero sí leerla de una instalación oficial ya presente.
 async function traerJarDelSdk(silencioso, p = plataformaSdk) {
+  if (!sdkServidorCoincide(p)) {
+    if (!silencioso) nota("el servidor no ofrece un JAR reconocido para API " + p.api);
+    return false;
+  }
+  const oferta = { ...JAR_SDK };
   try {
-    const n = await ponerJarDeUrl("." + (JAR_SDK.url || "/android-jar"), JAR_SDK.sha256 || "", p);
-    nota(JAR_SDK.origen === "AOSP"
-      ? "android.jar AOSP " + JAR_SDK.tag + " guardado en OPFS (" + n + " bytes)"
+    const n = await ponerJarDeUrl("." + oferta.url, oferta.sha256, p);
+    nota(oferta.origen === "AOSP"
+      ? "stub AOSP parcial " + oferta.tag + " guardado en OPFS (" + n + " bytes)"
       : "android.jar del SDK local guardado en OPFS (" + n + " bytes)");
     return true;
   } catch (e) {
     if (!silencioso) {
       const motivo = e && e.message ? e.message : String(e);
-      nota("no se pudo traer el android.jar: " + motivo +
-        ". Elige el fichero del SDK o ejecuta tools/entorno.sh jar");
+      nota("no se pudo traer el android.jar: " + motivo + ". Elige el archivo del SDK indicado.");
     }
     return false;
   }
 }
 
-// Pinta si el servidor ve el jar AOSP publicado o un SDK local, sin bajar el jar entero: es un JSON
-// pequeño y deja claro si el botón «Traer del SDK local» va a poder hacer algo.
-async function consultarJarDelSdk(p = plataformaSdk) {
-  const aviso = document.getElementById("estado-jar-sdk");
-  const boton = document.getElementById("traer-android-jar");
-  const sinSdk = "sin servidor local de SDK: elige el .jar/.zip oficial de API " + p.api;
-  if (!aviso) return;
-  try {
-    // F4: primero el jar AOSP del propio origen. Su JSON trae versión y SHA-256; si el sitio no lo
-    // publica (404 en desarrollo), se cae al /android-jar-info de siempre, sin hash.
-    let conStub = false;
-    try {
-      const respuesta = await fetch("./android-stub.json");
-      if (respuesta.ok && p.api === 34) {
-        const info = await respuesta.json();
-        if (plataformaSdk !== p) return;
-        JAR_SDK.disponible = true;
-        JAR_SDK.version = info.version || null;
-        JAR_SDK.bytes = info.bytes || 0;
-        JAR_SDK.sha256 = info.sha256 || "";
-        JAR_SDK.tag = info.tag || "";
-        JAR_SDK.origen = info.origen || "AOSP";
-        JAR_SDK.url = "/android-stub-34.jar";
-        aviso.textContent = "el servidor sirve el android.jar " + JAR_SDK.origen + " (" +
-          JAR_SDK.tag + "): API " + JAR_SDK.version + ", " + JAR_SDK.bytes + " bytes";
-        conStub = true;
-      }
-    } catch (e) { /* sin stub publicado: se mira el SDK local como antes */ }
-    if (!conStub) {
-      JAR_SDK.sha256 = "";
-      JAR_SDK.url = "/android-jar";
-      JAR_SDK.origen = "SDK";
-      JAR_SDK.tag = "";
-      const respuesta = await fetch("./android-jar-info");
-      if (!respuesta.ok) throw new Error("HTTP " + respuesta.status);
-      const info = await respuesta.json();
-      if (plataformaSdk !== p) return;
-      JAR_SDK.disponible = !!info.disponible;
-      JAR_SDK.version = info.version || null;
-      JAR_SDK.bytes = info.bytes || 0;
-      aviso.textContent = JAR_SDK.disponible
-        ? "el servidor ve el android.jar del SDK local: API " + info.version + ", " + info.bytes + " bytes"
-        : sinSdk;
-    }
-  } catch (e) {
-    if (plataformaSdk !== p) return;
-    JAR_SDK.disponible = false;
-    JAR_SDK.sha256 = "";
-    JAR_SDK.url = "/android-jar";
-    aviso.textContent = sinSdk;
-  } finally {
-    if (plataformaSdk === p) JAR_SDK.consultado = true;
-    if (boton) boton.hidden = !sdkServidorCoincide(plataformaSdk);
-    const usar = document.getElementById("sdk-usar-servidor");
-    if (usar) usar.hidden = !sdkServidorCoincide(plataformaSdk);
+let serieConsultaSdk = 0;
+function pintarOfertaSdk() {
+  const oferta = sdkServidorCoincide(plataformaSdk) ? JAR_SDK : null;
+  for (const id of ["traer-android-jar", "sdk-usar-servidor"]) {
+    const boton = document.getElementById(id);
+    if (!boton) continue;
+    boton.hidden = !oferta;
+    if (oferta) boton.textContent = oferta.origen === "AOSP" ? "Traer stub AOSP parcial" : "Traer JAR del SDK local";
   }
 }
 
+async function consultarJarDelSdk(p = plataformaSdk) {
+  const aviso = document.getElementById("estado-jar-sdk");
+  if (!aviso || plataformaSdk !== p) return;
+  const serie = ++serieConsultaSdk;
+  const sinSdk = "Sin un JAR reconocido para API " + p.api + " en el servidor. Usa el archivo indicado.";
+  const vacio = { disponible: false, consultado: true, version: p.api, bytes: 0, sha256: "",
+    url: "/android-jar", origen: "SDK", tag: "" };
+  Object.assign(JAR_SDK, { ...vacio, consultado: false });
+  pintarOfertaSdk();
+  aviso.textContent = "Buscando un JAR local de API " + p.api + "…";
+  const oferta = { ...vacio };
+  let mensaje = sinSdk;
+  if (p.api === 34) {
+    try {
+      const r = await fetch("./android-stub.json");
+      const info = r.ok ? await r.json() : null;
+      const huella = JARS_VERIFICADOS.find(j => j.api === p.api && j.tipo === "aosp" &&
+        Number(info?.version) === p.api && info.bytes === j.bytes && info.sha256 === j.sha256);
+      if (huella) {
+        Object.assign(oferta, { disponible: true, origen: "AOSP", bytes: huella.bytes,
+          sha256: huella.sha256, tag: "android-14.0.0_r75", url: "/android-stub-34.jar" });
+        mensaje = "El servidor ofrece el stub AOSP parcial de API 34. Se comprobará su huella al traerlo.";
+      }
+    } catch { /* si el origen no tiene un stub conocido, busca el SDK local */ }
+  }
+  if (!oferta.disponible) {
+    try {
+      const r = await fetch("./android-jar-info");
+      const info = r.ok ? await r.json() : null;
+      const huella = JARS_VERIFICADOS.find(j => j.api === p.api && j.tipo === "google" &&
+        info?.disponible && Number(info.version) === p.api && info.bytes === j.bytes &&
+        (!info.sha256 || info.sha256 === j.sha256));
+      if (huella) {
+        Object.assign(oferta, { disponible: true, bytes: huella.bytes, sha256: huella.sha256 });
+        mensaje = "El servidor ofrece un SDK local de API " + p.api + ". Se comprobará su huella al traerlo.";
+      }
+    } catch { /* la página estática no tiene un servidor de SDK */ }
+  }
+  if (serie !== serieConsultaSdk || plataformaSdk !== p) return;
+  Object.assign(JAR_SDK, oferta);
+  aviso.textContent = mensaje;
+  pintarOfertaSdk();
+}
+
 function sdkServidorCoincide(p) {
-  return JAR_SDK.disponible && Number(JAR_SDK.version) === p.api;
+  return JAR_SDK.consultado && JAR_SDK.disponible && JAR_SDK.version === p.api && !!JAR_SDK.sha256;
 }
 
 async function usarJarElegido(p = plataformaSdk) {
