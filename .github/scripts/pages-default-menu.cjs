@@ -34,7 +34,6 @@ const server=http.createServer((req,res)=>{
       await p.evaluate(async()=>{
         window.modeloParaPrueba=(await import('./vista-previa.js')).modeloActual;
         const {mostrar}=await import('./vistas.js');mostrar('vista');
-        document.getElementById('vista-modo-emulador').click();
       });
       const idioma=p.locator('#vista-idioma-app');
       await idioma.waitFor();

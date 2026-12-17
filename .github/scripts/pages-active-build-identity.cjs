@@ -22,7 +22,6 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
    const m=await import('./pestana.js'); await m.correr(['create','/proyecto']);
    await m.hospedador.cwd('/proyecto');
    await (await import('./vistas.js')).mostrar('vista');
-   document.getElementById('vista-modo-emulador')?.click();
    const input=document.createElement('input');input.type='file';input.id='fixture';document.body.append(input);
    window.t={m,v:await import('./vista-previa.js')};
  });

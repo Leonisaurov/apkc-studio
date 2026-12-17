@@ -35,7 +35,6 @@ const server=http.createServer((req,res)=>{
       await p.waitForFunction(()=>!document.getElementById('previa-compartida-experimental').hidden);
       await p.evaluate(async()=>{
         const {mostrar}=await import('./vistas.js');mostrar('vista');
-        document.getElementById('vista-modo-emulador').click();
         const {hospedador}=await import('./pestana.js');
         const bytes=new Uint8Array(await (await fetch('./fixture.apk')).arrayBuffer());
         const result=await hospedador.escribir('/sdk/ultimo.apk',bytes);

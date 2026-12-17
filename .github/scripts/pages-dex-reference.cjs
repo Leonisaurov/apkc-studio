@@ -39,7 +39,6 @@ let b;try{
     await p.evaluate(async()=>{
       const {mostrar}=await import('./vistas.js');
       mostrar('vista');
-      document.getElementById('vista-modo-emulador').click();
     });
     const abrir=async(f)=>p.evaluate(async(a)=>{
       await PREVIA_PANEL.abrirApkSoltada(new File([Uint8Array.from(a)],'fixture.apk',{type:'application/vnd.android.package-archive'}));
