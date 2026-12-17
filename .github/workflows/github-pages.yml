@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 2881b72a6de55fe6e2a6fc24c0430d0d6b5698cb
+          ref: d756d70cfd6114645278d60a8847e5051ce47cc8
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -66,6 +66,10 @@ jobs:
         run: |
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROMIUM="$(command -v google-chrome)" \
             node emulator-ui/laboratorio/pages/test-imagen-fit-center.cjs "$RUNNER_TEMP/apkc-studio"
+      - name: Verify shared simulated status bar theme on desktop and touch
+        run: |
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROMIUM="$(command -v google-chrome)" \
+            node emulator-ui/laboratorio/pages/test-barra-estado.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Check default Studio guest Menu with the shared Android engine
         run: |
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-menu-fixtures"
