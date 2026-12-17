@@ -48,7 +48,7 @@ if [ -n "$shared" ]; then
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
-  printf '%s  %s\n' b4921291f2735ed734fde23fc0bf98d45934e31d420add4120398ea79f165edf "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
+  printf '%s  %s\n' 6f5c2df0207e486ad78e2d069570c307dc66ba6e7493b8df87014a1eea522b4f "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
   cmp "$shared_dir/vendor/vista-previa.js" "$studio/vista-previa.js"
   cp "$shared_dir/vendor/vista-previa.js" "$scratch/dist/"
   cmp "$shared_dir/vendor/lienzo.js" "$studio/lienzo.js"
@@ -62,6 +62,9 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' 43cbdbef664de4955b4b1814b9ddab8bf0104fd2b778f0e43581c6147457dfb5 "$shared_dir/metodos-dex.mjs" | sha256sum -c -
   cmp "$shared_dir/metodos-dex.mjs" "$studio/metodos-dex.mjs"
   cp "$shared_dir/metodos-dex.mjs" "$scratch/dist/"
+  printf '%s  %s\n' b0ff478f893b39fb7a3494731e56a1e4900cba61e92818f8733c6a669c112d04 "$shared_dir/android-reproductor.mjs" | sha256sum -c -
+  cmp "$shared_dir/android-reproductor.mjs" "$studio/android-reproductor.mjs"
+  cmp "$shared_dir/android-reproductor.mjs" "$scratch/dist/android-reproductor.mjs"
   cmp "$module" "$studio/shared-emulator.mjs"
   cmp "$shared_dir/android-session.mjs" "$studio/android-session.mjs"
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"

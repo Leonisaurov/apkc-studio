@@ -248,18 +248,19 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
 
 // La ROM se construye SOLO con lo que el manifiesto ya midió al registrar: `paquete` y
 // `actividad` verificados y `nombre`, la etiqueta medida. Ninguna etiqueta se escribe aquí a mano.
-// Sin fichas válidas no se inventa una app: la ROM sale sin la clave `apps`, que es lo que el
-// intérprete entiende como «no hay nada sembrado».
+// Un arreglo vacío es autoritativo: omitir `apps` activa las muestras del intérprete antiguo.
 export function romDeManifiesto(manifiesto) {
   const apps = [];
+  const vistos = new Set();
   for (const ficha of manifiesto && Array.isArray(manifiesto.apps) ? manifiesto.apps : []) {
     if (!ficha || typeof ficha !== "object") continue;
     const paquete = texto(ficha.paquete);
     const etiqueta = texto(ficha.nombre);
-    if (!paquete || !etiqueta) continue;
+    if (!paquete || !etiqueta || vistos.has(paquete)) continue;
+    vistos.add(paquete);
     apps.push({ paquete, etiqueta, actividad: texto(ficha.actividad) });
   }
-  return apps.length ? { apps } : {};
+  return { apps };
 }
 
 // Escribe la ROM de las apps registradas y devuelve la ruta para `--rom`. Un manifiesto ilegible

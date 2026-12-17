@@ -795,72 +795,7 @@
                   res/layout/*.xml en el editor para verlo dibujado aquí, sin compilar.</p>
               </div>
 
-              <div id="previa-render" class="previa-render" role="tabpanel" aria-labelledby="previa-modo-emulador" hidden>
-                <div id="previa-emulador-controles" class="previa-controles" role="toolbar"
-                     aria-label="Controles del emulador">
-                  <button id="previa-energia" class="previa-control" type="button"
-                          title="Apagar el emulador" aria-label="Apagar el emulador" aria-pressed="true">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
-                    <span class="texto-boton">Encendido</span>
-                  </button>
-                  <button id="previa-atras" class="previa-control" type="button"
-                          title="Atrás de Android" aria-label="Atrás de Android">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-                    <span class="texto-boton">Atrás</span>
-                  </button>
-                  <button id="previa-reiniciar" class="previa-control" type="button"
-                          title="Reiniciar el emulador desde onCreate" aria-label="Reiniciar el emulador desde onCreate">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-                    <span class="texto-boton">Reiniciar</span>
-                  </button>
-                  <button id="previa-actualizar-recursos" class="previa-control" type="button" disabled
-                    title="Aplicar los recursos de la última compilación de este proyecto sin reiniciar">Actualizar recursos del proyecto</button>
-                  <button id="previa-usar-ultima" class="previa-control" type="button"
-                          title="Ejecutar el emulador con la última apk guardada, sin compilar"
-                          aria-label="Usar la última apk guardada">Usar última APK</button>
-                  <label class="previa-control-campo">Idioma de la app
-                    <select id="previa-idioma-app" aria-label="Idioma de la app en el emulador"
-                            title="Cambia solo los textos de la app; reinicia la ejecución desde onCreate">
-                      <option value="">Predeterminado</option>
-                      <option value="es">Español</option>
-                      <option value="es-MX">Español (México)</option>
-                    </select>
-                  </label>
-                  <label class="previa-control-campo">Tamaño
-                    <select id="previa-pantalla-tamano" aria-label="Tamaño de pantalla del emulador">
-                      <option value="360x640">360 × 640 dp</option>
-                      <option value="411x823">411 × 823 dp</option>
-                      <option value="personalizado">Personalizado</option>
-                    </select>
-                  </label>
-                  <span id="previa-pantalla-personalizada" class="previa-control-campo" hidden>
-                    <label>Ancho <input id="previa-pantalla-ancho" type="number" min="200" max="1600" step="1" value="360"></label>
-                    <label>Alto <input id="previa-pantalla-alto" type="number" min="240" max="2000" step="1" value="640"></label>
-                  </span>
-                  <span id="previa-pantalla-ayuda" hidden>Cambia el tamaño de la vista sin reiniciar. No cambia la resolución Android.</span>
-                  <span id="previa-pantalla-estado" role="status" class="previa-estado-oculto"></span>
-                  <button id="previa-pantalla-completa" class="previa-control" type="button"
-                          title="Expandir el emulador a toda la ventana" aria-label="Pantalla completa">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
-                    <span class="texto-boton">Pantalla completa</span>
-                  </button>
-                  <button id="previa-salir-completa" class="previa-control" type="button" hidden
-                          title="Salir de pantalla completa" aria-label="Salir de pantalla completa">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/></svg>
-                    <span class="texto-boton">Salir</span>
-                  </button>
-                </div>
-                <p id="previa-render-estado" class="previa-estado previa-estado-oculto" role="status" aria-live="polite">Compila el
-                  proyecto para ver aquí la pantalla del emulador.</p>
-                <div class="previa-marco previa-marco-lateral">
-                  <canvas id="previa-lateral-canvas" class="previa-canvas previa-canvas-lateral" width="360" height="640"
-                          tabindex="0" role="img" aria-label="Emulador: pantalla del apk con los eventos de la app; se puede pulsar sobre las vistas que tienen OnClickListener"
-                          aria-describedby="previa-render-estado"></canvas>
-                  <div id="previa-lateral-progreso" class="previa-progreso" role="status" aria-live="polite" hidden>
-                    <span class="previa-progreso-barra" aria-hidden="true"></span>
-                    <p class="previa-progreso-texto"></p>
-                  </div>
-                </div>
+              <div data-apkc-montaje="panel" id="previa-render" class="previa-render" role="tabpanel" aria-labelledby="previa-modo-emulador" hidden>
                 <div id="previa-inspector" class="previa-inspector" data-modo="libre">
                   <div id="previa-inspector-tirador-oeste" class="tirador-previa tirador-oeste" data-eje="oeste"
                        role="separator" tabindex="0" aria-orientation="vertical"
@@ -1219,70 +1154,8 @@
           </div>
           <div id="vista-cuerpo" class="previa-cuerpo-vista">
             <div class="previa-zona-vista">
-              <div id="vista-emulador" class="previa-modo-vista" role="region" aria-label="Emulador Android">
-                <div id="vista-emulador-controles" class="previa-controles" role="toolbar"
-                     aria-label="Controles del emulador">
-                  <button id="vista-energia" class="previa-control" type="button"
-                          title="Apagar el emulador" aria-label="Apagar el emulador" aria-pressed="true">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
-                    <span class="texto-boton">Encendido</span>
-                  </button>
-                  <button id="vista-atras" class="previa-control" type="button"
-                          title="Atrás de Android" aria-label="Atrás de Android">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-                    <span class="texto-boton">Atrás</span>
-                  </button>
-                  <button id="vista-reiniciar" class="previa-control" type="button"
-                          title="Reiniciar el emulador desde onCreate" aria-label="Reiniciar el emulador desde onCreate">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-                    <span class="texto-boton">Reiniciar</span>
-                  </button>
-                  <button id="vista-actualizar-recursos" class="previa-control" type="button" disabled
-                    title="Aplicar los recursos de la última compilación de este proyecto sin reiniciar">Actualizar recursos del proyecto</button>
-                  <button id="vista-usar-ultima" class="previa-control" type="button"
-                          title="Ejecutar el emulador con la última apk guardada, sin compilar"
-                          aria-label="Usar la última apk guardada">Usar última APK</button>
-                  <button id="vista-pedir-red" class="previa-control" type="button"
-                          title="Pedir una URL por el túnel general, solo tras aceptar su aviso"
-                          aria-label="Pedir red general">
-                    <span class="texto-boton">Pedir red</span>
-                  </button>
-                  <label class="previa-control-campo">URL
-                    <input id="vista-red-url" type="url" inputmode="url" spellcheck="false"
-                           placeholder="https://dominio/ruta" aria-label="URL a pedir por la red general">
-                  </label>
-                  <label class="previa-control-campo">Idioma de la app
-                    <select id="vista-idioma-app" aria-label="Idioma de la app en el emulador"
-                            title="Cambia solo los textos de la app; reinicia la ejecución desde onCreate">
-                      <option value="">Predeterminado</option>
-                      <option value="es">Español</option>
-                      <option value="es-MX">Español (México)</option>
-                    </select>
-                  </label>
-                  <label class="previa-control-campo">Tamaño
-                    <select id="vista-pantalla-tamano" aria-label="Tamaño de pantalla del emulador">
-                      <option value="360x640">360 × 640 dp</option>
-                      <option value="411x823">411 × 823 dp</option>
-                      <option value="personalizado">Personalizado</option>
-                    </select>
-                  </label>
-                  <span id="vista-pantalla-personalizada" class="previa-control-campo" hidden>
-                    <label>Ancho <input id="vista-pantalla-ancho" type="number" min="200" max="1600" step="1" value="360"></label>
-                    <label>Alto <input id="vista-pantalla-alto" type="number" min="240" max="2000" step="1" value="640"></label>
-                  </span>
-                  <span id="vista-pantalla-ayuda" hidden>Cambia el tamaño de la vista sin reiniciar. No cambia la resolución Android.</span>
-                  <span id="vista-pantalla-estado" role="status" class="previa-estado-oculto"></span>
-                  <button id="vista-pantalla-completa" class="previa-control" type="button"
-                          title="Expandir el emulador a toda la ventana" aria-label="Pantalla completa">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
-                    <span class="texto-boton">Pantalla completa</span>
-                  </button>
-                  <button id="vista-salir-completa" class="previa-control" type="button" hidden
-                          title="Salir de pantalla completa" aria-label="Salir de pantalla completa">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/></svg>
-                    <span class="texto-boton">Salir</span>
-                  </button>
-                </div>
+              <div data-apkc-montaje="pantalla" id="vista-emulador" class="previa-modo-vista" role="region" aria-label="Emulador Android">
+                <div data-apkc-entre-barra-y-pantalla>
                 <details id="previa-compartida-experimental" hidden>
                   <summary>Emulador compartido (prueba)</summary>
                   <p class="nota">Abre la última APK compilada en este panel. Si el emulador normal está encendido, apágalo primero.</p>
@@ -1290,32 +1163,7 @@
                   <p id="previa-compartida-carga" role="status"></p>
                 </details>
                 <p id="vista-red-estado" class="nota" role="status" aria-live="polite"></p>
-                <div class="previa-marco previa-marco-vista" data-modulo="previa">
-                  <!-- A diferencia del marco del editor, aquí no hay `.tirador-previa`: estos ocho
-                       son el único medio de redimensionar el canvas de la vista Pantalla. -->
-                  <div class="modulo-tiradores" aria-hidden="true">
-                    <span class="modulo-tirador" data-eje="norte"></span>
-                    <span class="modulo-tirador" data-eje="sur"></span>
-                    <span class="modulo-tirador" data-eje="este"></span>
-                    <span class="modulo-tirador" data-eje="oeste"></span>
-                    <span class="modulo-tirador" data-eje="noreste"></span>
-                    <span class="modulo-tirador" data-eje="noroeste"></span>
-                    <span class="modulo-tirador" data-eje="sureste"></span>
-                    <span class="modulo-tirador" data-eje="suroeste"></span>
-                  </div>
-                  <button class="modulo-asa modulo-asa-flotante" type="button" tabindex="-1"
-                          title="Mover el emulador" aria-label="Mover el emulador"></button>
-                  <canvas id="vista-previa" class="previa-canvas previa-canvas-vista" width="360" height="640"
-                          tabindex="0" role="img" aria-label="Emulador: pantalla del apk con los eventos de la app; se puede pulsar sobre las vistas que responden a un clic"
-                          aria-describedby="vista-previa-estado"></canvas>
-                  <div id="vista-previa-progreso" class="previa-progreso" role="status" aria-live="polite" hidden>
-                    <span class="previa-progreso-barra" aria-hidden="true"></span>
-                    <p class="previa-progreso-texto"></p>
-                  </div>
                 </div>
-                <p id="vista-previa-estado" class="previa-estado previa-estado-oculto" role="status" aria-live="polite">Emulador: compila
-                  el proyecto (Editor → Compilar → Compilar debug) para ver aquí la pantalla que ejecuta
-                  la app.</p>
                 <p class="nota">Suelta un <code>.apk</code> sobre esta pantalla para abrirlo en el
                   emulador, sin compilar.</p>
                 <p class="nota">Se actualiza al compilar. Fuentes, imágenes, márgenes finos y estilos

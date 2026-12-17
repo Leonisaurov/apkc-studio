@@ -10,6 +10,7 @@ WORKFLOW = STUDIO / ".github/workflows/github-pages.yml"
 BUILD = STUDIO / ".github/scripts/pages-build.sh"
 RUTAS = {
     "shared-emulator.mjs": "shared-emulator.mjs",
+    "android-reproductor.mjs": "android-reproductor.mjs",
     "android-session.mjs": "android-session.mjs",
     "android-superficie.mjs": "android-superficie.mjs",
     "vendor/lienzo.js": "lienzo.js",

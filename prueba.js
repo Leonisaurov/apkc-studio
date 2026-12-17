@@ -11,6 +11,7 @@ import { Historial } from "./historial.js";
 import { fusionar } from "./fusion.js";
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip, rutaSegura,
   ajustesDelManifiesto, conAjustes } from "./proyecto.js";
+import { montarReproductorAndroid } from "./android-reproductor.mjs";
 import { htmlConfiable } from "./tt.js";
 import * as vistaPrevia from "./vista-previa.js";
 import * as lienzoRecursos from "./lienzo.js";
@@ -869,24 +870,74 @@ for (const r of a.RULES) {
 console.log("reglas:", a.RULES.length, "| ancladas al fuente de apkc o a una salida capturada:",
   a.RULES.length - sinEvidencia, "| sin captura propia:", sinEvidencia);
 
-// 6. el cableado del DOM, que es lo unico que prueba.js no puede ejecutar: todo id que vistas.js
-//    pide tiene que estar en index.html, y todo name del formulario lo tiene que leer el creador
-const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+// 6. Cableado del documento: la prueba conserva las comprobaciones de IDs y a11y
+// contra el mismo constructor ejecutado por Studio, no contra un listado duplicado.
+const crudoHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+function productoDeMontajeAndroid(htmlBase) {
+  const doc = {
+    createElement: tag => new Nodo(tag),
+    createElementNS: (_ns, tag) => new Nodo(tag),
+  };
+  class Nodo {
+    constructor(tag) {
+      this.tag = tag;
+      this.ownerDocument = doc;
+      this.attrs = new Map();
+      this.dataset = {};
+      this.childNodes = [];
+    }
+    setAttribute(k, v) { this.attrs.set(k, v); }
+    anexar(indice, quitar, hijos) {
+      this.childNodes.splice(indice, quitar, ...hijos);
+      for (const hijo of hijos) if (hijo instanceof Nodo) hijo.padre = this;
+    }
+    append(...hijos) { this.anexar(this.childNodes.length, 0, hijos); }
+    prepend(...hijos) { this.anexar(0, 0, hijos); }
+    after(...hijos) { this.padre.anexar(this.padre.childNodes.indexOf(this) + 1, 0, hijos); }
+    replaceWith(...hijos) { this.padre.anexar(this.padre.childNodes.indexOf(this), 1, hijos); }
+    querySelector(selector) {
+      return this.childNodes.find(n => n instanceof Nodo && n.attrs.has(selector.slice(1, -1))) ?? null;
+    }
+    get outerHTML() {
+      const attrs = [...this.attrs].map(([k, v]) => ` ${k}="${v.replaceAll('"', '&quot;')}"`).join("");
+      return `<${this.tag}${attrs}>${this.childNodes.map(n => n instanceof Nodo ? n.outerHTML : n).join("")}</${this.tag}>`;
+    }
+  }
+  const anclas = [...htmlBase.matchAll(/<div data-apkc-montaje="(panel|pantalla)" id="([^"]+)"/g)];
+  if (JSON.stringify(anclas.map(m => [m[1], m[2]])) !== JSON.stringify([
+    ["panel", "previa-render"], ["pantalla", "vista-emulador"],
+  ])) mal("Studio no declara los dos puntos de montaje del reproductor Android");
+  return anclas.map(([, tipo]) => {
+    const root = doc.createElement("div");
+    const pantalla = tipo === "pantalla";
+    if (pantalla) {
+      const extras = doc.createElement("div");
+      extras.setAttribute("data-apkc-entre-barra-y-pantalla", "");
+      root.append(extras);
+    }
+    montarReproductorAndroid(root, {pantalla});
+    montarReproductorAndroid(root, {pantalla}); // no debe duplicar controles al volver a montar
+    const ids = [...root.outerHTML.matchAll(/id="([^"]+)"/g)].map(m => m[1]);
+    if (new Set(ids).size !== ids.length) mal("el reproductor duplica IDs al volver a montar");
+    return root.outerHTML;
+  }).join("\n");
+}
+const html = crudoHtml + "\n" + productoDeMontajeAndroid(crudoHtml);
 const js = fs.readFileSync(path.join(__dirname, "vistas.js"), "utf8");
 const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
 for (const m of js.matchAll(/getElementById\("([^"]+)"\)/g))
-  if (!ids.has(m[1])) mal(`vistas.js pide #${m[1]} y index.html no lo tiene`);
+  if (!ids.has(m[1])) mal(`vistas.js pide #${m[1]} y el documento montado no lo tiene`);
 // lo mismo para la pestaña: es el otro fichero que toca el DOM, y un id que no existe se traduce
 // en un `addEventListener` sobre null que solo se ve cuando alguien pulsa el boton
 const pestana = fs.readFileSync(path.join(__dirname, "pestana.js"), "utf8");
 for (const m of pestana.matchAll(/getElementById\("([^"]+)"\)/g))
-  if (!ids.has(m[1])) mal(`pestana.js pide #${m[1]} y index.html no lo tiene`);
+  if (!ids.has(m[1])) mal(`pestana.js pide #${m[1]} y el documento montado no lo tiene`);
 for (const fichero of ["diagnostico.js", "temas.js", "historial.js", "vista-previa.js",
   "previa-panel.js", "autocompletado.js", "diagnostico-vivo.js", "layout-editor.js", "deps.js",
   "launcher.js", "wisp.js"]) {
   const fuente = fs.readFileSync(path.join(__dirname, fichero), "utf8");
   for (const m of fuente.matchAll(/getElementById\("([^"]+)"\)/g))
-    if (!ids.has(m[1])) mal(`${fichero} pide #${m[1]} y index.html no lo tiene`);
+    if (!ids.has(m[1])) mal(`${fichero} pide #${m[1]} y el documento montado no lo tiene`);
 }
 // la tercera vista es contrato: su botón en la barra de actividad, su pestaña y su sección. Sin
 // el id, vistas.js cae a Inicio y la vista previa nunca se ve.
@@ -2536,13 +2587,13 @@ for (const [entrada, valido, esperado] of casosLocale) {
 {
   const ficha = { paquete: "com.ejemplo.apk", actividad: ".Main", nombre: "ApkShare",
     sha256: "a".repeat(64), ruta: "/sdk/instaladas/compartido/apps/ejemplo-apk-aaaaaaaaaaaa.apk" };
-  const rom = instaladas.romDeManifiesto({ apps: [ficha, null, { paquete: "", nombre: "x" }] });
+  const rom = instaladas.romDeManifiesto({ apps: [ficha, null, { paquete: "", nombre: "x" }, { ...ficha, nombre: "duplicado" }] });
   if (JSON.stringify(rom) !== JSON.stringify({ apps: [{ paquete: "com.ejemplo.apk",
     etiqueta: "ApkShare", actividad: ".Main" }] })) {
     mal("romDeManifiesto no usa la etiqueta medida ni filtra las fichas sin paquete: " + JSON.stringify(rom));
   }
-  if ("apps" in instaladas.romDeManifiesto({ apps: [] })) {
-    mal("romDeManifiesto inventó una lista `apps` vacía: la ROM debe salir sin la clave");
+  if (JSON.stringify(instaladas.romDeManifiesto({ apps: [] })) !== '{"apps":[]}') {
+    mal("la lista vacía tiene que viajar explícita para bloquear los paquetes de muestra");
   }
   const escrito = new Map();
   const hospedadorRom = {

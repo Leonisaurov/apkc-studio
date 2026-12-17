@@ -51,6 +51,7 @@ import { RUTA_ULTIMA_APK, leerUltimaApk, leerUltimaApkVerificada, conBloqueoUlti
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
 import { montarAndroidPredeterminado, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
+import { montarIntercambioReproductor, montarMenuReproductor, montarReproductorAndroid } from "./android-reproductor.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
 import { listarMetodosDex } from "./metodos-dex.mjs";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
@@ -486,6 +487,11 @@ function guardarPantalla(pantalla) {
 // Las dos superficies donde se pinta lo mismo: el panel de la vista dividida y la vista Pantalla.
 // Cada una tiene su canvas, su línea de estado y su consola; el modelo y el modo son únicos, así
 // que no hay una segunda copia del estado que se pueda quedar atrás.
+if (typeof document !== "undefined") {
+  for (const montaje of document.querySelectorAll("[data-apkc-montaje]")) {
+    montarReproductorAndroid(montaje, {pantalla: montaje.dataset.apkcMontaje === "pantalla"});
+  }
+}
 const SUPERFICIES = [
   {
     id: "panel",
@@ -2265,44 +2271,7 @@ export function crearPreviaPanel({
     for (const superficie of SUPERFICIES) {
       const barra = el(superficie.controles);
       if (!barra || el(superficie.intercambio.firma)) continue;
-      const avanzado = document.createElement("details");
-      avanzado.className = "previa-control-avanzado";
-      const titulo = document.createElement("summary");
-      titulo.textContent = "swap con .dex (avanzado)";
-      titulo.title = "Intercambiar un método con un .dex elegido en el equipo";
-      avanzado.appendChild(titulo);
-      const caja = document.createElement("label");
-      caja.className = "previa-control-campo";
-      caja.title = "Descriptor de la clase y, si es un método, /metodo(proto). Sin /metodo se " +
-        "cambian todos los métodos que el dex declare para esa clase.";
-      const rotulo = document.createElement("span");
-      rotulo.textContent = "referencia DEX";
-      const campo = document.createElement("input");
-      campo.id = superficie.intercambio.firma;
-      campo.type = "text";
-      campo.autocomplete = "off";
-      campo.spellcheck = false;
-      campo.placeholder = "Lcom/hola/Saludo;/metodo()I";
-      // el ancho del CSS de `.previa-control-campo input` es para los números de pantalla: una
-      // firma no cabe, y el ancho es de esta pieza, no del tema
-      campo.style.width = "15em";
-      campo.setAttribute("aria-label", "Firma de referencia del delta DEX");
-      caja.appendChild(rotulo);
-      caja.appendChild(campo);
-      avanzado.appendChild(caja);
-
-      const boton = document.createElement("button");
-      boton.id = superficie.intercambio.boton;
-      boton.type = "button";
-      boton.className = "previa-control";
-      boton.textContent = "Aplicar cambios del DEX…";
-      boton.title = "Aplicar el delta completo del DEX en la sesión viva";
-      boton.setAttribute("aria-label", "Aplicar cambios del DEX en la sesión");
-      const fichero = document.createElement("input");
-      fichero.id = superficie.intercambio.fichero;
-      fichero.type = "file";
-      fichero.accept = ".dex,application/x-dex,application/octet-stream";
-      fichero.hidden = true;
+      const {avanzado, campo, boton, fichero} = montarIntercambioReproductor(barra, superficie.intercambio);
       fichero.addEventListener("change", () => {
         const elegido = fichero.files && fichero.files[0];
         fichero.value = "";
@@ -2313,10 +2282,7 @@ export function crearPreviaPanel({
       boton.addEventListener("click", () => {
         if (typeof fichero.click === "function") fichero.click();
       });
-      avanzado.appendChild(boton);
-      avanzado.appendChild(fichero);
       montarBusquedaDex(avanzado, campo);
-      barra.appendChild(avanzado);
     }
   }
 
@@ -2420,26 +2386,7 @@ export function crearPreviaPanel({
       const barra = el(superficie.controles);
       const canvas = el(superficie.canvasRender);
       if (!barra || !canvas || el(superficie.menu.control) || el(superficie.menu.lista)) continue;
-      const boton = document.createElement("button");
-      boton.id = superficie.menu.control;
-      boton.type = "button";
-      boton.className = "previa-control previa-menu-opciones";
-      boton.title = "Abrir el menú de opciones de la app (onCreateOptionsMenu)";
-      boton.setAttribute("aria-label", "Abrir el menú de opciones de la app");
-      boton.setAttribute("aria-expanded", "false");
-      boton.setAttribute("aria-controls", superficie.menu.lista);
-      boton.innerHTML = htmlConfiable('<svg viewBox="0 0 24 24" aria-hidden="true">' +
-        '<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/>' +
-        '<circle cx="12" cy="19" r="1.6"/></svg><span class="texto-boton">Menú</span>');
-      barra.appendChild(boton);
-
-      const lista = document.createElement("div");
-      lista.id = superficie.menu.lista;
-      lista.className = "previa-menu-lista";
-      lista.setAttribute("role", "group");
-      lista.setAttribute("aria-label", "Menú de opciones de la app");
-      lista.hidden = true;
-      (canvas.parentElement || canvas).appendChild(lista);
+      const {boton, lista} = montarMenuReproductor(barra, canvas.parentElement || canvas, superficie.menu);
       menusCompartidos.set(superficie, crearMenuApp(boton, lista, {
         abrir: () => {
           if (pulsando) return;
