@@ -126,6 +126,7 @@ const SHELL = [
   "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
   "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",
   "./previa-panel.js", "./shared-emulator.mjs", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
+  "./android-session.mjs", "./android-superficie.mjs", "./android-transporte-studio.mjs", "./previa-compartida.mjs",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",

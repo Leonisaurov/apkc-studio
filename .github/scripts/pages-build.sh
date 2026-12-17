@@ -45,6 +45,10 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
     d876bda055a80fdd97e29a0fff351c32a9f7b1fa8827ba68bb7a7994b5660ee4 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+  # The local-server copies must stay byte-for-byte the pinned upstream source.
+  cmp "$module" "$studio/shared-emulator.mjs"
+  cmp "$shared_dir/android-session.mjs" "$studio/android-session.mjs"
+  cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"
   cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs} "$scratch/dist/"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
 fi
