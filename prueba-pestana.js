@@ -6064,21 +6064,26 @@ async function conductor() {
   }
 
 
-  // 13. la página servida de forma estática: el paquete oficial de Google es un .zip con
-  // android-34/android.jar dentro; el editor lo extrae al elegirlo, sin unzip externo.
+  // 13. Se puede extraer el JAR de un ZIP local, pero el nombre del miembro no acredita la API.
   const paquete = await evaluar(`(async () => {
     const interior = "PK" + "x".repeat(2048);
     const zip = makeZip([["android-34/android.jar", interior]]);
     const dt = new DataTransfer();
     dt.items.add(new File([zip], "platform-34.zip", { type: "application/zip" }));
-    document.getElementById("android-jar").files = dt.files;
-    await usarJarElegido();
-    const jar = await hospedador.bytes("/sdk/android.jar");
-    return { largo: jar ? jar.length : 0, cabecera: jar ? String.fromCharCode(jar[0], jar[1]) : "",
-      aviso: document.getElementById("estado-jar").textContent };
+    const entrada = document.getElementById("android-jar");
+    entrada.files = dt.files;
+    const anterior = await hospedador.bytes("/sdk/android.jar");
+    const jar = await jarDeSeleccion(new Uint8Array(await entrada.files[0].arrayBuffer()));
+    const rechazo = await usarJarElegido().then(() => "", e => e.message);
+    const posterior = await hospedador.bytes("/sdk/android.jar");
+    entrada.value = "";
+    return { largo: jar.length, cabecera: String.fromCharCode(jar[0], jar[1]), rechazo,
+      preservado: anterior?.length === posterior?.length && (!anterior ||
+        anterior.every((b, i) => b === posterior[i])) };
   })()`);
-  comprueba("el .zip oficial se descomprime y deja el android.jar",
-    paquete.largo === 2050 && paquete.cabecera === "PK", JSON.stringify(paquete));
+  comprueba("un .zip se descomprime pero no acredita la API ni reemplaza el JAR guardado",
+    paquete.largo === 2050 && paquete.cabecera === "PK" && paquete.preservado &&
+    /No se pudo verificar la API/.test(paquete.rechazo), JSON.stringify(paquete));
 
   const terminos = await evaluar(`(() => {
     document.getElementById("abrir-dialogo-sdk").click();
@@ -6102,7 +6107,7 @@ async function conductor() {
     terminos.abierto === true && terminos.bloqueado === true &&
     terminos.habilitado === true && terminos.otraVez === true &&
     /^https:\/\/developer\.android\.com\/studio\/terms/.test(terminos.terminos) &&
-    /^https:\/\/dl\.google\.com\//.test(terminos.descarga), JSON.stringify(terminos));
+    terminos.descarga === "https://dl.google.com/android/repository/platform-34-ext7_r03.zip", JSON.stringify(terminos));
 
   // 14. crear una clave de release en la pestaña, descargarla y marcarla como lista
   const clave = await evaluar(`(async () => {

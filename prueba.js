@@ -912,15 +912,16 @@ for (const m of html.matchAll(/<input[^>]*name="([^"]+)"/g))
   if (!new RegExp(`"(f\\.get|f\\.has)\\(\"${m[1]}\"`).test(js) && !js.includes(`"${m[1]}"`))
     mal(`el formulario tiene ${m[1]} y estado() no lo lee`);
 
-// La API elegida se ve en Inicio, antes de crear: el selector y los ocultos que lee `apkc build`
-// viajan juntos en el formulario, y el manejador sigue sincronizando los dos ocultos.
+// Las otras plataformas siguen visibles, sin habilitarse sin evidencia.
 const inicio = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>"));
 for (const id of ["api-version", "sdk-version", "codename"])
   if (!inicio.includes(`id="${id}"`)) mal(`#${id} no está en el formulario de Inicio`);
-if (!/codename\.value = API_NOMBRES\[selector\.value\]/.test(pestana) ||
-    !/sincronizarApi\(false\)/.test(pestana)) {
-  mal("el selector de API ya no sincroniza los ocultos #sdk-version y #codename");
-}
+for (const api of [27, 28, 29, 30, 31, 32, 33, 35])
+  if (!inicio.includes(`<option value="${api}" disabled>`)) mal(`API ${api} todavía no verificada`);
+if (!inicio.includes('<option value="34" selected>') ||
+    !pestana.includes('selectorApi.addEventListener("change", fijarPlataformaVerificada)') ||
+    !pestana.includes('if (ficha?.api !== API_COMPILACION) throw new Error(API_NO_VERIFICADA)'))
+  mal("el selector o la importación no exigen el SDK API 34 verificado");
 if (!/"crear\.api"/.test(fs.readFileSync(path.join(__dirname, "idioma.js"), "utf8"))) {
   mal("la etiqueta de la API visible en Inicio no está traducida");
 }
@@ -2660,8 +2661,8 @@ if (!fs.existsSync(rutaGate)) {
       !/Array\.isArray\(dato\.abiertos\)/.test(fuentePestana)) {
     mal("leerPersistencia no valida las arrays antes de restaurar");
   }
-  if (!/Object\.hasOwn\(API_NOMBRES, pref\)/.test(fuentePestana)) {
-    mal("la preferencia de API acepta claves heredadas");
+  if (/localStorage\.getItem\(API_PREF\)/.test(fuentePestana)) {
+    mal("una preferencia de API no verificada puede restaurarse");
   }
   const fuenteTemas = fs.readFileSync(path.join(__dirname, "temas.js"), "utf8");
   if (!/Object\.hasOwn\(permitidos, valor\)/.test(fuenteTemas)) {
@@ -2685,6 +2686,13 @@ pasosTexto.forEach((paso, i) => {
 if (JSON.stringify(previaPanel.argvDeOrden({ tipo: "pulsar", valor: "id/pulsar" }, "s1")) !==
     JSON.stringify(["preview", "--sesion", "s1", "--pulsar", "id/pulsar"])) {
   mal("argvDeOrden no respeta el contrato preview --sesion <id> --pulsar");
+}
+const pasoAtrasAndroid = { tipo: "atras" };
+if (JSON.stringify(previaPanel.argvDeOrden(pasoAtrasAndroid, "s1")) !==
+    JSON.stringify(["preview", "--sesion", "s1", "--atras"]) ||
+    JSON.stringify(previaPanel.argvDeGuion([pasoAtrasAndroid, pasoAtrasAndroid], "build/app.apk")) !==
+    JSON.stringify(["preview", "--atras", "--atras", "build/app.apk"])) {
+  mal("Atrás de Android debe ser una orden separada y ordenada, no una navegación de Studio");
 }
 // El hot swap del build entrega el dex y los recursos en la MISMA orden de la sesión viva: sin
 // `--intercambiar-recursos build/app.apk` el usuario cambia `main.xml` y la interfaz sigue igual.
@@ -8010,10 +8018,16 @@ public final class R {
     // el jar entra en OPFS por el mismo bloqueo en los dos caminos que lo escriben
     const jarUrl = entreFuente(pestana, "async function ponerJarDeUrl(", "async function traerJarDelSdk(");
     const jarElegido = entreFuente(pestana, "async function usarJarElegido(", "function actualizarEstadoSdk(");
+    const jarVerificado = entreFuente(pestana, "async function guardarJarVerificado(", "const JAR_SDK");
     for (const [que, cuerpo] of [["ponerJarDeUrl", jarUrl], ["usarJarElegido", jarElegido]]) {
-      if (!/conBloqueo\(\(\) => hospedador\.escribir\(RUTA_JAR/.test(cuerpo)) {
-        mal(que + " escribe RUTA_JAR sin conBloqueo: dos ventanas pueden pisarse el jar");
+      if (!/await guardarJarVerificado\(/.test(cuerpo) || /hospedador\.escribir\(RUTA_JAR/.test(cuerpo)) {
+        mal(que + " no delega la persistencia a la comprobación de huella");
       }
+    }
+    if (!/conBloqueo\(\(\) => hospedador\.escribir\(RUTA_JAR/.test(jarVerificado) ||
+        jarVerificado.indexOf("throw new Error(API_NO_VERIFICADA)") > jarVerificado.indexOf("hospedador.escribir(RUTA_JAR") ||
+        !jarVerificado.includes("throw new Error(API_NO_VERIFICADA)")) {
+      mal("guardarJarVerificado debe exigir la huella antes de escribir RUTA_JAR bajo bloqueo");
     }
 
     // la imagen del drawable: elegir nombre libre y escribir van bajo el mismo bloqueo

@@ -3236,24 +3236,46 @@ const RUTA_KEYSTORE = "/sdk/release.keystore";
 const RUTA_VIEJO = "/keystore-viejo";
 const RUTA_LINAJE = "/lineage.bin";
 
-// API de compilación: el selector visible mantiene sincronizados los dos campos que ya usaba
-// `apkc build` (y que las pruebas siguen fijando a mano).
-const API_NOMBRES = {
-  27: "8.1", 28: "9", 29: "10", 30: "11", 31: "12", 32: "12L",
-  33: "13", 34: "14", 35: "15",
-};
-const API_PREF = "apkc-studio/api";
-
-function sincronizarApi(guardar) {
+// No dejes que una preferencia antigua elija una API aún no verificada.
+const API_COMPILACION = 34;
+function fijarPlataformaVerificada() {
   const selector = document.getElementById("api-version");
+  if (selector) selector.value = String(API_COMPILACION);
   const version = document.getElementById("sdk-version");
   const codename = document.getElementById("codename");
-  if (!selector) return;
-  if (version) version.value = selector.value;
-  if (codename) codename.value = API_NOMBRES[selector.value] || "";
-  if (guardar) {
-    try { localStorage.setItem(API_PREF, selector.value); } catch (e) { /* sin preferencia */ }
-  }
+  if (version) version.value = String(API_COMPILACION);
+  if (codename) codename.value = "14";
+}
+
+// Google repository2-1.xml fija platform-34-ext7_r03.zip (63180081 bytes,
+// SHA-1 1f2e9478d6a7601425ceaa553311dc43191f103d); abajo figura el JAR extraído.
+// AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
+// el stub no implica que contenga toda la API, ni distribuye su binario.
+const JARS_VERIFICADOS = [
+  { api: 34, origen: "SDK de Google", bytes: 26361808,
+    sha256: "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad" },
+  { api: 34, origen: "stub AOSP parcial (usa el SDK de Google para Lienzo o Chat Bluetooth)", bytes: 3003638,
+    sha256: "930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204" },
+];
+async function identificarJar(bytes) {
+  const candidatos = JARS_VERIFICADOS.filter(j => j.bytes === bytes?.length);
+  if (!candidatos.length || !globalThis.crypto?.subtle) return null;
+  try {
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const hex = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+    return candidatos.find(j => j.sha256 === hex) || null;
+  } catch { return null; }
+}
+const API_NO_VERIFICADA = "No se pudo verificar la API del JAR. Elige el paquete Google de API 34 indicado.";
+let importacionSinVerificar = false;
+async function guardarJarVerificado(jar) {
+  const ficha = await identificarJar(jar);
+  if (ficha?.api !== API_COMPILACION) throw new Error(API_NO_VERIFICADA);
+  // Alias histórico del enlazador y autocompletado, solo para API verificada.
+  const r = await conBloqueo(() => hospedador.escribir(RUTA_JAR, jar));
+  if (r?.tipo === "error") throw new Error(r.error);
+  await decirEstadoJar();
+  return ficha;
 }
 
 // Lo que el servidor local sabe del SDK o del jar AOSP publicado en el propio origen. En una página
@@ -3611,8 +3633,8 @@ async function ponerJarDeUrl(url, sha256Esperado) {
       throw new Error("lo que devolvió " + url + " no es un jar (cabecera " +
         Array.from(datos.slice(0, 2)).join(",") + ")");
     }
-    // El SHA-256 solo se exige en la ruta nueva del jar AOSP, cuyo JSON lo publica. El fallback al
-    // SDK local (/android-jar) no trae hash y no debe romperse por esto.
+    // Contrasta también la huella anunciada por el servidor AOSP. Ambos orígenes
+    // se verifican después contra huellas conocidas antes de guardar en OPFS.
     if (sha256Esperado) {
       const suma = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", datos)))
         .map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -3621,8 +3643,7 @@ async function ponerJarDeUrl(url, sha256Esperado) {
           suma + " ≠ " + sha256Esperado + ")");
       }
     }
-    await conBloqueo(() => hospedador.escribir(RUTA_JAR, datos));
-    await decirEstadoJar();
+    await guardarJarVerificado(datos);
     return datos.length;
   });
 }
@@ -3652,7 +3673,7 @@ async function traerJarDelSdk(silencioso) {
 async function consultarJarDelSdk() {
   const aviso = document.getElementById("estado-jar-sdk");
   const boton = document.getElementById("traer-android-jar");
-  const sinSdk = "sin servidor local de SDK: descarga el paquete oficial o elige el .jar/.zip";
+  const sinSdk = "sin servidor local de SDK: elige el .jar/.zip oficial de API 34";
   if (!aviso) return;
   try {
     // F4: primero el jar AOSP del propio origen. Su JSON trae versión y SHA-256; si el sitio no lo
@@ -3709,9 +3730,8 @@ async function usarJarElegido() {
   return conCarga("Leyendo " + archivo.name + "…", async () => {
     const datos = new Uint8Array(await archivo.arrayBuffer());
     const jar = await jarDeSeleccion(datos);
-    await conBloqueo(() => hospedador.escribir(RUTA_JAR, jar));
-    await decirEstadoJar();
-    nota("android.jar guardado en esta pestaña (" + jar.length + " bytes); no sube a ningún sitio");
+    const ficha = await guardarJarVerificado(jar);
+    nota("JAR de API " + ficha.api + " verificado · " + ficha.origen + " guardado en esta pestaña; no se subió");
     return true;
   });
 }
@@ -3735,13 +3755,22 @@ function actualizarEstadoSdk(tiene, bytes) {
 }
 
 async function decirEstadoJar() {
+  importacionSinVerificar = false;
   const aviso = document.getElementById("estado-jar");
   if (!aviso) return false;
   try {
     const r = await hospedador.leer(RUTA_JAR);
     if (r.bytes) {
+      const ficha = await identificarJar(r.bytes);
+      if (ficha?.api !== API_COMPILACION) {
+        importacionSinVerificar = true;
+        actualizarEstadoSdk(false);
+        aviso.textContent = API_NO_VERIFICADA + " El archivo anterior no se borró.";
+        return false;
+      }
       actualizarEstadoSdk(true, r.bytes.length);
-      aviso.textContent = "android.jar listo en esta pestaña (" + r.bytes.length + " bytes)";
+      aviso.textContent = "API " + ficha.api + " verificada por huella · " + ficha.origen +
+        " (" + r.bytes.length + " bytes en esta pestaña)";
       return true;
     }
   } catch (e) {
@@ -3756,6 +3785,8 @@ async function decirEstadoJar() {
 
 async function asegurarJarDelProyecto() {
   if (await decirEstadoJar()) return true;
+  // Un JAR antiguo desconocido no se reemplaza automáticamente desde el servidor.
+  if (importacionSinVerificar) { nota(API_NO_VERIFICADA); return false; }
   const entrada = document.getElementById("android-jar");
   // si la persona ya eligió un fichero, ese manda; si no, solo se prueba el SDK local cuando
   // el servidor ha dicho que existe (en una página estática ese endpoint no está)
@@ -4071,7 +4102,7 @@ async function previsualizarLoCompilado() {
 
 async function compilarDebug() {
   // C1: jar o clave que faltan son «no compilé», no el código del build anterior
-  if (!(await asegurarJarDelProyecto())) { noCompile("falta el android.jar"); return null; }
+  if (!(await asegurarJarDelProyecto())) { noCompile(importacionSinVerificar ? API_NO_VERIFICADA : "falta el android.jar"); return null; }
   const k = await asegurarDebugKeystore();
   if (!k) { noCompile("no hay clave de depuración"); return null; }
   nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
@@ -4079,7 +4110,7 @@ async function compilarDebug() {
 }
 
 async function compilarDelTodo() {
-  if (!(await asegurarJarDelProyecto())) { noCompile("falta el android.jar"); return null; }
+  if (!(await asegurarJarDelProyecto())) { noCompile(importacionSinVerificar ? API_NO_VERIFICADA : "falta el android.jar"); return null; }
   const detalle = document.getElementById("detalle-release");
   if (detalle) detalle.open = true;
   const k = await prepararKeystore(KEYSTORES.compilar);
@@ -4230,12 +4261,8 @@ if (typeof document !== "undefined") {
 
     const selectorApi = document.getElementById("api-version");
     if (selectorApi) {
-      try {
-        const pref = localStorage.getItem(API_PREF);
-        if (pref && Object.hasOwn(API_NOMBRES, pref)) selectorApi.value = pref;
-      } catch (e) { /* sin preferencia */ }
-      selectorApi.addEventListener("change", () => sincronizarApi(true));
-      sincronizarApi(false);
+      selectorApi.addEventListener("change", fijarPlataformaVerificada);
+      fijarPlataformaVerificada();
     }
 
     const menuEditor = document.getElementById("menu-editor");
@@ -4537,7 +4564,7 @@ export {
   pedirSubida, subirSeleccion, renderHistorial, restaurarNodoHistorial,
   limpiarHistorial, activarDocumento, cargarDocumentoEnEditor,
   resaltar, esXml, textoHtml, consolaHtml,
-  jarDeSeleccion, extraerJarDeZip, sincronizarApi, moverRuta, revelarRuta,
+  jarDeSeleccion, extraerJarDeZip, moverRuta, revelarRuta,
   verificarLoCompilado, previsualizarLoCompilado, inspeccionarKeystore, crearLinaje, guardarPersistencia,
   documentoActivo, documentoDe, volcarHistorial, programarHistorial,
   aplicarNodoHistorial, historialDe, conCarga, mostrarCarga, ocultarCarga,
@@ -4569,7 +4596,7 @@ if (typeof window !== "undefined") {
     limpiarEstadoEditor, ponerJarDeUrl, usarJarElegido, cerrarMenuArchivo,
     pedirSubida, subirSeleccion, renderHistorial, restaurarNodoHistorial,
     limpiarHistorial, resaltar, esXml, textoHtml, consolaHtml,
-    jarDeSeleccion, extraerJarDeZip, sincronizarApi, Historial, moverRuta,
+    jarDeSeleccion, extraerJarDeZip, Historial, moverRuta,
     revelarRuta, verificarLoCompilado, previsualizarLoCompilado, inspeccionarKeystore, crearLinaje,
     guardarPersistencia, documentoActivo, documentoDe, volcarHistorial,
     programarHistorial, aplicarNodoHistorial, historialDe, conCarga,
@@ -4601,7 +4628,7 @@ if (typeof window !== "undefined") {
     ejecutarUltimo, nota, descargarRuta, ponerBlob, descargar,
     ofrecerDescarga, estadoKeystore, guardarKeystoreElegido,
     inspeccionarKeystore, prepararKeystore, olvidarKeystore, estadoLinaje,
-    olvidarLinaje, iniciarPestana, PERSISTENCIA, SUBIDA, API_NOMBRES,
-    API_PREF, JAR_SDK, RUTA_KEYSTORE, ARRASTRABLE,
+    olvidarLinaje, iniciarPestana, PERSISTENCIA, SUBIDA,
+    JAR_SDK, RUTA_KEYSTORE, ARRASTRABLE,
   });
 }

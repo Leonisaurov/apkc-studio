@@ -367,6 +367,7 @@ function argvDePasos(pasos) {
   for (const paso of Array.isArray(pasos) ? pasos : []) {
     const tipo = paso && paso.tipo;
     if (tipo === "menu") argv.push("--menu");
+    else if (tipo === "atras") argv.push("--atras");
     else if (tipo === "menu-item") argv.push("--menu-item", String(paso.valor));
     else if (tipo === "escribir") {
       // `--escribir id/texto` entrega el texto como si el usuario lo tecleara; el idRef numérico no
@@ -3261,6 +3262,24 @@ export function crearPreviaPanel({
     }
   }
 
+  async function atrasAndroid() {
+    if (apagado) { mensajeVistaPreviaRender(MENSAJE_APAGADO); return null; }
+    if (pulsando) return null;
+    if (!apkActual || !resumenEjecucion(modeloActual())) {
+      mensajeVistaPreviaRender(MENSAJE_SIN_PULSOS);
+      return null;
+    }
+    const antesGuion = guion.length;
+    guion.push({ tipo: "atras" });
+    const pintado = await ejecutaGuion(antesGuion, "Enviando Atrás a Android…");
+    if (pintado) {
+      const menu = menuDeModelo(modeloDeClics);
+      if (!menu || !menu.abierto) menuDesplegado = false;
+      pintarMenu(modeloDeClics);
+    }
+    return pintado;
+  }
+
   // Despliega el menú de opciones: añade `--menu` al guion y pinta los ítems que la app construyó
   // con `menu.add` en su `onCreateOptionsMenu`. Sin ejecución no se inventa nada: se pide compilar.
   async function abrirMenu() {
@@ -4164,6 +4183,8 @@ export function crearPreviaPanel({
       const prefijo = superficie === "panel" ? "previa" : "vista";
       const energia = el(prefijo + "-energia");
       if (energia) energia.addEventListener("click", () => aplicarEnergia(apagado));
+      const atras = el(prefijo + "-atras");
+      if (atras) atras.addEventListener("click", () => { void atrasAndroid(); });
       const reiniciar = el(prefijo + "-reiniciar");
       if (reiniciar) reiniciar.addEventListener("click", () => reiniciarEmulador());
       const ultima = el(prefijo + "-usar-ultima");

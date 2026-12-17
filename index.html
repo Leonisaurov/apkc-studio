@@ -364,18 +364,19 @@
             </label>
             <label><span data-i18n="crear.api">API de compilación</span>
               <select id="api-version" class="ruta">
-                <option value="27">27 · Android 8.1</option>
-                <option value="28">28 · Android 9</option>
-                <option value="29">29 · Android 10</option>
-                <option value="30">30 · Android 11</option>
-                <option value="31">31 · Android 12</option>
-                <option value="32">32 · Android 12L</option>
-                <option value="33">33 · Android 13</option>
+                <option value="27" disabled>27 · Android 8.1</option>
+                <option value="28" disabled>28 · Android 9</option>
+                <option value="29" disabled>29 · Android 10</option>
+                <option value="30" disabled>30 · Android 11</option>
+                <option value="31" disabled>31 · Android 12</option>
+                <option value="32" disabled>32 · Android 12L</option>
+                <option value="33" disabled>33 · Android 13</option>
                 <option value="34" selected>34 · Android 14</option>
-                <option value="35">35 · Android 15</option>
+                <option value="35" disabled>35 · Android 15</option>
               </select>
             </label>
-            <!-- los ocultos los sigue leyendo `apkc build`; el selector visible los sincroniza -->
+            <p class="nota" data-i18n="crear.apiAyuda">Esta versión compila con un JAR verificado de API 34. Las otras plataformas aún no están verificadas.</p>
+            <!-- Metadatos de la única API de compilación habilitada. -->
             <input type="hidden" id="sdk-version" value="34">
             <input type="hidden" id="codename" value="14">
             <div class="acciones">
@@ -802,6 +803,11 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
                     <span class="texto-boton">Encendido</span>
                   </button>
+                  <button id="previa-atras" class="previa-control" type="button"
+                          title="Atrás de Android" aria-label="Atrás de Android">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+                    <span class="texto-boton">Atrás</span>
+                  </button>
                   <button id="previa-reiniciar" class="previa-control" type="button"
                           title="Reiniciar el emulador desde onCreate" aria-label="Reiniciar el emulador desde onCreate">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
@@ -1109,7 +1115,7 @@
                   <summary>SDK y android.jar <span id="sdk-badge" class="badge-sdk" hidden>listo</span></summary>
                   <p class="nota">El <code>android.jar</code> es de Google. Pulsa
                     <strong>Obtener el android.jar</strong>: el diálogo explica la licencia y enlaza a
-                    sus términos y a la descarga oficial. Si ya lo tienes, elige el <code>.jar</code>
+                    sus términos y a las herramientas oficiales. Si ya lo tienes, elige el <code>.jar</code>
                     o el <code>.zip</code>; también puedes usar el SDK local. Se guarda una vez en
                     OPFS y no sale de la pestaña.</p>
                   <div class="panel-form">
@@ -1143,8 +1149,8 @@
 
                 <details id="detalle-avanzado">
                   <summary>Opciones avanzadas</summary>
-                  <p class="nota">La API de compilación se elige en Inicio, antes de crear el
-                    proyecto; aquí solo quedan las opciones del build.</p>
+                  <p class="nota">Esta versión compila con API 34. Puedes ajustar la API objetivo
+                    de tu app por separado en el manifiesto.</p>
                   <label><input type="checkbox" id="v4-compilar" checked> escribir el <code>.idsig</code> (firma v4)</label>
                   <label><input type="checkbox" id="inc-compilar" checked> compilación incremental (<code>--inc</code>)</label>
                   <p class="nota">Reutiliza las cachés del build anterior; destildarlo fuerza una compilación completa.</p>
@@ -1230,6 +1236,11 @@
                           title="Apagar el emulador" aria-label="Apagar el emulador" aria-pressed="true">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
                     <span class="texto-boton">Encendido</span>
+                  </button>
+                  <button id="vista-atras" class="previa-control" type="button"
+                          title="Atrás de Android" aria-label="Atrás de Android">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+                    <span class="texto-boton">Atrás</span>
                   </button>
                   <button id="vista-reiniciar" class="previa-control" type="button"
                           title="Reiniciar el emulador desde onCreate" aria-label="Reiniciar el emulador desde onCreate">
@@ -1729,8 +1740,11 @@
   <p>apkc studio no distribuye ni versiona el SDK. Solo enlaza a la página oficial. Al descargarlo,
     los términos de Google se aceptan en su sitio, no aquí: este diálogo es un acuse de que lo
     entiendes, no una aceptación en nombre de Google.</p>
-  <p class="nota">Si ya tienes el SDK instalado, puedes usar su <code>android.jar</code> o el
-    <code>.zip</code> oficial sin descargar nada desde esta página.</p>
+  <p class="nota">Instala la plataforma de compilación API 34 con
+    <code>sdkmanager "platforms;android-34"</code> y elige
+    <code>platforms/android-34/android.jar</code> de tu SDK. También puedes elegir el
+    <code>.zip</code> oficial de esa plataforma. Se verifica la huella del JAR; si tu revisión
+    no coincide, usa el paquete enlazado abajo.</p>
   <label class="dialogo-check">
     <input type="checkbox" id="sdk-entiendo">
     Entiendo que el SDK es de Google y que sus términos se aceptan en su sitio.
@@ -1740,7 +1754,7 @@
        target="_blank" rel="noopener" aria-disabled="true">Leer los términos de Google</a>
     <a id="sdk-descarga" class="boton-enlace"
        href="https://dl.google.com/android/repository/platform-34-ext7_r03.zip"
-       target="_blank" rel="noopener" aria-disabled="true">Descargar el paquete oficial (zip, ~63 MB)</a>
+       target="_blank" rel="noopener" aria-disabled="true">Paquete verificado: Google API 34 (ZIP)</a>
   </div>
   <div class="acciones">
     <button id="sdk-elegir-archivo" type="button">Ya tengo el .jar o el .zip</button>
