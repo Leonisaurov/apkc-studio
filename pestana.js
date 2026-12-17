@@ -1,3 +1,4 @@
+import {dexDeMetodoEnBuild} from "./metodos-dex.mjs";
 import {actualizarRecursosEnSesion} from "./shared-emulator.mjs";
 import { crearTransporteAndroidStudio } from "./android-transporte-studio.mjs";
 import { Historial } from "./historial.js";
@@ -3267,7 +3268,7 @@ const PLATAFORMAS_SDK = {
   "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: null },
   "31": { api: 31, codename: "12", ruta: "/sdk/android-31.jar", paquete: null, guia:GUIA_JAR_12 },
   "32": { api: 32, codename: "12.1", ruta: "/sdk/android-32.jar", paquete: null, guia:GUIA_JAR_12 },
-  "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: null },
+  "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: "platform-33-ext3_r03.zip" },
   "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
   "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
 };
@@ -3309,7 +3310,7 @@ function fijarPlataformaVerificada(evento) {
   }
   const fuentes = document.getElementById("sdk-aosp-fuentes");
   if (fuentes) {
-    fuentes.hidden = !!paquete;
+    fuentes.hidden = !!paquete && api !== 33;
     const guia = fuentes.querySelector("a");
     if (guia) {
       const predeterminada = guia.dataset.guiaBase ||= guia.getAttribute("href");
@@ -3325,7 +3326,9 @@ function fijarPlataformaVerificada(evento) {
       : api === 28
       ? "API 28 parcial: las plantillas compilan, pero aún faltan declaraciones. Genera el JAR con los perfiles NFC y texto, e impórtalo sin subirlo."
       : "Importa android-stub-" + api + ".jar generado con APKC. Studio comprueba la huella y no sube el archivo."
-    : api === 34
+    : api === 33
+      ? "Puedes importar el JAR propio de APKC para API 33 o usar el paquete oficial de Google. Studio comprueba la huella de ambos."
+      : api === 34
       ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
       : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
   const version = document.getElementById("sdk-version");
@@ -3363,6 +3366,10 @@ const JARS_VERIFICADOS = [
   // JAR propio generado de fuentes AOSP, receta comprobada en apkc-web 3e7bddd.
   { api: 33, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3338420,
     sha256: "4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0" },
+  // Google repository2-3.xml: platform-33-ext3_r03.zip (67 334 237 bytes,
+  // SHA-1 394bc86d8d3452aa4d419b67743025a6fb2cd9d0); aquí solo la huella del JAR.
+  { api: 33, tipo: "google", origen: "SDK de Google", bytes: 27139018,
+    sha256: "fd628aa21321859a9035c6aae4b084b7d3fdb3f230be5cd5ec76541e32f7c963" },
   { api: 35, tipo: "google", origen: "SDK de Google", bytes: 27092450,
     sha256: "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b" },
   { api: 34, tipo: "google", origen: "SDK de Google", bytes: 26361808,
@@ -3380,6 +3387,9 @@ async function identificarJar(bytes) {
   } catch { return null; }
 }
 function apiNoVerificada(p) {
+  if (p.api === 33) {
+    return "No se pudo verificar la API del JAR. Usa el JAR propio de APKC o el paquete de Google de API 33 indicados.";
+  }
   return p.paquete
     ? "No se pudo verificar la API del JAR. Elige el paquete Google de API " + p.api + " indicado."
     : "No se pudo verificar la API del JAR. Importa el JAR propio de APKC para API " + p.api + ".";
@@ -4093,11 +4103,9 @@ function firmaDeHotswap() {
   return campo ? campo.value.trim() : "";
 }
 
-// El dex que se intercambia es el del propio build: `classes.dex` dentro de build/app.apk, leído
-// con el mismo leerZip que usa el editor para importar proyectos. No se genera con `apkc dex`
-// aparte porque el build acaba de dejarlo firmado y igual al que ejecuta el emulador. El apk
-// completo se devuelve junto al dex: la misma orden debe entregar los recursos nuevos para que
-// un cambio en `res/layout/main.xml` repinte la interfaz sin reiniciar la sesión.
+// Para cambiar un método se usa el DEX del propio build que declara la firma.
+// El intérprete acepta solo el cuerpo seleccionado y no instala el nuevo APK.
+// La recarga automática convencional tiene su propia ruta de recursos.
 let artefactoVivo = null;
 let metodoExactoOcupado = false, autorizaMetodoExacto = false;
 const CLAVE_GENERACION_PROYECTO = "apkc-studio:generacion-proyecto-v1";
@@ -4150,15 +4158,13 @@ async function compilarMetodoExacto(e) {
     if (!k || !vigente()) throw Error("Falta la clave de debug o cambió la sesión.");
     const r = await compilarCon(k, "debug", { metodoExacto:vigente }, p);
     if (!r || r.codigo !== 0 || !r.buildExacto) throw Error("No se obtuvo un DEX de esta compilación.");
-    const { dex, entradas } = r.buildExacto, huella = await huellaCodigoYManifiesto(entradas);
+    const { entradas } = r.buildExacto, huella = await huellaCodigoYManifiesto(entradas);
     if (!vigente()) throw Error("Cambió el proyecto o la sesión durante la compilación.");
     if (!huellaManifiesto(huella) || huellaManifiesto(huella) !== huellaManifiesto(origen.huella))
       throw Error("El manifiesto de esta compilación no coincide con el de la app abierta.");
-    if (!dex?.length || dex.length > 2 * 1024 * 1024 ||
-        entradas.some(e => !e.dir && /^classes[0-9]+\.dex$/.test(e.ruta)))
-      throw Error("Esta función requiere una compilación con un solo DEX de hasta 2 MiB.");
+    const dex = dexDeMetodoEnBuild(entradas, ficha.paquete, firmado, origen.huella, huella);
     const aplicar = await PREVIA_PANEL.aplicarMetodoExacto({ ...ficha, token:origen.token, sha:origen.sha },
-      firmado, Uint8Array.from(dex).buffer, vigente);
+      firmado, dex.buffer, vigente);
     if (!aplicar?.ok) throw Error(aplicar?.error || "No cambió el método.");
     salida.textContent = "Solo se cambió este método en la sesión. Solo se actualizó la salida normal build/app.apk; no se sustituyó el APK abierto.";
   } catch (e) {
@@ -4608,7 +4614,7 @@ if (typeof document !== "undefined") {
         if (usarServidor) usarServidor.hidden = !sdkServidorCoincide(plataformaSdk);
         if (typeof dialogoSdk.showModal === "function") dialogoSdk.showModal();
         else dialogoSdk.hidden = false;
-        (plataformaSdk.paquete ? entiendo : document.getElementById("sdk-elegir-archivo"))?.focus();
+        (plataformaSdk.paquete && plataformaSdk.api !== 33 ? entiendo : document.getElementById("sdk-elegir-archivo"))?.focus();
       };
       const cerrarDialogo = () => {
         if (typeof dialogoSdk.close === "function") dialogoSdk.close();

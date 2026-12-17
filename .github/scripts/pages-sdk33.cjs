@@ -1,7 +1,7 @@
 /* Opt-in e2e for exact SDKs supplied locally; no JAR or APK leaves Chromium. */
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
 const http=require("node:http"), {createHash}=require("node:crypto"), {chromium}=require("playwright");
-const [siteArg,jarOwn,jar34,api="33"]=process.argv.slice(2);
+const [siteArg,jarOwn,jar34,api="33",zipGoogle33]=process.argv.slice(2);
 const site=fs.realpathSync(siteArg), prefix="/apkc-studio/";
 const hashes={
   27:"1e35fd411b9c4fee48e1da540b15e778ae496353988e1ad9d9f38b3f9145c01d",
@@ -15,6 +15,13 @@ const hashOwn=hashes[api];
 const hash34="930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204";
 const sha=file=>createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 assert.deepEqual([sha(jarOwn),sha(jar34)],[hashOwn,hash34]);
+const hashGoogle33="fd628aa21321859a9035c6aae4b084b7d3fdb3f230be5cd5ec76541e32f7c963";
+if(zipGoogle33){
+  assert.equal(api,"33");
+  const zip=fs.readFileSync(zipGoogle33);
+  assert.equal(zip.length,67334237);
+  assert.equal(createHash("sha1").update(zip).digest("hex"),"394bc86d8d3452aa4d419b67743025a6fb2cd9d0");
+}
 const mime={".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",".html":"text/html",".json":"application/json",".wasm":"application/wasm",".webmanifest":"application/manifest+json"};
 const server=http.createServer((req,res)=>{
   const u=new URL(req.url,"http://127.0.0.1");
@@ -91,7 +98,13 @@ function compilacion(axml){
     await cerrar();
     assert.equal(await importar(jar34),true);
     await seleccionar(api);
-    assert.deepEqual(await dialogo(),{open:true,google:false,focus:"sdk-elegir-archivo",href:null,fuentes:true});
+    assert.deepEqual(await dialogo(),{open:true,google:api==="33",focus:"sdk-elegir-archivo",
+      href:api==="33"?"https://dl.google.com/android/repository/platform-33-ext3_r03.zip":null,fuentes:true});
+    if(api==="33"){
+      assert.equal(await p.locator("#sdk-descarga").getAttribute("aria-disabled"),"true");
+      await p.locator("#sdk-entiendo").check();
+      assert.equal(await p.locator("#sdk-descarga").getAttribute("aria-disabled"),"false");
+    }
     if(api==="27"){
       assert.match(await p.locator("#sdk-aosp-estado").textContent(),/API 27 parcial/);
       assert.match(await p.locator("#sdk-aosp-fuentes a").getAttribute("href"),/d6b7162b/);
@@ -106,6 +119,15 @@ function compilacion(axml){
     assert.equal(await importar(jarOwn),true);
     assert.match(await importar(jar34),/JAR es de API 34/);
     assert.deepEqual(await huellas(),[hashOwn,hash34,null]);
+    let esperado=hashOwn;
+    if(zipGoogle33){
+      assert.equal(await importar(zipGoogle33),true);
+      assert.match(await p.locator("#estado-jar").textContent(),/API 33 verificada por huella · SDK de Google/);
+      esperado=hashGoogle33;
+      assert.deepEqual(await huellas(),[esperado,hash34,null]);
+      assert.match(await importar(jar34),/JAR es de API 34/);
+      assert.deepEqual(await huellas(),[esperado,hash34,null]);
+    }
     for(const plantilla of ["contador","lienzo","chatbt"]){
       await p.evaluate(async()=>{const {hospedador}=await import("./pestana.js");
         await hospedador.limpiar("/proyecto");(await import("./vistas.js")).mostrar("crear");});
@@ -113,7 +135,13 @@ function compilacion(axml){
       p.once("dialog",dlg=>dlg.accept());
       await p.locator("#crear-proyecto").click();
       await p.waitForFunction(()=>document.querySelector("#estado-crear").textContent.includes("proyecto creado"));
-      const r=await p.evaluate(async api=>{
+      if(zipGoogle33){
+        await p.evaluate(async()=>{(await import("./pestana.js")).mostrarPanel("compilar");
+          document.querySelector("#estado-verificacion").textContent="";});
+        await p.locator("#compilar-debug").click();
+        await p.waitForFunction(()=>document.querySelector("#estado-verificacion")?.textContent.includes("APK Signature Scheme v2"));
+      }
+      const r=await p.evaluate(async ([api,realClick])=>{
         const m=await import("./pestana.js");
         if(api==="28"){
           const xml=await m.hospedador.texto("/proyecto/AndroidManifest.xml");
@@ -129,7 +157,7 @@ function compilacion(axml){
           if(escrito.tipo==="error")throw Error(escrito.error);
           if((await m.hospedador.texto(archivo))!==probe)throw Error("probe readback failed");
         }
-        const b=await m.compilarDebug();
+        const b=realClick?{codigo:Number(document.querySelector("#ultimo-codigo").textContent)}:await m.compilarDebug();
         if(b?.codigo!==0)throw Error(document.querySelector("#consola-pestana").textContent.slice(-2500));
         const apk=await m.hospedador.bytes("/proyecto/build/app.apk");
         const zip=await m.leerZip(apk);
@@ -138,12 +166,12 @@ function compilacion(axml){
         const axml=zip.find(f=>f.ruta==="AndroidManifest.xml").datos;
         const v=await m.verificarLoCompilado();
         return {axml:Array.from(axml),bytes:apk.length,codigo:v.codigo,veredicto:document.querySelector("#estado-verificacion").textContent};
-      },api);
+      },[api,!!zipGoogle33]);
       assert.ok(r.bytes>1000);
       assert.equal(r.codigo,0);
       assert.match(r.veredicto,/v2 \(APK Signature Scheme v2\): ok/);
       assert.deepEqual(compilacion(r.axml),api==="27"?{}:{compileSdkVersion:Number(api),platformBuildVersionCode:Number(api)});
-      console.log("APKC_STUDIO_OWN_SDK_UI_COMPILE_SIGNED",api,plantilla,r.bytes);
+      console.log(zipGoogle33?"APKC_STUDIO_GOOGLE_SDK_ZIP_UI_COMPILE_SIGNED":"APKC_STUDIO_OWN_SDK_UI_COMPILE_SIGNED",api,plantilla,r.bytes);
     }
     await p.evaluate(async()=>{(await import("./vistas.js")).mostrar("crear");});
     await seleccionar("35");
@@ -151,8 +179,8 @@ function compilacion(axml){
       href:"https://dl.google.com/android/repository/platform-35_r02.zip",fuentes:false});
     await cerrar();
     assert.match(await importar(jarOwn),new RegExp("JAR es de API "+api));
-    assert.deepEqual(await huellas(),[hashOwn,hash34,null]);
+    assert.deepEqual(await huellas(),[esperado,hash34,null]);
     assert.deepEqual([outside,errors],[[],[]]);
-    console.log("APKC_STUDIO_OWN_SDK_IMPORT_ONLY_ISOLATES_ADJACENT_SDKS",api);
+    console.log("APKC_STUDIO_SDK_IMPORT_ISOLATES_ADJACENT_SDKS",api);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

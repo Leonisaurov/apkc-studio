@@ -1221,6 +1221,7 @@ export function crearPreviaPanel({
   const queridaLado = { ancho: LADO_POR_DEFECTO, alto: null, arriba: 0 };
   let visible = true;
   let modo = "vivo";
+  let edicionEjecutada = null;
   let flotanteActivo = false;
   let flotanteModo = "adicional";
   let flotanteMinimizado = false;
@@ -2130,13 +2131,18 @@ export function crearPreviaPanel({
     // una preferencia vieja (`xml`) era el nombre anterior del mismo panel dibujado
     modo = valor === "render" ? "render" : "vivo";
     if (modo !== "render" && elegirVistaEjecutada) elegirEnEmulador(false);
+    if (modo !== "render" && edicionEjecutada) {
+      edicionEjecutada = null;
+      elegirEnEmulador(false);
+    }
     // salir del emulador no puede dejar su superficie fija tapando la vista previa del layout
     if (modo !== "render") {
       if (completa.panel) aplicarCompleta("panel", false);
       if (completa.vista) aplicarCompleta("vista", false);
     }
-    // el modo editar no existe sobre el emulador con eventos: cambiar de lectura lo apaga
-    if (modo === "render" && editando) aplicarEditable(false);
+    // Entrar desde el lienzo estático apaga la paleta. Las propiedades de una
+    // vista vinculada siguen abiertas en los repintados del mismo emulador.
+    if (modo === "render" && editando && !edicionEjecutada) aplicarEditable(false);
     // `vivo` es la vista previa dibujada del layout y `render` el emulador con eventos: los dos
     // grupos van en ese orden (botón y sección). No inverterlos: el botón «Vista previa» llama a
     // `aplicarModo("vivo")` y el «Emulador» a `aplicarModo("render")`, igual que el modo editar.
@@ -3528,6 +3534,7 @@ export function crearPreviaPanel({
     // otra apk o otro build: se cierra la máquina anterior y la nueva estrena sesión. El worker
     // libera su instancia al ver el id nuevo; cerrar aquí evita mezclar estados de dos builds.
     idSesion = "previa-" + (++contadorSesiones);
+    if (edicionEjecutada) aplicarEditable(false);
     elegirEnEmulador(false);
     modeloDeClics = null;
     menuDesplegado = false;
@@ -4769,12 +4776,12 @@ export function crearPreviaPanel({
     return carpeta + "/" + modelo.layout;
   }
 
-  async function abrirVistaEjecutada(objetivo) {
+  async function abrirVistaEjecutada(objetivo, canvas) {
     const turno = elegirVistaEjecutada;
     if (!turno || turno.pendiente) return;
     turno.pendiente = true;
     const sesionAlPulsar = turno.sesion;
-    const vigente = () => elegirVistaEjecutada === turno && sesionAlPulsar === idSesion;
+    const vigente = () => elegirVistaEjecutada === turno && sesionAlPulsar === idSesion && modo === "render";
     const ruta = layoutPropioEjecutado();
     const modelo = modeloActual();
     const sinVinculo = "No se pudo vincular esa vista a un elemento XML único de este proyecto.";
@@ -4799,18 +4806,20 @@ export function crearPreviaPanel({
       }
       const seleccionXml = comprobar(editor.texto());
       if (!seleccionXml) { elegirEnEmulador(false, sinVinculo); return; }
-      elegirEnEmulador(false);
-      const abrirEditor = document.querySelector('[data-vista="pestana"]');
-      if (document.body.dataset.vista !== "pestana" && abrirEditor) abrirEditor.click();
       aplicarVisible(true, true);
-      aplicarEditable(true);
       await refrescarVivo();
-      if (rutaViva === ruta && estadoPestana.ruta === ruta &&
-          sesionAlPulsar === idSesion && modeloActual() === modelo &&
-          JSON.stringify(comprobar(editor.texto())) === JSON.stringify(seleccionXml)) {
-        seleccionar(seleccionXml);
-        avisarEdicion("Vista vinculada al XML del proyecto. Compila en caliente para ver el cambio sin reiniciar.");
+      if (!vigente() || rutaViva !== ruta || estadoPestana.ruta !== ruta ||
+          modeloActual() !== modelo || layoutPropioEjecutado() !== ruta ||
+          JSON.stringify(comprobar(editor.texto())) !== JSON.stringify(seleccionXml)) {
+        if (vigente()) elegirEnEmulador(false, sinVinculo);
+        return;
       }
+      elegirEnEmulador(false);
+      edicionEjecutada = { sesion: sesionAlPulsar, ruta, objetivo, canvas };
+      aplicarEditable(true);
+      seleccionar(seleccionXml);
+      avisarEdicion("Vista vinculada al XML del proyecto. Compila en caliente para aplicar cambios sin reiniciar.");
+      el("previa-propiedades-campos")?.querySelector("input")?.focus({ preventScroll: true });
     } catch (e) {
       if (vigente()) elegirEnEmulador(false, sinVinculo);
     }
@@ -4854,7 +4863,7 @@ export function crearPreviaPanel({
     if (elegirVistaEjecutada && esEmulador) {
       e.preventDefault();
       const objetivo = nodoEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
-      void abrirVistaEjecutada(objetivo);
+      void abrirVistaEjecutada(objetivo, canvas);
       return;
     }
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
@@ -5591,6 +5600,18 @@ export function crearPreviaPanel({
     if (!estadoPestana || estadoPestana.ruta !== rutaViva) {
       return "El layout que se dibuja no está abierto: ábrelo en el editor para editarlo aquí.";
     }
+    if (edicionEjecutada) {
+      // Un doc que cambió, un diálogo o una APK distintos no heredan la
+      // identidad verificada durante el toque. Se comprueba también el texto
+      // sin guardar antes de cada modificación, no solo el último dibujo.
+      const e = edicionEjecutada;
+      const xml = modeloDeLayout(editor.texto(), { layout: e.ruta });
+      const ruta = xml.ok && layoutPropioEjecutado() === e.ruta && idSesion === e.sesion &&
+        rutaXmlDeVistaEjecutada(modeloActual().raiz, xml.modelo.raiz, e.objetivo);
+      if (!ruta || JSON.stringify(ruta) !== JSON.stringify(seleccion)) {
+        return "La vista ejecutada ya no coincide con este XML. Cierra la ficha o selecciona la vista de nuevo.";
+      }
+    }
     return "";
   }
 
@@ -5619,6 +5640,14 @@ export function crearPreviaPanel({
     if (!estado) return;
     estado.hidden = !editando;
     estado.textContent = editando ? (notaEdicion || textoEstadoEdicion()) : "";
+    if (edicionEjecutada) {
+      const prefijo = edicionEjecutada.canvas?.id === "vista-previa" ? "vista" : "previa";
+      const aviso = el(prefijo + "-seleccion-runtime-estado");
+      if (aviso) {
+        aviso.textContent = estado.textContent;
+        aviso.hidden = !aviso.textContent;
+      }
+    }
   }
 
   function avisarEdicion(texto) {
@@ -5695,6 +5724,10 @@ export function crearPreviaPanel({
     if (!conDocumento()) return;
     const deshacerBoton = document.getElementById("previa-editar-deshacer");
     const rehacerBoton = document.getElementById("previa-editar-rehacer");
+    for (const [id, pila] of [["previa-propiedades-deshacer", pilaDeshacer], ["previa-propiedades-rehacer", pilaRehacer]]) {
+      const boton = el(id);
+      if (boton) boton.disabled = !edicionEjecutada || !pila.length;
+    }
     if (deshacerBoton) deshacerBoton.disabled = !editando || !pilaDeshacer.length;
     if (rehacerBoton) rehacerBoton.disabled = !editando || !pilaRehacer.length;
     const eliminar = document.getElementById("previa-editar-eliminar");
@@ -5719,7 +5752,7 @@ export function crearPreviaPanel({
   }
 
   function deshacerDiseno() {
-    if (!editando || !historialVigente()) return false;
+    if (!editando || !historialVigente() || (edicionEjecutada && motivoNoEditable())) return false;
     const paso = pilaDeshacer.pop();
     if (!paso) { avisarEdicion("No hay cambios del diseño que deshacer."); return false; }
     const foco = focoDeDiseno();
@@ -5736,7 +5769,7 @@ export function crearPreviaPanel({
   }
 
   function rehacerDiseno() {
-    if (!editando || !historialVigente()) return false;
+    if (!editando || !historialVigente() || (edicionEjecutada && motivoNoEditable())) return false;
     const paso = pilaRehacer.pop();
     if (!paso) { avisarEdicion("No hay cambios del diseño que rehacer."); return false; }
     const foco = focoDeDiseno();
@@ -6583,6 +6616,12 @@ export function crearPreviaPanel({
     const titulo = el("previa-propiedades-titulo");
     const vacio = el("previa-propiedades-vacio");
     if (!campos) return;
+    const marco = edicionEjecutada?.canvas?.parentElement || canvasVivo()?.parentElement;
+    if (marco && seccion.parentElement !== marco) marco.appendChild(seccion);
+    const acciones = el("previa-propiedades-historial-runtime");
+    if (acciones) acciones.hidden = !edicionEjecutada;
+    const borrar = el("previa-propiedades-eliminar");
+    if (borrar) borrar.hidden = !!edicionEjecutada;
     const nodo = editando && modeloVivo && seleccion ? nodoPorRuta(modeloVivo.raiz, seleccion) : null;
     // La ficha es del nodo seleccionado: aparece al seleccionarlo y desaparece al soltarlo (Esc, el
     // botón de cerrar o un clic en el hueco). No ocupa sitio: es una capa sobre el dibujo.
@@ -6603,7 +6642,7 @@ export function crearPreviaPanel({
     }
     const raiz = seleccion.length === 0;
     const botonPadre = el("previa-propiedades-padre");
-    if (botonPadre) botonPadre.disabled = raiz;
+    if (botonPadre) { botonPadre.disabled = raiz; botonPadre.hidden = !!edicionEjecutada; }
     // el canvas se anuncia distinto cuando el nodo seleccionado admite una imagen: ahí también se
     // puede soltar un fichero, y un lector de pantalla tiene que saberlo
     const canvasVista = canvasVivo();
@@ -6911,6 +6950,7 @@ export function crearPreviaPanel({
         // comandos, autocompletado) y no se toca
         if (esCampo && !enFicha) return;
         e.preventDefault();
+        if (edicionEjecutada) { cerrarEdicionEjecutada(); return; }
         seleccionar(null);
         if (esCampo) {
           const canvas = canvasVivo();
@@ -6919,16 +6959,24 @@ export function crearPreviaPanel({
         return;
       }
       if (esCampo) return;
-      if (e.key === "Delete") {
+      if (e.key === "Delete" && !edicionEjecutada) {
         e.preventDefault();
         borrarSeleccion();
       }
     });
   }
 
+  function cerrarEdicionEjecutada() {
+    const canvas = edicionEjecutada?.canvas;
+    aplicarEditable(false);
+    elegirEnEmulador(false);
+    canvas?.focus({ preventScroll: true });
+  }
+
   function aplicarEditable(valor) {
     const activo = !!valor && visible;
-    if (activo && modo !== "vivo") aplicarModo("vivo", true);
+    if (activo && modo !== "vivo" && !edicionEjecutada) aplicarModo("vivo", true);
+    if (!activo && edicionEjecutada) { edicionEjecutada = null; elegirEnEmulador(false); }
     editando = activo;
     arrastreNodo = null;
     if (arrastrePaleta) { limpiarArrastrePaleta(arrastrePaleta); arrastrePaleta = null; }
@@ -7003,11 +7051,15 @@ export function crearPreviaPanel({
 
   function conectarEditable() {
     const boton = document.getElementById("previa-modo-editar");
-    if (boton) boton.addEventListener("click", () => aplicarEditable(!editando));
+    if (boton) boton.addEventListener("click", () => {
+      if (edicionEjecutada) aplicarModo("vivo", true);
+      else aplicarEditable(!editando);
+    });
     for (const prefijo of ["previa", "vista"]) {
       const elegir = el(prefijo + "-seleccionar-en-emulador");
       if (elegir) elegir.addEventListener("click", () => {
         if (elegirVistaEjecutada) { elegirEnEmulador(false); return; }
+        if (edicionEjecutada) aplicarEditable(false);
         cerrarCampoTexto();
         if (!layoutPropioEjecutado()) {
           elegirEnEmulador(false, "Solo se puede vincular un layout XML del proyecto compilado en esta sesión.");
@@ -7048,9 +7100,12 @@ export function crearPreviaPanel({
         if (f) importarImagen(f, campo).catch((e) => falloSilencioso("importar la imagen elegida", e));
         archivoImagen.value = "";
       });
+      el("previa-propiedades-deshacer")?.addEventListener("click", () => deshacerDiseno());
+      el("previa-propiedades-rehacer")?.addEventListener("click", () => rehacerDiseno());
       const cerrarPropiedades = document.getElementById("previa-propiedades-cerrar");
       if (cerrarPropiedades) {
         cerrarPropiedades.addEventListener("click", () => {
+          if (edicionEjecutada) { cerrarEdicionEjecutada(); return; }
           seleccionar(null);
           const canvas = canvasVivo();
           if (canvas && typeof canvas.focus === "function") canvas.focus();

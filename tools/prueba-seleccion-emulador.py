@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
 """Test real emulator hit → exact project XML → resource update with no app restart.
 
-Args: packaged Studio site, Chromium headless executable, verified API 34 JAR.
+Args: packaged Studio site, Chromium headless executable, verified SDK JAR.
+Optional fourth argument: overlay checkout for the deployed Studio sources.
 Uses the built-in synthetic Counter. No APKs are downloaded or published.
 """
 import http.server,pathlib,threading,time,functools,sys
 from playwright.sync_api import sync_playwright
 site, chrome, jar = sys.argv[1:4]
+checkout=pathlib.Path(sys.argv[4]).resolve() if len(sys.argv)>4 else None
 class H(http.server.SimpleHTTPRequestHandler):
  def do_GET(self):
   self.path=self.path.removeprefix('/apkc-studio')
+  if self.path=='/': self.path='/index.html'
   super().do_GET()
+ def translate_path(self, url):
+  result=pathlib.Path(super().translate_path(url))
+  if checkout:
+   candidate=checkout/result.relative_to(pathlib.Path(site).resolve())
+   if candidate.is_file(): return str(candidate)
+  return str(result)
  def log_message(self,*a):pass
 with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directory=site)) as h,sync_playwright() as p:
  threading.Thread(target=h.serve_forever,daemon=True).start()
@@ -25,7 +34,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directo
    except Exception as e:
     if 'destroyed' not in str(e):raise
    time.sleep(.06)
-  print('debug',page.evaluate("()=>Object.fromEntries(['estado-jar','estado-crear','estado-pestana','previa-render-estado','fichero-abierto','previa-editar-estado','hotswap-firma'].map(x=>[x,document.getElementById(x)?.value||document.getElementById(x)?.textContent]))"),flush=True)
+  print('debug',page.evaluate("()=>Object.fromEntries(['estado-jar','estado-crear','estado-pestana','previa-render-estado','fichero-abierto','previa-editar-estado','previa-seleccion-runtime-estado','hotswap-firma'].map(x=>[x,document.getElementById(x)?.value||document.getElementById(x)?.textContent]))"),flush=True)
   raise TimeoutError(x)
  poll("()=>!!window.PREVIA_PANEL && !!navigator.serviceWorker.controller")
  page.locator('button[data-vista=crear]:visible').first.click()
@@ -34,7 +43,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directo
  poll("()=>/proyecto creado/.test(document.querySelector('#estado-crear').textContent)")
  page.locator('#android-jar').set_input_files(jar)
  page.evaluate("()=>document.querySelector('#usar-android-jar').click()")
- poll("()=>/27092450|listo|guardado|verificad[oa]/i.test(document.querySelector('#estado-jar').textContent)")
+ poll("()=>document.querySelector('#sdk-badge')?.hidden===false")
  page.locator('#alternar-panel').click()
  page.evaluate("()=>document.querySelector('#compilar-debug').click()")
  poll("async()=>{const {modeloActual}=await import('./vista-previa.js');return !!modeloActual()?.ejecucion;}",95)
@@ -42,7 +51,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directo
  current = """async()=>{const m=(await import('./vista-previa.js')).modeloActual();const flatten=n=>n?[n,...(n.hijos||[]).flatMap(flatten)]:[];
  const nodes=flatten(m?.raiz); const total=nodes.find(n=>n.id==='id/total');const button=nodes.find(n=>n.id==='id/pulsar');
  const canvas=document.getElementById('previa-lateral-canvas');
- return {total: total?.textoDinamico??total?.texto,button:button?.idRef, session:PREVIA_PANEL.idSesion(), rgb:[...canvas.getContext('2d').getImageData(0,0,1,1).data], render:m?.ejecucion?.intercambios};
+ return {total: total?.textoDinamico??total?.texto,button:button?.idRef, bounds:button?.rect, width:button?.ancho, session:PREVIA_PANEL.idSesion(), rgb:[...canvas.getContext('2d').getImageData(0,0,1,1).data], render:m?.ejecucion?.intercambios};
  }"""
  a=page.evaluate(current); print("initial",a,flush=True)
  assert a['button']
@@ -64,27 +73,39 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directo
  xy=page.evaluate(node,'id/pulsar')
  print("runtime target",xy,flush=True)
  page.mouse.click(xy['x'],xy['y'])
- poll("()=>document.querySelector('#previa-editar-estado').textContent.includes('Vista vinculada')")
+ poll("()=>document.querySelector('#previa-seleccion-runtime-estado').textContent.includes('Vista vinculada')")
+ assert page.locator('#previa-modo-emulador').get_attribute('aria-selected')=='true'
+ assert page.locator('#previa-render #previa-propiedades').is_visible()
  assert page.evaluate("()=>estadoPestana.ruta")== '/proyecto/res/layout/main.xml'
  assert page.evaluate("()=>document.querySelector('#previa-propiedades-titulo').textContent").startswith('Propiedades de id/pulsar')
  assert page.evaluate(current)['total']=='Pulsos: 2'
- field=page.locator('#previa-propiedades-campos [data-propiedad="android:text"]')
- field.fill('Suma ahora'); field.press('Enter')
- poll("()=>document.querySelector('#codigo').value.includes('Suma ahora')")
- page.locator('#previa-modo-emulador').click()
+ width=page.locator('#previa-propiedades-campos [data-propiedad="android:layout_width"]')
+ assert width.input_value()=='wrap_content'
+ width.fill('10dp'); width.press('Enter')
+ poll("()=>document.querySelector('#codigo').value.includes('android:layout_width=\"10dp\"')")
+ assert width.input_value()=='10dp'
+ assert page.evaluate(current)['session']==a['session']
  page.evaluate("()=>{document.querySelector('#hotswap-compilar').checked=true;}")
- assert page.evaluate("async()=> (await (await import('./pestana.js')).compilarDebug())?.codigo")==0
- assert page.evaluate("()=>document.querySelector('#estado-pestana').textContent").startswith('Recursos actualizados')
- target_text="""async()=>{const m=(await import('./vista-previa.js')).modeloActual();return m?.raiz?.hijos?.find(n=>n.id==='id/pulsar')?.texto;}"""
- assert page.evaluate(target_text)=='Suma ahora'
- assert page.evaluate(current)['total']=='Pulsos: 2' and page.evaluate(current)['session']==a['session']
- for acc,wanted in [('deshacer','Pulsar'),('rehacer','Suma ahora')]:
-  page.locator('#previa-modo-editar').click()
-  page.locator('#previa-editar-'+acc).click()
-  page.locator('#previa-modo-emulador').click()
+ def aplicar():
   assert page.evaluate("async()=> (await (await import('./pestana.js')).compilarDebug())?.codigo")==0
-  assert page.evaluate(target_text)==wanted,(acc,page.evaluate(target_text))
-  assert page.evaluate(current)['total']=='Pulsos: 2' and page.evaluate(current)['session']==a['session']
+  assert page.evaluate("()=>document.querySelector('#estado-pestana').textContent").startswith('Recursos actualizados')
+  actual=page.evaluate(current)
+  assert actual['total']=='Pulsos: 2' and actual['session']==a['session']
+  assert page.locator('#previa-modo-emulador').get_attribute('aria-selected')=='true'
+  return actual
+ estrecho=aplicar()
+ assert estrecho['bounds']['ancho']==10,(estrecho,a)
+ print("runtime edited",estrecho,page.evaluate("()=>({estado:PREVIA_PANEL.estado(),hist:document.querySelector('#previa-propiedades-historial-runtime')?.hidden,disabled:document.querySelector('#previa-propiedades-deshacer')?.disabled,aviso:document.querySelector('#previa-seleccion-runtime-estado').textContent})"),flush=True)
+ for acc,wanted,ancho in [('deshacer','wrap_content',a['bounds']['ancho']),('rehacer','10dp',10)]:
+  page.locator('#previa-propiedades-'+acc).click(timeout=5000)
+  assert width.input_value()==wanted
+  assert aplicar()['bounds']['ancho']==ancho
+ page.locator('#previa-modo-vivo').click()
+ assert page.locator('#previa-vivo #previa-propiedades').is_visible()
+ width.fill('wrap_content'); width.press('Enter')
+ poll("()=>!document.querySelector('#codigo').value.includes('android:layout_width=\"10dp\"')")
+ page.locator('#previa-modo-emulador').click()
+ assert aplicar()['bounds']['ancho']==a['bounds']['ancho']
  # Ambiguous unsaved XML cannot inherit the running resource ID's identity.
  original=page.evaluate("()=>EDITOR.texto()")
  page.evaluate("""() => {
@@ -108,4 +129,4 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directo
  select.click()
  assert select.get_attribute('aria-pressed')=='false'
  poll("()=>document.querySelector('#previa-seleccion-runtime-estado').textContent.includes('proyecto compilado')")
- print('STUDIO_RUNTIME_PICK_SELECTS_UNIQUE_PROJECT_XML_NOT_APP_CLICK_WITH_UNDO_REDO',flush=True)
+ print('STUDIO_RUNTIME_PROPERTIES_WIDTH_EDIT_UNDO_REDO_AND_PREVIEW_SAME_GUEST',flush=True)

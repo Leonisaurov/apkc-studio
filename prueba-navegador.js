@@ -1899,8 +1899,8 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       api.seleccion31?.join(",") === "31,31,12,31" && api.seleccion32?.join(",") === "32,32,12.1,32" &&
       api.dialogo32?.googleOculto && api.dialogo32.sinGoogle && api.dialogo32.fuenteVisible &&
       Array.isArray(api.rechazo99) && api.rechazo99.join(",") === "34,34,14,34" &&
-      api.seleccion33?.join(",") === "33,33,13,33" && api.dialogo33?.googleOculto &&
-      api.dialogo33.sinGoogle && api.dialogo33.fuenteVisible && api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&
+      api.seleccion33?.join(",") === "33,33,13,33" && api.dialogo33?.googleOculto === false &&
+      !api.dialogo33.sinGoogle && api.dialogo33.fuenteVisible && api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&
       Array.isArray(api.ocultos) && api.ocultos.join(",") === "35,15" &&
       api.preferencia === "35" && Array.isArray(api.seleccion34) && api.seleccion34.join(",") === "34,34,14,34",
       "El selector no conserva las plataformas admitidas o acepta una no verificada: " + JSON.stringify(api));
