@@ -25,6 +25,7 @@ let URL_PAGINA = "";
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
   ".png": "image/png", ".svg": "image/svg+xml", ".wasm": "application/wasm",
 };
@@ -97,6 +98,19 @@ servidor.listen(HTTP_PORT, "127.0.0.1");
 await new Promise((listo) => servidor.once("listening", listo));
 HTTP_PORT = servidor.address().port;
 URL_PAGINA = "http://127.0.0.1:" + HTTP_PORT + "/index.html";
+
+// Un ESM servido como octet-stream se bloquea antes de inicializar Studio; detectar la causa
+// aquí evita que el primer síntoma del conductor sea una referencia a hospedador sin definir.
+const urlModuloCompartido = new URL("shared-emulator.mjs", URL_PAGINA);
+const respuestaModuloCompartido = await fetch(urlModuloCompartido);
+const tipoModuloCompartido = respuestaModuloCompartido.headers.get("content-type") || "";
+await respuestaModuloCompartido.body?.cancel();
+if (!respuestaModuloCompartido.ok || !/^text\/javascript(?:\s*;|$)/i.test(tipoModuloCompartido)) {
+  servidor.close();
+  throw new Error("El servidor de prueba no sirve shared-emulator.mjs como JavaScript: HTTP " +
+    respuestaModuloCompartido.status + ", Content-Type " + (tipoModuloCompartido || "(sin cabecera)"));
+}
+
 
 // perfil propio y limpio de ESTA corrida (sufijo por PID): chromium deja un SingletonLock cuando
 // muere con SIGKILL y un perfil fijo compartido arrastra el OPFS del intento anterior (su proyecto
