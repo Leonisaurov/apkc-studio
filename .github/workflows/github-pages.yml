@@ -48,7 +48,14 @@ jobs:
           node-version: "22"
       - name: Assemble static editor and WASM compiler
         run: bash studio/.github/scripts/pages-build.sh web emulator "${{ runner.temp }}/apkc-studio" emulator-ui
+      - name: Select the full JDK for the callback fixture
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Build SDK-free Android callback fixture outside Pages artifact
+        env:
+          STUDIO_BACK_JDK_MAJOR: "17"
         run: bash studio/.github/scripts/pages-back-fixture.sh web "${{ runner.temp }}/studio-back-fixture"
       - name: Check the editor and Android Back under the Pages project path
         run: node studio/.github/scripts/pages-smoke.mjs "${{ runner.temp }}/apkc-studio" --shared-controls "--back-fixture=${{ runner.temp }}/studio-back-fixture/callback.apk"
