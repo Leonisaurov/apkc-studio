@@ -1507,8 +1507,8 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     comprueba(pv.oculto && pv.oculto.panel === true && pv.oculto.separador === true &&
       pv.oculto.expandido === "false" && pv.oculto.guardado === "0" && pv.visibleOtraVez === true,
       "el botón Previa no oculta ni vuelve a mostrar el panel: " + JSON.stringify(pv.oculto));
-    comprueba(v.canvasDeLaPrevia === 4,
-      "faltan canvas (Pantalla en vivo y emulador, y la vista dividida en vivo y emulador: deben ser cuatro): " +
+    comprueba(v.canvasDeLaPrevia === 3,
+      "debe haber un canvas en Emulador y dos en el Editor (diseño y ejecución): " +
       v.canvasDeLaPrevia);
     comprueba(v.temaAparato && pixelCercano(v.temaAparato.fondo, [255, 255, 255]) &&
       pixelCercano(v.temaAparato.boton, [214, 215, 215]),
