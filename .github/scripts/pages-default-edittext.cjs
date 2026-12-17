@@ -97,10 +97,23 @@ const server=http.createServer((req,res)=>{
           await p.keyboard.press('Enter');
           await p.waitForFunction(()=>PREVIA_PANEL.campoTexto().textos['0x7f010001']==='xyZz');
           assert(await field.isVisible(), 'Studio Enter must retain the active editor');
+          await p.keyboard.press('Control+a');
+          await p.keyboard.type('tabcommit');
+          await p.keyboard.press('Tab');
+          await field.waitFor({state:'hidden'});
+          await p.waitForFunction(id=>inks.some(a=>a[0]===id&&a[1]==='tabcommit'),id);
         }else{
           await tap('SEARCH');
           await p.waitForFunction(id=>inks.some(a=>a[0]===id&&a[1].toUpperCase()==='RECEIVED ABZC'),id);
           await field.waitFor({state:'hidden'});
+          if(touch){
+            await tap('abZc');
+            await p.keyboard.type('outside');
+            const b=await canvas.boundingBox();
+            await p.touchscreen.tap(b.x+b.width*0.6,b.y+b.height*0.75);
+            await field.waitFor({state:'hidden'});
+            await p.waitForFunction(id=>inks.some(a=>a[0]===id&&a[1]==='outside'),id);
+          }
         }
         assert.equal(await p.evaluate(()=>PREVIA_PANEL.idSesion()),session);
         console.log('Studio shared EditText',id,{touch});

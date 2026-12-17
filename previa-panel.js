@@ -4065,6 +4065,7 @@ export function crearPreviaPanel({
     document.body.appendChild(campo);
     editorTexto = montarCampoEditable(campo, {
       activo: () => !!focoTexto,
+      diferirBlur: false,
       cambiar: valor => { focoTexto.valor = valor; programarEscritura(); },
       confirmar: () => {
         clearTimeout(temporizadorEscritura);
