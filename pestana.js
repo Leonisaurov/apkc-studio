@@ -4380,7 +4380,7 @@ async function previsualizarLoCompilado() {
     }
     let huella = null;
     try { huella = await huellaCodigoYManifiesto(await leerZip(apk)); } catch (e) { /* la vista no depende de la huella */ }
-    const pintado = pintarVistaPrevia(modelo);
+    const pintado = PREVIA_PANEL.pintarBuildVerificado(modelo, sha);
     artefactoVivo = huella && pintado && generacionProyectoExacto() === generacion
       ? { sesion:PREVIA_PANEL.idSesion(), huella, sha, token, paquete:modelo.paquete, generacion } : null;
     PREVIA_PANEL.refrescarControlesAndroid();

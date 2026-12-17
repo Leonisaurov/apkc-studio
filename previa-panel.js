@@ -1467,6 +1467,10 @@ export function crearPreviaPanel({
   // el apk que respalda el modelo en pantalla: el del build o la copia estable. Los clics repiten
   // `apkc preview` sobre el mismo fichero, así no dependen de que `build/app.apk` siga ahí.
   let apkActual = "build/app.apk";
+  // Huella del artefacto que produjo el modelo, no del nombre mutable.
+  let shaBuildActivo = null;
+  const recibosBuild = new WeakMap();
+
   // idioma de la APP en el emulador (no el de la interfaz, que vive en idioma.js). Viaja en el
   // arranque de `apkc preview` y se hereda en las órdenes vivas sin reempaquetar la apk.
   let locale = "";
@@ -3069,11 +3073,22 @@ export function crearPreviaPanel({
   async function aplicarUnaPropuesta(id, propuesto, mensaje) {
     const comprometido = leerDecision(id);
     for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
-    reiniciarGuion(false, "permisos");
-    const modelo = await ejecutarPreviewDe(apkActual);
+    const modelo = await conBuildActivoVerificado(sha => {
+      // Una propuesta demorada no transfiere permisos al artefacto que
+      // sustituyó la sesión mientras estaba abierto el diálogo.
+      if (sha && id !== identidadPermisos(modeloActual()?.paquete, sha)) {
+        mensajeEmulador("La decisión de permisos no corresponde a la APK activa. No se reinició.");
+        return null;
+      }
+      permisosConcedidos = new Set(propuesto);
+      reiniciarGuion(false, "permisos");
+      return ejecutarPreviewDe(apkActual, sha);
+    });
     if (!modelo) {
-      permisosConcedidos = new Set((comprometido && comprometido.concedidos) || []);
-      for (const superficie of SUPERFICIES) pintarPermisos(el(superficie.permisos.dialogo));
+      if (id === idPermisosApk) {
+        permisosConcedidos = new Set((comprometido && comprometido.concedidos) || []);
+        for (const superficie of SUPERFICIES) pintarPermisos(el(superficie.permisos.dialogo));
+      }
       return null;
     }
     // `pintarVistaPrevia` ya hidrató el conjunto desde la decisión ANTIGUA: se guarda el propuesto
@@ -3636,7 +3651,46 @@ export function crearPreviaPanel({
     mensajeEmulador(motivo);
   }
 
-  async function ejecutarPreviewDe(ruta) {
+  function pintarBuildVerificado(modelo, sha) {
+    if (modelo && typeof modelo === "object") {
+      if (typeof sha === "string" && /^[0-9a-f]{64}$/.test(sha)) recibosBuild.set(modelo, sha);
+      else recibosBuild.delete(modelo);
+    }
+    return pintarVistaPrevia(modelo);
+  }
+
+  // El archivo del build puede haber cambiado en otra pestaña o tras una
+  // recarga en vivo. No matar la ejecución visible hasta comprobar sus bytes.
+  // Todas las compilaciones normales de Studio comparten este bloqueo OPFS;
+  // refrescar evita validar una copia vieja aún en la caché del Worker.
+  async function conBuildActivoVerificado(accion) {
+    if (apkActual !== "build/app.apk") return accion(null);
+    const sesion = idSesion, esperado = shaBuildActivo;
+    const vigente = () => idSesion === sesion && apkActual === "build/app.apk" &&
+      shaBuildActivo === esperado && !apagado && sesionViva() && !pulsando;
+    const fallo = () => {
+      if (vigente()) mensajeEmulador("La APK activa ya no coincide con el build guardado. No se reinició. Usa «Usar última APK» para abrir otra copia.");
+      return null;
+    };
+    if (!esperado || typeof globalThis.navigator?.locks?.request !== "function") return fallo();
+    return bloquear(async () => {
+      if (!vigente()) return null;
+      const ruta = carpeta + "/build/app.apk";
+      try {
+        const r = await hospedador.refrescar(ruta);
+        if (r?.tipo === "error") return fallo();
+        const bytes = await hospedador.bytes(ruta);
+        if (!vigente()) return null;
+        if (!bytes?.length || await hashSha256(bytes) !== esperado) return fallo();
+      } catch (e) {
+        falloSilencioso("comprobar la APK antes de reiniciar", e);
+        return fallo();
+      }
+      return vigente() ? accion(esperado) : null;
+    });
+  }
+
+  async function ejecutarPreviewDe(ruta, shaBuild = null) {
     const fuente = ruta === RUTA_ULTIMA_APK ? "ultima"
       : ruta === RUTA_APK_SOLTADA ? "soltada" : "build";
     // un build o la última apk reemplazan el modelo: el resultado del arrastre anterior ya no vale
@@ -3657,7 +3711,7 @@ export function crearPreviaPanel({
       // La apk ejecutada ES la que respalda el modelo: reescribirla a `build/app.apk` cambiaba la
       // clave de permisos y el manifiesto leídos tras conceder un permiso a una apk instalada.
       apkActual = ruta;
-      return pintarVistaPrevia(modelo);
+      return fuente === "build" ? pintarBuildVerificado(modelo, shaBuild) : pintarVistaPrevia(modelo);
     } catch (e) {
       fallarPreview("no se pudo leer la última apk: " + (e && e.message ? e.message : e));
       return null;
@@ -3685,12 +3739,20 @@ export function crearPreviaPanel({
       mensajeEmulador("Espera a que termine la acción de Android antes de cambiar el idioma.");
       return null;
     }
-    const cambia = locale !== valor;
-    locale = valor;
+    if (locale === valor || apagado || !sesionViva()) {
+      locale = valor;
+      mostrarLocale();
+      return null;
+    }
+    // No confirmar el nuevo idioma ni reiniciar si el build ya no contiene
+    // la misma APK. El selector vuelve al valor de la ejecución que queda.
     mostrarLocale();
-    if (!cambia || apagado || !sesionViva()) return null;
-    reiniciarGuion(false, "idioma");
-    return ejecutarPreviewDe(apkActual);
+    return conBuildActivoVerificado(sha => {
+      locale = valor;
+      mostrarLocale();
+      reiniciarGuion(false, "idioma");
+      return ejecutarPreviewDe(apkActual, sha);
+    });
   }
 
   // La barra de carga y el cierre de una apertura, compartidos por el arrastre y por el launcher.
@@ -3932,12 +3994,14 @@ export function crearPreviaPanel({
         mensajeEmulador("Espera a que termine la acción de Android antes de reiniciar.");
         return null;
       }
-      const actual = apkActual;
-      reiniciarGuion(false, "reinicio");
-      limpiarLog("Reiniciando la APK activa desde onCreate…");
-      for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
-      mensajeEmulador("Reiniciando la APK activa desde onCreate…");
-      return ejecutarPreviewDe(actual);
+      return conBuildActivoVerificado(sha => {
+        const actual = apkActual;
+        reiniciarGuion(false, "reinicio");
+        limpiarLog("Reiniciando la APK activa desde onCreate…");
+        for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
+        mensajeEmulador("Reiniciando la APK activa desde onCreate…");
+        return ejecutarPreviewDe(actual, sha);
+      });
     }
     let ultima;
     try {
@@ -5337,10 +5401,17 @@ export function crearPreviaPanel({
         // y descartar la petición. Un evento más nuevo la invalida por `generacion` y, al resolverse,
         // solo hidrata si sigue siendo la misma apk. Nunca se usa el sufijo compartido `sin-hash`.
         const esBuild = apkActual === "build/app.apk";
+        shaBuildActivo = esBuild ? recibosBuild.get(detalle.modelo) ?? null : null;
         if (idPermisosApk) hidratarPermisos();
         const modelo = modeloActual();
         const generacion = ++generacionIdentidadPrevia;
-        if (modelo && modelo.paquete && esBuild) {
+        if (modelo && modelo.paquete && esBuild && shaBuildActivo) {
+          // El recibo viene de la APK ya abierta, no de una lectura posterior
+          // del nombre mutable; identidad y permisos siguen al mismo artefacto.
+          fijarIdentidadPermisos(modelo.paquete, shaBuildActivo);
+          hidratarPermisos();
+          identidadPreviaPendiente = Promise.resolve(idPermisosApk);
+        } else if (modelo && modelo.paquete && esBuild) {
           const ruta = apkActual;
           const medicion = fijarIdentidadDeApkActual(modelo.paquete).then((id) => {
             if (generacion !== generacionIdentidadPrevia) return idPermisosApk;
@@ -7501,6 +7572,7 @@ export function crearPreviaPanel({
     // el modo cómodo: el dex del build entra en el guion vivo con la firma que manda la pestaña
     intercambiarDelBuild, fichaMetodoExacto, aplicarMetodoExacto,
     intercambiarRecursosDelBuild,
+    pintarBuildVerificado,
     refrescarControlesAndroid() { for (const avisar of cambiosControlCompartido) avisar(); },
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
     modeloVivo: () => modeloVivo,
