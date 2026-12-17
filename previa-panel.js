@@ -2908,7 +2908,14 @@ export function crearPreviaPanel({
       lista.hidden = true;
       (canvas.parentElement || canvas).appendChild(lista);
       menusCompartidos.set(superficie, crearMenuApp(boton, lista, {
-        abrir: () => { if (!pulsando) void abrirMenu(); },
+        abrir: () => {
+          if (pulsando) return;
+          if (!apagado && (!apkActual || !sesionViva())) {
+            mensajeVistaPreviaRender(MENSAJE_SIN_PULSOS);
+            return;
+          }
+          void abrirMenu();
+        },
         cerrar: () => { if (!pulsando) void atrasAndroid(); },
         pulsar: id => { if (!pulsando) void pulsarItemMenu(id); },
       }));
@@ -3276,9 +3283,9 @@ export function crearPreviaPanel({
   // Pinta el desplegable con lo que el modelo publicó. Solo se reconstruye cuando cambian el estado
   // o los ítems: un repintado del mismo modelo no puede robar el foco al botón recién pulsado.
   function pintarMenu(modelo) {
-    const disponible = !apagado && !!apkActual && sesionViva() && !!modelo && !modelo.dialogoVista;
-    const menu = menuDesplegado ? modelo?.ejecucion?.menu : null;
-    for (const control of menusCompartidos.values()) control.actualizar(menu, disponible, pulsando);
+    const sinDialogo = !modelo?.dialogoVista;
+    const menu = menuDesplegado && !apagado && apkActual && sesionViva() ? modelo?.ejecucion?.menu : null;
+    for (const control of menusCompartidos.values()) control.actualizar(menu, sinDialogo, pulsando);
   }
 
   // Pide la pantalla después de un clic. Se repite TODO el estado desde `onCreate` (más los clics

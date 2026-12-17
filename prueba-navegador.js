@@ -356,6 +356,7 @@ const conductor = `(async () => {
     etiqueta: botonMenu ? botonMenu.getAttribute("aria-label") : "",
     titulo: botonMenu ? botonMenu.title : "",
     desplegable: botonMenu ? botonMenu.getAttribute("aria-haspopup") : "",
+    rolLista: listaMenu ? listaMenu.getAttribute("role") : "",
     controles: botonMenu ? botonMenu.getAttribute("aria-controls") : "",
     expandido: botonMenu ? botonMenu.getAttribute("aria-expanded") : "",
     oculto: listaMenu ? listaMenu.hidden : null,
@@ -1533,7 +1534,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
         cursorOeste: v.cursorOeste, cursorSur: v.cursorSur }));
     // el menú de opciones se monta en las dos superficies y, sin ejecución, pide compilar
     comprueba(v.menu && v.menu.panel && v.menu.vista && v.menu.lista &&
-      v.menu.desplegable === "menu" && v.menu.controles === "previa-menu-lista" &&
+      v.menu.desplegable === null && v.menu.rolLista === "group" && v.menu.controles === "previa-menu-lista" &&
       v.menu.expandido === "false" && v.menu.oculto === true &&
       /men[uú] de opciones/i.test(String(v.menu.etiqueta)) &&
       /onCreateOptionsMenu/.test(String(v.menu.titulo)) &&
