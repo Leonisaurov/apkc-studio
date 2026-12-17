@@ -4,7 +4,7 @@
 //   node prueba-instaladas.js
 import { hashSha256 } from "./ultima-apk.js";
 import { registrar, listar, borrarFicha, borrarTodas, borrarVerificado, EVENTO_INSTALADAS,
-  rutaDentroDe, rutaApk, rutaManifiesto, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
+  rutaDentroDe, rutaApk, rutaManifiesto, rutaRom, romDeInstaladas, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
 
 let fallos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
@@ -264,6 +264,27 @@ function textoDe(ficheros, ruta) {
     h.ficheros.has(fA.ficha.ruta) && h.ficheros.has(fB.ficha.ruta) &&
     eventosTodas.length === 0 && /cuota llena/.test(mensajeTodas),
   "borrar todas con fallo: manifiesto y dos apks repuestos, sin ficha muerta ni evento");
+
+  // La migración conserva el lock del registro y cambia el puntero antes de
+  // liberarlo. La ROM debe resolver la sesión después de esperar ese lock.
+  const hRom = hospedadorMemoria();
+  const viejo = "rom-ventana";
+  const compartido = "compartido";
+  let sesionDuranteMigracion = viejo;
+  const dato = { version: 1, sesion: compartido, apps: [{ paquete: "com.rom.probada", nombre: "ROM medida", actividad: ".Main" }] };
+  await hRom.escribir(rutaManifiesto(compartido), new TextEncoder().encode(JSON.stringify(dato)));
+  const rutaMontada = await romDeInstaladas({
+    hospedador: hRom, sesion: () => sesionDuranteMigracion,
+    conBloqueo: async (tarea) => {
+      await hRom.limpiar(RAIZ_INSTALADAS + "/" + viejo);
+      sesionDuranteMigracion = compartido;
+      return tarea();
+    },
+  });
+  comprueba(rutaMontada === rutaRom(compartido) && !hRom.ficheros.has(rutaRom(viejo)) &&
+    textoDe(hRom.ficheros, rutaMontada) ===
+      JSON.stringify({ apps: [{ paquete: "com.rom.probada", etiqueta: "ROM medida", actividad: ".Main" }] }),
+    "la ROM espera el cambio de registro y no recrea la carpeta que borró la migración");
 
   if (idaVuelta && huérfanaRechazada) {
     console.log("manifiesto 1 app, sha256 coincide, huérfana rechazada");

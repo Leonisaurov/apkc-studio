@@ -1172,12 +1172,15 @@ export function textoDeIntercambio(cambio) {
 }
 
 export function crearPreviaPanel({
-  hospedador, proyecto, estadoPestana, editor, conBloqueo, sesion,
+  hospedador, proyecto, estadoPestana, editor, conBloqueo, conBloqueoRegistro, sesion,
 } = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
   // igual, como el resto del módulo.
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
+  // La ROM pertenece al registro, no al proyecto. El registro y su migración
+  // comparten candado incluso cuando todavía no se creó ningún proyecto.
+  const bloquearRegistro = typeof conBloqueoRegistro === "function" ? conBloqueoRegistro : bloquear;
   // La sesión del registro la decide la clave del origen (`SESION_INSTALADAS`), no la del editor:
   // `VENTANA` sigue siendo solo la identidad del undo tree. Se resuelve al registrar, no aquí,
   // para que la migración del cargue pueda cambiarla sin reconstruir el panel.
@@ -2499,7 +2502,7 @@ export function crearPreviaPanel({
   async function rutaRomDePrevia() {
     try {
       return await romDeInstaladas({
-        hospedador, sesion: sesionInstaladas, conBloqueo: bloquear,
+        hospedador, sesion: sesionInstaladas, conBloqueo: bloquearRegistro,
       });
     } catch (e) {
       return "";

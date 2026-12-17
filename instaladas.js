@@ -270,9 +270,11 @@ export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
       typeof hospedador.escribir !== "function") {
     throw new Error("el hospedador no expone leer/escribir");
   }
-  const id = idDe(sesion);
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
   return bloquear(async () => {
+    // La migración puede completar el cambio de sesión mientras esperamos
+    // su mismo candado. No vuelvas a abrir la carpeta que acaba de borrar.
+    const id = idDe(sesion);
     const manifiesto = await leerManifiesto(hospedador, id);
     const rom = romDeManifiesto(manifiesto);
     const ruta = rutaRom(id);
