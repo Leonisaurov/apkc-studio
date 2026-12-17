@@ -49,6 +49,7 @@ import { RUTA_ULTIMA_APK, leerUltimaApk, leerUltimaApkVerificada, conBloqueoUlti
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
 import { montarAndroidPredeterminado, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
+import { listarMetodosDex } from "./metodos-dex.mjs";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
@@ -2873,8 +2874,99 @@ export function crearPreviaPanel({
       });
       avanzado.appendChild(boton);
       avanzado.appendChild(fichero);
+      montarBusquedaDex(avanzado, campo);
       barra.appendChild(avanzado);
     }
+  }
+
+  // El explorador solo lee declaraciones locales. Ni el fichero ni la
+  // firma seleccionada se envían al worker al listar o elegir.
+  function montarBusquedaDex(avanzado, campo) {
+    const grupo = document.createElement("div");
+    const elegir = document.createElement("label");
+    elegir.textContent = "Buscar firmas en un DEX local (solo lectura) ";
+    const archivo = document.createElement("input");
+    archivo.type = "file";
+    archivo.accept = ".dex,application/x-dex,application/octet-stream";
+    elegir.append(archivo);
+    const filtro = document.createElement("input");
+    filtro.type = "search";
+    filtro.autocomplete = "off";
+    filtro.maxLength = 160;
+    filtro.placeholder = "Filtrar firmas";
+    filtro.setAttribute("aria-label", "Filtrar firmas DEX");
+    const selector = document.createElement("select");
+    selector.setAttribute("aria-label", "Firmas DEX encontradas");
+    const aviso = document.createElement("small");
+    aviso.setAttribute("role", "status");
+    grupo.className = "previa-busqueda-dex";
+    grupo.append(elegir, filtro, selector, aviso);
+    avanzado.append(grupo);
+    let firmas = [], ficha = null, escrito = "", lectura = 0;
+    const identidad = () => {
+      const paquete = modeloActual()?.paquete;
+      return !apagado && paquete && sesionViva()
+        ? [idSesion, instanciasSesion, paquete] : null;
+    };
+    const coincide = (a, b) => a && b && a.every((v, i) => v === b[i]);
+    function mostrarFirmas(mensaje) {
+      const texto = filtro.value.trim().toLowerCase();
+      const coinciden = firmas.filter(firma => firma.toLowerCase().includes(texto));
+      const opcion = (valor, rotulo) => {
+        const nodo = document.createElement("option");
+        nodo.value = valor;
+        nodo.textContent = rotulo;
+        return nodo;
+      };
+      selector.replaceChildren(opcion("", "Elige una firma"));
+      selector.append(...coinciden.slice(0, 80).map(firma => opcion(firma, firma)));
+      selector.disabled = !coinciden.length;
+      filtro.disabled = !firmas.length;
+      aviso.textContent = mensaje ?? (coinciden.length > 80
+        ? "Mostrando 80 de " + coinciden.length + " firmas. Refina el filtro."
+        : coinciden.length + " firmas. Elegir no aplica cambios.");
+    }
+    function invalidar(mensaje = "") {
+      lectura++;
+      ficha = null;
+      firmas = [];
+      filtro.value = "";
+      if (escrito && campo.value === escrito) campo.value = "";
+      escrito = "";
+      mostrarFirmas(mensaje);
+    }
+    mostrarFirmas("");
+    archivo.addEventListener("change", async () => {
+      const fichero = archivo.files?.[0];
+      archivo.value = "";
+      if (!fichero) return;
+      invalidar();
+      const actual = identidad();
+      if (!actual) return mostrarFirmas("Abre primero una APK en una sesión viva.");
+      if (fichero.size > 2 * 1024 * 1024 || fichero.size < 112)
+        return mostrarFirmas("No se pudo leer un DEX de hasta 2 MiB.");
+      ficha = actual;
+      const turno = lectura;
+      try {
+        const bytes = new Uint8Array(await fichero.arrayBuffer());
+        if (turno !== lectura) return;
+        if (!coincide(actual, identidad())) return invalidar("La sesión Android cambió.");
+        firmas = listarMetodosDex(bytes, actual[2]).filter(firma => !motivoFirmaInvalida(firma));
+        mostrarFirmas(firmas.length ? undefined : "No hay firmas del paquete activo en este DEX.");
+      } catch {
+        if (turno === lectura) invalidar("No se pudo leer el DEX local.");
+      }
+    });
+    filtro.addEventListener("input", () => mostrarFirmas());
+    selector.addEventListener("change", () => {
+      if (!coincide(ficha, identidad())) return invalidar("La sesión Android cambió.");
+      if (!firmas.includes(selector.value)) return;
+      escrito = campo.value = selector.value;
+      aviso.textContent = "Referencia copiada. No se aplicó ningún cambio.";
+    });
+    cambiosControlCompartido.add(() => {
+      if (ficha && !coincide(ficha, identidad())) invalidar("La sesión Android cambió.");
+    });
   }
 
   // --- el menú de opciones --------------------------------------------------------------------

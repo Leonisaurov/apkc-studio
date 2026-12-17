@@ -16,6 +16,7 @@ RUTAS = {
     "vendor/vista-previa.js": "vista-previa.js",
     "menu-app.js": "menu-app.js",
     "locale-app.js": "locale-app.js",
+    "metodos-dex.mjs": "metodos-dex.mjs",
 }
 SHA = re.compile(r"[0-9a-f]{40}")
 PIN = re.compile(r"(repository: Leonisaurov/apkc-emulador\n\s+ref: )([0-9a-f]{40})(\n\s+path: emulator-ui\n)")

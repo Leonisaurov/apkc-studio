@@ -407,3 +407,11 @@ python3 .github/scripts/actualizar-emulador-ui.py ../apkc-emulador <sha> --check
 
 Revisa el diff y deja que CI ejecute las pruebas de Studio antes de publicar. El script
 no actualiza el compilador, el motor fijado aparte ni los adaptadores propios de Studio.
+
+El explorador local de firmas DEX usa `metodos-dex.mjs` de APKC Emulador,
+fijado con los demás componentes visuales a
+[d2e315f](https://github.com/Leonisaurov/apkc-emulador/blob/d2e315f6ef5dba2083e1888c2e8e75cb3965eaf7/laboratorio/metodos-dex.mjs).
+El build compara los bytes y SHA-256. Studio solo lee declaraciones del
+fichero local (hasta 2 MiB), limita la lista al paquete activo y copia una
+referencia al campo. Elegir una firma no envía el fichero al worker ni aplica
+cambios; el botón avanzado preexistente sigue siendo una acción separada.

@@ -59,6 +59,9 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' d9214f5bb613ac08152d02bda9f54d9845aea62c06de5210ba9846d0c2e2fbe6 "$shared_dir/locale-app.js" | sha256sum -c -
   cmp "$shared_dir/locale-app.js" "$studio/locale-app.js"
   cp "$shared_dir/locale-app.js" "$scratch/dist/"
+  printf '%s  %s\n' 83e0ad940093d4db52cd04558401f52fc31b1697801627c2df8139d2fb3642d8 "$shared_dir/metodos-dex.mjs" | sha256sum -c -
+  cmp "$shared_dir/metodos-dex.mjs" "$studio/metodos-dex.mjs"
+  cp "$shared_dir/metodos-dex.mjs" "$scratch/dist/"
   cmp "$module" "$studio/shared-emulator.mjs"
   cmp "$shared_dir/android-session.mjs" "$studio/android-session.mjs"
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"

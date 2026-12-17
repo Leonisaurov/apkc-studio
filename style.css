@@ -4225,3 +4225,11 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #previa-compartida-montaje>section:is(:fullscreen,.apkc-superficie-expandida) canvas:not([hidden]){
   height:100%;width:auto;max-width:100%;min-height:0;
 }
+
+/* Explorador local: la firma larga no ensancha la barra del emulador. */
+.previa-busqueda-dex {
+  display: grid;
+  gap: .35rem;
+  max-inline-size: min(30rem, 78vw);
+}
+.previa-busqueda-dex :is(input, select) { max-inline-size: 100%; min-inline-size: 0; }

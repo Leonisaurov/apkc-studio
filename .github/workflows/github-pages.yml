@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: d2a63252415666b8774310a1eea29bb7d623fec4
+          ref: d2e315f6ef5dba2083e1888c2e8e75cb3965eaf7
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -72,6 +72,14 @@ jobs:
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-menu-fixtures"
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
             node studio/.github/scripts/pages-default-menu.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-menu-fixtures/menu.apk" "$RUNNER_TEMP/studio-back-fixture/callback.apk"
+      - name: List local DEX method references without changing the Android session
+        run: |
+          f="$RUNNER_TEMP/studio-menu-fixtures"
+          unzip -p "$f/reload/original.apk" classes.dex > "$f/contador.dex"
+          unzip -p "$f/simulated-permission.apk" classes.dex > "$f/ajeno.dex"
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
+            node studio/.github/scripts/pages-dex-reference.cjs "$RUNNER_TEMP/apkc-studio" \
+              "$f/reload/original.apk" "$f/simulated-permission.apk" "$f/contador.dex" "$f/ajeno.dex"
       - name: Verify Studio permission request fallback without stale controls
         run: |
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
