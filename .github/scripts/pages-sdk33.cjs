@@ -4,6 +4,7 @@ const http=require("node:http"), {createHash}=require("node:crypto"), {chromium}
 const [siteArg,jarOwn,jar34,api="33"]=process.argv.slice(2);
 const site=fs.realpathSync(siteArg), prefix="/apkc-studio/";
 const hashes={
+  28:"27fdb37bd664ed49be8227fb532045f1f3465fd97649eb703a6bae4eb9d41c31",
   29:"c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943",
   30:"c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4",
   33:"4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0",
@@ -62,7 +63,7 @@ function compilacion(axml){
     await p.goto(origin);
     await p.waitForFunction(()=>window.crossOriginIsolated&&!!document.querySelector("#api-version")?.value&&!!navigator.serviceWorker.controller);
     const options=await p.locator("#api-version option").evaluateAll(os=>os.filter(o=>!o.disabled).map(o=>o.value));
-    assert.deepEqual(options,["29","30","33","34","35"]);
+    assert.deepEqual(options,["28","29","30","33","34","35"]);
     const seleccionar=api=>p.locator("#api-version").selectOption(api);
     const dialogo=async()=>{
       await p.evaluate(async()=>{const m=await import("./pestana.js"); m.mostrarPanel("compilar");document.querySelector("#detalle-sdk").open=true;});
@@ -90,6 +91,10 @@ function compilacion(axml){
     assert.equal(await importar(jar34),true);
     await seleccionar(api);
     assert.deepEqual(await dialogo(),{open:true,google:false,focus:"sdk-elegir-archivo",href:null,fuentes:true});
+    if(api==="28"){
+      assert.match(await p.locator("#sdk-aosp-estado").textContent(),/API 28 parcial/);
+      assert.match(await p.locator("#sdk-aosp-fuentes a").getAttribute("href"),/884d5703/);
+    }
     await cerrar();
     assert.match(await importar(jar34),/JAR es de API 34/);
     assert.deepEqual(await huellas(),[null,hash34,null]);
@@ -103,15 +108,32 @@ function compilacion(axml){
       p.once("dialog",dlg=>dlg.accept());
       await p.locator("#crear-proyecto").click();
       await p.waitForFunction(()=>document.querySelector("#estado-crear").textContent.includes("proyecto creado"));
-      const r=await p.evaluate(async()=>{
+      const r=await p.evaluate(async api=>{
         const m=await import("./pestana.js");
+        if(api==="28"){
+          const xml=await m.hospedador.texto("/proyecto/AndroidManifest.xml");
+          const pkg=/package="([a-zA-Z0-9_.]+)"/.exec(xml)?.[1];
+          if(!pkg)throw Error("missing template package");
+          const probe="package "+pkg+"; public final class Api28Probe {"+
+            " public static String[] spans(android.text.SpannableString s) { char[] t=new char[]{0};"+
+            " s.getChars(0,1,t,0); return s.getSpans(0,s.length(),String.class); }"+
+            " public static boolean hasNfc(android.nfc.tech.NfcA a) throws java.io.IOException {"+
+            " a.connect(); boolean ok=a.isConnected(); a.close(); return ok; } }";
+          const archivo="/proyecto/src/"+pkg.replaceAll(".","/")+"/Api28Probe.java";
+          const escrito=await m.hospedador.escribir(archivo,new TextEncoder().encode(probe));
+          if(escrito.tipo==="error")throw Error(escrito.error);
+          if((await m.hospedador.texto(archivo))!==probe)throw Error("probe readback failed");
+        }
         const b=await m.compilarDebug();
         if(b?.codigo!==0)throw Error(document.querySelector("#consola-pestana").textContent.slice(-2500));
         const apk=await m.hospedador.bytes("/proyecto/build/app.apk");
-        const axml=(await m.leerZip(apk)).find(f=>f.ruta==="AndroidManifest.xml").datos;
+        const zip=await m.leerZip(apk);
+        if(api==="28"&&!zip.some(f=>f.ruta==="classes.dex"&&new TextDecoder().decode(f.datos).includes("Api28Probe")))
+          throw Error("La prueba Java no figura en el APK.");
+        const axml=zip.find(f=>f.ruta==="AndroidManifest.xml").datos;
         const v=await m.verificarLoCompilado();
         return {axml:Array.from(axml),bytes:apk.length,codigo:v.codigo,veredicto:document.querySelector("#estado-verificacion").textContent};
-      });
+      },api);
       assert.ok(r.bytes>1000);
       assert.equal(r.codigo,0);
       assert.match(r.veredicto,/v2 \(APK Signature Scheme v2\): ok/);

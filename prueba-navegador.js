@@ -478,7 +478,7 @@ const conductor = `(async () => {
       plantilla.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
-  // API 29, 30, 33, 34 y 35 se han verificado. Forzar por script el valor deshabilitado 32 no debe
+  // API 28 (parcial), 29, 30, 33, 34 y 35 se han verificado. Forzar por script el valor deshabilitado 32 no debe
   // reetiquetar el SDK; elegir después 35 sí debe llegar al proyecto y a la configuración.
   const apiVisible = document.getElementById("api-version");
   const api32Bloqueada = !!apiVisible && [...apiVisible.options].some(o => o.value === "32" && o.disabled);
@@ -1892,7 +1892,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       JSON.stringify(cu));
     const api = v.api || {};
     comprueba(api.api32Bloqueada && api.intento32 === "32" &&
-      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "29,30,33,34,35" &&
+      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "28,29,30,33,34,35" &&
       Array.isArray(api.rechazo32) && api.rechazo32.join(",") === "34,34,14,34" &&
       api.seleccion33?.join(",") === "33,33,13,33" && api.dialogo33?.googleOculto &&
       api.dialogo33.sinGoogle && api.dialogo33.fuenteVisible && api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&

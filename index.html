@@ -365,7 +365,7 @@
             <label><span data-i18n="crear.api">API de compilación</span>
               <select id="api-version" class="ruta">
                 <option value="27" disabled>27 · Android 8.1</option>
-                <option value="28" disabled>28 · Android 9</option>
+                <option value="28">28 · Android 9 (AOSP parcial)</option>
                 <option value="29">29 · Android 10 (AOSP propio)</option>
                 <option value="30">30 · Android 11 (AOSP propio)</option>
                 <option value="31" disabled>31 · Android 12</option>
@@ -375,7 +375,7 @@
                 <option value="35">35 · Android 15</option>
               </select>
             </label>
-            <p class="nota" data-i18n="crear.apiAyuda">Compila con un JAR propio para API 29, 30 o 33, o usa un JAR verificado para API 34 o 35.</p>
+            <p class="nota" data-i18n="crear.apiAyuda">Compila con JAR propio para API 28 (parcial), 29, 30 o 33. Para API 34 o 35, elige un JAR verificado.</p>
             <!-- Metadatos de la API de compilación elegida. -->
             <input type="hidden" id="sdk-version" value="34">
             <input type="hidden" id="codename" value="14">
@@ -1157,7 +1157,7 @@
                 </details>
                 <details id="detalle-avanzado">
                   <summary>Opciones avanzadas</summary>
-                  <p class="nota">Esta versión permite compilar con API 29, 30, 33, 34 o 35. Puedes ajustar la API objetivo
+                  <p class="nota">Esta versión permite compilar con API 28 (parcial), 29, 30, 33, 34 o 35. Puedes ajustar la API objetivo
                     de tu app por separado en el manifiesto.</p>
                   <label><input type="checkbox" id="v4-compilar" checked> escribir el <code>.idsig</code> (firma v4)</label>
                   <label><input type="checkbox" id="inc-compilar" checked> compilación incremental (<code>--inc</code>)</label>

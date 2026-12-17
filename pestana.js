@@ -3255,7 +3255,9 @@ const RUTA_VIEJO = "/keystore-viejo";
 const RUTA_LINAJE = "/lineage.bin";
 
 // Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
+const GUIA_JAR_28 = "https://github.com/Leonisaurov/apkc-web/blob/884d5703adbb26e45c948803645cb59bb4e451f7/tools/androidjar/README.md#proyecci%C3%B3n-optativa-de-m%C3%A9todos-nfc-para-api-28";
 const PLATAFORMAS_SDK = {
+  "28": { api: 28, codename: "9", ruta: "/sdk/android-28.jar", paquete: null, guia:GUIA_JAR_28 },
   "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: null },
   "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: null },
   "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: null },
@@ -3299,12 +3301,21 @@ function fijarPlataformaVerificada(evento) {
     else terminos.removeAttribute("href");
   }
   const fuentes = document.getElementById("sdk-aosp-fuentes");
-  if (fuentes) fuentes.hidden = !!paquete;
+  if (fuentes) {
+    fuentes.hidden = !!paquete;
+    const guia = fuentes.querySelector("a");
+    if (guia) {
+      const predeterminada = guia.dataset.guiaBase ||= guia.getAttribute("href");
+      guia.href = plataformaSdk.guia || predeterminada;
+    }
+  }
   const elegir = document.getElementById("sdk-elegir-archivo");
   if (elegir) elegir.textContent = paquete ? "Ya tengo el .jar o el .zip" : "Importar JAR propio";
   const aosp = document.getElementById("sdk-aosp-estado");
   if (aosp) aosp.textContent = !paquete
-    ? "Importa android-stub-" + api + ".jar generado con APKC. Studio comprueba la huella y no sube el archivo."
+    ? api === 28
+      ? "API 28 parcial: las plantillas compilan, pero aún faltan declaraciones. Genera el JAR con los perfiles NFC y texto, e impórtalo sin subirlo."
+      : "Importa android-stub-" + api + ".jar generado con APKC. Studio comprueba la huella y no sube el archivo."
     : api === 34
       ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
       : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
@@ -3323,6 +3334,9 @@ function fijarPlataformaVerificada(evento) {
 // AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
 // el stub no implica que contenga toda la API, ni distribuye su binario.
 const JARS_VERIFICADOS = [
+  // Android 9: perfiles opcionales NFC y texto. Cobertura parcial explícita.
+  { api: 28, tipo: "aosp", origen: "JAR propio de APKC (parcial)", bytes: 2628617,
+    sha256: "27fdb37bd664ed49be8227fb532045f1f3465fd97649eb703a6bae4eb9d41c31" },
   // Dos emisiones reproducibles de las fuentes fijadas Android 10 y 11.
   { api: 29, tipo: "aosp", origen: "JAR propio de APKC", bytes: 2751414,
     sha256: "c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943" },
