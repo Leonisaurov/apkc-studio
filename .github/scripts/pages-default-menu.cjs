@@ -34,6 +34,20 @@ const server=http.createServer((req,res)=>{
         window.modeloParaPrueba=(await import('./vista-previa.js')).modeloActual;
         const {mostrar}=await import('./vistas.js');mostrar('vista');
         document.getElementById('vista-modo-emulador').click();
+      });
+      const idioma=p.locator('#vista-idioma-app');
+      await idioma.waitFor();
+      const antesIdioma=await p.evaluate(()=>PREVIA_PANEL.idSesion());
+      const catalogo=await p.evaluate(async()=>{
+        const {argumentosLocaleApp}=await import('./locale-app.js');
+        return [...document.querySelectorAll('#vista-idioma-app option')].map(o=>[o.value,argumentosLocaleApp(o.value)]);
+      });
+      assert.deepEqual(catalogo,[['',[]],['es',['--locale','es']],['es-MX',['--locale','es-MX']]]);
+      await idioma.selectOption('es-MX');
+      assert.equal(await p.locator('#previa-idioma-app').inputValue(),'es-MX');
+      assert.equal(await p.evaluate(()=>PREVIA_PANEL.idSesion()),antesIdioma);
+      await idioma.selectOption('');
+      await p.evaluate(async()=>{
         const bytes=await (await fetch('./fixture.apk')).arrayBuffer();
         await PREVIA_PANEL.abrirApkSoltada(new File([bytes],'fixture.apk',{type:'application/vnd.android.package-archive'}));
       });

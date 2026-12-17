@@ -48,6 +48,7 @@ import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
 import { mountEmulatorControls as montarControlCompartido } from "./shared-emulator.mjs";
+import { argumentosLocaleApp } from "./locale-app.js";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
@@ -314,11 +315,10 @@ export function menuDeModelo(modelo) {
   return resumen ? resumen.menu : null;
 }
 
-// §290: `values-es` y `values-es-rMX` son los dos bloques medidos; `""` conserva la base. La
-// validación vive aquí, en producción, para que ninguna orden pueda colar un idioma sin medir.
-const LOCALES_DE_LA_APP = Object.freeze(["", "es", "es-MX"]);
+// El emulador compartido decide qué identificadores acepta el motor Android.
+// Studio conserva su política de reiniciar la app al cambiar el selector.
 export function localeValido(valor) {
-  return typeof valor === "string" && LOCALES_DE_LA_APP.includes(valor);
+  return valor === "" || argumentosLocaleApp(valor).length !== 0;
 }
 
 // La identidad de una decisión de permisos es paquete y SHA-256 de la apk, NUNCA la ruta: todas
@@ -337,7 +337,7 @@ export function identidadPermisos(paquete, hash) {
 // la apk, igual que en el comando de una pasada.
 export function argvDePrevia(guion, apk, locale = "", concedidos = [], rom = "") {
   const argv = ["preview"];
-  if (localeValido(locale) && locale !== "") argv.push("--locale", locale);
+  argv.push(...argumentosLocaleApp(locale));
   argv.push(...banderasPermisos(concedidos));
   // La ROM de las instaladas viaja como `--rom <ruta>` delante de la apk. Sin ruta no se añade
   // nada: los llamadores antiguos producen exactamente el mismo argv que antes.
@@ -3671,14 +3671,26 @@ export function crearPreviaPanel({
   // Cambia el idioma de la APP: no recompila ni reempaqueta, solo vuelve a lanzar `apkc preview`
   // sobre la misma apk con `--locale`. Se pierden los pulsos y lo tecleado, como en un reinicio.
   async function cambiarLocale(valor) {
-    const selector = el("previa-idioma-app");
+    function mostrarLocale() {
+      for (const prefijo of ["previa", "vista"]) {
+        const selector = el(prefijo + "-idioma-app");
+        if (selector) selector.value = locale;
+      }
+    }
     if (!localeValido(valor)) {
-      if (selector) selector.value = locale;
+      mostrarLocale();
       mensajeEmulador("idioma no disponible");
       return null;
     }
+    if (pulsando) {
+      mostrarLocale();
+      mensajeEmulador("Espera a que termine la acción de Android antes de cambiar el idioma.");
+      return null;
+    }
+    const cambia = locale !== valor;
     locale = valor;
-    if (selector && selector.value !== valor) selector.value = valor;
+    mostrarLocale();
+    if (!cambia || apagado || !sesionViva()) return null;
     reiniciarGuion(false, "idioma");
     return ejecutarPreviewDe(apkActual);
   }
