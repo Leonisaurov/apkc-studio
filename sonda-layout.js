@@ -643,22 +643,17 @@ async function casoUltima() {
 async function casoSuperficies() {
   await recargar();
   const sembrado = await sembrar(XML.superficies);
-  // Las DOS superficies reales del layout dibujado son `#previa-vivo-canvas` (vista dividida) y
-  // `#vista-layout-canvas` (Pantalla): pintarVivo (previa-panel.js:3984) pinta las dos con el MISMO
-  // modelo. Comparar pintarModelo contra pintarVistaPrevia era comparar dos caminos distintos, no
-  // dos superficies. `pintarVistaPrevia` pertenece al modelo del emulador y queda fuera de este caso.
+  // La vista dedicada solo emula; el layout estático pertenece al diseñador.
   const datos = await evaluar(`
     const vp = await import("/vista-previa.js");
     PREVIA_PANEL.repintar();
     const a = document.getElementById("previa-vivo-canvas");
-    const b = document.getElementById("vista-layout-canvas");
-    if (!a || !b) return { error: "no están las dos superficies del layout dibujado" };
+    const b = document.querySelector("#vista #vista-layout-canvas, #vista #previa-propiedades");
+    if (!a || b) return { error: "el layout dibujado no está aislado en el editor" };
     const modelo = PREVIA_PANEL.modeloVivo();
     if (!modelo) return { error: "no hay modelo en vivo" };
-    // Una superficie puede estar oculta (0x0): la geometría se compara con el modelo, no con el
-    // tamaño del canvas. Las dos pinturas salen de pintarVivo con el mismo modelo.
     const rect = vp.rectsEscalados(modelo, 960, 640).find((r) => r.id === "id/chico");
-    return { datosA: a.dataset.nodos || "", datosB: b.dataset.nodos || "",
+    return { datosA: a.dataset.nodos || "",
       rect: rect ? { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto } : null };
   `);
   const captura = await capturar("superficies-960x640.png");
@@ -667,12 +662,11 @@ async function casoSuperficies() {
   }
   const d = datos.rect;
   const geometrica = [d.x, d.y, d.ancho, d.alto].every((n) => Number.isFinite(n) && n > 0);
-  const iguales = datos.datosA === datos.datosB && !!datos.datosA && geometrica;
+  const iguales = !!datos.datosA && geometrica;
   const motivo = iguales
-    ? "las dos superficies pintan el mismo modelo y el Button mide " +
+    ? "solo el editor pinta el layout y el Button mide " +
       d.ancho.toFixed(1) + "x" + d.alto.toFixed(1) + " px sobre el mismo rect"
-    : "superficies o geometría dispares: '" + datos.datosA + "' frente a '" + datos.datosB +
-      "', rect=" + JSON.stringify(d);
+    : "geometría inválida: rect=" + JSON.stringify(d);
   return resultado("superficies", iguales, motivo, { sembrado, ...datos, captura });
 }
 
@@ -791,7 +785,7 @@ async function casoApps() {
     const resumen = panel.querySelector("summary");
     const r = panel.getBoundingClientRect();
     const canvases = {};
-    for (const id of ["vista-previa", "vista-layout-canvas", "previa-lateral-canvas"]) {
+    for (const id of ["vista-previa", "previa-lateral-canvas"]) {
       const c = document.getElementById(id);
       const q = c ? c.getBoundingClientRect() : null;
       canvases[id] = q ? { x: q.x, y: q.y, ancho: q.width, alto: q.height } : null;

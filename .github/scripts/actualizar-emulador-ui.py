@@ -18,6 +18,9 @@ RUTAS = {
     "locale-app.js": "locale-app.js",
     "metodos-dex.mjs": "metodos-dex.mjs",
 }
+DISENO = (
+    "index", "vista-xml", "layout-editor", "xml-editor", "autocompletado-datos", "geometria",
+)
 SHA = re.compile(r"[0-9a-f]{40}")
 PIN = re.compile(r"(repository: Leonisaurov/apkc-emulador\n\s+ref: )([0-9a-f]{40})(\n\s+path: emulator-ui\n)")
 
@@ -50,6 +53,23 @@ def preparar(repo, commit, comprobar):
         if not comprobar and local != datos and hashlib.sha256(local).hexdigest() != hashes[0]:
             raise ValueError(f"{destino} tiene cambios locales fuera de la revisión previa")
         build = re.sub(patron, hashlib.sha256(datos).hexdigest(), build, count=1)
+    # Package-owned modules use the commit itself as the lock. The Studio
+    # checkout retains byte-identical snapshots for offline and local builds.
+    for nombre in DISENO:
+        ruta = f"android-diseno/{nombre}.mjs"
+        destino = STUDIO / ruta
+        datos = git(repo, "show", f"{commit}:laboratorio/{ruta}")
+        datos.decode("utf-8")
+        if not datos or b"\0" in datos or destino.is_symlink() or destino.parent.is_symlink():
+            raise ValueError(f"No es un módulo válido: {ruta}")
+        if not comprobar and destino.exists() and destino.read_bytes() != datos:
+            try:
+                anterior = git(str(STUDIO), "show", f"HEAD:{ruta}")
+            except subprocess.CalledProcessError as err:
+                raise ValueError(f"{ruta} existe fuera de la instantánea anterior") from err
+            if destino.read_bytes() != anterior:
+                raise ValueError(f"{ruta} tiene cambios locales; edítalo en APKC Emulador")
+        fuente[destino] = datos
     actualizado = PIN.sub(lambda m: m[1] + commit + m[3], workflow)
     return {**fuente, WORKFLOW: actualizado.encode(), BUILD: build.encode()}
 
@@ -66,6 +86,7 @@ def main():
         if args.check and cambios:
             parser.exit(1, "Divergencia: " + ", ".join(str(p.relative_to(STUDIO)) for p, _ in cambios) + "\n")
         for path, datos in cambios:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(datos)
         print(f"UI compartida: {args.commit} ({len(cambios)} cambios)")
     except (ValueError, OSError, subprocess.CalledProcessError) as err:

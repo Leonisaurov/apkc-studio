@@ -863,13 +863,12 @@ async function comprobarSolapeCanvasMovil(ancho, alto) {
     const caja = (n) => { if (!n) return null; const r = n.getBoundingClientRect();
       return { x: r.x, y: r.y, ancho: r.width, alto: r.height,
         derecha: r.right, abajo: r.bottom }; };
-    const dibujado = document.getElementById("vista-layout-canvas");
     const emulado = document.getElementById("vista-previa");
     const visible = (n) => !!n && n.getClientRects().length > 0;
-    const lienzo = visible(emulado) ? emulado : (visible(dibujado) ? dibujado : null);
+    const lienzo = visible(emulado) ? emulado : null;
     return {
       superficie: document.documentElement.dataset.movilSuperficie,
-      oculto: flotante.hidden,
+      oculto: flotante.hidden, ocultoEnPantalla: !visible(flotante),
       flotante: caja(flotante),
       lienzo: lienzo ? { id: lienzo.id, ...caja(lienzo) } : null,
     };
@@ -882,8 +881,8 @@ async function comprobarSolapeCanvasMovil(ancho, alto) {
       Math.max(geom.flotante.y, geom.lienzo.y));
     area = Math.round(anchoSolape * altoSolape);
   }
-  comprueba("la flotante no tapa el canvas del emulador en móvil (" + ancho + ")",
-    geom.superficie === "vista" && geom.oculto === false &&
+  comprueba("la flotante del editor queda fuera del emulador en móvil (" + ancho + ")",
+    geom.superficie === "vista" && geom.oculto === false && geom.ocultoEnPantalla === true &&
       geom.lienzo !== null && area === 0,
     JSON.stringify({ ...geom, area }));
   // Vuelve a la superficie de partida: el arnés sigue midiendo el estado del editor en esta vista.

@@ -256,7 +256,7 @@ async function conductor() {
         return {
           modelo: window.__modeloLauncher,
           vista: document.body.dataset.vista,
-          emulador: document.getElementById("vista-modo-emulador").getAttribute("aria-selected"),
+          emulador: !document.getElementById("vista-emulador").hidden,
           aviso: document.getElementById("apps-estado").hidden,
         };
       }
@@ -272,7 +272,7 @@ async function conductor() {
   })()`);
   comprueba("el launcher abre en Pantalla y en modo Emulador",
     !!(desdeLauncher && desdeLauncher.modelo && desdeLauncher.vista === "vista" &&
-       desdeLauncher.emulador === "true" && desdeLauncher.aviso === true),
+       desdeLauncher.emulador === true && desdeLauncher.aviso === true),
     JSON.stringify(desdeLauncher && desdeLauncher.error ? desdeLauncher
       : { vista: desdeLauncher.vista, emulador: desdeLauncher.emulador }).slice(0, 700));
 

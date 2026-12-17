@@ -4654,11 +4654,6 @@ for (const [id, donde] of [
   ["previa-destino-hueco", "el hueco discontinuo del arrastre"],
   ["previa-imagen-archivo", "el selector de fichero de imagen de la ficha"],
   ["previa-editar-estado", "la línea de estado del modo editar"],
-  ["vista-modo-previa", "la pestaña Vista previa de la vista Pantalla"],
-  ["vista-modo-emulador", "la pestaña Emulador de la vista Pantalla"],
-  ["vista-layout", "el panel de Vista previa de la vista Pantalla"],
-  ["vista-layout-canvas", "el canvas de Vista previa de la vista Pantalla"],
-  ["vista-layout-estado", "la línea de estado de Vista previa en la vista Pantalla"],
   ["vista-emulador", "el panel del Emulador de la vista Pantalla"],
   ["vista-log-lista", "el registro del emulador en la vista Pantalla"],
   ["vista-log-cabecera", "la cabecera del registro del emulador en la vista Pantalla"],
@@ -6005,7 +6000,7 @@ public final class R {
       mal("el guardado/creación no avisa a la caché de recursos");
     }
     // el linter de XML es local: ni `apkc check` ni temporal
-    const fuenteXml = fs.readFileSync(path.join(__dirname, "xml-editor.js"), "utf8");
+    const fuenteXml = fs.readFileSync(path.join(__dirname, "android-diseno/xml-editor.mjs"), "utf8");
     if (/hospedador|\.apkc-check\.java|ejecutar/.test(fuenteXml)) {
       mal("el linter de XML toca el hospedador o `apkc check`");
     }

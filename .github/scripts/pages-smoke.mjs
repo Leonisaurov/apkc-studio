@@ -131,7 +131,7 @@ try {
     console.log("Studio Back: project created");
     await evaluar(`(() => {
       [...document.querySelectorAll('button[data-vista="vista"]')].find(b => b.getClientRects().length).click();
-      document.querySelector("#vista-modo-emulador").click();
+      if (document.querySelector("#vista-modo-emulador, #vista-layout-canvas, #vista-seleccionar-en-emulador")) throw Error("La vista Emulador conserva herramientas del editor");
     })()`);
     assert.equal(await evaluar('document.querySelector("#vista-atras").disabled'), true);
     assert.equal(await evaluar('document.querySelectorAll("iframe").length'), 0);

@@ -65,21 +65,15 @@ se abre, el editor se encoge y conserva su propio scroll.
 
 ## Pantalla
 
-La tercera vista (`#vista`, clases `vista vista-previa`) es la misma pareja de lecturas que la vista
-dividida, a página completa: el teléfono a la izquierda y, a la derecha, el estado y las **tres
-secciones del emulador** (Pulsar, Registro y Consola) en una columna redimensionable. Lleva los
-**dos modos** de la vista dividida (pestañas propias, `#vista-modo-previa` y `#vista-modo-emulador`),
-el canvas de cada uno y las mismas secciones con ids propios: `previa-panel.js` pinta las dos
-superficies con el mismo modelo (`SUPERFICIES`), así que la vista no puede quedarse atrás. El canvas
-`#vista-previa` también entrega el clic: pulsar el teléfono grande ejecuta el mismo `--pulsar` que
-el del panel.
+La vista Pantalla solo muestra la ejecución Android. No tiene una pestaña de layout, ni permite
+seleccionar vistas para editar sus propiedades. Para dibujar y editar XML sin compilar, usa la
+Vista previa junto al código en el Editor. Si alternas entre Editor y Pantalla, la ejecución
+continúa en la misma sesión; aplicar recursos actualizados no implica reiniciarla.
 
 | Id | Qué es |
 | --- | --- |
 | `#vista` | la sección; `data-vista="vista"` en el `<body>` cuando está delante |
-| `#vista-modo-previa`, `#vista-modo-emulador` | las dos pestañas (`role="tab"`, `aria-selected`) |
-| `#vista-layout`, `#vista-layout-canvas`, `#vista-layout-estado` | el modo Vista previa: el layout del editor dibujado, sin compilar |
-| `#vista-emulador`, `#vista-previa` | el modo Emulador: el canvas del modelo de `apkc preview` (pulsable, `tabindex="0"`) |
+| `#vista-emulador`, `#vista-previa` | región y canvas interactivo del emulador |
 | `#vista-previa-estado` | la línea de estado del emulador; la escribe `vista-previa.js` con el modelo |
 | `#vista-seccion-*`, `#vista-pulsos`, `#vista-log`, `#vista-consola` | las tres secciones del emulador en Pantalla, con los mismos ids que la del panel al revés (`vista-` en vez de `previa-`) |
 | `#marco-vista-lado` y sus ocho `#vista-tirador-*` | la columna de estado y consola, redimensionable |

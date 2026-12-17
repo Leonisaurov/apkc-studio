@@ -469,7 +469,6 @@ async function casoAvisoApkVieja() {
   // botón que se pulsa es el de esa superficie, no el del panel plegado del editor.
   await evaluar(`
     document.querySelector('.pestana-vista[data-vista="vista"]').click();
-    document.getElementById("vista-modo-emulador").click();
     document.getElementById("vista-usar-ultima").click();
     return true;
   `);

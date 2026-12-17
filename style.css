@@ -469,8 +469,9 @@ kbd {
    modelo y no toca el layout del editor. */
 .previa-cab { max-width: 78ch; margin-bottom: 16px; }
 .vista-previa.activa { display: flex; flex-direction: column; min-height: 0; }
-.previa-modos-vista { flex: 0 0 auto; margin-bottom: 10px; }
-.previa-modos-vista .previa-modo { padding: 6px 12px; font-size: 12px; }
+/* La preferencia de miniatura se conserva al navegar, pero es una herramienta del Editor. */
+body[data-vista="vista"] #previa-flotante,
+body[data-vista="vista"] #previa-flotante-alternar { display: none; }
 .previa-cuerpo-vista {
   position: relative;
   display: flex;

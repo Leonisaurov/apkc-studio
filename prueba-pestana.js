@@ -2113,7 +2113,6 @@ async function conductor() {
       // entrega el clic: el dedo sobre el teléfono grande ejecuta el mismo `--pulsar`.
       await evaluar(`(() => {
         document.querySelector('nav.actividad [data-vista="vista"]').click();
-        document.getElementById("vista-modo-emulador").click();
       })()`);
       await esperar(500);
       const puntoVista = await evaluar(`(async () => {
@@ -2581,7 +2580,6 @@ async function conductor() {
     const trasRecargaSeccion = await evaluar(`(async () => {
       document.getElementById("previa-modo-emulador").click();
       document.querySelector('nav.actividad [data-vista="vista"]').click();
-      document.getElementById("vista-modo-emulador").click();
       await new Promise((ok) => setTimeout(ok, 150));
       const visible = (id) => { const e = document.getElementById(id); return e ? !e.hidden : null; };
       return {
@@ -2895,7 +2893,6 @@ async function conductor() {
     // de dos actividades se ve igual en las dos superficies, sin tocar la UI
     await evaluar(`(() => {
       document.querySelector('nav.actividad [data-vista="vista"]').click();
-      document.getElementById("vista-modo-emulador").click();
     })()`);
     await esperar(400);
     const dosSuperficies = await estadoNavega(3);
@@ -5020,7 +5017,7 @@ async function conductor() {
       JSON.stringify({ minimo: marcos.altoMinimo, entero: marcos.altoEntero,
         techo: marcos.techo, guardado: marcos.guardadoEntero }).slice(0, 240));
 
-    // 12a-nonies. la vista Pantalla no se queda atrás: los dos modos, la consola con el mismo
+    // 12a-nonies. la vista Pantalla no se queda atrás: solo el emulador, la consola con el mismo
     // contenido y sus propios tiradores, con las medidas guardadas aparte.
     const pantalla = await evaluar(`(async () => {
       const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -5058,18 +5055,18 @@ async function conductor() {
         anchoCaja,
         guardado: localStorage.getItem("apkc-studio/previa-lado"),
         guardadoAlto: localStorage.getItem("apkc-studio/previa-lado-alto"),
-        modos: [document.getElementById("vista-modo-previa").textContent.trim(),
-          document.getElementById("vista-modo-emulador").textContent.trim()],
+        soloEmulador: !document.querySelector("#vista [aria-controls=vista-layout], #vista #vista-layout") &&
+      !document.getElementById("vista-emulador").hidden,
         tiradores: document.querySelectorAll("#marco-vista-lado .tirador-previa").length,
         activa: document.getElementById("vista").classList.contains("activa"),
         cuerpo: document.body.dataset.vista,
         titulo: document.getElementById("vista").querySelector("h1").textContent.trim(),
       };
     })()`);
-    comprueba("la vista Pantalla se abre con los dos modos, la consola y ocho tiradores",
+    comprueba("la vista Pantalla se abre con solo el emulador, la consola y ocho tiradores",
       pantalla.activa === true && pantalla.cuerpo === "vista" && pantalla.titulo === "Pantalla de la app" &&
-      pantalla.modos.join(",") === "Vista previa,Emulador" && pantalla.tiradores === 8,
-      JSON.stringify({ activa: pantalla.activa, modos: pantalla.modos, tiradores: pantalla.tiradores }).slice(0, 240));
+      pantalla.soloEmulador === true && pantalla.tiradores === 8,
+      JSON.stringify({ activa: pantalla.activa, soloEmulador: pantalla.soloEmulador, tiradores: pantalla.tiradores }).slice(0, 240));
     comprueba("los tiradores de Pantalla cambian el ancho y el alto de su columna y se guardan",
       pantalla.tras.lado === pantalla.antes.lado + 40 && pantalla.anchoCaja === pantalla.tras.lado &&
       Number.isFinite(pantalla.tras.ladoAlto) && Number(pantalla.guardado) === pantalla.tras.lado &&
@@ -5118,7 +5115,6 @@ async function conductor() {
       // el modelo del emulador, por la misma entrada que un build correcto: el panel y la vista
       vp.pintarVistaPrevia(modelo([boton(true)]));
       document.getElementById("previa-modo-emulador").click();
-      document.getElementById("vista-modo-emulador").click();
       await new Promise((ok) => setTimeout(ok, 80));
       return {
         rotulo: distintos(conId, sinId),

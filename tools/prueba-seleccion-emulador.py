@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test real emulator hit → exact project XML → resource update with no app restart.
+"""Test the standalone emulator and designer stay separate without losing the live app.
 
 Args: packaged Studio site, Chromium headless executable, verified SDK JAR.
 Optional fourth argument: overlay checkout for the deployed Studio sources.
@@ -60,73 +60,59 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directo
   assert page.evaluate(current)['total']==f'Pulsos: {n}'
  a=page.evaluate(current)
 
- select=page.locator('#previa-seleccionar-en-emulador')
- select.click()
- assert select.get_attribute('aria-pressed')=='true'
- node="""async (name)=>{
- const canvas=document.getElementById('previa-lateral-canvas');
+ # Start on the standalone Emulator while the Editor has selected its static preview.
+ page.locator('#previa-modo-vivo').click()
+ page.locator('button[data-vista=vista]:visible').first.click()
+ assert page.locator('#vista-emulador').is_visible()
+ assert page.locator('#vista [role=tab][aria-controls=vista-layout], #vista #previa-propiedades, #vista-layout, #vista-seleccionar-en-emulador, #previa-seleccionar-en-emulador').count()==0
+ assert page.locator('#vista iframe').count()==0
+ assert page.locator('#vista-atras').is_visible() and page.locator('#vista-reiniciar').is_visible()
+ assert page.locator('#vista-pantalla-completa').is_visible()
+ assert page.evaluate(current)['total']=='Pulsos: 2'
+ assert page.evaluate(current)['session']==a['session']
+ # Touch is app input, not a designer selection. The attached model is the same session.
+ node="""async ({id, canvasId})=>{
+ const canvas=document.getElementById(canvasId);
  const {rectsEscalados}=await import('./vista-previa.js');
  const {ancho,alto}=canvas.__espacio;
- const q=rectsEscalados(canvas.__modeloPintado,ancho,alto).find(n=>n.id===name);
+ const q=rectsEscalados(canvas.__modeloPintado,ancho,alto).find(n=>n.id===id);
  const b=canvas.getBoundingClientRect();
  return {x:b.left+(q.x+q.ancho/2)*b.width/ancho,y:b.top+(q.y+q.alto/2+(canvas.__decorArriba||0))*b.height/alto};}"""
- xy=page.evaluate(node,'id/pulsar')
- print("runtime target",xy,flush=True)
+ xy=page.evaluate(node,dict(id='id/pulsar',canvasId='vista-previa'))
  page.mouse.click(xy['x'],xy['y'])
- poll("()=>document.querySelector('#previa-seleccion-runtime-estado').textContent.includes('Vista vinculada')")
- assert page.locator('#previa-modo-emulador').get_attribute('aria-selected')=='true'
- assert page.locator('#previa-render #previa-propiedades').is_visible()
- assert page.evaluate("()=>estadoPestana.ruta")== '/proyecto/res/layout/main.xml'
- assert page.evaluate("()=>document.querySelector('#previa-propiedades-titulo').textContent").startswith('Propiedades de id/pulsar')
- assert page.evaluate(current)['total']=='Pulsos: 2'
+ poll("async()=> (await import('./vista-previa.js')).modeloActual()?.raiz?.hijos?.find(n=>n.id==='id/total')?.textoDinamico==='Pulsos: 3'")
+ assert page.evaluate(current)['session']==a['session']
+ page.locator('button[data-vista=pestana]:visible').first.click()
+ assert page.locator('#previa-modo-vivo').get_attribute('aria-selected')=='true'
+ # Open the layout through the normal editor API; edit the static canvas.
+ page.evaluate("async()=>await (await import('./pestana.js')).abrir('/proyecto/res/layout/main.xml')")
+ poll("()=>PREVIA_PANEL.modeloVivo()?.raiz?.hijos?.find(n=>n.id==='id/pulsar')")
+ page.locator('#previa-modo-editar').click()
+ page.evaluate("()=>PREVIA_PANEL.seleccionar([1])")
+ assert page.locator('#previa-vivo #previa-propiedades').is_visible()
  width=page.locator('#previa-propiedades-campos [data-propiedad="android:layout_width"]')
  assert width.input_value()=='wrap_content'
  width.fill('10dp'); width.press('Enter')
  poll("()=>document.querySelector('#codigo').value.includes('android:layout_width=\"10dp\"')")
  assert width.input_value()=='10dp'
+ page.locator('#previa-editar-deshacer').click()
+ assert width.input_value()=='wrap_content'
+ page.locator('#previa-editar-rehacer').click()
+ assert width.input_value()=='10dp'
+ assert page.evaluate(current)['total']=='Pulsos: 3'
  assert page.evaluate(current)['session']==a['session']
  page.evaluate("()=>{document.querySelector('#hotswap-compilar').checked=true;}")
- def aplicar():
-  assert page.evaluate("async()=> (await (await import('./pestana.js')).compilarDebug())?.codigo")==0
-  assert page.evaluate("()=>document.querySelector('#estado-pestana').textContent").startswith('Recursos actualizados')
-  actual=page.evaluate(current)
-  assert actual['total']=='Pulsos: 2' and actual['session']==a['session']
-  assert page.locator('#previa-modo-emulador').get_attribute('aria-selected')=='true'
-  return actual
- estrecho=aplicar()
- assert estrecho['bounds']['ancho']==10,(estrecho,a)
- print("runtime edited",estrecho,page.evaluate("()=>({estado:PREVIA_PANEL.estado(),hist:document.querySelector('#previa-propiedades-historial-runtime')?.hidden,disabled:document.querySelector('#previa-propiedades-deshacer')?.disabled,aviso:document.querySelector('#previa-seleccion-runtime-estado').textContent})"),flush=True)
- for acc,wanted,ancho in [('deshacer','wrap_content',a['bounds']['ancho']),('rehacer','10dp',10)]:
-  page.locator('#previa-propiedades-'+acc).click(timeout=5000)
-  assert width.input_value()==wanted
-  assert aplicar()['bounds']['ancho']==ancho
- page.locator('#previa-modo-vivo').click()
- assert page.locator('#previa-vivo #previa-propiedades').is_visible()
- width.fill('wrap_content'); width.press('Enter')
- poll("()=>!document.querySelector('#codigo').value.includes('android:layout_width=\"10dp\"')")
- page.locator('#previa-modo-emulador').click()
- assert aplicar()['bounds']['ancho']==a['bounds']['ancho']
- # Ambiguous unsaved XML cannot inherit the running resource ID's identity.
- original=page.evaluate("()=>EDITOR.texto()")
- page.evaluate("""() => {
-  const fuente=EDITOR.texto(), i=fuente.lastIndexOf('</LinearLayout>');
-  EDITOR.cambiar(i,i,'<Button android:id="@+id/pulsar" android:layout_width="wrap_content" android:layout_height="wrap_content" />');
- }""")
- select.click()
- xy=page.evaluate(node,'id/pulsar')
- page.mouse.click(xy['x'],xy['y'])
- poll("()=>document.querySelector('#previa-seleccion-runtime-estado').textContent.includes('XML único')")
- assert page.evaluate(current)['total']=='Pulsos: 2' and page.evaluate(current)['session']==a['session']
- assert page.evaluate(r"()=>EDITOR.texto().match(/@\+id\/pulsar/g).length")==2
- page.evaluate("(x)=>EDITOR.cambiar(0,EDITOR.texto().length,x)",original)
- # Regular pointer behavior resumes after one-shot selection.
- xy=page.evaluate(node,'id/pulsar')
- page.mouse.click(xy['x'],xy['y'])
- poll("async()=> (await import('./vista-previa.js')).modeloActual()?.raiz?.hijos?.find(n=>n.id==='id/total')?.textoDinamico==='Pulsos: 3'")
- # Opening the saved artifact is a new, separate runtime, not the project compile session.
- page.locator('#previa-usar-ultima').click()
- poll("async()=>{const m=(await import('./vista-previa.js')).modeloActual();return PREVIA_PANEL.idSesion()!=="+repr(a["session"])+" && m?.raiz?.hijos?.find(n=>n.id==='id/total')?.texto==='Pulsos: 0' && !m?.raiz?.hijos?.find(n=>n.id==='id/total')?.textoDinamico;}")
- select.click()
- assert select.get_attribute('aria-pressed')=='false'
- poll("()=>document.querySelector('#previa-seleccion-runtime-estado').textContent.includes('proyecto compilado')")
- print('STUDIO_RUNTIME_PROPERTIES_WIDTH_EDIT_UNDO_REDO_AND_PREVIEW_SAME_GUEST',flush=True)
+ assert page.evaluate("async()=> (await (await import('./pestana.js')).compilarDebug())?.codigo")==0
+ assert page.evaluate("()=>document.querySelector('#estado-pestana').textContent").startswith('Recursos actualizados')
+ page.locator('#previa-flotante-alternar').click()
+ assert page.locator('#previa-flotante').is_visible()
+ page.locator('button[data-vista=vista]:visible').first.click()
+ assert page.locator('#previa-flotante').is_hidden()
+ page.locator('#vista-previa').focus()
+ page.keyboard.press('Delete')
+ page.keyboard.press('Control+z')
+ assert 'android:layout_width="10dp"' in page.evaluate("()=>EDITOR.texto()")
+ actual=page.evaluate(current)
+ assert actual['total']=='Pulsos: 3' and actual['session']==a['session'] and actual['bounds']['ancho']==10,actual
+ assert page.locator('#vista-emulador').is_visible() and page.locator('#previa-vivo #previa-propiedades').is_hidden()
+ print('STUDIO_EDITOR_PROPERTIES_AND_STANDALONE_EMULATOR_SEPARATED_SAME_GUEST',flush=True)

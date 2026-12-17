@@ -48,7 +48,7 @@ if [ -n "$shared" ]; then
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
-  printf '%s  %s\n' ff3ee6bd753125c0d7848ec56e0ccabd593e3cb3edc9b0ac79a6f3c42cca5918 "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
+  printf '%s  %s\n' b4921291f2735ed734fde23fc0bf98d45934e31d420add4120398ea79f165edf "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
   cmp "$shared_dir/vendor/vista-previa.js" "$studio/vista-previa.js"
   cp "$shared_dir/vendor/vista-previa.js" "$scratch/dist/"
   cmp "$shared_dir/vendor/lienzo.js" "$studio/lienzo.js"
@@ -67,6 +67,11 @@ if [ -n "$shared" ]; then
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"
   cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs} "$scratch/dist/"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
+  for componente in index vista-xml layout-editor xml-editor autocompletado-datos geometria; do
+    ruta="android-diseno/$componente.mjs"
+    cmp "$shared_dir/$ruta" "$studio/$ruta"
+    cmp "$shared_dir/$ruta" "$scratch/dist/$ruta"
+  done
 fi
 touch "$scratch/dist/.nojekyll"
 sed -i 's|href="/"|href="/apkc-studio/"|' "$scratch/dist/404.html"

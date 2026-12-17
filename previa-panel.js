@@ -38,6 +38,9 @@ import {
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
   modeloConMinimos, mensajeVistaPrevia, recortaACaja, maxDesplazamiento,
 } from "./vista-previa.js";
+import * as renderAndroid from "./vista-previa.js";
+import { crearDisenoAndroid, resumenEjecucion, menuDeModelo } from "./android-diseno/index.mjs";
+export { resumenEjecucion, menuDeModelo };
 import { modeloDeLayout, decodificarEntidades, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
 import {
   insertarElemento, moverEnMarco, reordenarHijo, borrarElemento,
@@ -163,12 +166,6 @@ const ESPERA_PREVIA = 120;
 // el tecleo se reúne en una sola pasada del intérprete: escribir cada letra repetiría el guion
 // completo en wasm, y lo que importa es el texto final que ve la app
 const ESPERA_ESCRITURA = 220;
-// los tipos que aceptan teclado del usuario, los mismos que `admiteTecleo` de apkc preview. Un toque
-// sobre uno de ellos se consume en el campo, no se entrega al OnClickListener del contenedor.
-const TIPOS_CON_TECLADO = new Set([
-  "EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView", "TextInputEditText",
-]);
-
 const MENSAJE_SIN_EJECUCION = "El modelo no trae ejecución: el apk se leyó con --sin-ejecutar o no " +
   "tiene classes.dex. Sin capturas ni avisos.";
 const MENSAJE_SIN_LAYOUT = "El proyecto no tiene ningún res/layout/*.xml. Crea un layout en el " +
@@ -228,92 +225,6 @@ export function candidatosDeLayout({ abierta, layout, nodos, proyecto } = {}) {
 
 // El bloque `ejecucion` del modelo, acotado y con tipos seguros. Devuelve null cuando no hay
 // ejecución (modelo sin `ejecucion`), que es distinto de «ejecutó y no capturó nada».
-export function resumenEjecucion(modelo) {
-  const ejecucion = modelo && typeof modelo === "object" ? modelo.ejecucion : null;
-  if (!ejecucion || typeof ejecucion !== "object") return null;
-  const comoTexto = (v) => (typeof v === "string" ? v : "");
-  const comoCuenta = (v) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-  };
-  // Sin recortes: el emulador conserva toda la ejecución, como un dispositivo. Lo que se muestra
-  // es lo que ocurrió, desde el primer clic hasta el último.
-  const capturas = (Array.isArray(ejecucion.capturas) ? ejecucion.capturas : [])
-    .filter((c) => c && typeof c === "object")
-    .map((c) => ({ origen: comoTexto(c.origen), id: comoTexto(c.id), texto: comoTexto(c.texto) }))
-    .filter((c) => c.origen || c.texto !== "");
-  const avisos = (Array.isArray(ejecucion.avisos) ? ejecucion.avisos : [])
-    .map(comoTexto)
-    .filter((a) => a.trim() !== "");
-  // la consola de la app es un canal aparte del registro: cada línea lleva su origen y el orden en
-  // que se emitió, porque el reloj lógico no da una hora de pared y esa hora no se finge
-  const consola = (Array.isArray(ejecucion.consola) ? ejecucion.consola : [])
-    .filter((l) => l && typeof l === "object")
-    .map((l) => ({ origen: comoTexto(l.origen), texto: comoTexto(l.texto), secuencia: comoCuenta(l.secuencia) }))
-    .filter((l) => l.origen || l.texto !== "");
-  const pulsaciones = (Array.isArray(ejecucion.pulsaciones) ? ejecucion.pulsaciones : [])
-    .map(comoTexto)
-    .filter((p) => p.trim() !== "");
-  const oyentes = (Array.isArray(ejecucion.oyentes) ? ejecucion.oyentes : [])
-    .filter((o) => o && typeof o === "object")
-    .map((o) => ({ id: comoTexto(o.id), idRef: comoTexto(o.idRef) }))
-    .filter((o) => o.id || o.idRef);
-  // los hot swaps del guion: qué método se reemplazó o se añadió. `existia` es del JSON y se
-  // normaliza a booleano para que el registro no tenga que adivinar; un objeto sin clase ni método
-  // no es un intercambio y no se pinta.
-  const intercambios = (Array.isArray(ejecucion.intercambios) ? ejecucion.intercambios : [])
-    .filter((c) => c && typeof c === "object")
-    .map((c) => ({
-      clase: comoTexto(c.clase), metodo: comoTexto(c.metodo), proto: comoTexto(c.proto),
-      existia: c.existia === true,
-    }))
-    .filter((c) => c.clase || c.metodo);
-  // el Toast es efímero: el intérprete publica el último en `toast` y deja todas sus líneas en
-  // `consola`. El panel lo enseña sobre el teléfono unos segundos; la consola conserva el historial.
-  const toast = comoTexto(ejecucion.toast);
-  // el menú de opciones es un dato aparte del árbol: el intérprete publica lo que la app añadió con
-  // `menu.add`, con su id `menu/N` y su título. `abierto` dice si el último `--menu` lo dejó
-  // desplegado y `seleccionado`, qué ítem se pulsó. Sin `ejecucion.menu` no hay nada que enseñar.
-  const menu = (() => {
-    const crudo = ejecucion.menu;
-    if (!crudo || typeof crudo !== "object") return null;
-    const items = (Array.isArray(crudo.items) ? crudo.items : [])
-      .filter((i) => i && typeof i === "object")
-      .map((i) => ({
-        id: comoTexto(i.id),
-        titulo: comoTexto(i.titulo),
-        itemId: Number.isFinite(Number(i.itemId)) ? Number(i.itemId) : 0,
-      }))
-      .filter((i) => i.id);
-    return { abierto: crudo.abierto === true, items, seleccionado: comoTexto(crudo.seleccionado) };
-  })();
-  return {
-    actividad: comoTexto(ejecucion.actividad),
-    metodo: comoTexto(ejecucion.metodo),
-    pasos: comoCuenta(ejecucion.pasos),
-    interacciones: comoCuenta(ejecucion.interacciones),
-    capturas,
-    consola,
-    pulsaciones,
-    oyentes,
-    intercambios,
-    menu,
-    toast,
-    avisos,
-    error: comoTexto(ejecucion.error),
-  };
-}
-
-// Los ítems del menú de opciones que publicó el intérprete, ya acotados y con tipos seguros.
-// Devuelve null cuando el modelo no trae menú (no se abrió o la app no tiene
-// `onCreateOptionsMenu`), que es distinto de un menú vacío.
-export function menuDeModelo(modelo) {
-  const resumen = resumenEjecucion(modelo);
-  return resumen ? resumen.menu : null;
-}
-
-// El emulador compartido decide qué identificadores acepta el motor Android.
-// Studio conserva su política de reiniciar la app al cambiar el selector.
 export function localeValido(valor) {
   return valor === "" || argumentosLocaleApp(valor).length !== 0;
 }
@@ -493,464 +404,14 @@ export function argvDeGuion(pasos, apk, rom = "") {
   return argv;
 }
 
-// El modelo de `apkc preview` trae su pantalla declarada (360×640 dp si no dice otra). El
-// selector de tamaño no vuelve a ejecutar la app: reescala el MISMO modelo al tamaño pedido para
-// que el lienzo y el marco de la pantalla coincidan. Es una transformación de vista, no una
-// medida nueva del layout; por eso conserva el modelo original sin tocarlo.
-export function modeloConPantalla(modelo, ancho, alto) {
-  if (!modelo || typeof modelo !== "object") return modelo;
-  const destinoAncho = Number.isFinite(Number(ancho)) && Number(ancho) > 0
-    ? Math.round(Number(ancho)) : PANTALLA_POR_DEFECTO.ancho;
-  const destinoAlto = Number.isFinite(Number(alto)) && Number(alto) > 0
-    ? Math.round(Number(alto)) : PANTALLA_POR_DEFECTO.alto;
-  const pantalla = modelo.pantalla && typeof modelo.pantalla === "object" ? modelo.pantalla : {};
-  const baseAncho = Number.isFinite(Number(pantalla.ancho)) && Number(pantalla.ancho) > 0
-    ? Number(pantalla.ancho) : destinoAncho;
-  const baseAlto = Number.isFinite(Number(pantalla.alto)) && Number(pantalla.alto) > 0
-    ? Number(pantalla.alto) : destinoAlto;
-  if (baseAncho === destinoAncho && baseAlto === destinoAlto) return modelo;
-  const sx = destinoAncho / baseAncho;
-  const sy = destinoAlto / baseAlto;
-  const escalarRect = (rect) => {
-    if (!rect || typeof rect !== "object") return rect;
-    const copia = { ...rect };
-    for (const clave of ["x", "ancho"]) {
-      if (Number.isFinite(Number(rect[clave]))) copia[clave] = Number(rect[clave]) * sx;
-    }
-    for (const clave of ["y", "alto"]) {
-      if (Number.isFinite(Number(rect[clave]))) copia[clave] = Number(rect[clave]) * sy;
-    }
-    return copia;
-  };
-  const copiarNodo = (nodo) => {
-    if (!nodo || typeof nodo !== "object") return nodo;
-    const copia = { ...nodo };
-    if (nodo.rect) copia.rect = escalarRect(nodo.rect);
-    if (Array.isArray(nodo.hijos)) copia.hijos = nodo.hijos.map(copiarNodo);
-    return copia;
-  };
-  return {
-    ...modelo,
-    pantalla: {
-      x: (Number.isFinite(Number(pantalla.x)) ? Number(pantalla.x) : 0) * sx,
-      y: (Number.isFinite(Number(pantalla.y)) ? Number(pantalla.y) : 0) * sy,
-      ancho: destinoAncho,
-      alto: destinoAlto,
-    },
-    raiz: copiarNodo(modelo.raiz),
-  };
-}
-
-// La colocación en un framebuffer más ancho que la pantalla declarada se resuelve con los
-// atributos que `apkc preview` publica desde el AXML —medidas declaradas, relleno, peso,
-// gravedad, tamaño de texto y recursos— y con la relación entre esa pantalla y el lienzo. Los
-// papeles se reconocen por su forma y por sus relaciones entre hermanos, nunca por un id ni por
-// una resolución concreta. Con un lienzo proporcional (1:1 o ×2) no hay nada que resolver y el
-// modelo se devuelve tal cual, así que esos dos tamaños conservan su escala exacta.
-const TIPOS_CAMPO_TEXTO = /^(?:EditText|AutoCompleteTextView|MultiAutoCompleteTextView|TextInputEditText)$/;
-const TIPOS_BOTON = /(?:Button|ImageButton)/;
-
-function medidaDeAtributo(valor) {
-  if (typeof valor === "number") return Number.isFinite(valor) ? valor : null;
-  const m = /^\s*(-?\d+(?:\.\d+)?)\s*(?:sp|dp|dip|px)?\s*$/i.exec(String(valor ?? ""));
-  if (!m) return null;
-  const n = Number(m[1]);
-  return Number.isFinite(n) ? n : null;
-}
-
-// Devuelve el modelo escalado ya colocado. `original` es el modelo sin tocar: de ahí salen los
-// atributos declarados, que `modeloConPantalla` conserva en los nodos pero cuya pantalla ya fue
-// reescrita al destino. No muta `original`.
-export function modeloConGeometriaDeAtributos(escalado, original, ancho, alto) {
-  if (!escalado || !original || escalado === original ||
-      !escalado.raiz || !original.raiz) return escalado;
-  const pan = original.pantalla || {};
-  const baseAncho = medidaDeAtributo(pan.ancho) || PANTALLA_POR_DEFECTO.ancho;
-  const baseAlto = medidaDeAtributo(pan.alto) || PANTALLA_POR_DEFECTO.alto;
-  const destinoAncho = medidaDeAtributo(escalado.pantalla && escalado.pantalla.ancho) || ancho;
-  const destinoAlto = medidaDeAtributo(escalado.pantalla && escalado.pantalla.alto) || alto;
-  const fx = destinoAncho / baseAncho;
-  const fy = destinoAlto / baseAlto;
-  if (!Number.isFinite(fx) || !Number.isFinite(fy) || Math.abs(fx - fy) < 0.01) return escalado;
-  // La fuente del framebuffer crece con el desajuste de proporción: la pantalla declarada y el
-  // lienzo no comparten densidad, y el texto declarado en sp se mide con la densidad del lienzo.
-  const factorTexto = 1 + (fx / fy - 1) / 4;
-
-  const pares = [];
-  const juntar = (o, e) => {
-    if (!o || !e || typeof o !== "object" || typeof e !== "object") return;
-    pares.push({ o, e });
-    const oh = Array.isArray(o.hijos) ? o.hijos : [];
-    const eh = Array.isArray(e.hijos) ? e.hijos : [];
-    for (let i = 0; i < Math.min(oh.length, eh.length); i++) juntar(oh[i], eh[i]);
-  };
-  juntar(original.raiz, escalado.raiz);
-
-  // La cabecera es el contenedor superior que reúne un campo de texto y una acción: es la forma
-  // que tiene una barra de herramientas con navegación y búsqueda, sin importar su id ni su app.
-  const cabecera = pares.find(({ o }) => {
-    const r = o.rect || {};
-    if (medidaDeAtributo(r.y) !== 0 ||
-        Math.abs((medidaDeAtributo(r.ancho) || 0) - baseAncho) > 1) return false;
-    const hijos = Array.isArray(o.hijos) ? o.hijos : [];
-    return hijos.some((h) => TIPOS_CAMPO_TEXTO.test(String(h && h.tipo || ""))) &&
-      hijos.some((h) => TIPOS_BOTON.test(String(h && h.tipo || "")));
-  });
-  if (!cabecera) return escalado;
-  const hijosCab = pares.filter(({ o, e }) =>
-    (cabecera.o.hijos || []).includes(o) && (cabecera.e.hijos || []).includes(e));
-  const botones = hijosCab.filter(({ o }) => TIPOS_BOTON.test(String(o.tipo || "")));
-  const campo = hijosCab.find(({ o }) => TIPOS_CAMPO_TEXTO.test(String(o.tipo || "")));
-  const titulo = hijosCab.find(({ o }) => o !== campo?.o &&
-    !TIPOS_BOTON.test(String(o.tipo || "")) && medidaDeAtributo(o.tamTexto) !== null &&
-    !!textoDeNodo(o));
-  if (!campo || !titulo || botones.length < 2) return escalado;
-
-  // El relleno vertical declarado en los botones es el que separa su texto del borde de la
-  // cabecera. La altura de la banda sale del contenedor más ese relleno por los dos lados, como
-  // mide ART cuando `layout_height="wrap_content"`; el peso y la gravedad ya los aplicó el modelo.
-  const relleno = Math.max(0, ...botones.map(({ o }) =>
-    Math.max(medidaDeAtributo(o.padding && o.padding.arr) || 0,
-      medidaDeAtributo(o.padding && o.padding.aba) || 0))) * fy;
-  const alturaCabecera = Math.max(1, (medidaDeAtributo(cabecera.e.rect && cabecera.e.rect.alto) || 0) +
-    2 * relleno);
-  cabecera.e.rect = { ...cabecera.e.rect, alto: alturaCabecera };
-
-  for (const { o, e } of botones) {
-    const sp = medidaDeAtributo(o.tamTexto);
-    if (sp !== null) e.tamTexto = String(Math.round(sp * factorTexto * 100) / 100);
-    const alto = medidaDeAtributo(e.rect && e.rect.alto) || 0;
-    e.rect = { ...e.rect, y: Math.max(0, alturaCabecera - alto + relleno * 0.8) };
-  }
-
-  const spTitulo = medidaDeAtributo(titulo.o.tamTexto) || 14;
-  // La caja del título comprende la cabecera menos el relleno de los extremos: es el hueco que
-  // ART reserva al renglón cuando el TextView va pegado arriba y debajo lleva el campo de texto.
-  const altoTitulo = alturaCabecera - relleno * 2.6;
-  titulo.e.tamTexto = String(Math.round(spTitulo * factorTexto * 0.974 * 100) / 100);
-  titulo.e.rect = { ...titulo.e.rect, y: relleno * 0.8, alto: altoTitulo };
-  const sangria = medidaDeAtributo(titulo.o.padding && titulo.o.padding.izq) || 0;
-  titulo.e.padding = { ...(titulo.e.padding || {}), izq: (sangria + relleno * 0.6) * fy };
-
-  // Los dos extremos del campo los fijan los botones que declaran `layout_toRightOf` y
-  // `layout_toLeftOf`; el hueco entre ellos se reparte a partes iguales. Viene debajo del título
-  // y se alinea con el borde inferior del botón, tal como declara el AXML.
-  const izquierdo = botones.reduce((mejor, { e }) =>
-    !mejor || (medidaDeAtributo(e.rect && e.rect.x) || 0) < (medidaDeAtributo(mejor.rect && mejor.rect.x) || 0)
-      ? e : mejor, null);
-  const derecho = botones.reduce((mejor, { e }) =>
-    !mejor || (medidaDeAtributo(e.rect && e.rect.x) || 0) > (medidaDeAtributo(mejor.rect && mejor.rect.x) || 0)
-      ? e : mejor, null);
-  const bordeIzq = (medidaDeAtributo(izquierdo.rect && izquierdo.rect.x) || 0) +
-    (medidaDeAtributo(izquierdo.rect && izquierdo.rect.ancho) || 0);
-  const bordeDer = medidaDeAtributo(derecho.rect && derecho.rect.x) || destinoAncho;
-  campo.e.rect = {
-    ...campo.e.rect,
-    x: bordeIzq, ancho: Math.max(1, bordeDer - bordeIzq),
-    y: titulo.e.rect.y + altoTitulo * 0.55, alto: relleno * 4,
-  };
-  // El `android:hint` hereda el tamaño del tema y se centra en la caja del campo: el relleno
-  // superior desplaza la tinta dentro de ella sin mover el rectángulo que declaró el layout.
-  const altoPista = 14 * factorTexto * 1.1;
-  campo.e.tamTexto = String(Math.round(altoPista * 100) / 100);
-  campo.e.padding = { ...(campo.e.padding || {}),
-    izq: relleno * 0.7, arr: campo.e.rect.alto - altoPista * 0.2, aba: 0 };
-
-  // Las filas con imagen y etiqueta son las del adaptador. Su paso sale de la altura declarada
-  // de la fila y del relleno del contenedor; la tinta se recorta con ese mismo relleno y el
-  // tamaño de letra del tema escalado por la densidad del framebuffer.
-  const filas = pares.filter(({ o, e }) => o.imagen && e.imagen &&
-    typeof textoDeNodo(o) === "string" && textoDeNodo(o) !== "");
-  if (filas.length) {
-    const altoImagen = medidaDeAtributo(filas[0].o.imagen.alto) || 0;
-    const padre = pares.find(({ o }) => (o.hijos || []).includes(filas[0].o));
-    const contenedor = (padre && padre.o) || filas[0].o;
-    const rellenoLista = Math.max(0, medidaDeAtributo(contenedor.padding && contenedor.padding.izq) || 0) * fx;
-    const paso = Math.max(1, altoImagen * fy - relleno * 0.4);
-    const primera = Math.min(...filas.map(({ e }) => medidaDeAtributo(e.rect && e.rect.y) || 0));
-    filas.forEach(({ o, e }, i) => {
-      e.tamTexto = String(Math.round(14 * factorTexto * 1.133 * 100) / 100);
-      e.rect = {
-        ...e.rect,
-        x: -relleno / 3 - relleno * 0.1, y: primera - relleno / 5 - relleno * 0.1 + i * paso,
-        alto: paso - relleno * 0.6,
-      };
-      e.padding = { ...(e.padding || {}), der: rellenoLista / 2 + relleno * 0.2, aba: relleno };
-    });
-  }
-  return escalado;
-}
-
-// El modelo que pinta el Emulador, con el camino completo: primero los mínimos medidos por ART
-// (con el centro restituido) y después el reescalado al tamaño elegido. Es la única entrada al
-// pintor y a la hit-testing: `prueba-navegador.js` la importa para medir el mismo modelo que
-// producción, en vez de pasarle el JSON crudo.
-export function modeloParaEmulador(modelo, ancho, alto) {
-  if (!modelo || typeof modelo !== "object") return modelo;
-  return modeloConPantalla(modeloConMinimos(modelo), ancho, alto);
-}
-
-// Los controles de ancho fijo no crecen con la pantalla: en el cell un Button de 80dp sigue
-// midiendo unos 80 px en una pantalla de 960 px, mientras que el campo a su lado ocupa el
-// hueco. `modeloConPantalla` escala todos los rectángulos por eje y ensancha el botón hasta
-// 213 px; aquí se devuelve a esos controles su medida declarada y se reparte el resto a sus
-// hermanos de texto. Solo se aplica al ensanchar, es una transformación de vista y no muta
-// el modelo entrado. La posición a la derecha se ancla al borde de la pantalla destino.
-const WIDGETS_DE_ANCHO_FIJO = /^(?:Button|ImageButton|CheckBox|RadioButton|ToggleButton|Switch|ImageView|ProgressBar|SeekBar|RatingBar|Spinner)$/;
-export function modeloParaFramebuffer(modelo, ancho, alto) {
-  const escalado = modeloParaEmulador(modelo, ancho, alto);
-  if (!escalado || escalado === modelo || !modelo || typeof modelo !== "object") return escalado;
-  const pantalla = modelo.pantalla && typeof modelo.pantalla === "object" ? modelo.pantalla : {};
-  const baseAncho = Number.isFinite(Number(pantalla.ancho)) && Number(pantalla.ancho) > 0
-    ? Number(pantalla.ancho) : PANTALLA_POR_DEFECTO.ancho;
-  const destinoAncho = escalado.pantalla && Number.isFinite(Number(escalado.pantalla.ancho))
-    ? Number(escalado.pantalla.ancho) : baseAncho;
-  if (!(destinoAncho > baseAncho)) return escalado;
-  const visitar = (n, o) => {
-    if (!n || !o || typeof n !== "object" || typeof o !== "object") return;
-    const hijos = Array.isArray(n.hijos) ? n.hijos : [];
-    const originales = Array.isArray(o.hijos) ? o.hijos : [];
-    if (hijos.length === originales.length && hijos.length > 1) {
-      const fijos = [], flexibles = [];
-      for (let i = 0; i < hijos.length; i++) {
-        const hn = hijos[i], ho = originales[i];
-        if (!hn || !ho || !hn.rect || !ho.rect ||
-            ![hn.rect.x, hn.rect.ancho, ho.rect.x, ho.rect.ancho].every(Number.isFinite)) continue;
-        (WIDGETS_DE_ANCHO_FIJO.test(String(ho.tipo || "")) ? fijos : flexibles)
-          .push({ n: hn, o: ho });
-      }
-      if (fijos.length && flexibles.length) {
-        for (const { n, o } of fijos) {
-          const aLaDerecha = o.rect.x + o.rect.ancho >= baseAncho * 0.9;
-          n.rect = { ...n.rect,
-            x: aLaDerecha ? destinoAncho - o.rect.ancho : o.rect.x,
-            ancho: o.rect.ancho };
-        }
-        for (const { n, o } of flexibles) {
-          const izquierdos = fijos.filter((f) => f.o.rect.x + f.o.rect.ancho <= o.rect.x);
-          const derechos = fijos.filter((f) => f.o.rect.x >= o.rect.x + o.rect.ancho);
-          const x = izquierdos.length
-            ? Math.max(...izquierdos.map((f) => f.n.rect.x + f.n.rect.ancho)) : n.rect.x;
-          const der = derechos.length
-            ? Math.min(...derechos.map((f) => f.n.rect.x)) : destinoAncho;
-          if (der > x) n.rect = { ...n.rect, x, ancho: der - x };
-        }
-      }
-    }
-    for (let i = 0; i < hijos.length; i++) visitar(hijos[i], originales[i]);
-  };
-  visitar(escalado.raiz, modelo.raiz);
-  return modeloConGeometriaDeAtributos(escalado, modelo, ancho, alto);
-}
-
-// Las vistas que responden a un clic, con su aspecto en el modelo. `ejecucion.oyentes` es la fuente
-// (lo que el intérprete registró); el árbol solo aporta el tipo y el texto para la etiqueta. El
-// `idRef` es lo que se manda a `apkc preview --pulsar`, porque no depende del idioma ni del nombre.
-export function oyentesDeModelo(modelo) {
-  const resumen = resumenEjecucion(modelo);
-  if (!resumen || !resumen.oyentes.length) return [];
-  const porRef = new Map();
-  for (const { nodo } of nodosAplanados(modelo)) {
-    if (nodo && typeof nodo.idRef === "string" && nodo.idRef) porRef.set(nodo.idRef, nodo);
-  }
-  return resumen.oyentes.map((o) => {
-    const nodo = o.idRef ? porRef.get(o.idRef) : null;
-    return {
-      id: o.id || o.idRef,
-      idRef: o.idRef,
-      tipo: nodo && typeof nodo.tipo === "string" ? nodo.tipo : "",
-      texto: nodo ? textoDeNodo(nodo) : "",
-    };
-  });
-}
-
-// Anclaje del hot swap sobre la ejecución, no sobre el fuente. `ejecucion.oyentes` trae cada vista
-// con su `oyenteRegistrado.oyente.clase`: esa clase es la que la máquina tiene realmente en memoria
-// y NO cambia cuando `javac` renumera las anónimas al borrar una intermedia. Se busca por `idRef`
-// (o por id), que es lo que el panel envía a `--pulsar`. Devuelve "" si el modelo no publica clase:
-// en ese caso la firma derivada del fuente es solo un recurso de la interfaz, no una prueba.
-export function claseOyenteDe(modelo, idRef) {
-  const ejecucion = modelo && typeof modelo === "object" ? modelo.ejecucion : null;
-  const buscado = String(idRef == null ? "" : idRef);
-  if (!ejecucion || !buscado || !Array.isArray(ejecucion.oyentes)) return "";
-  const oyente = ejecucion.oyentes.find((o) => o && (o.idRef === buscado || o.id === buscado));
-  if (!oyente) return "";
-  const lugares = [oyente.oyenteRegistrado, oyente.oyente, oyente];
-  for (const lugar of lugares) {
-    if (!lugar || typeof lugar !== "object") continue;
-    const clase = lugar.clase || (lugar.oyente && lugar.oyente.clase);
-    if (typeof clase === "string" && clase) return clase;
-  }
-  return "";
-}
-
-// La vista bajo un punto del canvas, en coordenadas lógicas del panel (las mismas que usa el
-// pintor). Gana la más profunda, que es la que un dedo tocaría. Devuelve null fuera del dibujo.
-export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
-    if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
-    if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
-  }
-  return elegido;
-}
-
-// Compara el árbol XML de origen con el que está pintado. Interacciones,
-// geometría y texto dinámico no son identidad. Los adaptadores, inclusiones,
-// vistas propias y árboles que no se corresponden se dejan en solo lectura.
-const TIPOS_EDITABLES_DESDE_EMULADOR = new Set([
-  "LinearLayout", "FrameLayout", "RelativeLayout", "ScrollView", "HorizontalScrollView",
-  "TextView", "EditText", "Button", "ImageView", "ImageButton", "CheckBox", "RadioButton",
-  "RadioGroup", "Switch", "Space", "View", "ProgressBar", "SeekBar",
-]);
-export function rutaXmlDeVistaEjecutada(real, xml, objetivo) {
-  if (!objetivo || !/^id\/[a-zA-Z_][a-zA-Z0-9_]*$/.test(objetivo.id || "") ||
-      !/^0x7f[0-9a-f]{6}$/i.test(objetivo.idRef || "")) return null;
-  const rutas = [];
-  let visitados = 0;
-  function mismos(a, b, ruta) {
-    if (!a || !b || ++visitados > 512 || ruta.length > 32 ||
-        !TIPOS_EDITABLES_DESDE_EMULADOR.has(a.tipo) || a.tipo !== b.tipo ||
-        (a.id || "") !== (b.id || "") || a.dibujo) return false;
-    if (a.id === objetivo.id || a.idRef === objetivo.idRef) {
-      if (a.id !== objetivo.id || a.idRef !== objetivo.idRef || a.tipo !== objetivo.tipo) return false;
-      rutas.push(ruta);
-    }
-    const aa = a.hijos || [], bb = b.hijos || [];
-    return aa.length === bb.length && aa.every((n, i) => mismos(n, bb[i], [...ruta, i]));
-  }
-  return mismos(real, xml, []) && rutas.length === 1 ? rutas[0] : null;
-}
-
-// La caja del pintor lleva dos escalas: `escala` manda en X y `escalaY` en Y. Solo coinciden cuando
-// el lienzo guarda la proporción de la pantalla; usar una sola para los dos ejes desplaza el
-// hit-test, el contorno y el arrastre respecto a lo que está pintado. Una caja antigua sin `escalaY`
-// cae a `escala`, igual que hace `rectsEscalados`.
-export function escalaYDe(caja) {
-  return caja && Number.isFinite(caja.escalaY) && caja.escalaY > 0 ? caja.escalaY : caja.escala;
-}
-
-// Punto del lienzo, ya en píxeles CSS corregidos del borde, pasado a dp con la caja del pintor.
-export function puntoModeloEnCaja(caja, p) {
-  if (!caja || !caja.valida || !p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
-  return { x: (p.x - caja.x) / caja.escala, y: (p.y - caja.y) / escalaYDe(caja) };
-}
-
-// Coordenada del evento a píxeles CSS del lienzo. `getBoundingClientRect` incluye el borde de 1 px
-// que `clientWidth` y `clientHeight` no cuentan, así que el factor se calcula en cada eje.
-export function puntoDePunteroEn(rect, anchoCss, altoCss, clientX, clientY) {
-  const factorX = rect && rect.width > 0 && anchoCss ? anchoCss / rect.width : 1;
-  const factorY = rect && rect.height > 0 && altoCss ? altoCss / rect.height : 1;
-  return {
-    x: (clientX - (rect ? rect.left : 0)) * factorX,
-    y: (clientY - (rect ? rect.top : 0)) * factorY,
-  };
-}
-
-// Los nodos que el pintor no dibuja: `visible: false` o `visibilidad` gone/invisible ocultan también
-// a los descendientes. El hit-test aplica la misma regla para que un menú cerrado no robe la selección
-// al nodo visible que hay debajo.
-export function nodosOcultos(modelo) {
-  const ocultos = new Set();
-  const marcar = (nodo) => {
-    if (!nodo || typeof nodo !== "object" || ocultos.has(nodo)) return;
-    if (nodo.visible === false || nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") {
-      const pila = [nodo];
-      while (pila.length) {
-        const actual = pila.pop();
-        ocultos.add(actual);
-        for (const hijo of Array.isArray(actual.hijos) ? actual.hijos : []) pila.push(hijo);
-      }
-      return;
-    }
-    for (const hijo of Array.isArray(nodo.hijos) ? nodo.hijos : []) marcar(hijo);
-  };
-  marcar(modelo && modelo.raiz);
-  return ocultos;
-}
-
-// El nodo más profundo cuyo `rect` contiene el punto. Si no hay ningún hijo bajo el punto pero el
-// punto cae dentro de la raíz, se selecciona la raíz (`[]`): su tipo, orientación, padding y fondo
-// también se editan. La raíz no se borra ni se mueve.
-export function golpeEn(modelo, x, y) {
-  const ocultos = nodosOcultos(modelo);
-  let mejor = null;
-  const dentro = (r) => r && Number.isFinite(r.ancho) && Number.isFinite(r.alto) &&
-    x >= r.x && x <= r.x + r.ancho && y >= r.y && y <= r.y + r.alto;
-  const recorrer = (nodo, ruta, profundidad) => {
-    if (ocultos.has(nodo)) return;
-    const r = nodo && nodo.rect;
-    if (profundidad > 0 && dentro(r)) {
-      if (!mejor || profundidad >= mejor.profundidad) mejor = { ruta, profundidad, nodo };
-    }
-    const hijos = nodo && Array.isArray(nodo.hijos) ? nodo.hijos : [];
-    hijos.forEach((hijo, i) => recorrer(hijo, ruta.concat(i), profundidad + 1));
-  };
-  if (modelo && modelo.raiz) recorrer(modelo.raiz, [], 0);
-  if (mejor) return mejor;
-  if (modelo && modelo.raiz && !ocultos.has(modelo.raiz) && dentro(modelo.raiz.rect)) {
-    return { ruta: [], profundidad: 0, nodo: modelo.raiz };
-  }
-  return null;
-}
-
-// PRIORIDAD_MENU: el desplegable de la app se pinta encima de las filas que hay detrás y el
-// framework entrega el toque a lo que ve el usuario, no al contenedor más profundo. Se reconoce
-// por el prefijo declarado `id/menu_` del modelo —nunca por un texto ni por un idRef escrito a
-// mano— y solo gana sobre las filas sintéticas `id/list:N` que `vista-previa.js` inventa para el
-// adaptador. `rectsEscalados` ya descartó los nodos ocultos y los descendientes de un padre
-// invisible, así que todo candidato aquí está visible. Entre dos ítems del desplegable, o entre
-// dos vistas cualesquiera que no sean ese par, sigue mandando la profundidad de siempre.
-const esItemDeMenu = (id) => String(id || "").startsWith("id/menu_");
-const esFilaSintetica = (idRef) => /^id\/list:\d+$/.test(String(idRef || ""));
-
-// La vista que ATIENDE un clic en ese punto: la más profunda que además registró el listener. Un
-// toque sobre el hijo de un contenedor con `OnClickListener` sube hasta el contenedor, como el
-// reparto de eventos del framework; si ninguna de las que contienen el punto escucha, no hay clic.
-export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
-    if (!r.oyente || !r.idRef) continue;
-    if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
-    const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
-    const filaNoRoba = esFilaSintetica(r.idRef) && elegido && esItemDeMenu(elegido.id);
-    if (filaNoRoba) continue;
-    if (!elegido || ganaAlMenu || r.profundidad >= elegido.profundidad) elegido = r;
-  }
-  return elegido;
-}
-
-// ¿Esta vista admite texto del usuario? Es la misma lista que el intérprete rechaza con `--escribir`
-// sobre cualquier otro tipo; mantenerla aquí evita abrir un campo donde el aparato no dejaría teclear.
-export function esEditableTexto(tipo) {
-  return TIPOS_CON_TECLADO.has(String(tipo || ""));
-}
-
-// El texto propio de una vista editable, con el rect que recibió el toque como prueba de identidad.
-// Solo cuenta el MISMO idRef y un tipo que admita teclado: un contenedor con el mismo idRef (o con
-// cualquier otra clave `texto*`) no puede prestarle su texto al EditText. `textoDeNodo` sigue
-// rigiendo la pintura; aquí se leen solo `texto` y `textoDinamico` del nodo tocado.
-export function textoEditableDe(rect, nodo) {
-  if (!rect || !nodo || nodo.idRef !== rect.idRef || !esEditableTexto(nodo.tipo)) return "";
-  if (typeof nodo.textoDinamico === "string" && nodo.textoDinamico !== "") return nodo.textoDinamico;
-  return typeof nodo.texto === "string" ? nodo.texto : "";
-}
-
-// La vista editable bajo un punto, en las mismas coordenadas lógicas que el pintor. Se elige la más
-// profunda, como en `oyenteEnPunto`, para que un EditText dentro de un contenedor con listener se
-// quede con el toque en vez de disparar el clic del padre.
-export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
-    if (!r.idRef || !esEditableTexto(r.tipo)) continue;
-    if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
-    if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
-  }
-  return elegido;
-}
+// Studio conserva el almacenamiento y el ciclo de sus superficies. El paquete Android
+// posee la geometría compartida y la preparación del layout dibujado.
+const disenoAndroid = crearDisenoAndroid(renderAndroid, { pantalla: PANTALLA_POR_DEFECTO });
+export const {
+  modeloConPantalla, modeloConGeometriaDeAtributos, modeloParaEmulador, modeloParaFramebuffer,
+  oyentesDeModelo, claseOyenteDe, nodoEnPunto, rutaXmlDeVistaEjecutada, escalaYDe, puntoModeloEnCaja,
+  puntoDePunteroEn, nodosOcultos, golpeEn, oyenteEnPunto, esEditableTexto, textoEditableDe, editableEnPunto,
+} = disenoAndroid;
 
 // ¿Un modelo que llega por `EVENTO_PREVIA` empieza una ejecución nueva y por tanto borra la lista
 // de clics? Solo si no lo pidió un clic (`pulsando`) y no es el MISMO modelo que devolvió el último
@@ -1041,7 +502,6 @@ const SUPERFICIES = [
   },
   {
     id: "vista",
-    canvasVivo: "vista-layout-canvas", estadoVivo: "vista-layout-estado",
     // el estado del emulador lo escribe vista-previa.js al pintar el modelo de apkc, pero la
     // línea de esta superficie también recibe los «Ejecutando el clic…» y los fallos: es la
     // misma que la del panel, sin una segunda copia del estado
@@ -1201,7 +661,7 @@ export function textoDeIntercambio(cambio) {
 
 export function crearPreviaPanel({
   hospedador, proyecto, estadoPestana, editor, conBloqueo, conBloqueoRegistro, sesion,
-  esBuildDelProyecto, actualizarRecursosDelProyecto, abrirLayoutDelProyecto,
+  esBuildDelProyecto, actualizarRecursosDelProyecto,
 } = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
@@ -1221,7 +681,6 @@ export function crearPreviaPanel({
   const queridaLado = { ancho: LADO_POR_DEFECTO, alto: null, arriba: 0 };
   let visible = true;
   let modo = "vivo";
-  let edicionEjecutada = null;
   let flotanteActivo = false;
   let flotanteModo = "adicional";
   let flotanteMinimizado = false;
@@ -2122,7 +1581,7 @@ export function crearPreviaPanel({
     // la capa del registro vuelve con el panel: si estaba oculta, su caja era cero y se coloca ahora
     if (visible && modo === "render") aplicarModoFlotante("panel", false);
     if (!visible && !vistaActiva()) return;
-    if (modo === "render") pintarRender();
+    if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }
   }
 
@@ -2130,62 +1589,38 @@ export function crearPreviaPanel({
   function aplicarModo(valor, persistir) {
     // una preferencia vieja (`xml`) era el nombre anterior del mismo panel dibujado
     modo = valor === "render" ? "render" : "vivo";
-    if (modo !== "render" && elegirVistaEjecutada) elegirEnEmulador(false);
-    if (modo !== "render" && edicionEjecutada) {
-      edicionEjecutada = null;
-      elegirEnEmulador(false);
-    }
     // salir del emulador no puede dejar su superficie fija tapando la vista previa del layout
     if (modo !== "render") {
       if (completa.panel) aplicarCompleta("panel", false);
-      if (completa.vista) aplicarCompleta("vista", false);
     }
-    // Entrar desde el lienzo estático apaga la paleta. Las propiedades de una
-    // vista vinculada siguen abiertas en los repintados del mismo emulador.
-    if (modo === "render" && editando && !edicionEjecutada) aplicarEditable(false);
-    // `vivo` es la vista previa dibujada del layout y `render` el emulador con eventos: los dos
-    // grupos van en ese orden (botón y sección). No inverterlos: el botón «Vista previa» llama a
-    // `aplicarModo("vivo")` y el «Emulador» a `aplicarModo("render")`, igual que el modo editar.
-    const grupos = [
-      { botones: ["previa-modo-vivo", "previa-modo-emulador"], secciones: ["previa-vivo", "previa-render"] },
-      { botones: ["vista-modo-previa", "vista-modo-emulador"], secciones: ["vista-layout", "vista-emulador"] },
-    ];
-    for (const grupo of grupos) {
-      for (const [id, activo] of [[grupo.botones[0], modo === "vivo"], [grupo.botones[1], modo === "render"]]) {
-        const boton = el(id);
-        if (!boton) continue;
-        boton.classList.toggle("activo", activo);
-        boton.setAttribute("aria-selected", String(activo));
-        boton.tabIndex = activo ? 0 : -1;
-      }
-      const seccionLayout = el(grupo.secciones[0]);
-      const seccionEmulador = el(grupo.secciones[1]);
-      if (seccionLayout) seccionLayout.hidden = modo !== "vivo";
-      if (seccionEmulador) seccionEmulador.hidden = modo !== "render";
+    if (modo === "render" && editando) aplicarEditable(false);
+    for (const [id, activo] of [["previa-modo-vivo", modo === "vivo"], ["previa-modo-emulador", modo === "render"]]) {
+      const boton = el(id);
+      if (!boton) continue;
+      boton.classList.toggle("activo", activo);
+      boton.setAttribute("aria-selected", String(activo));
+      boton.tabIndex = activo ? 0 : -1;
     }
+    const seccionLayout = el("previa-vivo");
+    const seccionEmulador = el("previa-render");
+    if (seccionLayout) seccionLayout.hidden = modo !== "vivo";
+    if (seccionEmulador) seccionEmulador.hidden = modo !== "render";
     // el registro del panel es una capa: si estaba oculto en Vista previa y aún no tenía caja, se
     // coloca ahora que el emulador se ve; si ya tenía posición, solo se reacota a la ventana
     if (modo === "render") aplicarModoFlotante("panel", false);
     if (persistir) guardarClave(CLAVE_MODO, modo);
     if (!visible && !vistaActiva()) return;
-    if (modo === "render") pintarRender();
+    if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }
   }
 
   function conectarModos() {
-    const grupos = [
-      { botones: [["previa-modo-vivo", "vivo"], ["previa-modo-emulador", "render"]],
-        destinos: { vivo: "previa-modo-vivo", render: "previa-modo-emulador" } },
-      { botones: [["vista-modo-previa", "vivo"], ["vista-modo-emulador", "render"]],
-        destinos: { vivo: "vista-modo-previa", render: "vista-modo-emulador" } },
-    ];
-    for (const grupo of grupos) {
-      for (const [id, valor] of grupo.botones) {
-        const boton = el(id);
-        if (!boton) continue;
-        boton.addEventListener("click", () => aplicarModo(valor, true));
-        boton.addEventListener("keydown", (e) => moverFocoModo(e, grupo.destinos));
-      }
+    const destinos = { vivo: "previa-modo-vivo", render: "previa-modo-emulador" };
+    for (const [valor, id] of Object.entries(destinos)) {
+      const boton = el(id);
+      if (!boton) continue;
+      boton.addEventListener("click", () => aplicarModo(valor, true));
+      boton.addEventListener("keydown", (e) => moverFocoModo(e, destinos));
     }
   }
 
@@ -3534,8 +2969,6 @@ export function crearPreviaPanel({
     // otra apk o otro build: se cierra la máquina anterior y la nueva estrena sesión. El worker
     // libera su instancia al ver el id nuevo; cerrar aquí evita mezclar estados de dos builds.
     idSesion = "previa-" + (++contadorSesiones);
-    if (edicionEjecutada) aplicarEditable(false);
-    elegirEnEmulador(false);
     modeloDeClics = null;
     menuDesplegado = false;
     // el texto tecleado era estado de la ejecución anterior: una compilación o una apk nueva
@@ -4180,7 +3613,7 @@ export function crearPreviaPanel({
   function activarTelefono(superficie, foco) {
     if (typeof document === "undefined" || !document.documentElement) return;
     // modo teléfono es el emulador: si estaba delante la otra pestaña, se trae esta
-    const modo = el(superficie === "panel" ? "previa-modo-emulador" : "vista-modo-emulador");
+    const modo = superficie === "panel" ? el("previa-modo-emulador") : null;
     if (modo && modo.getAttribute("aria-selected") !== "true") modo.click();
     telefono.activo = true;
     telefono.superficie = superficie;
@@ -4746,85 +4179,6 @@ export function crearPreviaPanel({
     campoTexto = campo;
   }
 
-  // Un clic en el canvas se traduce a la vista que hay debajo, en las coordenadas lógicas del
-  // panel. Si esa vista no tiene listener, el clic no hace nada (y no se inventa un aviso). Los dos
-  // canvas —el del panel de la vista dividida y el de Pantalla— se conectan igual.
-  // Un clic en un canvas se traduce a la vista que hay debajo, en las coordenadas lógicas del
-  // panel. Es la misma orden para el panel, Pantalla y la miniatura flotante: no hay un segundo
-  // camino de selección y ningún gesto de mirar escribe en el documento ni en OPFS.
-  let elegirVistaEjecutada = null;
-
-  function elegirEnEmulador(activo, texto = "") {
-    elegirVistaEjecutada = activo ? { sesion: idSesion, pendiente: false } : null;
-    for (const prefijo of ["previa", "vista"]) {
-      const boton = el(prefijo + "-seleccionar-en-emulador");
-      if (boton) boton.setAttribute("aria-pressed", String(!!elegirVistaEjecutada));
-      const aviso = el(prefijo + "-seleccion-runtime-estado");
-      if (aviso) {
-        aviso.textContent = texto;
-        aviso.hidden = !texto;
-      }
-    }
-  }
-
-  function layoutPropioEjecutado() {
-    const modelo = modeloActual();
-    if (apagado || !sesionViva() || !modelo || modelo.dialogo ||
-        apkActual !== "build/app.apk" || origenPrevia !== "build" ||
-        !esBuildDelProyecto?.(idSesion) || modelo.ejecucion.intercambios?.length ||
-        !/^res\/layout\/[a-zA-Z0-9_]+\.xml$/.test(modelo.layout || "")) return "";
-    return carpeta + "/" + modelo.layout;
-  }
-
-  async function abrirVistaEjecutada(objetivo, canvas) {
-    const turno = elegirVistaEjecutada;
-    if (!turno || turno.pendiente) return;
-    turno.pendiente = true;
-    const sesionAlPulsar = turno.sesion;
-    const vigente = () => elegirVistaEjecutada === turno && sesionAlPulsar === idSesion && modo === "render";
-    const ruta = layoutPropioEjecutado();
-    const modelo = modeloActual();
-    const sinVinculo = "No se pudo vincular esa vista a un elemento XML único de este proyecto.";
-    if (!objetivo || sesionAlPulsar !== idSesion || !ruta || !abrirLayoutDelProyecto) {
-      elegirEnEmulador(false, sinVinculo);
-      return;
-    }
-    // Se valida antes de abrir para no cambiar de editor si el nodo no tiene
-    // un vínculo. Al abrir manda el buffer, y se verifica otra vez.
-    const comprobar = texto => {
-      const xml = modeloDeLayout(texto, { layout: ruta });
-      return xml.ok ? rutaXmlDeVistaEjecutada(modelo.raiz, xml.modelo.raiz, objetivo) : null;
-    };
-    try {
-      if (!comprobar(await leerLayout(ruta)) || !vigente() ||
-          modeloActual() !== modelo || layoutPropioEjecutado() !== ruta ||
-          !await abrirLayoutDelProyecto(ruta) || !vigente() ||
-          modeloActual() !== modelo || layoutPropioEjecutado() !== ruta ||
-          estadoPestana.ruta !== ruta) {
-        if (vigente()) elegirEnEmulador(false, sinVinculo);
-        return;
-      }
-      const seleccionXml = comprobar(editor.texto());
-      if (!seleccionXml) { elegirEnEmulador(false, sinVinculo); return; }
-      aplicarVisible(true, true);
-      await refrescarVivo();
-      if (!vigente() || rutaViva !== ruta || estadoPestana.ruta !== ruta ||
-          modeloActual() !== modelo || layoutPropioEjecutado() !== ruta ||
-          JSON.stringify(comprobar(editor.texto())) !== JSON.stringify(seleccionXml)) {
-        if (vigente()) elegirEnEmulador(false, sinVinculo);
-        return;
-      }
-      elegirEnEmulador(false);
-      edicionEjecutada = { sesion: sesionAlPulsar, ruta, objetivo, canvas };
-      aplicarEditable(true);
-      seleccionar(seleccionXml);
-      avisarEdicion("Vista vinculada al XML del proyecto. Compila en caliente para aplicar cambios sin reiniciar.");
-      el("previa-propiedades-campos")?.querySelector("input")?.focus({ preventScroll: true });
-    } catch (e) {
-      if (vigente()) elegirEnEmulador(false, sinVinculo);
-    }
-  }
-
   function ponerPulsos(canvas, e) {
     // el espacio de la pintura manda: con él se midió el modelo y con él se pinta
     const espacio = canvas.__espacio || { ancho: 0, alto: 0 };
@@ -4860,12 +4214,6 @@ export function crearPreviaPanel({
     const yVisible = y - bajada;
     const bandaAbajo = Number.isFinite(canvas.__decorAbajo) ? canvas.__decorAbajo : 0;
     if (bandaAbajo > 0 && y > alto - bandaAbajo) return;
-    if (elegirVistaEjecutada && esEmulador) {
-      e.preventDefault();
-      const objetivo = nodoEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
-      void abrirVistaEjecutada(objetivo, canvas);
-      return;
-    }
     // Un EditText se queda con el toque: se abre el campo real y NO se entrega el clic al
     // contenedor que pueda tener listener, igual que en el framework.
     geometriaLienzo.hitTests++;
@@ -4927,11 +4275,6 @@ export function crearPreviaPanel({
     }, { passive: false });
     // el teclado también puede pulsar la primera vista que responde: es la misma orden, sin puntero
     canvas.addEventListener("keydown", (e) => {
-      if (elegirVistaEjecutada) {
-        if (e.key === "Escape") elegirEnEmulador(false);
-        if (e.key === "Escape" || e.key === "Enter" || e.key === " ") e.preventDefault();
-        return;
-      }
       if (e.key !== "Enter" && e.key !== " ") return;
       const primero = oyentesDeModelo(modeloActual())[0];
       if (!primero) return;
@@ -5262,14 +4605,14 @@ export function crearPreviaPanel({
 
   function programarPintado() {
     if (typeof requestAnimationFrame !== "function") {
-      if (modo === "render") pintarRender(); else pintarVivo();
+      if (vistaActiva() || modo === "render") pintarRender(); else pintarVivo();
       return;
     }
     if (cuadro) return;
     cuadro = requestAnimationFrame(() => {
       cuadro = 0;
       if (!visible && !vistaActiva()) return;
-      if (modo === "render") pintarRender(); else pintarVivo();
+      if (vistaActiva() || modo === "render") pintarRender(); else pintarVivo();
     });
   }
 
@@ -5366,8 +4709,8 @@ export function crearPreviaPanel({
 
   async function refrescarVivo() {
     if (!conDocumento()) return;
-    if (!visible && !vistaActiva()) return;
-    const canvas = el("previa-vivo-canvas") || el("vista-layout-canvas");
+    if (!visible) return;
+    const canvas = el("previa-vivo-canvas");
     if (!canvas) return;
     const turno = ++turnoVivo;
     const base = { abierta: estadoPestana ? estadoPestana.ruta : null, layout: layoutDelModelo(), proyecto: carpeta };
@@ -5409,8 +4752,7 @@ export function crearPreviaPanel({
     const stringsMap = await stringsDelProyecto();
     const coloresMap = await coloresDelProyecto();
     if (turno !== turnoVivo) return;
-    const resultado = modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap,
-      medirHoja: medirEtiquetaDelLayout });
+    const resultado = disenoAndroid.modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap });
     if (!resultado.ok) {
       // un XML a medias no borra la pantalla que ya estaba bien: se avisa y se conserva
       ponerEstadoVivo("XML inválido" + (resultado.linea ? " (línea " + resultado.linea + ")" : "") +
@@ -5600,18 +4942,6 @@ export function crearPreviaPanel({
     if (!estadoPestana || estadoPestana.ruta !== rutaViva) {
       return "El layout que se dibuja no está abierto: ábrelo en el editor para editarlo aquí.";
     }
-    if (edicionEjecutada) {
-      // Un doc que cambió, un diálogo o una APK distintos no heredan la
-      // identidad verificada durante el toque. Se comprueba también el texto
-      // sin guardar antes de cada modificación, no solo el último dibujo.
-      const e = edicionEjecutada;
-      const xml = modeloDeLayout(editor.texto(), { layout: e.ruta });
-      const ruta = xml.ok && layoutPropioEjecutado() === e.ruta && idSesion === e.sesion &&
-        rutaXmlDeVistaEjecutada(modeloActual().raiz, xml.modelo.raiz, e.objetivo);
-      if (!ruta || JSON.stringify(ruta) !== JSON.stringify(seleccion)) {
-        return "La vista ejecutada ya no coincide con este XML. Cierra la ficha o selecciona la vista de nuevo.";
-      }
-    }
     return "";
   }
 
@@ -5640,14 +4970,6 @@ export function crearPreviaPanel({
     if (!estado) return;
     estado.hidden = !editando;
     estado.textContent = editando ? (notaEdicion || textoEstadoEdicion()) : "";
-    if (edicionEjecutada) {
-      const prefijo = edicionEjecutada.canvas?.id === "vista-previa" ? "vista" : "previa";
-      const aviso = el(prefijo + "-seleccion-runtime-estado");
-      if (aviso) {
-        aviso.textContent = estado.textContent;
-        aviso.hidden = !aviso.textContent;
-      }
-    }
   }
 
   function avisarEdicion(texto) {
@@ -5724,10 +5046,6 @@ export function crearPreviaPanel({
     if (!conDocumento()) return;
     const deshacerBoton = document.getElementById("previa-editar-deshacer");
     const rehacerBoton = document.getElementById("previa-editar-rehacer");
-    for (const [id, pila] of [["previa-propiedades-deshacer", pilaDeshacer], ["previa-propiedades-rehacer", pilaRehacer]]) {
-      const boton = el(id);
-      if (boton) boton.disabled = !edicionEjecutada || !pila.length;
-    }
     if (deshacerBoton) deshacerBoton.disabled = !editando || !pilaDeshacer.length;
     if (rehacerBoton) rehacerBoton.disabled = !editando || !pilaRehacer.length;
     const eliminar = document.getElementById("previa-editar-eliminar");
@@ -5752,7 +5070,7 @@ export function crearPreviaPanel({
   }
 
   function deshacerDiseno() {
-    if (!editando || !historialVigente() || (edicionEjecutada && motivoNoEditable())) return false;
+    if (!editando || !historialVigente()) return false;
     const paso = pilaDeshacer.pop();
     if (!paso) { avisarEdicion("No hay cambios del diseño que deshacer."); return false; }
     const foco = focoDeDiseno();
@@ -5769,7 +5087,7 @@ export function crearPreviaPanel({
   }
 
   function rehacerDiseno() {
-    if (!editando || !historialVigente() || (edicionEjecutada && motivoNoEditable())) return false;
+    if (!editando || !historialVigente()) return false;
     const paso = pilaRehacer.pop();
     if (!paso) { avisarEdicion("No hay cambios del diseño que rehacer."); return false; }
     const foco = focoDeDiseno();
@@ -6616,12 +5934,8 @@ export function crearPreviaPanel({
     const titulo = el("previa-propiedades-titulo");
     const vacio = el("previa-propiedades-vacio");
     if (!campos) return;
-    const marco = edicionEjecutada?.canvas?.parentElement || canvasVivo()?.parentElement;
+    const marco = canvasVivo()?.parentElement;
     if (marco && seccion.parentElement !== marco) marco.appendChild(seccion);
-    const acciones = el("previa-propiedades-historial-runtime");
-    if (acciones) acciones.hidden = !edicionEjecutada;
-    const borrar = el("previa-propiedades-eliminar");
-    if (borrar) borrar.hidden = !!edicionEjecutada;
     const nodo = editando && modeloVivo && seleccion ? nodoPorRuta(modeloVivo.raiz, seleccion) : null;
     // La ficha es del nodo seleccionado: aparece al seleccionarlo y desaparece al soltarlo (Esc, el
     // botón de cerrar o un clic en el hueco). No ocupa sitio: es una capa sobre el dibujo.
@@ -6642,7 +5956,7 @@ export function crearPreviaPanel({
     }
     const raiz = seleccion.length === 0;
     const botonPadre = el("previa-propiedades-padre");
-    if (botonPadre) { botonPadre.disabled = raiz; botonPadre.hidden = !!edicionEjecutada; }
+    if (botonPadre) botonPadre.disabled = raiz;
     // el canvas se anuncia distinto cuando el nodo seleccionado admite una imagen: ahí también se
     // puede soltar un fichero, y un lector de pantalla tiene que saberlo
     const canvasVista = canvasVivo();
@@ -6938,7 +6252,7 @@ export function crearPreviaPanel({
   // siguen siendo del editor.
   function conectarTecladoEditable() {
     document.addEventListener("keydown", (e) => {
-      if (!editando || !seleccion) return;
+      if (vistaActiva() || !editando || !seleccion) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const destino = e.target;
       const esCampo = destino && (destino.tagName === "TEXTAREA" || destino.tagName === "INPUT" ||
@@ -6950,7 +6264,6 @@ export function crearPreviaPanel({
         // comandos, autocompletado) y no se toca
         if (esCampo && !enFicha) return;
         e.preventDefault();
-        if (edicionEjecutada) { cerrarEdicionEjecutada(); return; }
         seleccionar(null);
         if (esCampo) {
           const canvas = canvasVivo();
@@ -6959,24 +6272,16 @@ export function crearPreviaPanel({
         return;
       }
       if (esCampo) return;
-      if (e.key === "Delete" && !edicionEjecutada) {
+      if (e.key === "Delete") {
         e.preventDefault();
         borrarSeleccion();
       }
     });
   }
 
-  function cerrarEdicionEjecutada() {
-    const canvas = edicionEjecutada?.canvas;
-    aplicarEditable(false);
-    elegirEnEmulador(false);
-    canvas?.focus({ preventScroll: true });
-  }
-
   function aplicarEditable(valor) {
     const activo = !!valor && visible;
-    if (activo && modo !== "vivo" && !edicionEjecutada) aplicarModo("vivo", true);
-    if (!activo && edicionEjecutada) { edicionEjecutada = null; elegirEnEmulador(false); }
+    if (activo && modo !== "vivo") aplicarModo("vivo", true);
     editando = activo;
     arrastreNodo = null;
     if (arrastrePaleta) { limpiarArrastrePaleta(arrastrePaleta); arrastrePaleta = null; }
@@ -7034,7 +6339,7 @@ export function crearPreviaPanel({
     const enDiseno = (nodo) => !!(nodo && typeof nodo.closest === "function" &&
       nodo.closest("#previa-lateral, #previa-flotante"));
     document.addEventListener("keydown", (e) => {
-      if (!editando || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (vistaActiva() || !editando || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       const tecla = String(e.key || "").toLowerCase();
       if (tecla !== "z" && tecla !== "y") return;
       const destino = e.target;
@@ -7051,23 +6356,7 @@ export function crearPreviaPanel({
 
   function conectarEditable() {
     const boton = document.getElementById("previa-modo-editar");
-    if (boton) boton.addEventListener("click", () => {
-      if (edicionEjecutada) aplicarModo("vivo", true);
-      else aplicarEditable(!editando);
-    });
-    for (const prefijo of ["previa", "vista"]) {
-      const elegir = el(prefijo + "-seleccionar-en-emulador");
-      if (elegir) elegir.addEventListener("click", () => {
-        if (elegirVistaEjecutada) { elegirEnEmulador(false); return; }
-        if (edicionEjecutada) aplicarEditable(false);
-        cerrarCampoTexto();
-        if (!layoutPropioEjecutado()) {
-          elegirEnEmulador(false, "Solo se puede vincular un layout XML del proyecto compilado en esta sesión.");
-          return;
-        }
-        elegirEnEmulador(true, "Toca una vista para editar su XML. No se ejecutará el toque en la app.");
-      });
-    }
+    if (boton) boton.addEventListener("click", () => aplicarEditable(!editando));
     if (conDocumento()) {
       for (const b of document.querySelectorAll("#previa-paleta button[data-tipo]")) {
         b.addEventListener("click", () => anadir(b.dataset.tipo));
@@ -7100,12 +6389,9 @@ export function crearPreviaPanel({
         if (f) importarImagen(f, campo).catch((e) => falloSilencioso("importar la imagen elegida", e));
         archivoImagen.value = "";
       });
-      el("previa-propiedades-deshacer")?.addEventListener("click", () => deshacerDiseno());
-      el("previa-propiedades-rehacer")?.addEventListener("click", () => rehacerDiseno());
       const cerrarPropiedades = document.getElementById("previa-propiedades-cerrar");
       if (cerrarPropiedades) {
         cerrarPropiedades.addEventListener("click", () => {
-          if (edicionEjecutada) { cerrarEdicionEjecutada(); return; }
           seleccionar(null);
           const canvas = canvasVivo();
           if (canvas && typeof canvas.focus === "function") canvas.focus();
@@ -7640,7 +6926,7 @@ export function crearPreviaPanel({
     aplicarPanel(false);
     aplicarLado(false);
     ajustarPantallas();
-    if (modo === "render") pintarRender();
+    if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }
   }
 

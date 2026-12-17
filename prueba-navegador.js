@@ -260,11 +260,11 @@ const conductor = `(async () => {
   r.avisoPrevia = document.getElementById("vista-previa-estado").textContent;
   r.canvasPrevia = !!document.getElementById("vista-previa");
   r.pantalla = {
-    modos: [document.getElementById("vista-modo-previa").textContent,
-      document.getElementById("vista-modo-emulador").textContent],
+    soloEmulador: !document.querySelector("#vista [aria-controls=vista-layout], #vista #vista-layout") &&
+      !document.getElementById("vista-emulador").hidden,
     tiradores: document.querySelectorAll("#marco-vista-lado .tirador-previa").length,
     log: !!document.getElementById("vista-log-lista"),
-    canvas: !!document.getElementById("vista-layout-canvas"),
+    canvas: !!document.getElementById("vista-previa"),
   };
   document.querySelector('.pestana-vista[data-vista="crear"]').click();
   r.vueltaInicio = document.getElementById("crear").classList.contains("activa");
@@ -550,7 +550,6 @@ const conductor = `(async () => {
     await new Promise((ok) => setTimeout(ok, 1500));
     // Pantalla → Emulador
     document.querySelector('.pestana-vista[data-vista="vista"]').click();
-    document.getElementById("vista-modo-emulador").click();
     await new Promise((ok) => setTimeout(ok, 900));
     const canvasVista = document.getElementById("vista-previa");
     r.canvasToastAntes = canvasVista ? [canvasVista.width, canvasVista.height] : null;
@@ -1477,11 +1476,11 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "la vista previa no abre su sección: " + JSON.stringify(v));
     comprueba(/[Cc]ompila/.test(String(v.avisoPrevia)),
       "sin apk, la vista previa no pide compilar: " + JSON.stringify(v.avisoPrevia));
-    // la vista Pantalla tiene las mismas dos lecturas y la misma consola que la vista dividida,
+    // la vista Pantalla tiene solo el emulador y la misma consola que la vista dividida,
     // con sus ocho tiradores para redimensionar
-    comprueba(v.pantalla && v.pantalla.modos.join(",") === "Vista previa,Emulador" &&
+    comprueba(v.pantalla && v.pantalla.soloEmulador === true &&
       v.pantalla.tiradores === 8 && v.pantalla.log === true && v.pantalla.canvas === true,
-      "la vista Pantalla no trae los dos modos, la consola y sus tiradores: " + JSON.stringify(v.pantalla));
+      "la vista Pantalla no trae solo el emulador, la consola y sus tiradores: " + JSON.stringify(v.pantalla));
     comprueba(v.vueltaInicio, "no se pudo volver a Inicio");
     // la vista dividida: el separador es un separador de verdad, se mueve con el teclado, se
     // recuerda, y el panel alterna entre XML y render sin perder el editor

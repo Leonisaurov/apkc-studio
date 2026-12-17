@@ -40,7 +40,7 @@ for(const touch of [false,true]){
 
   const vista=p.locator('button[data-vista="vista"]:visible').first();
   await act(vista);
-  await act('#vista-modo-emulador');
+  assert.equal(await p.locator('#vista-modo-emulador, #vista-layout-canvas, #vista-seleccionar-en-emulador').count(),0);
   await p.evaluate(async()=>{window.__testModelo=(await import('./vista-previa.js')).modeloActual;});
   await p.evaluate(async()=>{
     window.__testPanel=(await import('./pestana.js')).PREVIA_PANEL;

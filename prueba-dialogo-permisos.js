@@ -231,7 +231,6 @@ const sembrado = await evaluar(`
   // La decisión se toma con el teléfono a la vista: el canvas de vista-previa es el que repinta
   // el intérprete, y las capturas deben mostrar la pantalla de la app, no la página de Inicio.
   document.querySelector("[data-vista='vista']").click();
-  document.getElementById("vista-modo-emulador").click();
   window.__dialogoArgv = [];
   const plantilla = ${JSON.stringify(PLANTILLA)};
   window.__dialogoModelo = (concedido) => {

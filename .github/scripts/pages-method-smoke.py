@@ -160,7 +160,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
         # own Studio build launch. Opening the menu cannot grant provenance.
         page.evaluate("""async () => {
           [...document.querySelectorAll('button[data-vista="vista"]')].find(b=>b.getClientRects().length).click();
-          document.querySelector('#vista-modo-emulador').click();
+          if (document.querySelector('#vista-modo-emulador, #vista-layout-canvas')) throw Error('La vista Emulador conserva el selector de diseño');
           const bytes = await hospedador.bytes('/sdk/ultimo.apk'), dataTransfer = new DataTransfer();
           dataTransfer.items.add(new File([bytes], 'copia.apk', {type:'application/vnd.android.package-archive'}));
           document.querySelector('#vista-previa').dispatchEvent(new DragEvent('drop', {bubbles:true,cancelable:true,dataTransfer}));

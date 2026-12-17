@@ -17,7 +17,7 @@ for(const touch of [false,true]){
   await p.waitForFunction(()=>/proyecto creado/i.test(document.querySelector('#estado-crear').textContent));
   const vista=p.locator('button[data-vista="vista"]:visible').first();
   await act(vista);
-  await act('#vista-modo-emulador');
+  assert.equal(await p.locator('#vista-modo-emulador, #vista-layout-canvas, #vista-seleccionar-en-emulador').count(),0);
   const back=p.locator('#vista-atras');
   assert.equal(await back.count(),1);
   assert(await back.isDisabled(), 'must not route Back if no Activity is running');

@@ -726,10 +726,6 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                       </button>
                     </div>
-                    <div id="previa-propiedades-historial-runtime" role="group" aria-label="Historial del diseño" hidden>
-                      <button id="previa-propiedades-deshacer" class="previa-paleta-boton" type="button" disabled>Deshacer</button>
-                      <button id="previa-propiedades-rehacer" class="previa-paleta-boton" type="button" disabled>Rehacer</button>
-                    </div>
                     <div id="previa-propiedades-campos" class="previa-propiedades-campos"></div>
                     <p id="previa-propiedades-vacio" class="nota">Clic en un elemento del dibujo —o en el hueco
                       del layout— para editar sus propiedades.</p>
@@ -812,8 +808,6 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
                     <span class="texto-boton">Atrás</span>
                   </button>
-                  <button id="previa-seleccionar-en-emulador" class="previa-control" type="button"
-                          aria-pressed="false">Seleccionar vista</button>
                   <button id="previa-reiniciar" class="previa-control" type="button"
                           title="Reiniciar el emulador desde onCreate" aria-label="Reiniciar el emulador desde onCreate">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
@@ -856,7 +850,6 @@
                     <span class="texto-boton">Salir</span>
                   </button>
                 </div>
-                <p id="previa-seleccion-runtime-estado" class="previa-estado" role="status" hidden></p>
                 <p id="previa-render-estado" class="previa-estado previa-estado-oculto" role="status" aria-live="polite">Compila el
                   proyecto para ver aquí la pantalla del emulador.</p>
                 <div class="previa-marco previa-marco-lateral">
@@ -1216,11 +1209,7 @@
         <section id="vista" class="vista vista-previa">
           <div class="previa-cab">
             <h1>Pantalla de la app</h1>
-            <p class="sub">La misma pantalla que la vista dividida del editor, a página completa:
-              <strong>Vista previa</strong> dibuja el <code>res/layout</code> del editor sin compilar y
-              <strong>Emulador</strong> pinta el modelo de <code>apkc preview</code> con lo que ejecutó
-              la app. Es una aproximación declarada y de solo lectura: el layout no se arrastra ni se
-              edita, aunque sobre el emulador se puede soltar un <code>.apk</code> para abrirlo.</p>
+            <p class="sub">Ejecuta y prueba la aplicación Android. Para diseñar el layout, vuelve al Editor.</p>
             <button id="modo-telefono" class="previa-control telefono-entrar" type="button"
                     title="Abrir el emulador a pantalla completa, como un teléfono"
                     aria-label="Abrir el emulador en modo teléfono">
@@ -1228,24 +1217,9 @@
               <span class="texto-boton">Modo teléfono</span>
             </button>
           </div>
-          <div class="previa-modos previa-modos-vista" role="tablist" aria-label="Contenido de la pantalla">
-            <button id="vista-modo-previa" class="previa-modo activo" type="button" role="tab"
-                    aria-selected="true" aria-controls="vista-layout">Vista previa</button>
-            <button id="vista-modo-emulador" class="previa-modo" type="button" role="tab"
-                    aria-selected="false" aria-controls="vista-emulador">Emulador</button>
-          </div>
           <div id="vista-cuerpo" class="previa-cuerpo-vista">
             <div class="previa-zona-vista">
-              <div id="vista-layout" class="previa-modo-vista" role="tabpanel" aria-labelledby="vista-modo-previa">
-                <div class="previa-marco previa-marco-vista">
-                  <canvas id="vista-layout-canvas" class="previa-canvas previa-canvas-vista" width="360" height="640"
-                          role="img" aria-label="Dibujo del layout del editor, sin compilar"></canvas>
-                </div>
-                <p id="vista-layout-estado" class="previa-estado" role="status" aria-live="polite">Abre un
-                  res/layout/*.xml en el editor para verlo dibujado aquí, sin compilar.</p>
-              </div>
-              <div id="vista-emulador" class="previa-modo-vista" role="tabpanel"
-                   aria-labelledby="vista-modo-emulador" hidden>
+              <div id="vista-emulador" class="previa-modo-vista" role="region" aria-label="Emulador Android">
                 <div id="vista-emulador-controles" class="previa-controles" role="toolbar"
                      aria-label="Controles del emulador">
                   <button id="vista-energia" class="previa-control" type="button"
@@ -1258,8 +1232,6 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
                     <span class="texto-boton">Atrás</span>
                   </button>
-                  <button id="vista-seleccionar-en-emulador" class="previa-control" type="button"
-                          aria-pressed="false">Seleccionar vista</button>
                   <button id="vista-reiniciar" class="previa-control" type="button"
                           title="Reiniciar el emulador desde onCreate" aria-label="Reiniciar el emulador desde onCreate">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
@@ -1317,7 +1289,6 @@
                   <div id="previa-compartida-montaje"></div>
                   <p id="previa-compartida-carga" role="status"></p>
                 </details>
-                <p id="vista-seleccion-runtime-estado" class="previa-estado" role="status" hidden></p>
                 <p id="vista-red-estado" class="nota" role="status" aria-live="polite"></p>
                 <div class="previa-marco previa-marco-vista" data-modulo="previa">
                   <!-- A diferencia del marco del editor, aquí no hay `.tirador-previa`: estos ocho
