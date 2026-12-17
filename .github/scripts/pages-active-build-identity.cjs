@@ -1,7 +1,7 @@
 /* Opt-in local smoke: supply two synthetic APKs with the same package and different labels.
  * node .github/scripts/pages-active-build-identity.cjs SITE ORIGINAL_APK REPLACEMENT_APK [green|red] [APK_WITH_READ_PERMISSION] [build|latest]
  * The fixtures stay on disk and are passed only to localhost Chromium. */
-const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict'),path=require('node:path');
+const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict'),path=require('node:path'),{createHash}=require('node:crypto');
 const {chromium}=require('playwright');
 const [site,a,b,mode='green',permiso,source='build']=process.argv.slice(2);
 assert.ok(['build','latest'].includes(source));
@@ -26,6 +26,17 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
    const input=document.createElement('input');input.type='file';input.id='fixture';document.body.append(input);
    window.t={m,v:await import('./vista-previa.js')};
  });
+ // Check the persisted APK from the browser's OPFS, not the reader worker's
+ // cache. Probing must not refresh that worker ahead of the production guard.
+ const shaFixture=f=>createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+ const shaDisco=()=>p.evaluate(async(source)=>{
+   const root=await navigator.storage.getDirectory();
+   const dir=source==='latest'?await root.getDirectoryHandle('sdk'):
+     await (await root.getDirectoryHandle('proyecto')).getDirectoryHandle('build');
+   const file=await (await dir.getFileHandle(source==='latest'?'ultimo.apk':'app.apk')).getFile();
+   return [...new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))]
+     .map(byte=>byte.toString(16).padStart(2,'0')).join('');
+ },source);
  const write=async f=>{await p.locator('#fixture').setInputFiles(f);
   return p.evaluate(async()=>{const b=new Uint8Array(await document.getElementById('fixture').files[0].arrayBuffer());return t.m.hospedador.escribir('/proyecto/build/app.apk',b);});};
  assert.notEqual((await write(action==='permisos'?permiso:a))?.tipo,'error');
@@ -96,6 +107,9 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
  await writer.waitForFunction(()=>window.crossOriginIsolated);
  await writer.evaluate(()=>{const input=document.createElement('input');input.type='file';input.id='fixture';document.body.append(input);});
  await writer.locator('#fixture').setInputFiles(b);
+ const shaAntes=shaFixture(action==='permisos'?permiso:a), shaNuevo=shaFixture(b);
+ assert.notEqual(shaAntes,shaNuevo,'replacement fixture must contain different APK bytes');
+ assert.equal(await shaDisco(),shaAntes,'active APK must still be backed by the original fixture before replacement');
  const rival=await writer.evaluate(async(source)=>{
    const m=await import('./pestana.js');const b=new Uint8Array(await document.getElementById('fixture').files[0].arrayBuffer());
    if(source==='latest'){
@@ -108,19 +122,32 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
  },source);
  assert.notEqual(rival?.tipo,'error');
  await writer.close();
- if(source==='latest')await p.evaluate(async()=>{
-   await t.m.hospedador.refrescar('/sdk/ultimo.apk');
-   await t.m.hospedador.refrescar('/sdk/ultimo.json');
-   document.dispatchEvent(new CustomEvent('apkc:ultima-apk'));
- });
- if(action==='reiniciar') await p.locator('#vista-reiniciar').evaluate(b=>b.click());
+ await p.bringToFront();
+ assert.equal(await shaDisco(),shaNuevo,'writer must have actually replaced the APK in shared OPFS');
+ if(source==='latest')assert.equal(rival?.sha256,shaNuevo,'latest metadata must agree with the replacement bytes');
+ if(mode==='green')await p.evaluate(source=>{
+   // Guest repaint can replace the live status between Playwright polls.
+   // Capture the *exact* fresh refusal from the real production status.
+   const frase=source==='latest'?'La APK activa ya no coincide con la última copia guardada.':
+     'La APK activa ya no coincide con el build guardado.';
+   const el=document.getElementById('vista-lado-detalle');
+   window.rechazoActivo=false;
+   const observer=new MutationObserver(records=>{
+     if(![...records.flatMap(r=>[...r.addedNodes].map(n=>n.textContent)),el.textContent]
+       .some(text=>text?.startsWith(frase)))return;
+     window.rechazoActivo=true;
+     observer.disconnect();
+   });
+   observer.observe(el,{childList:true});
+ },source);
+ if(action==='reiniciar') await p.locator('#vista-reiniciar').click();
  else if(action==='permisos') await p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input').click();
  else await p.locator('#previa-idioma-app').evaluate(e=>{e.value='es-MX';e.dispatchEvent(new Event('change'));});
  await p.waitForFunction(({mode,before})=>{
   const m=t.v.modeloActual(), list=n=>n?[n,...(n.hijos||[]).flatMap(list)]:[];
   const txt=list(m?.raiz).map(n=>n.textoDinamico||n.texto).filter(Boolean);
   if(mode==='red')return !!m?.paquete && JSON.stringify(txt)!==JSON.stringify(before.txt);
-  return Array.from(document.querySelectorAll('#previa-detalle-modelo,#vista-lado-detalle,#vista-estado')).some(el=>/APK.*(?:cambi|coincide|identidad)/i.test(el.textContent));
+  return window.rechazoActivo;
  },{mode,before});
  const after=await estado(); console.log(mode,action,{before,after});
  if(mode==='green'){
