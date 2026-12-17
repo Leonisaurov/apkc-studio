@@ -193,8 +193,8 @@ los imports y no debe depender de ese puente.
 - **La barra separa consola de compilación.** El botón `#alternar-panel` se llama **Compilar** y
   abre la pestaña Compilar; la pestaña de salida se llama **Consola** y lleva el icono de terminal.
   No vuelvas a poner «Salida» ni un botón de build clásico: ese build no corre en wasm.
-- **API de compilación.** `#api-version` muestra las plataformas, pero solo API 34 está
-  habilitada. Los ocultos `#sdk-version`/`#codename` describen la compilación 34/14.
+- **API de compilación.** `#api-version` muestra las plataformas, pero solo API 34 y 35 están
+  habilitadas. Los ocultos `#sdk-version`/`#codename` describen la plataforma elegida.
   Valida la huella del JAR; no infieras la API de su nombre ni de la opción seleccionada.
 - **Varias ventanas sin pisarse.** Las escrituras pasan por `conBloqueo()` (Web Locks); la revisión
   se guarda en `localStorage` (`apkc-studio/rev/<ruta>`) y `BroadcastChannel` avisa de `guardado`,

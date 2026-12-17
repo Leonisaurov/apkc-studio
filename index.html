@@ -372,10 +372,10 @@
                 <option value="32" disabled>32 · Android 12L</option>
                 <option value="33" disabled>33 · Android 13</option>
                 <option value="34" selected>34 · Android 14</option>
-                <option value="35" disabled>35 · Android 15</option>
+                <option value="35">35 · Android 15</option>
               </select>
             </label>
-            <p class="nota" data-i18n="crear.apiAyuda">Esta versión compila con un JAR verificado de API 34. Las otras plataformas aún no están verificadas.</p>
+            <p class="nota" data-i18n="crear.apiAyuda">Esta versión compila con un JAR verificado de API 34 o 35. Las otras plataformas aún no están verificadas.</p>
             <!-- Metadatos de la única API de compilación habilitada. -->
             <input type="hidden" id="sdk-version" value="34">
             <input type="hidden" id="codename" value="14">
@@ -1149,7 +1149,7 @@
 
                 <details id="detalle-avanzado">
                   <summary>Opciones avanzadas</summary>
-                  <p class="nota">Esta versión compila con API 34. Puedes ajustar la API objetivo
+                  <p class="nota">Esta versión permite compilar con API 34 o 35. Puedes ajustar la API objetivo
                     de tu app por separado en el manifiesto.</p>
                   <label><input type="checkbox" id="v4-compilar" checked> escribir el <code>.idsig</code> (firma v4)</label>
                   <label><input type="checkbox" id="inc-compilar" checked> compilación incremental (<code>--inc</code>)</label>
@@ -1740,9 +1740,9 @@
   <p>apkc studio no distribuye ni versiona el SDK. Solo enlaza a la página oficial. Al descargarlo,
     los términos de Google se aceptan en su sitio, no aquí: este diálogo es un acuse de que lo
     entiendes, no una aceptación en nombre de Google.</p>
-  <p class="nota">Instala la plataforma de compilación API 34 con
-    <code>sdkmanager "platforms;android-34"</code> y elige
-    <code>platforms/android-34/android.jar</code> de tu SDK. También puedes elegir el
+  <p class="nota">Instala la plataforma de compilación API <span id="sdk-api-elegida">34</span> con
+    <code id="sdk-comando">sdkmanager "platforms;android-34"</code> y elige
+    <code id="sdk-ruta-local">platforms/android-34/android.jar</code> de tu SDK. También puedes elegir el
     <code>.zip</code> oficial de esa plataforma. Se verifica la huella del JAR; si tu revisión
     no coincide, usa el paquete enlazado abajo.</p>
   <label class="dialogo-check">

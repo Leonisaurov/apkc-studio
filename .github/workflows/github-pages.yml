@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-web
-          ref: f5ad8242fbd3d6aca21c083d179f314428425f8e
+          ref: 6293ffb7a592676ab36edaf68bb92be3048f1b9b
           path: web
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

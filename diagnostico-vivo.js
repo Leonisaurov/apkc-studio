@@ -338,18 +338,18 @@ import { diagnosticarXml } from "./xml-editor.js";
       // `--proyecto` es lo que hace que `R.layout.main` exista: check enlaza res/ (o usa la R.java que
       // dejó el build) y, sin él, la R no viaja en el android.jar y el diagnóstico acusaba un error
       // que la compilación nunca da. `--nombre` pone el fichero real en `archivo:línea:columna` en vez
-      // del temporal. La API va porque en la pestaña el jar está en `/sdk/android.jar` y su ruta no
-      // dice la versión del platform; son los mismos valores ocultos que lee `apkc build`.
-      const argv = ["check", "--android-jar", RUTA_JAR];
-      if (api && api.value) {
-        argv.push("--sdk-version", api.value);
-        if (codename && codename.value) argv.push("--codename", codename.value);
+      // del temporal. Usa los valores capturados juntos al solicitar esta comprobación.
+      const argv = ["check", "--android-jar", clave.jar];
+      if (clave.api) {
+        argv.push("--sdk-version", clave.api);
+        if (clave.codename) argv.push("--codename", clave.codename);
       }
       argv.push("--nombre", ruta.split("/").pop() || TEMPORAL);
       if (ruta.startsWith("/proyecto/")) argv.push("--proyecto", "/proyecto");
       argv.push(TEMPORAL);
       const r = await hospedador.ejecutar(argv);
       if (r && r.tipo === "error") throw new Error(r.error);
+      if (RUTA_JAR !== clave.jar) return;
       const dato = leerJson(r && r.consola);
       if (!dato) throw new Error("apkc check no devolvió JSON");
       if (!vigente(mio, texto, ruta)) return;

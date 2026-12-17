@@ -916,12 +916,12 @@ for (const m of html.matchAll(/<input[^>]*name="([^"]+)"/g))
 const inicio = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>"));
 for (const id of ["api-version", "sdk-version", "codename"])
   if (!inicio.includes(`id="${id}"`)) mal(`#${id} no está en el formulario de Inicio`);
-for (const api of [27, 28, 29, 30, 31, 32, 33, 35])
+for (const api of [27, 28, 29, 30, 31, 32, 33])
   if (!inicio.includes(`<option value="${api}" disabled>`)) mal(`API ${api} todavía no verificada`);
-if (!inicio.includes('<option value="34" selected>') ||
+if (!inicio.includes('<option value="34" selected>') || !inicio.includes('<option value="35">') ||
     !pestana.includes('selectorApi.addEventListener("change", fijarPlataformaVerificada)') ||
-    !pestana.includes('if (ficha?.api !== API_COMPILACION) throw new Error(API_NO_VERIFICADA)'))
-  mal("el selector o la importación no exigen el SDK API 34 verificado");
+    !pestana.includes('if (ficha?.api !== p.api)'))
+  mal("el selector o la importación no exigen el SDK de la API elegida");
 if (!/"crear\.api"/.test(fs.readFileSync(path.join(__dirname, "idioma.js"), "utf8"))) {
   mal("la etiqueta de la API visible en Inicio no está traducida");
 }
@@ -5950,7 +5950,7 @@ public final class R {
     const fuenteAuto = fs.readFileSync(path.join(__dirname, "autocompletado.js"), "utf8");
     const fuenteRecursos = fs.readFileSync(path.join(__dirname, "recursos-proyecto.js"), "utf8");
     if (!/if \(jar\) return jar;/.test(fuenteAuto)) mal("el índice del jar no se reutiliza entre pulsaciones");
-    if (!/if \(metodosVistos\.has\(entrada\.local\)\) return/.test(fuenteAuto)) {
+    if (!/if \(metodosVistos\.has\(clave\)\) return/.test(fuenteAuto)) {
       mal("los métodos de una clase se vuelven a leer en cada pulsación");
     }
     if (/hospedador\.ejecutar|["']check["']/.test(fuenteAuto)) {
@@ -8020,13 +8020,13 @@ public final class R {
     const jarElegido = entreFuente(pestana, "async function usarJarElegido(", "function actualizarEstadoSdk(");
     const jarVerificado = entreFuente(pestana, "async function guardarJarVerificado(", "const JAR_SDK");
     for (const [que, cuerpo] of [["ponerJarDeUrl", jarUrl], ["usarJarElegido", jarElegido]]) {
-      if (!/await guardarJarVerificado\(/.test(cuerpo) || /hospedador\.escribir\(RUTA_JAR/.test(cuerpo)) {
+      if (!/await guardarJarVerificado\(/.test(cuerpo) || /hospedador\.escribir\(p\.ruta/.test(cuerpo)) {
         mal(que + " no delega la persistencia a la comprobación de huella");
       }
     }
-    if (!/conBloqueo\(\(\) => hospedador\.escribir\(RUTA_JAR/.test(jarVerificado) ||
-        jarVerificado.indexOf("throw new Error(API_NO_VERIFICADA)") > jarVerificado.indexOf("hospedador.escribir(RUTA_JAR") ||
-        !jarVerificado.includes("throw new Error(API_NO_VERIFICADA)")) {
+    if (!/conBloqueo\(\(\) => hospedador\.escribir\(p\.ruta/.test(jarVerificado) ||
+        jarVerificado.indexOf("if (ficha?.api !== p.api)") > jarVerificado.indexOf("hospedador.escribir(p.ruta") ||
+        !jarVerificado.includes("if (ficha?.api !== p.api)")) {
       mal("guardarJarVerificado debe exigir la huella antes de escribir RUTA_JAR bajo bloqueo");
     }
 

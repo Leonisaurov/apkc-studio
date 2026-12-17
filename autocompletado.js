@@ -78,6 +78,7 @@ export async function inflarConTope(bytes, tope, nombre) {
 
   const MAXIMO = 50;
 
+  let jarRuta = null;
   let jar = null;               // { clases, porSimple, rutas, leidos, medida }
   let jarFallo = null;          // motivo del último fallo al leer el jar
   let jarFalloCuando = 0;       // cuándo falló: si la página trae el jar después, se reintenta
@@ -129,6 +130,11 @@ export async function inflarConTope(bytes, tope, nombre) {
   // directorio central. Los nombres de clase salen de ahí; los de método, solo de la clase que se
   // está completando y de sus superclases.
   async function cargarJar() {
+    const rutaJar = RUTA_JAR;
+    if (jarRuta !== rutaJar) {
+      jarRuta = rutaJar; jar = null; jarFallo = null;
+      metodosVistos.clear(); clasesLeidas.clear();
+    }
     if (jar) return jar;
     // Si el jar no estaba, el aviso se queda, pero no para siempre: la página lo puede traer del
     // SDK local o de un .zip, y entonces `View.` tiene que volver a funcionar sin recargar.
@@ -137,13 +143,13 @@ export async function inflarConTope(bytes, tope, nombre) {
     const t0 = performance.now();
     try {
       lecturasJar++;
-      const vacio = await hospedador.rango(RUTA_JAR, 0, 0);
+      const vacio = await hospedador.rango(rutaJar, 0, 0);
       if (!vacio || !vacio.tamano) throw new Error(sinJar());
-      const cola = await hospedador.rango(RUTA_JAR, Math.max(0, vacio.tamano - 65557), 65557);
+      const cola = await hospedador.rango(rutaJar, Math.max(0, vacio.tamano - 65557), 65557);
       const fin = buscarFinDirectorio(cola.bytes);
       if (!fin) throw new Error("el directorio central del android.jar no se entiende");
       if (fin.zip64) throw new Error("el android.jar es un zip64 y este lector no lo parte");
-      const directorio = await hospedador.rango(RUTA_JAR, fin.inicioDirectorio, fin.tamanoDirectorio);
+      const directorio = await hospedador.rango(rutaJar, fin.inicioDirectorio, fin.tamanoDirectorio);
       // el offset local de cada entrada es relativo al principio del fichero: sin pasarle el
       // inicio del directorio, `metodosDe` leería la cabecera local en un sitio equivocado y
       // `View.` salía con cero métodos (los nombres de clase sí se leían: van en el nombre)
@@ -154,7 +160,7 @@ export async function inflarConTope(bytes, tope, nombre) {
       for (const c of clases) {
         // la entrada del zip, con su ruta punteada: el lector de métodos necesita `local`,
         // `comprimido` y `metodo`, que viven en la entrada y no en el nombre de la clase
-        const entrada = Object.assign({}, c.entrada, { ruta: c.ruta });
+        const entrada = Object.assign({}, c.entrada, { ruta: c.ruta, rutaJar });
         if (!porSimple.has(c.simple)) porSimple.set(c.simple, []);
         porSimple.get(c.simple).push(entrada);
         rutas.set(c.ruta, entrada);
@@ -162,6 +168,7 @@ export async function inflarConTope(bytes, tope, nombre) {
       const preferidas = new Map([...porSimple].map(([simple, lista]) => [simple,
         lista.slice().sort((a, b) => prioridadDeClase(a.ruta) - prioridadDeClase(b.ruta) ||
           a.ruta.localeCompare(b.ruta))[0]]));
+      if (RUTA_JAR !== rutaJar) throw new Error(sinJar());
       jar = {
         clases: preferidas, porSimple, rutas, leidos,
         medida: {
@@ -171,6 +178,7 @@ export async function inflarConTope(bytes, tope, nombre) {
       };
       return jar;
     } catch (e) {
+      if (RUTA_JAR !== rutaJar) throw e;
       jarFallo = (e && e.message) || String(e);
       jarFalloCuando = Date.now();
       throw e;
@@ -181,17 +189,18 @@ export async function inflarConTope(bytes, tope, nombre) {
   // por el offset de la entrada del zip, no por el prefijo tecleado.
   async function leerClase(entrada) {
     if (!entrada || !Number.isFinite(entrada.local)) return null;
-    if (clasesLeidas.has(entrada.local)) return clasesLeidas.get(entrada.local);
+    const clave = entrada.rutaJar + ":" + entrada.local;
+    if (clasesLeidas.has(clave)) return clasesLeidas.get(clave);
     lecturasMetodos++;
-    const cabecera = await hospedador.rango(RUTA_JAR, entrada.local, 30);
+    const cabecera = await hospedador.rango(entrada.rutaJar, entrada.local, 30);
     const desde = offsetDeDatosLocales(cabecera.bytes);
-    if (desde < 0) { clasesLeidas.set(entrada.local, null); return null; }
-    const datos = await hospedador.rango(RUTA_JAR, entrada.local + desde, entrada.comprimido);
+    if (desde < 0) { clasesLeidas.set(clave, null); return null; }
+    const datos = await hospedador.rango(entrada.rutaJar, entrada.local + desde, entrada.comprimido);
     const bytes = entrada.metodo === 8
       ? await inflarConTope(datos.bytes, MAX_CLASE, entrada.ruta || "sin ruta")
       : datos.bytes;
     const info = bytes ? infoDeClase(bytes) : null;
-    clasesLeidas.set(entrada.local, info);
+    clasesLeidas.set(clave, info);
     return info;
   }
 
@@ -201,7 +210,8 @@ export async function inflarConTope(bytes, tope, nombre) {
   // 1,69 y una cadena máxima de 6; cada clase se infla una vez y se reutiliza en la caché.
   async function metodosDe(entrada, indice) {
     if (!entrada || !Number.isFinite(entrada.local)) return [];
-    if (metodosVistos.has(entrada.local)) return metodosVistos.get(entrada.local);
+    const clave = entrada.rutaJar + ":" + entrada.local;
+    if (metodosVistos.has(clave)) return metodosVistos.get(clave);
     const vistos = new Set();
     const recorridas = new Set();
     const lista = [];
@@ -224,7 +234,7 @@ export async function inflarConTope(bytes, tope, nombre) {
       const simple = info.superclase.slice(info.superclase.lastIndexOf(".") + 1);
       actual = indice.rutas.get(info.superclase) || indice.clases.get(simple) || null;
     }
-    metodosVistos.set(entrada.local, lista);
+    metodosVistos.set(clave, lista);
     return lista;
   }
 

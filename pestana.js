@@ -3231,20 +3231,49 @@ async function ofrecerDescarga(ruta, ancla) {
 }
 
 // --- el build sin procesos: recursos, Java, dex y firma, en este mismo binario ------------
-const RUTA_JAR = "/sdk/android.jar";
+let RUTA_JAR = "/sdk/android.jar";
 const RUTA_KEYSTORE = "/sdk/release.keystore";
 const RUTA_VIEJO = "/keystore-viejo";
 const RUTA_LINAJE = "/lineage.bin";
 
-// No dejes que una preferencia antigua elija una API aún no verificada.
-const API_COMPILACION = 34;
-function fijarPlataformaVerificada() {
+// Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
+const PLATAFORMAS_SDK = {
+  "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
+  "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
+};
+const PREF_SDK = "apkc-studio/sdk-verificado";
+let plataformaSdk = PLATAFORMAS_SDK["34"];
+function fijarPlataformaVerificada(evento) {
   const selector = document.getElementById("api-version");
-  if (selector) selector.value = String(API_COMPILACION);
+  let elegida = selector?.value;
+  if (!evento) { try { elegida = localStorage.getItem(PREF_SDK) || elegida; } catch {} }
+  plataformaSdk = Object.hasOwn(PLATAFORMAS_SDK, elegida) ? PLATAFORMAS_SDK[elegida] : PLATAFORMAS_SDK["34"];
+  const { api, codename, ruta, paquete } = plataformaSdk;
+  if (selector) selector.value = String(api);
+  RUTA_JAR = ruta;
+  if (evento) {
+    try { localStorage.setItem(PREF_SDK, String(api)); } catch {}
+    const entrada = document.getElementById("android-jar");
+    if (entrada) entrada.value = "";
+  }
+  for (const [id, texto] of [["sdk-api-elegida", api], ["sdk-comando", 'sdkmanager "platforms;android-' + api + '"'],
+    ["sdk-ruta-local", "platforms/android-" + api + "/android.jar"]]) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = texto;
+  }
+  const enlace = document.getElementById("sdk-descarga");
+  if (enlace) {
+    enlace.href = "https://dl.google.com/android/repository/" + paquete;
+    enlace.textContent = "Paquete verificado: Google API " + api + " (ZIP)";
+  }
   const version = document.getElementById("sdk-version");
-  const codename = document.getElementById("codename");
-  if (version) version.value = String(API_COMPILACION);
-  if (codename) codename.value = "14";
+  const nombre = document.getElementById("codename");
+  if (version) version.value = String(api);
+  if (nombre) nombre.value = codename;
+  if (evento) {
+    consultarJarDelSdk();
+    decirEstadoJar();
+  }
 }
 
 // Google repository2-1.xml fija platform-34-ext7_r03.zip (63180081 bytes,
@@ -3252,6 +3281,8 @@ function fijarPlataformaVerificada() {
 // AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
 // el stub no implica que contenga toda la API, ni distribuye su binario.
 const JARS_VERIFICADOS = [
+  { api: 35, origen: "SDK de Google", bytes: 27092450,
+    sha256: "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b" },
   { api: 34, origen: "SDK de Google", bytes: 26361808,
     sha256: "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad" },
   { api: 34, origen: "stub AOSP parcial (usa el SDK de Google para Lienzo o Chat Bluetooth)", bytes: 3003638,
@@ -3266,15 +3297,20 @@ async function identificarJar(bytes) {
     return candidatos.find(j => j.sha256 === hex) || null;
   } catch { return null; }
 }
-const API_NO_VERIFICADA = "No se pudo verificar la API del JAR. Elige el paquete Google de API 34 indicado.";
-let importacionSinVerificar = false;
-async function guardarJarVerificado(jar) {
+function apiNoVerificada(p) {
+  return "No se pudo verificar la API del JAR. Elige el paquete Google de API " + p.api + " indicado.";
+}
+const sdkAnteriorNoVerificado = new Set();
+let serieEstadoSdk = 0;
+async function guardarJarVerificado(jar, p = plataformaSdk) {
   const ficha = await identificarJar(jar);
-  if (ficha?.api !== API_COMPILACION) throw new Error(API_NO_VERIFICADA);
-  // Alias histórico del enlazador y autocompletado, solo para API verificada.
-  const r = await conBloqueo(() => hospedador.escribir(RUTA_JAR, jar));
+  if (ficha?.api !== p.api) {
+    throw new Error(ficha ? "El JAR es de API " + ficha.api +
+      "; selecciona el SDK de API " + p.api + " para este proyecto." : apiNoVerificada(p));
+  }
+  const r = await conBloqueo(() => hospedador.escribir(p.ruta, jar));
   if (r?.tipo === "error") throw new Error(r.error);
-  await decirEstadoJar();
+  if (plataformaSdk === p) await decirEstadoJar(p);
   return ficha;
 }
 
@@ -3621,7 +3657,7 @@ async function extraerJarDeZip(datos) {
   return null;
 }
 
-async function ponerJarDeUrl(url, sha256Esperado) {
+async function ponerJarDeUrl(url, sha256Esperado, p = plataformaSdk) {
   // la ruta del servidor local, no de un CDN: la página solo habla con su propio origen, y eso es
   // lo que comprueba la prueba de la pestaña contando las peticiones
   return conCarga("Descargando android.jar…", async () => {
@@ -3643,7 +3679,7 @@ async function ponerJarDeUrl(url, sha256Esperado) {
           suma + " ≠ " + sha256Esperado + ")");
       }
     }
-    await guardarJarVerificado(datos);
+    await guardarJarVerificado(datos, p);
     return datos.length;
   });
 }
@@ -3651,9 +3687,9 @@ async function ponerJarDeUrl(url, sha256Esperado) {
 // El servidor sirve el jar AOSP publicado (/android-stub-34.jar) o, si no está, el android.jar del
 // SDK local (/android-jar); la pestaña lo pide a su propio origen en los dos casos. La licencia de
 // la SDK no permite versionarla, pero sí leerla de una instalación oficial ya presente.
-async function traerJarDelSdk(silencioso) {
+async function traerJarDelSdk(silencioso, p = plataformaSdk) {
   try {
-    const n = await ponerJarDeUrl("." + (JAR_SDK.url || "/android-jar"), JAR_SDK.sha256 || "");
+    const n = await ponerJarDeUrl("." + (JAR_SDK.url || "/android-jar"), JAR_SDK.sha256 || "", p);
     nota(JAR_SDK.origen === "AOSP"
       ? "android.jar AOSP " + JAR_SDK.tag + " guardado en OPFS (" + n + " bytes)"
       : "android.jar del SDK local guardado en OPFS (" + n + " bytes)");
@@ -3670,10 +3706,10 @@ async function traerJarDelSdk(silencioso) {
 
 // Pinta si el servidor ve el jar AOSP publicado o un SDK local, sin bajar el jar entero: es un JSON
 // pequeño y deja claro si el botón «Traer del SDK local» va a poder hacer algo.
-async function consultarJarDelSdk() {
+async function consultarJarDelSdk(p = plataformaSdk) {
   const aviso = document.getElementById("estado-jar-sdk");
   const boton = document.getElementById("traer-android-jar");
-  const sinSdk = "sin servidor local de SDK: elige el .jar/.zip oficial de API 34";
+  const sinSdk = "sin servidor local de SDK: elige el .jar/.zip oficial de API " + p.api;
   if (!aviso) return;
   try {
     // F4: primero el jar AOSP del propio origen. Su JSON trae versión y SHA-256; si el sitio no lo
@@ -3681,8 +3717,9 @@ async function consultarJarDelSdk() {
     let conStub = false;
     try {
       const respuesta = await fetch("./android-stub.json");
-      if (respuesta.ok) {
+      if (respuesta.ok && p.api === 34) {
         const info = await respuesta.json();
+        if (plataformaSdk !== p) return;
         JAR_SDK.disponible = true;
         JAR_SDK.version = info.version || null;
         JAR_SDK.bytes = info.bytes || 0;
@@ -3703,6 +3740,7 @@ async function consultarJarDelSdk() {
       const respuesta = await fetch("./android-jar-info");
       if (!respuesta.ok) throw new Error("HTTP " + respuesta.status);
       const info = await respuesta.json();
+      if (plataformaSdk !== p) return;
       JAR_SDK.disponible = !!info.disponible;
       JAR_SDK.version = info.version || null;
       JAR_SDK.bytes = info.bytes || 0;
@@ -3711,26 +3749,31 @@ async function consultarJarDelSdk() {
         : sinSdk;
     }
   } catch (e) {
+    if (plataformaSdk !== p) return;
     JAR_SDK.disponible = false;
     JAR_SDK.sha256 = "";
     JAR_SDK.url = "/android-jar";
     aviso.textContent = sinSdk;
   } finally {
-    JAR_SDK.consultado = true;
-    if (boton) boton.hidden = !JAR_SDK.disponible;
+    if (plataformaSdk === p) JAR_SDK.consultado = true;
+    if (boton) boton.hidden = !sdkServidorCoincide(plataformaSdk);
     const usar = document.getElementById("sdk-usar-servidor");
-    if (usar) usar.hidden = !JAR_SDK.disponible;
+    if (usar) usar.hidden = !sdkServidorCoincide(plataformaSdk);
   }
 }
 
-async function usarJarElegido() {
+function sdkServidorCoincide(p) {
+  return JAR_SDK.disponible && Number(JAR_SDK.version) === p.api;
+}
+
+async function usarJarElegido(p = plataformaSdk) {
   const entrada = document.getElementById("android-jar");
   if (!entrada.files.length) { nota("elige el android.jar o el .zip oficial primero"); return false; }
   const archivo = entrada.files[0];
   return conCarga("Leyendo " + archivo.name + "…", async () => {
     const datos = new Uint8Array(await archivo.arrayBuffer());
     const jar = await jarDeSeleccion(datos);
-    const ficha = await guardarJarVerificado(jar);
+    const ficha = await guardarJarVerificado(jar, p);
     nota("JAR de API " + ficha.api + " verificado · " + ficha.origen + " guardado en esta pestaña; no se subió");
     return true;
   });
@@ -3754,50 +3797,54 @@ function actualizarEstadoSdk(tiene, bytes) {
   }
 }
 
-async function decirEstadoJar() {
-  importacionSinVerificar = false;
+async function decirEstadoJar(p = plataformaSdk) {
+  const serie = ++serieEstadoSdk;
   const aviso = document.getElementById("estado-jar");
-  if (!aviso) return false;
+  const pintar = (tiene, texto, bytes) => {
+    if (!aviso || plataformaSdk !== p || serie !== serieEstadoSdk) return;
+    actualizarEstadoSdk(tiene, bytes);
+    aviso.textContent = texto;
+  };
   try {
-    const r = await hospedador.leer(RUTA_JAR);
+    const r = await hospedador.leer(p.ruta);
     if (r.bytes) {
       const ficha = await identificarJar(r.bytes);
-      if (ficha?.api !== API_COMPILACION) {
-        importacionSinVerificar = true;
-        actualizarEstadoSdk(false);
-        aviso.textContent = API_NO_VERIFICADA + " El archivo anterior no se borró.";
+      const verificado = ficha?.api === p.api;
+      if (serie === serieEstadoSdk) {
+        if (verificado) sdkAnteriorNoVerificado.delete(p.api);
+        else sdkAnteriorNoVerificado.add(p.api);
+      }
+      if (!verificado) {
+        pintar(false, apiNoVerificada(p) + " El archivo anterior no se borró.");
         return false;
       }
-      actualizarEstadoSdk(true, r.bytes.length);
-      aviso.textContent = "API " + ficha.api + " verificada por huella · " + ficha.origen +
-        " (" + r.bytes.length + " bytes en esta pestaña)";
+      pintar(true, "API " + ficha.api + " verificada por huella · " + ficha.origen +
+        " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);
       return true;
     }
+    if (serie === serieEstadoSdk) sdkAnteriorNoVerificado.delete(p.api);
+    pintar(false, "sin android.jar de API " + p.api + " en esta pestaña todavía");
   } catch (e) {
-    actualizarEstadoSdk(false);
-    aviso.textContent = "no se puede leer OPFS en este contexto: " + (e && e.message ? e.message : e);
-    return false;
+    pintar(false, "no se puede leer OPFS en este contexto: " + (e && e.message ? e.message : e));
+    sdkAnteriorNoVerificado.add(p.api);
   }
-  actualizarEstadoSdk(false);
-  aviso.textContent = "sin android.jar en esta pestaña todavía";
   return false;
 }
 
-async function asegurarJarDelProyecto() {
-  if (await decirEstadoJar()) return true;
-  // Un JAR antiguo desconocido no se reemplaza automáticamente desde el servidor.
-  if (importacionSinVerificar) { nota(API_NO_VERIFICADA); return false; }
+async function asegurarJarDelProyecto(p) {
+  if (await decirEstadoJar(p)) return true;
+  if (plataformaSdk !== p) return false;
+  if (sdkAnteriorNoVerificado.has(p.api)) { nota(apiNoVerificada(p)); return false; }
   const entrada = document.getElementById("android-jar");
-  // si la persona ya eligió un fichero, ese manda; si no, solo se prueba el SDK local cuando
-  // el servidor ha dicho que existe (en una página estática ese endpoint no está)
   if (entrada && entrada.files.length) {
-    if (await usarJarElegido()) return true;
-    nota("no se pudo leer el android.jar elegido");
+    try {
+      if (await usarJarElegido(p)) return true;
+    } catch (e) { nota(e.message); }
     return false;
   }
-  if (!JAR_SDK.consultado) await consultarJarDelSdk();
-  if (JAR_SDK.disponible && await traerJarDelSdk(true)) return true;
-  nota("hace falta el android.jar: acepta los términos, descarga el paquete oficial y elige el .zip o el .jar en Compilar");
+  if (!JAR_SDK.consultado) await consultarJarDelSdk(p);
+  if (sdkServidorCoincide(p) && await traerJarDelSdk(true, p)) return true;
+  nota("hace falta el android.jar de API " + p.api + ": elige el archivo oficial en Compilar");
   mostrarPanel("compilar");
   const detalle = document.getElementById("detalle-sdk");
   if (detalle) detalle.open = true;
@@ -4003,14 +4050,13 @@ async function intercambiarTrasCompilar() {
 // (docs/plan-incremental-web.md). El checkbox `#inc-compilar` permite desactivarlo, y
 // `opciones.incremental` manda siempre para que la prueba pueda pedir un build completo sin
 // tener que tocar la casilla.
-async function compilarCon(k, tipo, opciones = {}) {
+async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
   try {
     const v4 = document.getElementById("v4-compilar").checked;
-    const version = (document.getElementById("sdk-version").value || "34").trim();
-    const codename = (document.getElementById("codename").value || "14").trim();
+    const { api, codename, ruta } = p;
     const casillaInc = document.getElementById("inc-compilar");
     const inc = opciones.incremental === undefined
       ? (casillaInc ? casillaInc.checked : true)
@@ -4025,7 +4071,7 @@ async function compilarCon(k, tipo, opciones = {}) {
     const argv = ["build"];
     if (inc) argv.push("--inc");
     argv.push("--linker", "go", "--compiler", "go",
-      "--android-jar", RUTA_JAR, "--sdk-version", version, "--codename", codename,
+      "--android-jar", ruta, "--sdk-version", String(api), "--codename", codename,
       "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
       "--v4=" + (v4 ? "true" : "false"));
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
@@ -4102,20 +4148,28 @@ async function previsualizarLoCompilado() {
 
 async function compilarDebug() {
   // C1: jar o clave que faltan son «no compilé», no el código del build anterior
-  if (!(await asegurarJarDelProyecto())) { noCompile(importacionSinVerificar ? API_NO_VERIFICADA : "falta el android.jar"); return null; }
+  const p = plataformaSdk;
+  if (!(await asegurarJarDelProyecto(p))) {
+    noCompile(sdkAnteriorNoVerificado.has(p.api) ? apiNoVerificada(p) : "falta el android.jar de API " + p.api);
+    return null;
+  }
   const k = await asegurarDebugKeystore();
   if (!k) { noCompile("no hay clave de depuración"); return null; }
   nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
-  return compilarCon(k, "debug");
+  return compilarCon(k, "debug", {}, p);
 }
 
 async function compilarDelTodo() {
-  if (!(await asegurarJarDelProyecto())) { noCompile(importacionSinVerificar ? API_NO_VERIFICADA : "falta el android.jar"); return null; }
+  const p = plataformaSdk;
+  if (!(await asegurarJarDelProyecto(p))) {
+    noCompile(sdkAnteriorNoVerificado.has(p.api) ? apiNoVerificada(p) : "falta el android.jar de API " + p.api);
+    return null;
+  }
   const detalle = document.getElementById("detalle-release");
   if (detalle) detalle.open = true;
   const k = await prepararKeystore(KEYSTORES.compilar);
   if (!k) { noCompile("no hay keystore de release con el que firmar"); return null; }
-  return compilarCon(k, "release");
+  return compilarCon(k, "release", {}, p);
 }
 
 // Verificar lo que se compiló aquí, con el lector de firmas del propio binario: la vuelta al apk se
@@ -4306,7 +4360,7 @@ if (typeof document !== "undefined") {
       const abrirDialogo = () => {
         entiendo.checked = false;
         reflejarAcuse();
-        if (usarServidor) usarServidor.hidden = !JAR_SDK.disponible;
+        if (usarServidor) usarServidor.hidden = !sdkServidorCoincide(plataformaSdk);
         if (typeof dialogoSdk.showModal === "function") dialogoSdk.showModal();
         else dialogoSdk.hidden = false;
         entiendo.focus();

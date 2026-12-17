@@ -6109,6 +6109,51 @@ async function conductor() {
     /^https:\/\/developer\.android\.com\/studio\/terms/.test(terminos.terminos) &&
     terminos.descarga === "https://dl.google.com/android/repository/platform-34-ext7_r03.zip", JSON.stringify(terminos));
 
+  // SDK oficiales opcionales, aportados por quien ejecuta la prueba; no se descargan ni distribuyen.
+  const zip34 = process.env.ANDROID_34_ZIP, zip35 = process.env.ANDROID_35_ZIP;
+  if (zip34 && zip35) {
+    const cambiarApi = api => evaluar(`(() => {
+      const s = document.querySelector("#api-version");
+      s.value = ${JSON.stringify(api)};
+      s.dispatchEvent(new Event("change"));
+      return [s.value, document.querySelector("#codename").value,
+        document.querySelector("#sdk-descarga").href];
+    })()`);
+    const elegirZip = async ruta => {
+      const doc = await exec("DOM.getDocument");
+      const input = await exec("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#android-jar" });
+      const puesto = await exec("DOM.setFileInputFiles", { files: [ruta], nodeId: input.result.nodeId });
+      if (puesto.error) throw new Error(JSON.stringify(puesto.error));
+    };
+    const huellas = () => evaluar(`Promise.all(["/sdk/android.jar","/sdk/android-35.jar"].map(async p => {
+      const b = await hospedador.bytes(p);
+      if (!b) return null;
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)),
+        i => i.toString(16).padStart(2, "0")).join("");
+    }))`);
+    const esperado = ["6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
+      "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b"];
+    for (const [api, nombre, zip, contrario, zipAjeno] of [
+      ["34", "14", zip34, "35", zip35], ["35", "15", zip35, "34", zip34]
+    ]) {
+      const seleccion = await cambiarApi(api);
+      comprueba("SDK " + api + " sincroniza metadatos y paquete", seleccion[0] === api &&
+        seleccion[1] === nombre && seleccion[2].includes("platform-" + api), JSON.stringify(seleccion));
+      await elegirZip(zip);
+      await evaluar("usarJarElegido()");
+      await elegirZip(zipAjeno);
+      const antes = await huellas();
+      const error = await evaluar('usarJarElegido().then(() => "", e => e.message)');
+      const despues = await huellas();
+      comprueba("SDK " + api + " rechaza el ZIP oficial de otra API sin tocar ninguno",
+        error.includes("JAR es de API " + contrario) && JSON.stringify(antes) === JSON.stringify(despues),
+        JSON.stringify({ error, antes, despues }));
+    }
+    comprueba("SDK oficiales 34 y 35 persisten en dos rutas diferentes",
+      JSON.stringify(await huellas()) === JSON.stringify(esperado), JSON.stringify(await huellas()));
+    await cambiarApi("34");
+    await evaluar('decirEstadoJar()');
+  }
   // 14. crear una clave de release en la pestaña, descargarla y marcarla como lista
   const clave = await evaluar(`(async () => {
     await hospedador.limpiar("/sdk/release.keystore");

@@ -464,13 +464,23 @@ const conductor = `(async () => {
       plantilla.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
-  // La API elegida en el formulario de Inicio fija el targetSdk del manifiesto al crear. Se baja a
-  // 33 con el mismo evento change que dispara una persona, para medir el puente visible -> ocultos.
+  // Solo 34 y 35 se han verificado. Forzar por script el valor deshabilitado 33 no debe
+  // reetiquetar el SDK; elegir después 35 sí debe llegar al proyecto y a la configuración.
   const apiVisible = document.getElementById("api-version");
-  if (apiVisible) {
-    apiVisible.value = "33";
+  const api33Bloqueada = !!apiVisible && [...apiVisible.options].some(o => o.value === "33" && o.disabled);
+  const apiHabilitadas = apiVisible ? [...apiVisible.options].filter(o => !o.disabled).map(o => o.value) : [];
+  const seleccionApi = () => [apiVisible ? apiVisible.value : "", document.getElementById("sdk-version").value,
+    document.getElementById("codename").value, sa(() => localStorage.getItem("apkc-studio/sdk-verificado"))];
+  const elegirApi = (valor) => {
+    if (!apiVisible) return "";
+    apiVisible.value = valor;
+    const intento = apiVisible.value;
     apiVisible.dispatchEvent(new Event("change", { bubbles: true }));
-  }
+    return intento;
+  };
+  const intento33 = elegirApi("33");
+  const rechazo33 = seleccionApi();
+  const intento35 = elegirApi("35");
   document.getElementById("crear-proyecto").click();
   // el aviso pasa de «creando…» al resultado: se espera, no se duerme
   await esperarTexto(() => document.getElementById("estado-crear").textContent,
@@ -480,17 +490,23 @@ const conductor = `(async () => {
   const manifiesto = String(document.getElementById("codigo").value || "");
   const lineaApi = manifiesto.split("\\n").find((l) => /targetSdkVersion/.test(l)) || "";
   r.api = {
+    api33Bloqueada, apiHabilitadas, intento33, rechazo33, intento35,
     selector: apiVisible ? apiVisible.value : "",
     ocultos: [document.getElementById("sdk-version").value,
       document.getElementById("codename").value],
-    preferencia: sa(() => localStorage.getItem("apkc-studio/api")),
+    preferencia: sa(() => localStorage.getItem("apkc-studio/sdk-verificado")),
     destino: (lineaApi.match(/android:targetSdkVersion="([^"]+)"/) || [])[1] || "",
   };
-  // se devuelve a la API por defecto antes del build: los ocultos vuelven a 34/14 aunque el
-  // manifiesto ya naciera con 33 (es lo que mide esta sonda, no un estado persistente).
-  if (apiVisible) {
-    apiVisible.value = "34";
-    apiVisible.dispatchEvent(new Event("change", { bubbles: true }));
+  // Reingresar a 34 sincroniza el selector y el SDK. Si se prueba también la compilación
+  // de Menú, se vuelve a crear con el target del SDK local, no se mezcla el manifiesto de 35.
+  elegirApi("34");
+  r.api.seleccion34 = seleccionApi();
+  if (HAY_WASM) {
+    document.querySelector('.pestana-vista[data-vista="crear"]').click();
+    const aviso = document.getElementById("estado-crear");
+    aviso.textContent = "";
+    document.getElementById("crear-proyecto").click();
+    await esperarTexto(() => aviso.textContent, (texto) => /proyecto creado/i.test(texto));
   }
 
   // La plantilla real «Menú de opciones»: compilar en wasm, abrir ⋮ Menú, pulsar «Opciones» y exigir
@@ -1854,10 +1870,13 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "un solo clic en Compilar no abre la pestaña ni deja el botón listo desde otra pestaña: " +
       JSON.stringify(cu));
     const api = v.api || {};
-    comprueba(api.selector === "33" && api.destino === "33" &&
-      Array.isArray(api.ocultos) && api.ocultos.join(",") === "33,13" &&
-      api.preferencia === "33",
-      "el selector de API no fija el manifiesto ni sincroniza los ocultos: " + JSON.stringify(api));
+    comprueba(api.api33Bloqueada && api.intento33 === "33" &&
+      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "34,35" &&
+      Array.isArray(api.rechazo33) && api.rechazo33.join(",") === "34,34,14,34" &&
+      api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&
+      Array.isArray(api.ocultos) && api.ocultos.join(",") === "35,15" &&
+      api.preferencia === "35" && Array.isArray(api.seleccion34) && api.seleccion34.join(",") === "34,34,14,34",
+      "API 33 no se rechazó o la plataforma 34/35 no coincide en selector, SDK y manifiesto: " + JSON.stringify(api));
     console.log("  clic único:", JSON.stringify(cu).slice(0, 500), "| api:", JSON.stringify(api));
     const li = v.lienzoInicial || {};
     comprueba(li.ancho === 360 && li.alto === 640 && Array.isArray(li.fondo),
