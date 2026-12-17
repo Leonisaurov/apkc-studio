@@ -7,6 +7,8 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const root = await realpath(process.argv[2]);
+const rutaAtras = process.argv.find(arg => arg.startsWith("--back-fixture="))?.slice("--back-fixture=".length);
+const apkAtras = rutaAtras ? (await readFile(rutaAtras)).toString("base64") : null;
 const perfil = await mkdtemp(path.join(tmpdir(), "studio-pages-chrome-"));
 const prefijo = "/apkc-studio/";
 const extensiones = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -113,6 +115,74 @@ try {
   assert.ok(rutas.some(r => r === prefijo + "apkc.wasm.gz" || r === prefijo + "apkc.wasm"));
   assert.deepEqual(rutas.filter(r => r !== "/ajeno/sentinela.txt" && !r.startsWith(prefijo) && r !== "/favicon.ico"), []);
   assert.deepEqual(paginas.filter(u => !u.startsWith(origen + "/") && !u.startsWith("data:")), []);
+  if (apkAtras) {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false,
+    });
+    // Same scoped Pages artifact and actual WASM. Only file selection uses a
+    // synthesized drop; the Android canvas and Back button get trusted input.
+    await esperar(() => evaluar('Boolean(window.LAUNCHER)'));
+    console.log("Studio Back: workspace ready");
+    await evaluar(`(() => {
+      document.querySelector("#plantilla").value = "contador";
+      document.querySelector("#crear-proyecto").click();
+    })()`);
+    await esperar(() => evaluar('/proyecto creado/i.test(document.querySelector("#estado-crear").textContent)'));
+    console.log("Studio Back: project created");
+    await evaluar(`(() => {
+      [...document.querySelectorAll('button[data-vista="vista"]')].find(b => b.getClientRects().length).click();
+      document.querySelector("#vista-modo-emulador").click();
+    })()`);
+    assert.equal(await evaluar('document.querySelector("#vista-atras").disabled'), true);
+    assert.equal(await evaluar('document.querySelectorAll("iframe").length'), 0);
+    await evaluar(`(async () => {
+      window.__smokeModeloAndroid = (await import("./vista-previa.js")).modeloActual;
+      window.__smokePanelAndroid = (await import("./pestana.js")).PREVIA_PANEL;
+      const bytes = Uint8Array.from(atob(${JSON.stringify(apkAtras)}), c => c.charCodeAt(0));
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([bytes], "callback.apk", {type:"application/vnd.android.package-archive"}));
+      document.querySelector("#vista-previa").dispatchEvent(new DragEvent("drop", {bubbles:true,cancelable:true,dataTransfer}));
+    })()`);
+    await esperar(() => evaluar('window.__smokeModeloAndroid()?.actividad?.endsWith("MainActivity") && !document.querySelector("#vista-atras").disabled'));
+    console.log("Studio Back: synthetic Activity started");
+    const punto = await evaluar(`(async () => {
+      const pp = await import("./previa-panel.js"), vp = await import("./vista-previa.js");
+      const c = document.querySelector("#vista-previa"); c.scrollIntoView({block:"center"});
+      const caja = c.getBoundingClientRect(), ctx = document.createElement("canvas").getContext("2d"), e = c.__espacio;
+      const base = pp.modeloParaFramebuffer(vp.modeloActual(),360,640);
+      const modelo = vp.modeloConLineas(ctx,vp.modeloConEjecucion(base),e.ancho,e.alto);
+      const r = vp.rectsEscalados(modelo,e.ancho,e.alto,null,Number(c.dataset.desplazamiento||0))
+        .find(r => r.id === "id/abrir" || r.idRef === "0x7f010000");
+      if (!r) throw Error("No se encontró el botón de la APK sintética");
+      const x = caja.left + (r.x+r.ancho/2)*caja.width/e.ancho,
+        y = caja.top + (r.y+r.alto/2+(c.__bajada||0))*caja.height/e.alto;
+      return {x,y,hit:document.elementFromPoint(x,y)?.id};
+    })()`);
+    async function clicar({x,y,hit}, id) {
+      assert.equal(hit,id);
+      await cdp("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",buttons:1,clickCount:1});
+      await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",buttons:0,clickCount:1});
+    }
+    async function pulsarAtras() {
+      const punto = await evaluar(`(() => {
+        const b = document.querySelector("#vista-atras");
+        b.scrollIntoView({block:"center"});
+        const r=b.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+        return {x,y,hit:document.elementFromPoint(x,y)?.closest("button")?.id};
+      })()`);
+      await clicar(punto,"vista-atras");
+    }
+    await clicar(punto,"vista-previa");
+    await esperar(() => evaluar('window.__smokeModeloAndroid()?.actividad?.endsWith("SegundaActivity")'));
+    const instantanea = () => evaluar('[location.href, history.length, history.state, window.__smokePanelAndroid.idSesion()]');
+    const antes = await instantanea();
+    await pulsarAtras();
+    await esperar(() => evaluar('window.__smokeModeloAndroid()?.actividad?.endsWith("SegundaActivity") && JSON.stringify(window.__smokeModeloAndroid()).includes("Android recibió Atrás")'));
+    await pulsarAtras();
+    await esperar(() => evaluar('window.__smokeModeloAndroid()?.actividad?.endsWith("MainActivity") && JSON.stringify(window.__smokeModeloAndroid()).includes("Pulsos: 1")'));
+    assert.deepEqual(await instantanea(),antes);
+    console.log("APKC_STUDIO_PAGES_SHARED_ANDROID_BACK_RUNTIME_OK");
+  }
   // The user's explicit cache-repair control must not delete neighbors.
   const ejecucion = await evaluar(`(() => {
     window.confirm = () => true;

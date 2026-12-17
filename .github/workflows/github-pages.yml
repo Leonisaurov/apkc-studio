@@ -48,8 +48,10 @@ jobs:
           node-version: "22"
       - name: Assemble static editor and WASM compiler
         run: bash studio/.github/scripts/pages-build.sh web emulator "${{ runner.temp }}/apkc-studio" emulator-ui
-      - name: Check the editor under the Pages project path
-        run: node studio/.github/scripts/pages-smoke.mjs "${{ runner.temp }}/apkc-studio" --shared-controls
+      - name: Build SDK-free Android callback fixture outside Pages artifact
+        run: bash studio/.github/scripts/pages-back-fixture.sh web "${{ runner.temp }}/studio-back-fixture"
+      - name: Check the editor and Android Back under the Pages project path
+        run: node studio/.github/scripts/pages-smoke.mjs "${{ runner.temp }}/apkc-studio" --shared-controls "--back-fixture=${{ runner.temp }}/studio-back-fixture/callback.apk"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "${{ runner.temp }}/apkc-studio"

@@ -1285,6 +1285,7 @@ export function crearPreviaPanel({
   // repetir el guion no cambie los bytes de los pasos anteriores
   let secuenciaIntercambio = 0;
   let pulsando = false;
+  const cambiosAtrasCompartido = new Set();
   // si el desplegable del menú de opciones está abierto en la interfaz. No se persiste: la app que
   // lo pinta es la que decide si hay ítems; al reiniciar o compilar vuelve a cerrarse.
   let menuDesplegado = false;
@@ -4253,7 +4254,23 @@ export function crearPreviaPanel({
       const energia = el(prefijo + "-energia");
       if (energia) energia.addEventListener("click", () => aplicarEnergia(apagado));
       const atras = el(prefijo + "-atras");
-      if (atras) atras.addEventListener("click", () => { void atrasAndroid(); });
+      if (atras && montarControlCompartido) {
+        const control = montarControlCompartido(atras.parentElement, {
+          // No navegador/global: solo la Activity del APK ya vivo en Studio.
+          state: {
+            read: () => ({ enabled: { back: !apagado && !!apkActual && sesionViva() } }),
+            subscribe: avisar => {
+              cambiosAtrasCompartido.add(avisar);
+              return () => cambiosAtrasCompartido.delete(avisar);
+            },
+          },
+          // atrasAndroid conserva la misma sesión y bloquea otra orden concurrente.
+          actions: { back: atrasAndroid },
+        }, { existing: { back: atras }, reportStatus: mensajeVistaPreviaRender });
+        window.addEventListener("pagehide", event => {
+          if (!event.persisted) control.dispose();
+        });
+      } else if (atras) atras.addEventListener("click", () => { void atrasAndroid(); });
       const reiniciar = el(prefijo + "-reiniciar");
       if (reiniciar) reiniciar.addEventListener("click", () => reiniciarEmulador());
       const ultima = el(prefijo + "-usar-ultima");
@@ -5008,6 +5025,7 @@ export function crearPreviaPanel({
   }
 
   function pintarRender(motivo) {
+    for (const avisar of cambiosAtrasCompartido) avisar();
     if (!conDocumento()) return null;
     if (apagado) cerrarCampoTexto();
     if (!apagado) ajustarPantallas();
