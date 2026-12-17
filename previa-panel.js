@@ -47,7 +47,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
-import { mountEmulatorControls as montarControlCompartido, montarVisorAndroid, montarDialogoPermisosAndroid } from "./shared-emulator.mjs";
+import { mountEmulatorControls as montarControlCompartido, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
@@ -180,11 +180,7 @@ const MENSAJE_APAGADO = "Emulador apagado. Enciéndelo para volver a ejecutar la
   "guardada, sin compilar.";
 const MENSAJE_SIN_ULTIMA = "No hay ninguna última APK guardada todavía: compila una vez y el build " +
   "dejará una copia estable para el emulador.";
-const PANTALLAS = {
-  "360x640": { ancho: 360, alto: 640 },
-  "411x823": { ancho: 411, alto: 823 },
-};
-const PANTALLA_POR_DEFECTO = { ancho: 360, alto: 640 };
+const PANTALLA_POR_DEFECTO = tamanosAndroid["360x640"];
 
 export function anchoValido(pedido, minimo, maximo) {
   return medidaValida(pedido, minimo, maximo, ANCHO_POR_DEFECTO);
@@ -1014,14 +1010,14 @@ function leerPantalla() {
     const datos = JSON.parse(crudo);
     const ancho = Number(datos && datos.ancho);
     const alto = Number(datos && datos.alto);
-    if (Number.isFinite(ancho) && Number.isFinite(alto) && ancho >= 200 && alto >= 240) {
+    if (tamanoAndroidValido(ancho, alto)) {
       return { ancho: Math.round(ancho), alto: Math.round(alto) };
     }
   } catch (e) { /* una preferencia corrupta no puede romper el arranque */ }
   return { ...PANTALLA_POR_DEFECTO };
 }
 
-function guardarPantalla() {
+function guardarPantalla(pantalla) {
   guardarClave(CLAVE_PANTALLA, JSON.stringify(pantalla));
 }
 
@@ -4028,19 +4024,11 @@ export function crearPreviaPanel({
     return ejecutarPreviewDe(RUTA_ULTIMA_APK);
   }
 
-  function presetDe(ancho, alto) {
-    for (const [clave, valor] of Object.entries(PANTALLAS)) {
-      if (valor.ancho === ancho && valor.alto === alto) return clave;
-    }
-    return "personalizado";
-  }
-
   function aplicarPantalla(datos, persistir = true) {
-    const ancho = Math.max(200, Math.min(1600, Math.round(Number(datos && datos.ancho) || PANTALLA_POR_DEFECTO.ancho)));
-    const alto = Math.max(240, Math.min(2000, Math.round(Number(datos && datos.alto) || PANTALLA_POR_DEFECTO.alto)));
+    const {ancho, alto} = tamanoAndroidValido(datos?.ancho,datos?.alto) ? datos : PANTALLA_POR_DEFECTO;
     pantalla = { ancho, alto };
-    if (persistir) guardarPantalla();
-    const preset = presetDe(ancho, alto);
+    if (persistir) guardarPantalla(pantalla);
+    const preset = presetTamanoAndroid(pantalla);
     for (const [idSelect, idPersonalizada, idAncho, idAlto] of [
       ["previa-pantalla-tamano", "previa-pantalla-personalizada", "previa-pantalla-ancho", "previa-pantalla-alto"],
       ["vista-pantalla-tamano", "vista-pantalla-personalizada", "vista-pantalla-ancho", "vista-pantalla-alto"],
@@ -4362,28 +4350,22 @@ export function crearPreviaPanel({
       const idioma = el(prefijo + "-idioma-app");
       if (idioma) idioma.addEventListener("change", () => { void cambiarLocale(idioma.value); });
       const select = el(prefijo + "-pantalla-tamano");
-      if (select) select.addEventListener("change", () => {
-        if (select.value === "personalizado") {
-          // mostrar los dos campos no cambia el lienzo ni el modelo; solo deja editar el tamaño
-          for (const pref of ["previa", "vista"]) {
-            const otro = el(pref + "-pantalla-tamano");
-            if (otro) otro.value = "personalizado";
-            const campos = el(pref + "-pantalla-personalizada");
-            if (campos) campos.hidden = false;
-          }
-          return;
-        }
-        const preset = PANTALLAS[select.value];
-        if (preset) aplicarPantalla(preset, true);
-      });
-      for (const eje of ["ancho", "alto"]) {
-        const campo = el(prefijo + "-pantalla-" + eje);
-        if (!campo) continue;
-        campo.addEventListener("change", () => {
-          const ancho = Number(el(prefijo + "-pantalla-ancho")?.value) || pantalla.ancho;
-          const alto = Number(el(prefijo + "-pantalla-alto")?.value) || pantalla.alto;
-          aplicarPantalla({ ancho, alto }, true);
+      const personalizada = el(prefijo + "-pantalla-personalizada");
+      const ancho = el(prefijo + "-pantalla-ancho"), alto = el(prefijo + "-pantalla-alto");
+      const ayuda = el(prefijo + "-pantalla-ayuda"), estado = el(prefijo + "-pantalla-estado");
+      if (select && personalizada && ancho && alto && estado) {
+        const desmontar = montarSelectorTamanoAndroid({select, personalizada, ancho, alto, ayuda, estado,
+          medida:()=>pantalla, aplicar:m=>aplicarPantalla(m,true),
+          personalizar() {
+            for (const pref of ["previa", "vista"]) {
+              const otro = el(pref + "-pantalla-tamano");
+              if (otro) otro.value = "personalizado";
+              const campos = el(pref + "-pantalla-personalizada");
+              if (campos) campos.hidden = false;
+            }
+          },
         });
+        window.addEventListener("pagehide", e=>{if (!e.persisted) desmontar();});
       }
       const salir = el(prefijo + "-salir-completa");
       if (salir) salir.addEventListener("click", () => aplicarCompleta(superficie, false));
