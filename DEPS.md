@@ -390,3 +390,20 @@ sha256sum "$out/dist/android-stub-$api.jar"
 Conserva `PROCEDENCIA.md` junto al archivo. Los avisos y licencias de
 origen están dentro del JAR. En Studio, selecciona el mismo nivel, elige
 **Obtener el android.jar**, importa el archivo y pulsa **Compilar debug**.
+
+## Actualizar el panel Android compartido
+
+APKC Emulador es la fuente del visor y de la barra de Android. Studio incluye una copia
+verificada para usarla sin conexión y para servirla desde su propio sitio, sin iframe.
+El flujo de Pages comprueba que el código local y los hashes correspondan al commit de
+Emulador fijado; no toma automáticamente cambios sin probar de una rama móvil.
+
+Desde un checkout de Studio, usa un SHA completo de Emulador ya revisado:
+
+```sh
+python3 .github/scripts/actualizar-emulador-ui.py ../apkc-emulador <sha>
+python3 .github/scripts/actualizar-emulador-ui.py ../apkc-emulador <sha> --check
+```
+
+Revisa el diff y deja que CI ejecute las pruebas de Studio antes de publicar. El script
+no actualiza el compilador, el motor fijado aparte ni los adaptadores propios de Studio.

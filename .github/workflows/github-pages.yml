@@ -39,6 +39,8 @@ jobs:
           ref: d2a63252415666b8774310a1eea29bb7d623fec4
           path: emulator-ui
           persist-credentials: false
+      - name: Verify the Studio UI matches the exact Emulator revision
+        run: python3 studio/.github/scripts/actualizar-emulador-ui.py emulator-ui "$(git -C emulator-ui rev-parse HEAD)" --check
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.24.0'
