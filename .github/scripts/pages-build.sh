@@ -48,6 +48,9 @@ if [ -n "$shared" ]; then
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
+  printf '%s  %s\n' 05ffc6650c346f08aa8db196fe09ddcf6727564832a2b61e800faf80d7814a06 "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
+  cmp "$shared_dir/vendor/vista-previa.js" "$studio/vista-previa.js"
+  cp "$shared_dir/vendor/vista-previa.js" "$scratch/dist/"
   cmp "$shared_dir/vendor/lienzo.js" "$studio/lienzo.js"
   cp "$shared_dir/vendor/lienzo.js" "$scratch/dist/"
   printf '%s  %s\n' b6099f61d66bfd36937162e01e7e819370b1cbd3dfc392f8b562dffbf101bc3d "$shared_dir/menu-app.js" | sha256sum -c -

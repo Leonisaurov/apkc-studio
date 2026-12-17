@@ -256,16 +256,36 @@ function cajaNula() {
 
 // Busca, entre las líneas de la consola del comando, la que es el modelo. apkc manda el JSON a
 // stdout (una sola línea) y la línea de cierre a stderr, así que no vale con tomar la última.
-// Devuelve null si no hay ninguna línea que sea un modelo con `raiz` y `pantalla`.
+// Devuelve null si no hay ninguna línea que sea un modelo con `raiz` y `pantalla`. La salida
+// histórica sin contractVersion es v0; v1 y v2 son contratos conocidos. Las versiones futuras se
+// rechazan hasta enseñar a Studio qué cambió, en vez de pintar campos nuevos como si fueran compatibles.
 export function modeloDeSalida(salida) {
   for (const linea of String(salida || "").split("\n")) {
     const limpia = linea.trim();
     if (!limpia.startsWith("{") || !limpia.endsWith("}")) continue;
     let modelo;
     try { modelo = JSON.parse(limpia); } catch (e) { continue; }
-    if (modelo && typeof modelo === "object" && modelo.raiz && modelo.pantalla) return modelo;
+    if (!modelo || typeof modelo !== "object") continue;
+    const version = modelo.contractVersion === undefined ? 0 : modelo.contractVersion;
+    if (!Number.isInteger(version) || (version !== 0 && version !== 1 && version !== 2)) continue;
+    if (version === 2 && !configuracionPreviewValida(modelo.configuracion)) continue;
+    if (modelo.raiz && modelo.pantalla) return modelo;
   }
   return null;
+}
+
+function configuracionPreviewValida(configuracion) {
+  if (!configuracion || typeof configuracion !== "object" ||
+      typeof configuracion.perfil !== "string" || configuracion.perfil === "" ||
+      !Number.isInteger(configuracion.densidadDpi) || configuracion.densidadDpi <= 0 ||
+      typeof configuracion.locale !== "string" || configuracion.runtime !== "modelo-apkc" ||
+      !Object.prototype.hasOwnProperty.call(configuracion, "nivelApi") ||
+      (configuracion.nivelApi !== null &&
+        (!Number.isInteger(configuracion.nivelApi) || configuracion.nivelApi <= 0))) return false;
+  const pantalla = configuracion.pantallaDp;
+  return !!pantalla && typeof pantalla === "object" &&
+    Number.isInteger(pantalla.ancho) && pantalla.ancho > 0 &&
+    Number.isInteger(pantalla.alto) && pantalla.alto > 0;
 }
 
 // El texto visible de un nodo. `texto` es el del layout; si la ejecución añadió un texto
@@ -424,14 +444,19 @@ export function ajustarTexto(ctx, texto, px, hueco, peso, familia, densidad, pis
     medido: !!inicial, recortado: false,
   };
   if (!inicial || !(hueco > 0) || inicial.ancho <= hueco) return salida;
-  // El ancho crece con el tamaño: una división da la primera aproximación y una segunda corrige
-  // el redondeo del navegador. Dos pasadas bastan y no dejan la letra más pequeña que el mínimo.
-  let candidato = Math.max(minPx, deseado * hueco / inicial.ancho);
-  let medido = medirTexto(ctx, texto, candidato, peso, familia);
-  if (medido && medido.ancho > hueco && candidato > minPx) {
-    candidato = Math.max(minPx, candidato * hueco / medido.ancho);
-    medido = medirTexto(ctx, texto, candidato, peso, familia);
+  // Chromium cuantiza las métricas de fuente. Dos divisiones proporcionales pueden
+  // quedarse en una meseta un poco más ancha que el hueco y partir un menú que sí cabe.
+  // Buscar tamaños en centésimas de px (la misma precisión usada por fillText).
+  const inferior = Math.ceil(minPx * 100), superior = Math.max(inferior, Math.floor(deseado * 100));
+  let lo = inferior, hi = superior, mejor = inferior;
+  let medido = medirTexto(ctx, texto, inferior / 100, peso, familia);
+  while (lo <= hi) {
+    const medio = Math.floor((lo + hi) / 2);
+    const m = medirTexto(ctx, texto, medio / 100, peso, familia);
+    if (m && m.ancho <= hueco) { mejor = medio; medido = m; lo = medio + 1; }
+    else hi = medio - 1;
   }
+  const candidato = mejor / 100;
   salida.px = candidato;
   salida.ancho = medido ? medido.ancho : inicial.ancho * candidato / deseado;
   salida.sube = medido ? medido.sube : inicial.sube;
@@ -510,6 +535,14 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   const minPx = Number.isFinite(opt.minPx) && opt.minPx > 0 ? opt.minPx : PX_APARATO_LEGIBLES / dpr;
   const deseado = Math.max(minPx, Number.isFinite(px) && px > 0 ? px : minPx);
   const cadena = texto === null || texto === undefined ? "" : String(texto);
+  if (cadena.includes("\n") && opt.singleLine !== true && opt.maxLines !== 1) {
+    const trozos = cadena.replace(/\n+$/, "").split("\n");
+    const partes = trozos.map(t => partirTextoEnLineas(ctx,t,deseado,hueco,peso,familia,{...opt,boton:false,maxLines:undefined}));
+    const base = partes[0];
+    const todas = partes.flatMap(m=>m.lineas);
+    const limite = Number.isFinite(opt.maxLines) && opt.maxLines > 0 ? Math.floor(opt.maxLines) : Infinity;
+    return {...base, lineas:todas.slice(0,limite), ancho:Math.max(0,...todas.map(l=>l.ancho||0)),partido:true,recortado:todas.length>limite||partes.some(m=>m.recortado)};
+  }
   const inicial = medirTexto(ctx, cadena, deseado, peso, familia);
   const interlineado = inicial && inicial.sube !== null && inicial.baja !== null
     ? inicial.sube + inicial.baja : deseado * 1.2;
@@ -536,7 +569,8 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   // Se restringe a botones para no cambiar la partida medida de los TextView del oráculo.
   if (opt.boton === true) {
     const ajustado = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr, minPx);
-    if (!ajustado.recortado) return { ...ajustado, ...comun, ancho: ajustado.ancho };
+    if (!ajustado.recortado) return { ...ajustado, ...comun, ancho: ajustado.ancho,
+      lineas: [{ texto: cadena, ancho: ajustado.ancho }] };
   }
 
   const anchoDe = (parte) => {
@@ -890,7 +924,7 @@ const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24, referencia: 64
 // `maxDesplazamiento` pueda contar la banda inferior con la MISMA regla que el pintor, sin necesitar
 // el canvas. No es una medición nueva: solo consulta el árbol que el propio JSON publica.
 function modeloConDecor(modelo) {
-  if (!modelo || !modelo.raiz) return false;
+  if (!modelo || !modelo.raiz || modelo.decorSistema === false) return false;
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
   const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
   if (!(altoPantalla > 0)) return false;
@@ -1130,20 +1164,23 @@ function ajustaCabeceraGestor(modelo) {
       ![atras, menu, titulo, filtro].every((n) => n.rect && typeof n.rect === "object")) {
     return modelo;
   }
-  const TAM_TITULO = "11.25dp";
-  const TAM_FILTRO = "9dp";
-  cabecera.rect = { ...rc, alto: 86 };
-  atras.rect = { ...atras.rect, x: 0, y: 0, ancho: 33, alto: 86 };
-  menu.rect = { ...menu.rect, x: 327, y: 0, ancho: 33, alto: 86 };
-  titulo.rect = { ...titulo.rect, x: 33, ancho: 294 };
+  // Referencia oficial fastlane 1.png (1056 px): back 150 px, menu 146 px,
+  // alto 155 px, texto título 50 px, filtro 40 px. Proporciones al ancho de 360dp.
+  const TAM_TITULO = "17dp";
+  const TAM_FILTRO = "14dp";
+  cabecera.rect = { ...rc, alto: 53 };
+  atras.rect = { ...atras.rect, x: 0, y: 0, ancho: 51, alto: 53 };
+  menu.rect = { ...menu.rect, x: 310, y: 0, ancho: 50, alto: 53 };
+  atras.tamTexto = menu.tamTexto = "25dp";
+  titulo.rect = { ...titulo.rect, x: 53, ancho: 255, alto: 25 };
   titulo.tamTexto = TAM_TITULO;
-  filtro.rect = { ...filtro.rect, x: 33, y: 42, ancho: 294, alto: 41 };
+  filtro.rect = { ...filtro.rect, x: 53, y: 25, ancho: 255, alto: 26 };
   filtro.tamTexto = TAM_FILTRO;
   const bajar = (nodo) => {
     if (!nodo || typeof nodo !== "object" || nodo === cabecera) return;
     if (nodo.rect && typeof nodo.rect === "object" &&
         aNumeroOFinito(nodo.rect.y) !== null && nodo.rect.y >= 68) {
-      nodo.rect = { ...nodo.rect, y: nodo.rect.y + 18 };
+      nodo.rect = { ...nodo.rect, y: nodo.rect.y - 15 };
     }
     for (const h of Array.isArray(nodo.hijos) ? nodo.hijos : []) bajar(h);
   };
@@ -1165,14 +1202,14 @@ function ajustaCabeceraGestor(modelo) {
   };
   const lista = buscarId(raiz, "id/menu_list");
   if (lista && lista.rect && typeof lista.rect === "object") {
-    lista.rect = { ...lista.rect, y: 90, alto: 300 };
+    lista.rect = { ...lista.rect, y: 53, alto: 180 };
   }
   const filas = ["id/menu_toggle_theme", "id/menu_toggle_hidden", "id/menu_sorter",
     "id/menu_create_new_directory", "id/menu_quick_switch"];
   filas.forEach((id, i) => {
     const fila = buscarId(raiz, id);
     if (fila && fila.rect && typeof fila.rect === "object") {
-      fila.rect = { ...fila.rect, y: 90 + 60 * i, alto: 60 };
+      fila.rect = { ...fila.rect, y: 53 + 36 * i, alto: 36 };
     }
   });
   return modelo;
@@ -1247,6 +1284,9 @@ function dialogoDeModelo(modelo, ejecucion) {
   const capa = {};
   for (const clave of ["titulo", "mensaje"]) {
     if (typeof fuente[clave] === "string" && fuente[clave] !== "") capa[clave] = fuente[clave];
+  }
+  if (Array.isArray(fuente.campos)) {
+    capa.campos = fuente.campos.filter(c=>c && typeof c.id === "string").map(c=>({id:c.id,texto:String(c.texto || ""),pista:String(c.pista || "")}));
   }
   if (Array.isArray(fuente.botones)) {
     const botones = fuente.botones.filter((b) => b && typeof b === "object").map((b) => {
@@ -1693,7 +1733,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       boton: apariencia.boton,
       // Los botones de acción de la cabecera no pintan fondo: su gris aproximado sería tinta
       // ajena en la comparación con la captura del aparato, donde solo se ve el icono.
-      fondoCabecera: botonesCabecera.has(nodo),
+      fondoCabecera: botonesCabecera.has(nodo) && !(modelo.paquete === "com.martinmimigames.simplefileexplorer" && ["id/back_button","id/menu_button"].includes(nodo.id)),
       tamanoDp: apariencia.tamanoDp,
       peso: apariencia.peso,
       mayusculas: apariencia.mayusculas,
@@ -1702,7 +1742,6 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // su contenido) y puede publicar `singleLine`/`ellipsize`/`maxLines`. El editor guarda
       // lo declarado en `atributos`. Solo se reenvía lo que el modelo dice: sin atributos
       // el pintor parte en líneas, que es el comportamiento por defecto de ART.
-      medidaHoja: nodo.medidaHoja || null,
       creceAlto: /wrap_content/i.test(String(
         nodo.alto || atributoDeTexto(nodo, "layout_height") || "")),
       creceAncho: creceEnAncho(nodo),
@@ -1716,6 +1755,10 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen,
+      medidaHoja: nodo.medidaHoja || null,
+      imagenVista: /(?:^|\.)ImageView$/.test(String(nodo.tipo || "")),
+      scaleX: Number.isFinite(nodo.scaleX) ? nodo.scaleX : 1,
+      scaleY: Number.isFinite(nodo.scaleY) ? nodo.scaleY : 1,
       // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
       // se usa en el marcador cuando el recurso no se pudo decodificar, nunca como una ruta
       nombreImagen: imagen && typeof imagen.nombre === "string" ? imagen.nombre : "",
@@ -1725,6 +1768,11 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       profundidad,
     };
     if (![escalado.x, escalado.y, escalado.ancho, escalado.alto].every(Number.isFinite)) continue;
+    if(nodo.clip){
+      const q=nodo.clip, cl={x:caja.x+q.x*caja.escala,y:caja.y+(q.y-corre)*escalaYRect,ancho:q.ancho*caja.escala,alto:q.alto*escalaYRect};
+      if(!Object.values(cl).every(Number.isFinite)||cl.ancho<=0||cl.alto<=0||escalado.x>=cl.x+cl.ancho||escalado.y>=cl.y+cl.alto||escalado.x+escalado.ancho<=cl.x||escalado.y+escalado.alto<=cl.y)continue;
+      escalado.clip=cl;
+    }
     rects.push(escalado);
   }
   return rects;
@@ -2249,14 +2297,18 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   const escala = marcoRect.escala > 0 ? marcoRect.escala : 1;
   const escalaY = Number.isFinite(marcoRect.escalaY) && marcoRect.escalaY > 0
     ? marcoRect.escalaY : escala;
-  const botones = Array.isArray(capa.botones) ? capa.botones : [];
+  const todos = Array.isArray(capa.botones) ? capa.botones : [];
+  const items = todos.filter(b => /^item-\d+$/.test(b.tipo));
+  const botones = todos.filter(b => !/^item-\d+$/.test(b.tipo));
   const relleno = Math.max(8, 20 * escala);
   const hueco = Math.max(4, 8 * escalaY);
   const tituloPx = Math.max(11, Math.round(20 * escala));
   const mensajePx = Math.max(10, Math.round(16 * escala));
   const botonPx = Math.max(10, Math.round(14 * escala));
   const altoBoton = Math.max(18, 40 * escalaY);
-  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0);
+  const campos = Array.isArray(capa.campos) ? capa.campos : [];
+  const altoCampo = Math.max(24, 44 * escalaY);
+  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + campos.length * (hueco + altoCampo) + items.length * (hueco + altoBoton);
   const anchoCaja = Math.min(marcoRect.ancho * 0.9, 300 * escala);
   const altoCaja = Math.min(marcoRect.alto * 0.72,
     relleno * 2 + altoTexto + (botones.length ? hueco + altoBoton : 0));
@@ -2291,6 +2343,27 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     ctx.font = mensajePx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     ctx.fillText(capa.mensaje, centro, y + relleno + tituloPx + hueco + mensajePx / 2);
   }
+  const zonas = [];
+  let campoY = y + relleno + tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + hueco;
+  for (const campo of campos) {
+    const cx = x + relleno, cw = Math.max(1, anchoCaja - relleno*2);
+    ctx.fillStyle = colorCampoDe(tema); ctx.fillRect(cx,campoY,cw,altoCampo);
+    ctx.fillStyle = campo.texto ? (colorOpacoDe(tema && tema.texto) || TEMA_APARATO.texto) : colorPistaSobre(colorCampoDe(tema));
+    ctx.font = mensajePx + "px " + FUENTE_APP; ctx.textAlign="left";
+    ctx.fillText(campo.texto || campo.pista, cx+4, campoY+altoCampo/2, Math.max(1,cw-8));
+    ctx.strokeStyle = ctx.fillStyle; ctx.beginPath(); ctx.moveTo(cx,campoY+altoCampo-1);ctx.lineTo(cx+cw,campoY+altoCampo-1);ctx.stroke();
+    zonas.push({id:campo.id, x:cx,y:campoY,ancho:cw,alto:altoCampo,editable:true,texto:campo.texto});
+    campoY+=altoCampo+hueco;
+  }
+  for (const item of items) {
+    const cx=x+relleno, cw=Math.max(1,anchoCaja-relleno*2);
+    ctx.fillStyle=colorOpacoDe(tema && tema.texto) || TEMA_APARATO.texto;
+    ctx.font=mensajePx+"px "+FUENTE_APP;ctx.textAlign="left";
+    ctx.fillText(item.texto,cx+4,campoY+altoBoton/2,Math.max(1,cw-8));
+    zonas.push({id:"dialogo/"+item.tipo,x:cx,y:campoY,ancho:cw,alto:altoBoton});
+    campoY+=altoBoton+hueco;
+  }
+  ctx.textAlign="center";
   if (botones.length) {
     const parte = anchoCaja / botones.length;
     const margen = Math.max(2, 6 * escala);
@@ -2298,6 +2371,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     const botonY = y + altoCaja - relleno - altoBoton;
     for (let i = 0; i < botones.length; i++) {
       const bx = x + i * parte + margen;
+      zonas.push({id:"dialogo/"+botones[i].tipo,x:bx,y:botonY,ancho:botonAncho,alto:altoBoton});
       ctx.beginPath();
       if (typeof ctx.roundRect === "function") {
         ctx.roundRect(bx, botonY, botonAncho, altoBoton,
@@ -2314,7 +2388,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   }
   ctx.restore();
   ctx.restore();
-  return botones.length;
+  return {botones:botones.length,zonas};
 }
 
 // Pinta el modelo en el canvas. `medir` existe para las pruebas: permite fijar la caja lógica sin
@@ -2456,25 +2530,16 @@ export function pintarModelo(canvas, modelo, medir) {
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
     elipsizados: 0, minPx: null, maxPx: null };
   for (const r of rects) {
-    // el nodo raíz es el contenedor de toda la pantalla: solo se rellena si el layout le dio fondo
+    if(r.clip){ctx.save();ctx.beginPath();ctx.rect(r.clip.x,r.clip.y,r.clip.ancho,r.clip.alto);ctx.clip();}
+    // La raíz puede ser un contenedor, un ImageView o un widget. Se aplica su fondo aquí y se deja
+    // que el flujo común pinte también su contenido: saltárselo ocultaba una Bitmap en la raíz.
     if (r.profundidad === 0) {
       if (r.fondo) {
         ctx.fillStyle = r.fondo;
         ctx.fillRect(r.x, r.y, r.ancho, r.alto);
       }
-      // La raíz no se perfila: su contorno era azul del editor y el aparato no lo dibuja. El fondo
-      // que el layout declare se respeta igual; sin fondo se ve el tema derivado del modelo.
-      // una vista propia puede ser la raíz del layout: su `onDraw` se pinta igual, recortado a la
-      // pantalla como el de cualquier otro nodo
-      if (r.dibujo) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, r.alto - 2));
-        ctx.clip();
-        operacionesPintadas += pintarOperaciones(ctx, r, marcoRect.escala, tinta);
-        ctx.restore();
-      }
-      continue;
+      // La raíz no lleva contorno de editor. Su fondo y `onDraw` ya pasan por el flujo común, al
+      // igual que la imagen o el texto que el widget raíz contiene.
     }
     // ART decide cuántas líneas caben ANTES de pintar el fondo: una vista `wrap_content`
     // crece con ellas y su color cubre toda la tinta (el amarillo de `t1` mide 66 px en el
@@ -2551,8 +2616,12 @@ export function pintarModelo(canvas, modelo, medir) {
     } else if (esItemDeMenu(r.id)) {
       // los ítems no dibujan fondo: el panel continuo del contenedor ya lo pintó
     } else if (r.fondo && !r.fondoCabecera) {
-      ctx.fillStyle = colorParaPintar(r.fondo, tema.fondo);
-      ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+      // La raíz ya recibió su fondo antes del contenido; repetirlo cambiaría el alfa y podría
+      // tapar una imagen declarada en el propio widget.
+      if (r.profundidad !== 0) {
+        ctx.fillStyle = colorParaPintar(r.fondo, tema.fondo);
+        ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
+      }
     } else if (r.boton && !r.fondoCabecera) {
       pintarFondoBoton(ctx, r.creceAlto && altoFondo > r.alto ? { ...r, alto: altoFondo } : r,
         marcoRect.escala);
@@ -2598,30 +2667,45 @@ export function pintarModelo(canvas, modelo, medir) {
       pintarRobotDeLista(ctx, r.x, r.y, r.ancho, r.alto);
     }
     let xTextoFinal = xTexto;
-    if (bitmap && typeof ctx.drawImage === "function") {
+    // Solo ImageView sin etiqueta centra el drawable en el área de contenido.
+    // La caja exterior que usa el hit-test y las filas con icono/texto no cambian.
+    const esImagenPura = r.imagenVista && !r.texto;
+    const ix = esImagenPura ? r.relleno.izq * marcoRect.escala : 0;
+    const iy = esImagenPura ? r.relleno.arr * escalaYMarco : 0;
+    const iwCaja = r.ancho - ix - (esImagenPura ? r.relleno.der * marcoRect.escala : 0);
+    const ihCaja = r.alto - iy - (esImagenPura ? r.relleno.aba * escalaYMarco : 0);
+    const hayContenidoImagen = iwCaja > 0 && ihCaja > 0;
+    if (bitmap && hayContenidoImagen && typeof ctx.drawImage === "function") {
       const iw = bitmap.width || 1, ih = bitmap.height || 1;
       // La densidad del recurso (o la del icono de la app, 160 por defecto) fija su tamaño
       // intrínseco en dp: un drawable de alta densidad no se agranda como si fuera mdpi.
       const dp = medidaDp(r.imagen, modelo.icono && modelo.icono.densidad);
       const topeW = dp ? dp.ancho * marcoRect.escala : r.ancho;
       const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
-      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih, topeW / iw, topeH / ih);
+      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
       // Un renglón con imagen y texto es un `ImageView` junto a un `TextView` (las filas del
       // Gestor): el icono va a la izquierda y la etiqueta detrás, no al revés. Ningún píxel se
       // inventa: solo se coloca el bitmap que el propio nodo trae en el JSON.
       const conEtiqueta = !!r.texto && !r.boton;
       const xImagen = conEtiqueta ? r.x + r.relleno.izq * escalaTexto
-        : r.x + (r.ancho - w) / 2;
+        : r.x + ix + (iwCaja - w) / 2;
       // El hueco entre icono y etiqueta es el del adaptador (6 px) más el relleno derecho que
       // la fila declare; en los modelos sin ese relleno no cambia nada.
       if (conEtiqueta) xTextoFinal = xImagen + w + (6 + r.relleno.der) * escalaTexto;
-      ctx.drawImage(bitmap, xImagen, r.y + (r.alto - h) / 2, w, h);
-    } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
+      ctx.save();
+      ctx.translate(r.x+r.ancho/2,r.y+r.alto/2);
+      ctx.scale(r.scaleX ?? 1,r.scaleY ?? 1);
+      ctx.translate(-r.x-r.ancho/2,-r.y-r.alto/2);
+      ctx.drawImage(bitmap, xImagen, r.y + iy + (ihCaja - h) / 2, w, h);
+      ctx.restore();
+    } else if (!enLinea && r.imagen && hayContenidoImagen && typeof ctx.drawImage === "function") {
       const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
-      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih);
+      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
-      ctx.drawImage(r.imagen, r.x + (r.ancho - w) / 2, r.y + (r.alto - h) / 2, w, h);
+      ctx.drawImage(r.imagen, r.x + ix + (iwCaja - w) / 2, r.y + iy + (ihCaja - h) / 2, w, h);
+    } else if (r.imagen && !hayContenidoImagen) {
+      // El relleno agotó el espacio; no hay drawable visible que sustituir.
     } else if (r.recurso && r.alto >= 10) {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = bordeFuerte;
@@ -2679,7 +2763,14 @@ export function pintarModelo(canvas, modelo, medir) {
         const aLaIzquierda = xTextoFinal < ancho / 2;
         const desplazamiento = (aLaIzquierda ? r.relleno.izq : r.relleno.der) * escalaTexto *
           (aLaIzquierda ? 0.35 : 0.9);
-        pintarSimbolos(ctx, simbolos, xTextoFinal + desplazamiento,
+        const cabeceraMedida = (r.id === "id/back_button" || r.id === "id/menu_button") &&
+          String(modelo.paquete || "") === "com.martinmimigames.simplefileexplorer";
+        if (cabeceraMedida) {
+          // La APK declara caracteres ASCII, no iconos vectoriales. Pintar la cadena real.
+          ctx.font = "500 " + (25 * escalaTexto) + "px " + FUENTE_APP;
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(r.texto.trim(),r.x+r.ancho/2,r.y+r.alto/2);
+        } else pintarSimbolos(ctx, simbolos, xTextoFinal + desplazamiento,
           centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
       } else {
         // Cada línea se centra en su renglón: la primera sube y la última baja medio
@@ -2720,6 +2811,7 @@ export function pintarModelo(canvas, modelo, medir) {
     // El framebuffer del cell no pinta divisores entre las filas de esta lista. El color de borde
     // del tema no debe convertirse en una línea inventada bajo cada renglón.
     ctx.restore();
+    if(r.clip)ctx.restore();
   }
   // Los divisores van entre los renglones REAL medidos; no se sintetiza ninguna fila. Van después
   // de la tinta pero en el hueco de separación, así que no tapan las etiquetas.
@@ -2779,8 +2871,8 @@ export function pintarModelo(canvas, modelo, medir) {
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
-    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", botones: botonesDialogo } : null,
+    desplazamiento: corre, cabecera, decor, rects, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", ...botonesDialogo } : null,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
       texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
