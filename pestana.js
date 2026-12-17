@@ -1,3 +1,4 @@
+import {actualizarRecursosEnSesion} from "./shared-emulator.mjs";
 import { crearTransporteAndroidStudio } from "./android-transporte-studio.mjs";
 import { Historial } from "./historial.js";
 import { fusionar } from "./fusion.js";
@@ -558,6 +559,7 @@ const EDITOR = {
 const PREVIA_PANEL = crearPreviaPanel({
   hospedador, proyecto: PROYECTO, estadoPestana, editor: EDITOR, conBloqueo,
   esBuildDelProyecto: sesion => artefactoVivo?.sesion === sesion,
+  actualizarRecursosDelProyecto,
   abrirLayoutDelProyecto: ruta => abrir(ruta),
   // VENTANA sigue siendo la identidad del editor y su undo tree; el registro de apps apunta al
   // origen compartido cuando la clave de migración está escrita.
@@ -3257,11 +3259,14 @@ const RUTA_LINAJE = "/lineage.bin";
 // Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
 const GUIA_JAR_27 = "https://github.com/Leonisaurov/apkc-web/blob/d6b7162b7b2d4fe0a56af20374d0884807481c8d/tools/androidjar/README.md#api-27-a-33-compilaci%C3%B3n-local";
 const GUIA_JAR_28 = "https://github.com/Leonisaurov/apkc-web/blob/884d5703adbb26e45c948803645cb59bb4e451f7/tools/androidjar/README.md#proyecci%C3%B3n-optativa-de-m%C3%A9todos-nfc-para-api-28";
+const GUIA_JAR_12 = "https://github.com/Leonisaurov/apkc-web/blob/6942b856b966c71e11accc957c20ab88459e186f/tools/androidjar/README.md#cierre-de-firmas-p%C3%BAblicas-de-android-12-y-12l-perfiles-opcionales";
 const PLATAFORMAS_SDK = {
   "27": { api: 27, codename: "8.1", ruta: "/sdk/android-27.jar", paquete: null, guia:GUIA_JAR_27 },
   "28": { api: 28, codename: "9", ruta: "/sdk/android-28.jar", paquete: null, guia:GUIA_JAR_28 },
   "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: null },
   "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: null },
+  "31": { api: 31, codename: "12", ruta: "/sdk/android-31.jar", paquete: null, guia:GUIA_JAR_12 },
+  "32": { api: 32, codename: "12.1", ruta: "/sdk/android-32.jar", paquete: null, guia:GUIA_JAR_12 },
   "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: null },
   "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
   "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
@@ -3349,6 +3354,12 @@ const JARS_VERIFICADOS = [
     sha256: "c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943" },
   { api: 30, tipo: "aosp", origen: "JAR propio de APKC", bytes: 2901002,
     sha256: "c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4" },
+  // Perfiles AOSP de Android 12 y 12L verificados en apkc-web 6942b856.
+  // Esta huella autoriza la importación local, no la distribución del JAR.
+  { api: 31, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3192793,
+    sha256: "7c920716e6e1531e4eba88d84d0fe7abf94e471662117c2e8387e9d9ed6c2722" },
+  { api: 32, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3196852,
+    sha256: "1a9c2ab598b88ae168dd453a55d34ca4db026c5bdba032cd5b78ee0d253d5934" },
   // JAR propio generado de fuentes AOSP, receta comprobada en apkc-web 3e7bddd.
   { api: 33, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3338420,
     sha256: "4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0" },
@@ -4178,6 +4189,35 @@ async function dexDelUltimoBuild() {
   return { dex: claseDex ? claseDex.datos : null, apk, entradas };
 }
 
+async function actualizarRecursosDelProyecto(avisar) {
+  const ficha = PREVIA_PANEL.fichaMetodoExacto(), origen = artefactoVivo;
+  const worker = hospedador.identidadWorker();
+  const vigente = actual => !!origen && artefactoVivo === origen && !!worker &&
+    hospedador.identidadWorker() === worker && generacionProyectoExacto() === origen.generacion &&
+    !!PREVIA_PANEL.fichaMetodoExacto(actual);
+  try {
+    await actualizarRecursosEnSesion(ficha, {
+      vigente,
+      async obtener() {
+        const build = await dexDelUltimoBuild();
+        if (!build) throw Error("Compila el proyecto primero.");
+        const huella = await huellaCodigoYManifiesto(build.entradas);
+        if (!huella || huella !== origen.huella)
+          throw Error("El código o el manifiesto cambiaron; no se aplicaron los recursos.");
+        return build.apk;
+      },
+      async aplicar(actual, apk, comprobar) {
+        const resultado = await PREVIA_PANEL.intercambiarRecursosDelBuild(actual.sesion, apk, () => vigente(actual));
+        comprobar();
+        if (!resultado) throw Error("El emulador no confirmó los recursos.");
+      },
+    });
+    avisar("Recursos del proyecto actualizados sin reiniciar.");
+  } catch (e) {
+    avisar("No se actualizaron los recursos del proyecto: " + e.message);
+  }
+}
+
 async function intercambiarTrasCompilar() {
   let build;
   try {
@@ -4343,6 +4383,7 @@ async function previsualizarLoCompilado() {
     const pintado = pintarVistaPrevia(modelo);
     artefactoVivo = huella && pintado && generacionProyectoExacto() === generacion
       ? { sesion:PREVIA_PANEL.idSesion(), huella, sha, token, paquete:modelo.paquete, generacion } : null;
+    PREVIA_PANEL.refrescarControlesAndroid();
     return pintado;
   } catch (e) {
     mensajeVistaPrevia("no se pudo leer la vista previa: " + (e && e.message ? e.message : e));

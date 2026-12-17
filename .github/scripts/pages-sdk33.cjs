@@ -64,7 +64,7 @@ function compilacion(axml){
     await p.goto(origin);
     await p.waitForFunction(()=>window.crossOriginIsolated&&!!document.querySelector("#api-version")?.value&&!!navigator.serviceWorker.controller);
     const options=await p.locator("#api-version option").evaluateAll(os=>os.filter(o=>!o.disabled).map(o=>o.value));
-    assert.deepEqual(options,["27","28","29","30","33","34","35"]);
+    assert.deepEqual(options,["27","28","29","30","31","32","33","34","35"]);
     const seleccionar=api=>p.locator("#api-version").selectOption(api);
     const dialogo=async()=>{
       await p.evaluate(async()=>{const m=await import("./pestana.js"); m.mostrarPanel("compilar");document.querySelector("#detalle-sdk").open=true;});

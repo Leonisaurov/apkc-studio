@@ -338,3 +338,55 @@ prueba y la falsificación; no hay una copia más laxa en cada sitio.
   socket; una lista de 5 relays, uno sin verificar, sin latencia o con `v2` se rechazan; el
   handshake acepta solo CONTINUE con `streamID` 0 y rechaza DATA u otro flujo.
 
+
+## JAR propio de Android 12 y 12L
+
+El selector admite estos JAR únicamente mediante importación local. Studio
+verifica nivel, número de bytes y SHA-256, separa cada JAR en su propia
+ruta de OPFS y no lo sube. Cambiar la API de compilación no cambia
+el mínimo ni el destino del manifiesto. No se incluye un SDK de Google,
+ni una implementación de las APIs Android, ni un JAR en Pages.
+
+Genera el archivo con Go, Bash, curl y sha256sum desde la [revisión
+fijada del generador](https://github.com/Leonisaurov/apkc-web/tree/6942b856b966c71e11accc957c20ab88459e186f/tools/androidjar).
+Desde la raíz de esa revisión de apkc-web, ejecuta lo siguiente. Elige
+`32` en vez de `31` para Android 12L:
+
+```bash
+set -euo pipefail
+api=31
+case "$api" in
+  31) tag=android-12.0.0_r1 ;;
+  32) tag=android-12.1.0_r1 ;;
+  *) exit 2 ;;
+esac
+out=$(mktemp -d)
+tool=tools/androidjar
+bash "$tool/descarga-aosp-anterior.sh" "$api" "$out/base"
+bash "$tool/descarga-icu-aosp$api.sh" "$out/icu"
+bash "$tool/descarga-wifi-aosp$api.sh" "$out/wifi"
+bash "$tool/descarga-ike-aosp12.sh" "$api" "$out/ike"
+bash "$tool/descarga-appsearch-aosp12.sh" "$api" "$out/appsearch"
+for modulo in connectivity mediaprovider; do
+  bash "$tool/descarga-conectividad-media-aosp12.sh" "$api" "$modulo" "$out/$modulo"
+done
+for modulo in media conscrypt; do
+  bash "$tool/descarga-media-conscrypt-aosp12.sh" "$api" "$modulo" "$out/$modulo"
+done
+bash "$tool/descarga-modulos-aosp12.sh" "$api" "$out/platform"
+go -C "$tool" run . -api "$api" -tag "$tag" -in "$out/base" -out "$out/dist" \
+  -icu-aosp "$out/icu" -wifi-aosp "$out/wifi" -ike-aosp "$out/ike" \
+  -appsearch-aosp12 "$out/appsearch" -connectivity-aosp "$out/connectivity" \
+  -mediaprovider-aosp "$out/mediaprovider" -media-aosp "$out/media" \
+  -conscrypt-aosp "$out/conscrypt" -platform-modules-aosp "$out/platform"
+sha256sum "$out/dist/android-stub-$api.jar"
+```
+
+| API | Bytes | SHA-256 |
+| --- | ---: | --- |
+| 31 | 3192793 | `7c920716e6e1531e4eba88d84d0fe7abf94e471662117c2e8387e9d9ed6c2722` |
+| 32 | 3196852 | `1a9c2ab598b88ae168dd453a55d34ca4db026c5bdba032cd5b78ee0d253d5934` |
+
+Conserva `PROCEDENCIA.md` junto al archivo. Los avisos y licencias de
+origen están dentro del JAR. En Studio, selecciona el mismo nivel, elige
+**Obtener el android.jar**, importa el archivo y pulsa **Compilar debug**.

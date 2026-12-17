@@ -57,6 +57,8 @@ const server=http.createServer((req,res)=>{
       const session=await p.evaluate(()=>PREVIA_PANEL.idSesion());
       const menu=p.locator('#vista-menu-opciones'), lista=p.locator('#vista-menu-lista');
       assert.equal(await p.locator('iframe').count(),0);
+      assert.equal(await p.locator('#vista-actualizar-recursos').isDisabled(),true);
+      assert.equal(await p.locator('#previa-actualizar-recursos').isDisabled(),true);
       // The active external APK declares none even when the editor project requests a permission.
       await p.evaluate(async()=>{
         const {hospedador}=await import('./pestana.js');

@@ -368,14 +368,14 @@
                 <option value="28">28 · Android 9 (AOSP parcial)</option>
                 <option value="29">29 · Android 10 (AOSP propio)</option>
                 <option value="30">30 · Android 11 (AOSP propio)</option>
-                <option value="31" disabled>31 · Android 12</option>
-                <option value="32" disabled>32 · Android 12L</option>
+                <option value="31">31 · Android 12 (AOSP propio)</option>
+                <option value="32">32 · Android 12L (AOSP propio)</option>
                 <option value="33">33 · Android 13 (AOSP propio)</option>
                 <option value="34" selected>34 · Android 14</option>
                 <option value="35">35 · Android 15</option>
               </select>
             </label>
-            <p class="nota" data-i18n="crear.apiAyuda">Compila con JAR propio para API 27 y 28 (parciales), 29, 30 o 33. Para API 34 o 35, elige un JAR verificado.</p>
+            <p class="nota" data-i18n="crear.apiAyuda">Compila con JAR propio para API 27 y 28 (parciales), 29 a 33. Para API 34 o 35, elige un JAR verificado.</p>
             <!-- Metadatos de la API de compilación elegida. -->
             <input type="hidden" id="sdk-version" value="34">
             <input type="hidden" id="codename" value="14">
@@ -815,6 +815,8 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
                     <span class="texto-boton">Reiniciar</span>
                   </button>
+                  <button id="previa-actualizar-recursos" class="previa-control" type="button" disabled
+                    title="Aplicar los recursos de la última compilación de este proyecto sin reiniciar">Actualizar recursos del proyecto</button>
                   <button id="previa-usar-ultima" class="previa-control" type="button"
                           title="Ejecutar el emulador con la última apk guardada, sin compilar"
                           aria-label="Usar la última apk guardada">Usar última APK</button>
@@ -1257,6 +1259,8 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
                     <span class="texto-boton">Reiniciar</span>
                   </button>
+                  <button id="vista-actualizar-recursos" class="previa-control" type="button" disabled
+                    title="Aplicar los recursos de la última compilación de este proyecto sin reiniciar">Actualizar recursos del proyecto</button>
                   <button id="vista-usar-ultima" class="previa-control" type="button"
                           title="Ejecutar el emulador con la última apk guardada, sin compilar"
                           aria-label="Usar la última apk guardada">Usar última APK</button>

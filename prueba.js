@@ -912,13 +912,11 @@ for (const m of html.matchAll(/<input[^>]*name="([^"]+)"/g))
   if (!new RegExp(`"(f\\.get|f\\.has)\\(\"${m[1]}\"`).test(js) && !js.includes(`"${m[1]}"`))
     mal(`el formulario tiene ${m[1]} y estado() no lo lee`);
 
-// Las otras plataformas siguen visibles, sin habilitarse sin evidencia.
+// Niveles verificados: el SDK de compilación debe corresponder a la API elegida.
 const inicio = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>"));
 for (const id of ["api-version", "sdk-version", "codename"])
   if (!inicio.includes(`id="${id}"`)) mal(`#${id} no está en el formulario de Inicio`);
-for (const api of [31, 32])
-  if (!inicio.includes(`<option value="${api}" disabled>`)) mal(`API ${api} todavía no verificada`);
-if (![27, 28, 29, 30, 33].every(api => inicio.includes(`<option value="${api}">`)) ||
+if (![27, 28, 29, 30, 31, 32, 33].every(api => inicio.includes(`<option value="${api}">`)) ||
     !inicio.includes('<option value="34" selected>') ||
     !inicio.includes('<option value="35">') ||
     !pestana.includes('selectorApi.addEventListener("change", fijarPlataformaVerificada)') ||

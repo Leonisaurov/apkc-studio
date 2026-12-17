@@ -1204,7 +1204,7 @@ export function textoDeIntercambio(cambio) {
 
 export function crearPreviaPanel({
   hospedador, proyecto, estadoPestana, editor, conBloqueo, conBloqueoRegistro, sesion,
-  esBuildDelProyecto, abrirLayoutDelProyecto,
+  esBuildDelProyecto, actualizarRecursosDelProyecto, abrirLayoutDelProyecto,
 } = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
@@ -2729,10 +2729,10 @@ export function crearPreviaPanel({
     }
   }
 
-  async function intercambiarRecursosDelBuild(sesion, apk) {
+  async function intercambiarRecursosDelBuild(sesion, apk, vigente = () => true) {
     // Solo la misma ejecución de una compilación local. La copia privada
     // conserva exactamente los bytes validados aunque otra ventana compile.
-    const esPropia = () => sesionViva() && sesion === idSesion &&
+    const esPropia = () => vigente() && sesionViva() && sesion === idSesion &&
       apkActual === "build/app.apk" && origenPrevia === "build";
     if (!esPropia() || pulsando || !apk || !apk.length) return null;
     const paquete = modeloActual().paquete;
@@ -4269,7 +4269,8 @@ export function crearPreviaPanel({
       const reiniciar = el(prefijo + "-reiniciar");
       const ultima = el(prefijo + "-usar-ultima");
       const entrar = el(prefijo + "-pantalla-completa");
-      const botones = { power: energia, back: atras, restart: reiniciar, openLast: ultima, fullscreen: entrar };
+      const recarga = el(prefijo + "-actualizar-recursos");
+      const botones = { power: energia, back: atras, restart: reiniciar, openLast: ultima, fullscreen: entrar, reload: recarga };
       const controles = Object.values(botones).filter(Boolean);
       const raiz = controles[0]?.parentElement;
       if (raiz && controles.every(b => raiz.contains(b))) {
@@ -4278,6 +4279,7 @@ export function crearPreviaPanel({
             read: () => ({ enabled: {
               power: true, restart: true, openLast: true, fullscreen: true,
               back: !apagado && !!apkActual && sesionViva(),
+              reload: !!fichaMetodoExacto(),
             } }),
             subscribe: avisar => {
               cambiosControlCompartido.add(avisar);
@@ -4285,7 +4287,8 @@ export function crearPreviaPanel({
             },
           },
           actions: { power: () => aplicarEnergia(apagado), back: atrasAndroid,
-            restart: reiniciarEmulador, openLast: encenderDesdeUltima,
+            restart: reiniciarEmulador, openLast: encenderDesdeUltima, reload: typeof actualizarRecursosDelProyecto === "function"
+              ? () => actualizarRecursosDelProyecto(mensajeVistaPreviaRender) : null,
             fullscreen: () => aplicarCompleta(superficie, true) },
         }, { existing: botones, reportStatus: mensajeVistaPreviaRender, interruptPower: true });
         window.addEventListener("pagehide", event => {
@@ -7498,6 +7501,7 @@ export function crearPreviaPanel({
     // el modo cómodo: el dex del build entra en el guion vivo con la firma que manda la pestaña
     intercambiarDelBuild, fichaMetodoExacto, aplicarMetodoExacto,
     intercambiarRecursosDelBuild,
+    refrescarControlesAndroid() { for (const avisar of cambiosControlCompartido) avisar(); },
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
     modeloVivo: () => modeloVivo,
     // el intérprete solo intercambia sobre una sesión viva; la pestaña lo usa para decidir si
