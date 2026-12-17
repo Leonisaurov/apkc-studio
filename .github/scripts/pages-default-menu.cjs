@@ -1,10 +1,10 @@
 /* Test the default Studio Android panel with an authored guest menu APK. */
 const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
 const http=require('node:http'), {chromium}=require('playwright');
-const [siteArg,fixture]=process.argv.slice(2);
+const [siteArg,fixture,ultimaFixture]=process.argv.slice(2);
 const site=fs.realpathSync(siteArg),prefix='/apkc-studio/';
-const apk=fs.readFileSync(fixture);
-assert(apk.length>8 && apk.length<8192);
+const apk=fs.readFileSync(fixture), ultimaApk=fs.readFileSync(ultimaFixture);
+assert(apk.length>8 && apk.length<8192 && ultimaApk.length>8 && ultimaApk.length<8192);
 const mime={'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
 const server=http.createServer((req,res)=>{
   const headers={'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'};
@@ -12,6 +12,7 @@ const server=http.createServer((req,res)=>{
   if(u.searchParams.get('fullscreen-fallback')==='1')headers['Permissions-Policy']='fullscreen=()';
   if(req.method!=='GET'||!u.pathname.startsWith(prefix))return res.writeHead(404).end();
   if(u.pathname===prefix+'fixture.apk')return res.writeHead(200,headers).end(apk);
+  if(u.pathname===prefix+'ultima.apk')return res.writeHead(200,headers).end(ultimaApk);
   const file=path.resolve(site,u.pathname.slice(prefix.length)||'index.html');
   if(!file.startsWith(site+path.sep))return res.writeHead(404).end();
   try {const bytes=fs.readFileSync(file);res.writeHead(200,{...headers,'Content-Type':mime[path.extname(file)]||'application/octet-stream'}).end(bytes);}
@@ -72,6 +73,26 @@ const server=http.createServer((req,res)=>{
       assert.equal(await recibo.jsonValue(),session);
       await p.waitForFunction(()=>JSON.stringify(modeloParaPrueba()).includes('MENU_OK 0'));
       assert.equal(await p.evaluate(()=>PREVIA_PANEL.idSesion()),session);
+      const paquete=await p.evaluate(async()=>{
+        const {hospedador}=await import('./pestana.js');
+        const bytes=new Uint8Array(await (await fetch('./ultima.apk')).arrayBuffer());
+        const r=await hospedador.escribir('/sdk/ultimo.apk',bytes);
+        if(r.tipo==='error') throw Error(r.error);
+        return modeloParaPrueba().paquete;
+      });
+      await click(p.locator('#vista-reiniciar'));
+      await p.waitForFunction(({paquete,session})=>{
+        const m=modeloParaPrueba();
+        return PREVIA_PANEL.idSesion()!==session&&m?.paquete===paquete&&
+          !!m.ejecucion&&!m.ejecucion.menu?.seleccionado;
+      },{paquete,session});
+      await click(p.locator('#vista-usar-ultima'));
+      await p.waitForFunction(paquete=>{
+        const m=modeloParaPrueba();
+        return !!m?.paquete&&m.paquete!==paquete&&m.actividad.endsWith('MainActivity');
+      },paquete);
+      console.log('APKC_STUDIO_RESTART_ACTIVE_DIFFERS_FROM_OPEN_LAST_OK touch='+touch);
+
       assert.deepEqual(errors,[]);
       console.log('APKC_STUDIO_DEFAULT_SHARED_GUEST_MENU_OK touch='+touch);
       await ctx.close();

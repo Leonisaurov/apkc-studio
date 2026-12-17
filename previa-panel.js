@@ -3926,6 +3926,21 @@ export function crearPreviaPanel({
   // Reiniciar es el ciclo del DISPOSITIVO: se limpia la pantalla y el registro y se vuelve a
   // ejecutar desde `onCreate`. No es `--recrear`, que gira la actividad conservando su Bundle.
   async function reiniciarEmulador() {
+    // La APK activa puede ser una importada, distinta de la última compilación.
+    // La identidad de permisos pertenece a esa APK y no se sustituye por otra ficha.
+    if (!apagado && sesionViva() &&
+        [RUTA_APK_SOLTADA, RUTA_ULTIMA_APK, "build/app.apk"].includes(apkActual)) {
+      if (pulsando) {
+        mensajeEmulador("Espera a que termine la acción de Android antes de reiniciar.");
+        return null;
+      }
+      const actual = apkActual;
+      reiniciarGuion(false, "reinicio");
+      limpiarLog("Reiniciando la APK activa desde onCreate…");
+      for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
+      mensajeEmulador("Reiniciando la APK activa desde onCreate…");
+      return ejecutarPreviewDe(actual);
+    }
     let ultima;
     try {
       ultima = await leerUltimaApk(hospedador);
