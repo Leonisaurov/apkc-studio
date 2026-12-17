@@ -2980,16 +2980,15 @@ export function crearPreviaPanel({
     return permisosConcedidos;
   }
 
-  async function declaracionesDeLaApk() {
-    // La fuente es la APK en pantalla: su AndroidManifest.xml binario. Si no se puede leer (una
-    // apk recién compilada todavía no está en OPFS), se cae al manifiesto de texto del proyecto.
+  async function declaracionesDeLaApk(ruta) {
+    // Una APK que no declara permisos no hereda los del proyecto.
+    // El manifiesto de texto solo puede representar la compilación actual, no una APK importada
+    // ni una compilación anterior guardada, aunque no se logren leer sus bytes.
     try {
-      const bytes = await hospedador.bytes(apkActual);
-      if (bytes && bytes.length) {
-        const declarados = await permisosDeApk(bytes);
-        if (declarados.length) return declarados;
-      }
-    } catch (e) { /* se prueba el manifiesto de texto */ }
+      const bytes = await hospedador.bytes(ruta);
+      if (bytes && bytes.length) return await permisosDeApk(bytes);
+    } catch (e) { /* el proyecto activo puede aportar su manifiesto de texto */ }
+    if (ruta !== "build/app.apk") return [];
     try {
       const texto = await hospedador.texto(carpeta + "/AndroidManifest.xml");
       if (texto) return permisosDeManifiesto(new TextEncoder().encode(texto));
@@ -3190,7 +3189,12 @@ export function crearPreviaPanel({
           const modelo = modeloActual();
           await fijarIdentidadDeApkActual(modelo && modelo.paquete);
         }
-        permisosDeclarados = await declaracionesDeLaApk();
+        const ruta = apkActual;
+        const sesion = idSesion;
+        const identidad = idPermisosApk;
+        const declarados = await declaracionesDeLaApk(ruta);
+        if (ruta !== apkActual || sesion !== idSesion || identidad !== idPermisosApk || dialogo.open) return;
+        permisosDeclarados = declarados;
         const decidido = decisionGuardada();
         permisosConcedidos = new Set(
           ((decidido && decidido.concedidos) || []).filter((p) => permisosDeclarados.includes(p)));

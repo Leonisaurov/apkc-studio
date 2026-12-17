@@ -57,6 +57,21 @@ const server=http.createServer((req,res)=>{
       const session=await p.evaluate(()=>PREVIA_PANEL.idSesion());
       const menu=p.locator('#vista-menu-opciones'), lista=p.locator('#vista-menu-lista');
       assert.equal(await p.locator('iframe').count(),0);
+      // The active external APK declares none even when the editor project requests a permission.
+      await p.evaluate(async()=>{
+        const {hospedador}=await import('./pestana.js');
+        const leer=hospedador.texto.bind(hospedador);
+        hospedador.texto=(ruta,...args)=>ruta.endsWith('/AndroidManifest.xml')
+          ? Promise.resolve('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.CAMERA"/></manifest>')
+          : leer(ruta,...args);
+      });
+      await click(p.locator('#vista-permisos'));
+      const permisos=p.locator('#vista-permisos-dialogo');
+      await permisos.waitFor();
+      assert.equal(await permisos.locator('input[type=checkbox]').count(),0,
+        'The external APK must not inherit permissions from the project manifest');
+      await click(permisos.getByRole('button',{name:'Cerrar',exact:true}));
+      assert.equal(await p.evaluate(()=>PREVIA_PANEL.idSesion()),session);
       await click(menu);
       await lista.waitFor();
       const disabled=lista.getByRole('button',{name:'Disabled guest item'});
