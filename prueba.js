@@ -3344,6 +3344,17 @@ if (generado.length !== 0) {
 
 // 6e. el modo «en vivo» dibuja el layout: el XML del editor se convierte en modelo con la misma
 //     forma que el de `apkc preview` (pantalla + nodos con rect). Es puro y se prueba aquí.
+// El XML puro comunica el mismo ajuste explícito que el modelo compilado.
+const imagenXml = (attrs) => vistaXml.modeloDeLayout(
+  `<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+      android:layout_width="32dp" android:layout_height="24dp" ${attrs}/>`).modelo.raiz;
+if (imagenXml('android:scaleType="fitCenter"').imagenAjuste !== "fitCenter") {
+  mal("el modelo XML pierde el ajuste fitCenter explícito de una imagen");
+}
+for (const attrs of ['', 'android:scaleType="centerInside"',
+    'xmlns:app="urn:otra" app:scaleType="fitCenter"']) {
+  if (imagenXml(attrs).imagenAjuste) mal("el modelo XML inventa ajuste: " + attrs);
+}
 const layoutHola = `<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:orientation="vertical" android:layout_width="match_parent"

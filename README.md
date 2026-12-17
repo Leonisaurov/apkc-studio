@@ -181,6 +181,14 @@ Cada push a `github-pages-preview` comprueba el paquete y un arranque de Chromiu
 `/apkc-studio/`. Solo un push cuyo mensaje de commit incluya `[deploy-pages]` despliega a
 `https://leonisaurov.github.io/apkc-studio/`; si el entorno `github-pages` restringe ramas,
 debe admitir `github-pages-preview`. La versión previa no se descarga ni cambia de host.
+En Pages, un solo commit exacto de APKC Emulador aporta tanto el modelo Android
+que se compila a WASM como la interfaz compartida. Studio lo monta sin iframe
+y conserva su editor, proyectos y controles de compilación. Para actualizar ese
+commit desde un checkout local de Emulador, usa
+`python3 .github/scripts/actualizar-emulador-ui.py /ruta/apkc-emulador SHA_COMPLETO`;
+el script sincroniza las copias locales y sus hashes, pero no publica. Actions
+verifica el pin y los archivos antes de empaquetarlos.
+
 Pages no distribuye el jar de Google, claves, APKs, ni los recortes de pantalla de la
 vista previa. Para **compilar el APK**, importa tu propio `android.jar` desde **Compilar**.
 

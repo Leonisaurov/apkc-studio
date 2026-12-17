@@ -370,6 +370,8 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja) {
     hijos: [],
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
   };
+  // Igual que el modelo compilado, solo transmite el valor explícito reconocido.
+  if (elemento.atributos["android:scaleType"] === "fitCenter") nodo.imagenAjuste = "fitCenter";
   resolucion.elementos++;
   for (const hijo of elemento.hijos) {
     if (hijo.nombre === "#texto") continue;
