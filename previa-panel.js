@@ -47,6 +47,7 @@ import {
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
+import { mountEmulatorControls as montarControlCompartido } from "./shared-emulator.mjs";
 import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
 import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borrarDecision,
@@ -4012,7 +4013,7 @@ export function crearPreviaPanel({
     raiz.style.setProperty("--telefono-alto-vv", Math.max(1, Math.round(telefono.vv.height)) + "px");
   }
 
-  function activarTelefono(superficie) {
+  function activarTelefono(superficie, foco) {
     if (typeof document === "undefined" || !document.documentElement) return;
     // modo teléfono es el emulador: si estaba delante la otra pestaña, se trae esta
     const modo = el(superficie === "panel" ? "previa-modo-emulador" : "vista-modo-emulador");
@@ -4020,9 +4021,8 @@ export function crearPreviaPanel({
     telefono.activo = true;
     telefono.superficie = superficie;
     document.documentElement.dataset.telSuperficie = superficie;
-    // se guarda antes de que la clase oculte los controles: es el destino del foco al salir
-    telefono.foco = typeof document !== "undefined" && document.activeElement
-      ? document.activeElement : null;
+    // aplicarCompleta captura el foco antes de ocultar el botón de entrada.
+    telefono.foco = foco;
     document.documentElement.classList.add("modo-telefono");
     const barra = el("telefono-barra");
     if (barra) barra.hidden = false;
@@ -4054,6 +4054,7 @@ export function crearPreviaPanel({
   }
 
   function aplicarCompleta(superficie, valor) {
+    const foco = valor && typeof document !== "undefined" ? document.activeElement : null;
     completa[superficie] = !!valor;
     const contenedor = superficie === "panel" ? el("previa-render") : el("vista-cuerpo");
     if (contenedor) contenedor.classList.toggle("pantalla-completa", completa[superficie]);
@@ -4061,7 +4062,7 @@ export function crearPreviaPanel({
     const salir = el(superficie === "panel" ? "previa-salir-completa" : "vista-salir-completa");
     if (entrar) entrar.hidden = completa[superficie];
     if (salir) salir.hidden = !completa[superficie];
-    if (completa[superficie]) activarTelefono(superficie);
+    if (completa[superficie]) activarTelefono(superficie, foco);
     else desactivarTelefono(superficie);
     const ajustar = () => { alinearTelefono(); ajustarPantallas(); pintarRender(); };
     // se ajusta ya (leer clientWidth fuerza el layout con la clase puesta) y otra vez en el
@@ -4284,7 +4285,18 @@ export function crearPreviaPanel({
         });
       }
       const entrar = el(prefijo + "-pantalla-completa");
-      if (entrar) entrar.addEventListener("click", () => aplicarCompleta(superficie, true));
+      if (entrar && superficie === "vista" && montarControlCompartido) {
+        const control = montarControlCompartido(entrar.parentElement, {
+          state: {
+            read: () => ({ enabled: { fullscreen: true } }), // also has CSS fallback
+            subscribe: () => () => {},
+          },
+          actions: { fullscreen: () => aplicarCompleta("vista", true) },
+        }, { existing: { fullscreen: entrar } });
+        window.addEventListener("pagehide", event => {
+          if (!event.persisted) control.dispose();
+        });
+      } else if (entrar) entrar.addEventListener("click", () => aplicarCompleta(superficie, true));
       const salir = el(prefijo + "-salir-completa");
       if (salir) salir.addEventListener("click", () => aplicarCompleta(superficie, false));
       const cerrar = el(prefijo + "-inspector-cerrar");

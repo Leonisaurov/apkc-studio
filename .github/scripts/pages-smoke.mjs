@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const root = await realpath(process.argv[2]);
 const perfil = await mkdtemp(path.join(tmpdir(), "studio-pages-chrome-"));
 const prefijo = "/apkc-studio/";
-const extensiones = { ".html": "text/html", ".js": "text/javascript",
+const extensiones = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
   ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json", ".png": "image/png" };
 const rutas = [];
@@ -93,7 +93,8 @@ try {
     return { scope, manifest, iconos, claves, ajeno: await ajeno.text(), ajenoCoep: ajeno.headers.get("Cross-Origin-Embedder-Policy"),
       codigo: document.getElementById("ultimo-codigo").textContent,
       xml: bytes && new TextDecoder().decode(bytes),
-      sdk: (await fetch("./android-jar")).status };
+      sdk: (await fetch("./android-jar")).status,
+      controles: typeof (await import("./shared-emulator.mjs")).mountEmulatorControls };
   })()`);
   assert.equal(medicion.scope, origen + prefijo);
   assert.equal(medicion.manifest.start_url, "./");
@@ -106,6 +107,8 @@ try {
   assert.equal(medicion.codigo, "0");
   assert.match(medicion.xml || "", /<manifest\b/);
   assert.equal(medicion.sdk, 404);
+  if (process.argv.includes("--shared-controls")) assert.equal(medicion.controles, "function");
+  assert.ok(rutas.includes(prefijo + "shared-emulator.mjs"));
   assert.ok(rutas.includes(prefijo + "wasm_exec.js"));
   assert.ok(rutas.some(r => r === prefijo + "apkc.wasm.gz" || r === prefijo + "apkc.wasm"));
   assert.deepEqual(rutas.filter(r => r !== "/ajeno/sentinela.txt" && !r.startsWith(prefijo) && r !== "/favicon.ico"), []);

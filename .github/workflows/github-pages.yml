@@ -33,6 +33,12 @@ jobs:
           ref: 35db98939ac8dca092eddfc8a6335a2b5a1f3b72
           path: emulator
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 4081ab21c0bad6e9a71d471bb2d73febfcce9455
+          path: emulator-ui
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.24.0'
@@ -41,9 +47,9 @@ jobs:
         with:
           node-version: "22"
       - name: Assemble static editor and WASM compiler
-        run: bash studio/.github/scripts/pages-build.sh web emulator "${{ runner.temp }}/apkc-studio"
+        run: bash studio/.github/scripts/pages-build.sh web emulator "${{ runner.temp }}/apkc-studio" emulator-ui
       - name: Check the editor under the Pages project path
-        run: node studio/.github/scripts/pages-smoke.mjs "${{ runner.temp }}/apkc-studio"
+        run: node studio/.github/scripts/pages-smoke.mjs "${{ runner.temp }}/apkc-studio" --shared-controls
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "${{ runner.temp }}/apkc-studio"

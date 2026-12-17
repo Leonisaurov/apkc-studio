@@ -4,7 +4,12 @@ studio=$(cd "$(dirname "$0")/../.." && pwd)
 web=$(realpath "${1:?APKC Web checkout}")
 emu=$(realpath "${2:?APKC Emulator checkout}")
 dest="${3:?new output directory}"
+shared="${4:-}"
 test ! -e "$dest"
+if [ -n "$shared" ]; then
+  module="$(realpath "$shared")/laboratorio/shared-emulator.mjs"
+  printf '%s  %s\n' 9f1cef5a03831ee97f38d2278a65b274cac9125e731d7f03c9a008c29a334f18 "$module" | sha256sum -c -
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/tools"
@@ -35,6 +40,7 @@ env -u DEPS_DIR -u ANDROID_STUB_JAR APKC_WASM="$scratch/apkc.wasm" \
   sh "$scratch/tools/sitio.sh" "$scratch/dist"
 rm -rf "$scratch/dist/arnes-widgets-fieles" "$scratch/dist/diagnostico-imagen"
 test ! -e "$scratch/dist/CNAME"
+if [ -n "$shared" ]; then cp "$module" "$scratch/dist/shared-emulator.mjs"; fi
 touch "$scratch/dist/.nojekyll"
 sed -i 's|href="/"|href="/apkc-studio/"|' "$scratch/dist/404.html"
 mkdir "$scratch/dist/avisos-compilador"
