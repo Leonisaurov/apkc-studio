@@ -1889,7 +1889,7 @@ body.arrastrando-paleta { cursor: grabbing; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 .previa-menu-lista[hidden] { display: none; }
-.previa-menu-item {
+.previa-menu-item, .previa-menu-lista > .previa-control {
   width: 100%;
   padding: 5px 10px;
   /* Las etiquetas del menú de la app son completas: antes se recortaban con elipsis en el
@@ -1908,8 +1908,8 @@ body.arrastrando-paleta { cursor: grabbing; }
   font-size: 12px;
   cursor: pointer;
 }
-.previa-menu-item:hover { background: var(--boton-hover); border-color: var(--acento); }
-.previa-menu-item:focus-visible { outline: 2px solid var(--acento); outline-offset: -1px; }
+.previa-menu-item:hover, .previa-menu-lista > .previa-control:hover { background: var(--boton-hover); border-color: var(--acento); }
+.previa-menu-item:focus-visible, .previa-menu-lista > .previa-control:focus-visible { outline: 2px solid var(--acento); outline-offset: -1px; }
 /* Permisos: el botón va al lado del de Menú y el diálogo es una capa aparte, acoplada al borde
    de la ventana. El backdrop no tiñe el teléfono: la pantalla de la app sigue legible mientras se
    decide, y el diálogo nunca se dibuja dentro del canvas. */

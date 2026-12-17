@@ -48,6 +48,7 @@ import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
 import { mountEmulatorControls as montarControlCompartido } from "./shared-emulator.mjs";
+import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
 import { banderasPermisos, etiquetaPermiso, guardarDecision, leerDecision, borrarDecision,
@@ -1285,13 +1286,13 @@ export function crearPreviaPanel({
   // repetir el guion no cambie los bytes de los pasos anteriores
   let secuenciaIntercambio = 0;
   let pulsando = false;
-  const cambiosAtrasCompartido = new Set();
+  const cambiosControlCompartido = new Set();
   // si el desplegable del menú de opciones está abierto en la interfaz. No se persiste: la app que
   // lo pinta es la que decide si hay ítems; al reiniciar o compilar vuelve a cerrarse.
   let menuDesplegado = false;
   // lo que ya está pintado en el desplegable, para no reconstruirlo en cada repintado y no robar el
   // foco al botón que se acaba de pulsar
-  let claveMenu = "";
+  const menusCompartidos = new Map();
   // Permisos de la APK en pantalla. `declarados` sale del manifiesto real y `concedidos` es la
   // decisión de esta persona, persistida por apk. Ninguno de los dos se inventa: sin manifiesto
   // legible la lista está vacía y el diálogo lo dice.
@@ -2892,25 +2893,25 @@ export function crearPreviaPanel({
       boton.className = "previa-control previa-menu-opciones";
       boton.title = "Abrir el menú de opciones de la app (onCreateOptionsMenu)";
       boton.setAttribute("aria-label", "Abrir el menú de opciones de la app");
-      boton.setAttribute("aria-haspopup", "menu");
       boton.setAttribute("aria-expanded", "false");
       boton.setAttribute("aria-controls", superficie.menu.lista);
       boton.innerHTML = htmlConfiable('<svg viewBox="0 0 24 24" aria-hidden="true">' +
         '<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/>' +
         '<circle cx="12" cy="19" r="1.6"/></svg><span class="texto-boton">Menú</span>');
-      boton.addEventListener("click", (e) => {
-        e.preventDefault();
-        alternarMenu(boton);
-      });
       barra.appendChild(boton);
 
       const lista = document.createElement("div");
       lista.id = superficie.menu.lista;
       lista.className = "previa-menu-lista";
-      lista.setAttribute("role", "menu");
+      lista.setAttribute("role", "group");
       lista.setAttribute("aria-label", "Menú de opciones de la app");
       lista.hidden = true;
       (canvas.parentElement || canvas).appendChild(lista);
+      menusCompartidos.set(superficie, crearMenuApp(boton, lista, {
+        abrir: () => { if (!pulsando) void abrirMenu(); },
+        cerrar: () => { if (!pulsando) void atrasAndroid(); },
+        pulsar: id => { if (!pulsando) void pulsarItemMenu(id); },
+      }));
     }
   }
 
@@ -3275,38 +3276,9 @@ export function crearPreviaPanel({
   // Pinta el desplegable con lo que el modelo publicó. Solo se reconstruye cuando cambian el estado
   // o los ítems: un repintado del mismo modelo no puede robar el foco al botón recién pulsado.
   function pintarMenu(modelo) {
-    const menu = menuDesplegado ? menuDeModelo(modelo) : null;
-    const abierto = !!(menuDesplegado && menu && menu.abierto && menu.items.length);
-    const clave = JSON.stringify({ abierto, items: abierto ? menu.items : null });
-    if (clave === claveMenu) return;
-    claveMenu = clave;
-    for (const superficie of SUPERFICIES) {
-      const boton = el(superficie.menu.control);
-      const lista = el(superficie.menu.lista);
-      if (boton) {
-        boton.setAttribute("aria-expanded", abierto ? "true" : "false");
-        boton.classList.toggle("activo", abierto);
-      }
-      if (!lista) continue;
-      lista.textContent = "";
-      lista.hidden = !abierto;
-      if (!abierto) continue;
-      for (const item of menu.items) {
-        const opcion = document.createElement("button");
-        opcion.type = "button";
-        opcion.className = "previa-menu-item";
-        opcion.dataset.idref = item.id;
-        opcion.setAttribute("role", "menuitem");
-        opcion.textContent = item.titulo || item.id;
-        opcion.title = "Pulsar «" + (item.titulo || item.id) + "» del menú de opciones";
-        opcion.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          pulsarItemMenu(item.id);
-        });
-        lista.appendChild(opcion);
-      }
-    }
+    const disponible = !apagado && !!apkActual && sesionViva() && !!modelo && !modelo.dialogoVista;
+    const menu = menuDesplegado ? modelo?.ejecucion?.menu : null;
+    for (const control of menusCompartidos.values()) control.actualizar(menu, disponible, pulsando);
   }
 
   // Pide la pantalla después de un clic. Se repite TODO el estado desde `onCreate` (más los clics
@@ -3411,7 +3383,7 @@ export function crearPreviaPanel({
   // `OnMenuItemClickListener` y, si no lo consume, el `onOptionsItemSelected` de la actividad.
   async function pulsarItemMenu(idRef) {
     if (apagado) { mensajeVistaPreviaRender(MENSAJE_APAGADO); return null; }
-    if (pulsando || typeof idRef !== "string" || !idRef) return null;
+    if (pulsando || !menuAutorizaItem(modeloDeClics?.ejecucion?.menu, idRef)) return null;
     if (!SUPERFICIES.some((s) => s.estadoRender && document.getElementById(s.estadoRender))) return null;
     const antesGuion = guion.length;
     guion.push({ tipo: "menu-item", valor: idRef });
@@ -3419,22 +3391,6 @@ export function crearPreviaPanel({
     const pintado = await ejecutaGuion(antesGuion, "Pulsando el ítem " + idRef + " del menú…");
     if (!pintado) { menuDesplegado = false; pintarMenu(modeloActual()); }
     return pintado;
-  }
-
-  // Abre o cierra el desplegable desde el botón de tres puntos. Cerrarlo no ejecuta nada: es estado
-  // de la interfaz; los ítems solo se piden al intérprete al abrir y al pulsarlos.
-  function alternarMenu(boton) {
-    if (menuDesplegado) { cerrarMenu(); if (boton && boton.focus) boton.focus(); return; }
-    const modelo = modeloActual();
-    if (apagado) { mensajeVistaPreviaRender(MENSAJE_APAGADO); return; }
-    if (!resumenEjecucion(modelo)) { mensajeVistaPreviaRender(MENSAJE_SIN_PULSOS); return; }
-    abrirMenu();
-  }
-
-  function cerrarMenu() {
-    if (!menuDesplegado) return;
-    menuDesplegado = false;
-    pintarMenu(modeloActual());
   }
 
   // Un modelo nuevo (compilación, apk soltada, reinicio) empieza otra ejecución: los clics y las
@@ -3455,7 +3411,6 @@ export function crearPreviaPanel({
     elegirEnEmulador(false);
     modeloDeClics = null;
     menuDesplegado = false;
-    claveMenu = "";
     // el texto tecleado era estado de la ejecución anterior: una compilación o una apk nueva
     // arrancan desde `onCreate` y no heredan lo que el usuario escribió en la pantalla anterior
     textosEscritos.clear();
@@ -4278,29 +4233,33 @@ export function crearPreviaPanel({
     for (const superficie of ["panel", "vista"]) {
       const prefijo = superficie === "panel" ? "previa" : "vista";
       const energia = el(prefijo + "-energia");
-      if (energia) energia.addEventListener("click", () => aplicarEnergia(apagado));
       const atras = el(prefijo + "-atras");
-      if (atras && montarControlCompartido) {
-        const control = montarControlCompartido(atras.parentElement, {
-          // No navegador/global: solo la Activity del APK ya vivo en Studio.
+      const reiniciar = el(prefijo + "-reiniciar");
+      const ultima = el(prefijo + "-usar-ultima");
+      const entrar = el(prefijo + "-pantalla-completa");
+      const botones = { power: energia, back: atras, restart: reiniciar, openLast: ultima, fullscreen: entrar };
+      const controles = Object.values(botones).filter(Boolean);
+      const raiz = controles[0]?.parentElement;
+      if (raiz && controles.every(b => raiz.contains(b))) {
+        const control = montarControlCompartido(raiz, {
           state: {
-            read: () => ({ enabled: { back: !apagado && !!apkActual && sesionViva() } }),
+            read: () => ({ enabled: {
+              power: true, restart: true, openLast: true, fullscreen: true,
+              back: !apagado && !!apkActual && sesionViva(),
+            } }),
             subscribe: avisar => {
-              cambiosAtrasCompartido.add(avisar);
-              return () => cambiosAtrasCompartido.delete(avisar);
+              cambiosControlCompartido.add(avisar);
+              return () => cambiosControlCompartido.delete(avisar);
             },
           },
-          // atrasAndroid conserva la misma sesión y bloquea otra orden concurrente.
-          actions: { back: atrasAndroid },
-        }, { existing: { back: atras }, reportStatus: mensajeVistaPreviaRender });
+          actions: { power: () => aplicarEnergia(apagado), back: atrasAndroid,
+            restart: reiniciarEmulador, openLast: encenderDesdeUltima,
+            fullscreen: () => aplicarCompleta(superficie, true) },
+        }, { existing: botones, reportStatus: mensajeVistaPreviaRender, interruptPower: true });
         window.addEventListener("pagehide", event => {
           if (!event.persisted) control.dispose();
-        });
-      } else if (atras) atras.addEventListener("click", () => { void atrasAndroid(); });
-      const reiniciar = el(prefijo + "-reiniciar");
-      if (reiniciar) reiniciar.addEventListener("click", () => reiniciarEmulador());
-      const ultima = el(prefijo + "-usar-ultima");
-      if (ultima) ultima.addEventListener("click", () => encenderDesdeUltima());
+        }, { once: false });
+      }
       const idioma = el(prefijo + "-idioma-app");
       if (idioma) idioma.addEventListener("change", () => { void cambiarLocale(idioma.value); });
       const select = el(prefijo + "-pantalla-tamano");
@@ -4327,19 +4286,6 @@ export function crearPreviaPanel({
           aplicarPantalla({ ancho, alto }, true);
         });
       }
-      const entrar = el(prefijo + "-pantalla-completa");
-      if (entrar && superficie === "vista" && montarControlCompartido) {
-        const control = montarControlCompartido(entrar.parentElement, {
-          state: {
-            read: () => ({ enabled: { fullscreen: true } }), // also has CSS fallback
-            subscribe: () => () => {},
-          },
-          actions: { fullscreen: () => aplicarCompleta("vista", true) },
-        }, { existing: { fullscreen: entrar } });
-        window.addEventListener("pagehide", event => {
-          if (!event.persisted) control.dispose();
-        });
-      } else if (entrar) entrar.addEventListener("click", () => aplicarCompleta(superficie, true));
       const salir = el(prefijo + "-salir-completa");
       if (salir) salir.addEventListener("click", () => aplicarCompleta(superficie, false));
       const cerrar = el(prefijo + "-inspector-cerrar");
@@ -5051,7 +4997,8 @@ export function crearPreviaPanel({
   }
 
   function pintarRender(motivo) {
-    for (const avisar of cambiosAtrasCompartido) avisar();
+    for (const avisar of cambiosControlCompartido) avisar();
+    pintarMenu(modeloDeClics || modeloActual());
     if (!conDocumento()) return null;
     if (apagado) cerrarCampoTexto();
     if (!apagado) ajustarPantallas();
@@ -7342,12 +7289,12 @@ export function crearPreviaPanel({
         const lista = el(s.menu.lista), boton = el(s.menu.control);
         return (lista && lista.contains(e.target)) || (boton && boton.contains(e.target));
       });
-      if (!dentro) cerrarMenu();
+      if (!dentro && !pulsando) void atrasAndroid();
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !menuDesplegado) return;
       e.preventDefault();
-      cerrarMenu();
+      if (!pulsando) void atrasAndroid();
       const boton = SUPERFICIES.map((s) => el(s.menu.control))
         .find((b) => b && b.offsetParent !== null);
       if (boton) boton.focus();
