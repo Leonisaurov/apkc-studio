@@ -291,6 +291,15 @@ async function cerrarSesion({ forzar = false } = {}) {
 let epocaAndroidGuardada = null;
 let siguienteConcesionAndroid = 0;
 const concesionesAndroid = new WeakMap();
+let androidGuardadaAbriendo = false;
+
+function androidGuardadaActiva() {
+  return !!sesion && concesionesAndroid.has(sesion);
+}
+
+function sesionReservadaAndroid() {
+  return { ok: false, motivo: "sesion-guardada", error: "Android tiene una sesión exclusiva activa." };
+}
 
 function resultadoAndroidGuardado(motivo) {
   return { ok: false, motivo };
@@ -325,22 +334,27 @@ async function operacionAndroidGuardada(m) {
     if (typeof m.sesion !== "string" || !/^[a-zA-Z0-9_-]{1,96}$/.test(m.sesion) ||
         !rutaAndroidGuardada(m.apk))
       return resultadoAndroidGuardado("apertura-invalida");
-    const inicio = await ejecutar(["preview", m.apk]);
-    if (inicio?.codigo !== 0) return { ...inicio, ok: false, motivo: "apk-rechazada" };
-    let primera;
+    androidGuardadaAbriendo = true;
     try {
-      primera = await usarSesion(m.sesion, ["preview", "--sesion", m.sesion]);
-    } catch (e) {
-      if (sesion?.id === m.sesion) await cerrarSesion();
-      throw e;
+      const inicio = await ejecutar(["preview", m.apk]);
+      if (inicio?.codigo !== 0) return { ...inicio, ok: false, motivo: "apk-rechazada" };
+      let primera;
+      try {
+        primera = await usarSesion(m.sesion, ["preview", "--sesion", m.sesion]);
+      } catch (e) {
+        if (sesion?.id === m.sesion) await cerrarSesion();
+        throw e;
+      }
+      if (primera?.codigo !== 0 || sesion?.id !== m.sesion) {
+        if (sesion?.id === m.sesion) await cerrarSesion();
+        return { ...primera, ok: false, motivo: "sesion-no-lista" };
+      }
+      const lease = { epoca: epocaAndroidGuardada, sesion: m.sesion, instancia: ++siguienteConcesionAndroid };
+      concesionesAndroid.set(sesion, lease);
+      return { ...primera, ok: true, lease };
+    } finally {
+      androidGuardadaAbriendo = false;
     }
-    if (primera?.codigo !== 0 || sesion?.id !== m.sesion) {
-      if (sesion?.id === m.sesion) await cerrarSesion();
-      return { ...primera, ok: false, motivo: "sesion-no-lista" };
-    }
-    const lease = { epoca: epocaAndroidGuardada, sesion: m.sesion, instancia: ++siguienteConcesionAndroid };
-    concesionesAndroid.set(sesion, lease);
-    return { ...primera, ok: true, lease };
   }
   if (!concesionAndroidVigente(m.lease)) return resultadoAndroidGuardado("sesion-obsoleta");
   if (m.tipo === "android-sesion-cerrar") {
@@ -360,6 +374,8 @@ async function operacionAndroidGuardada(m) {
 }
 
 async function ejecutar(argv, env, idSesion) {
+  if ((argv?.[0] === "preview" || idSesion) && androidGuardadaActiva())
+    return sesionReservadaAndroid();
   // Un `preview` clásico (sin `--sesion`) abre o sustituye la máquina: cierra la sesión anterior y
   // recuerda su argv para que la primera orden viva sepa qué apk tiene que interpretar.
   if (Array.isArray(argv) && argv[0] === "preview" && !idSesion) {
@@ -705,6 +721,12 @@ self.onmessage = async (evento) => {
          "android-sesion-cerrar"].includes(m.tipo)) {
       const r = await enCola(() => operacionAndroidGuardada(m));
       return void postMessage({ id: m.id, tipo: "android-sesion-v1", ...r });
+    }
+    if ((m.tipo === "cerrar-sesion" || m.tipo === "forzar-nueva-instancia") &&
+        (androidGuardadaAbriendo || androidGuardadaActiva())) {
+      // Estos mensajes legados no pasan por enCola. Proteger también el
+      // intervalo entre activar Go y emitir la concesión al anfitrión.
+      return void postMessage({ id: m.id, tipo: "error", ...sesionReservadaAndroid() });
     }
     if (m.tipo === "cerrar-sesion") {
       const cerrada = await cerrarSesion();
