@@ -286,6 +286,79 @@ async function cerrarSesion({ forzar = false } = {}) {
   return true;
 }
 
+// API aditiva v1. Una concesión identifica la máquina por objeto, no solo por
+// el texto del ID: el mismo ID puede reaparecer tras cerrar una instancia.
+let epocaAndroidGuardada = null;
+let siguienteConcesionAndroid = 0;
+const concesionesAndroid = new WeakMap();
+
+function resultadoAndroidGuardado(motivo) {
+  return { ok: false, motivo };
+}
+
+function concesionAndroidVigente(lease) {
+  const actual = sesion && concesionesAndroid.get(sesion);
+  return actual && lease && lease.epoca === actual.epoca &&
+    lease.sesion === actual.sesion && lease.instancia === actual.instancia;
+}
+
+function rutaAndroidGuardada(ruta) {
+  return typeof ruta === "string" && ruta.length <= 512 && ruta.startsWith("/") &&
+    /\.apk$/i.test(ruta) && ruta.slice(1).split("/").every(p =>
+      p && p !== "." && p !== ".." && !/[\x00-\x1f\x7f\\]/.test(p));
+}
+
+async function operacionAndroidGuardada(m) {
+  if (m.tipo === "android-sesion-capacidad") {
+    if (!epocaAndroidGuardada && globalThis.crypto?.randomUUID)
+      epocaAndroidGuardada = crypto.randomUUID();
+    return epocaAndroidGuardada
+      ? { ok: true, version: 1, epoca: epocaAndroidGuardada }
+      : resultadoAndroidGuardado("no-disponible");
+  }
+  if (m.tipo === "android-sesion-abrir") {
+    if (!epocaAndroidGuardada || m.epoca !== epocaAndroidGuardada)
+      return resultadoAndroidGuardado("epoca-obsoleta");
+    // Esta comprobación se hace dentro de enCola y antes de preview clásico:
+    // ese comando legado sustituye una sesión existente si se le permite.
+    if (sesion) return resultadoAndroidGuardado("sesion-ocupada");
+    if (typeof m.sesion !== "string" || !/^[a-zA-Z0-9_-]{1,96}$/.test(m.sesion) ||
+        !rutaAndroidGuardada(m.apk))
+      return resultadoAndroidGuardado("apertura-invalida");
+    const inicio = await ejecutar(["preview", m.apk]);
+    if (inicio?.codigo !== 0) return { ...inicio, ok: false, motivo: "apk-rechazada" };
+    let primera;
+    try {
+      primera = await usarSesion(m.sesion, ["preview", "--sesion", m.sesion]);
+    } catch (e) {
+      if (sesion?.id === m.sesion) await cerrarSesion();
+      throw e;
+    }
+    if (primera?.codigo !== 0 || sesion?.id !== m.sesion) {
+      if (sesion?.id === m.sesion) await cerrarSesion();
+      return { ...primera, ok: false, motivo: "sesion-no-lista" };
+    }
+    const lease = { epoca: epocaAndroidGuardada, sesion: m.sesion, instancia: ++siguienteConcesionAndroid };
+    concesionesAndroid.set(sesion, lease);
+    return { ...primera, ok: true, lease };
+  }
+  if (!concesionAndroidVigente(m.lease)) return resultadoAndroidGuardado("sesion-obsoleta");
+  if (m.tipo === "android-sesion-cerrar") {
+    // cerrarSesion() toma y separa el objeto vivo sin await: no puede
+    // terminar otra máquina entre la verificación anterior y la separación.
+    return { ok: true, cerrada: await cerrarSesion() };
+  }
+  let args;
+  if (m.accion === "modelo") args = [];
+  else if (m.accion === "atras") args = ["--atras"];
+  else if (m.accion === "pulsar" && typeof m.vista === "string" &&
+      /^[a-zA-Z0-9_][a-zA-Z0-9_:/.-]{0,127}$/.test(m.vista)) args = ["--pulsar", m.vista];
+  else return resultadoAndroidGuardado("orden-invalida");
+  // usarSesion no pasa por ninguna espera cuando ya tiene exactamente este
+  // ID. Mantener comprobación y encolado juntos evita recreación implícita.
+  return usarSesion(m.lease.sesion, ["preview", "--sesion", m.lease.sesion, ...args]);
+}
+
 async function ejecutar(argv, env, idSesion) {
   // Un `preview` clásico (sin `--sesion`) abre o sustituye la máquina: cierra la sesión anterior y
   // recuerda su argv para que la primera orden viva sepa qué apk tiene que interpretar.
@@ -627,6 +700,11 @@ self.onmessage = async (evento) => {
         });
       }
       return void postMessage({ id: m.id, tipo: "fin-orden-recibido" });
+    }
+    if (["android-sesion-capacidad", "android-sesion-abrir", "android-sesion-orden",
+         "android-sesion-cerrar"].includes(m.tipo)) {
+      const r = await enCola(() => operacionAndroidGuardada(m));
+      return void postMessage({ id: m.id, tipo: "android-sesion-v1", ...r });
     }
     if (m.tipo === "cerrar-sesion") {
       const cerrada = await cerrarSesion();
