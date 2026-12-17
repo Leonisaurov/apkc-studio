@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
+import { borrarPerfilDePrueba, cerrarNavegadorDePrueba } from "./prueba-navegador-limpieza.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHROME = process.env.CHROME_BIN || "chromium-browser";
@@ -112,32 +113,11 @@ if (!respuestaModuloCompartido.ok || !/^text\/javascript(?:\s*;|$)/i.test(tipoMo
 }
 
 
-// perfil propio y limpio de ESTA corrida (sufijo por PID): chromium deja un SingletonLock cuando
-// muere con SIGKILL y un perfil fijo compartido arrastra el OPFS del intento anterior (su proyecto
-// creado), que es justo lo que falsea el arranque «sin proyecto» de la vista previa.
-// El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
+// Perfil aleatorio de esta corrida: nunca reutilizar un perfil con OPFS anterior.
 const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
   : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "navegador");
 fs.mkdirSync(TMP, { recursive: true });
-const PERFIL = path.join(TMP, "studio-chrome-perfil-" + process.pid);
-// brave deja procesos hijos vivos un instante después del SIGKILL y siguen escribiendo en el
-// perfil: sin reintentos, el borrado lanza ENOTEMPTY y convierte un veredicto verde en un fallo
-// del propio guion. No oculta nada del veredicto, que ya está calculado cuando se llama.
-const borrarPerfil = () => {
-  try {
-    fs.rmSync(PERFIL, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
-  } catch (e) {
-    // El veredicto ya está calculado cuando se limpia: un perfil que no se deja borrar en el
-    // runner (hijos de chromium todavía vivos) no puede convertir verde en fallo. Se dice con
-    // nombre para que no pase por silencio, y cualquier otro error sigue lanzando.
-    if (e.code === "ENOTEMPTY" || e.code === "EBUSY") {
-      console.log("  aviso: el perfil de chromium no se pudo borrar (" + e.code + "); el veredicto ya está calculado");
-    } else {
-      throw e;
-    }
-  }
-};
-borrarPerfil();
+const PERFIL = fs.mkdtempSync(path.join(TMP, "studio-chrome-perfil-"));
 
 const navegador = spawn(CHROME, [
   "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
@@ -148,6 +128,19 @@ const navegador = spawn(CHROME, [
   "--window-size=1440,900",
   "--remote-debugging-port=" + PUERTO, URL_PAGINA,
 ], { stdio: ["ignore", "pipe", "pipe"] });
+async function limpiarCorrida() {
+  servidor.close();
+  try {
+    if (!(await cerrarNavegadorDePrueba(navegador))) {
+      console.log("  aviso: no se confirmó la salida de chromium de prueba");
+    }
+    const residual = await borrarPerfilDePrueba(PERFIL);
+    if (residual) console.log("  aviso: quedó el perfil temporal de chromium (" + residual + "): " + PERFIL);
+  } catch (error) {
+    // La limpieza no redefine el resultado de la prueba (ni oculta su fallo original).
+    console.log("  aviso: falló la limpieza de chromium de prueba: " + error.message);
+  }
+}
 let salidaNavegador = "";
 navegador.stderr.on("data", (d) => { salidaNavegador += d.toString(); });
 
@@ -2133,15 +2126,11 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     "la flotante no nace apagada al recargar en móvil: " + JSON.stringify(flotanteMovil));
   await exec("Emulation.clearDeviceMetricsOverride");
   ws.close();
-  navegador.kill("SIGKILL");
-  servidor.close();
-  borrarPerfil();
+  await limpiarCorrida();
   console.log(fallos ? "navegador: " + fallos + " problemas" : "navegador: todo en orden");
   process.exit(fallos ? 1 : 0);
-})().catch((e) => {
+})().catch(async (e) => {
   console.log("  FALLO: " + e.message);
-  navegador.kill("SIGKILL");
-  servidor.close();
-  borrarPerfil();
+  await limpiarCorrida();
   process.exit(1);
 });
