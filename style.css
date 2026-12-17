@@ -4214,3 +4214,14 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #previa-compartida-montaje canvas { width: min(100%, 360px); height: auto; aspect-ratio: 360 / 640; outline: 1px solid var(--borde); }
 #previa-compartida-montaje canvas[hidden] { display: none; }
 #previa-compartida-montaje button { min-block-size: 44px; margin-inline-end: .4rem; }
+
+#previa-compartida-montaje>section:is(:fullscreen,.apkc-superficie-expandida){
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;justify-items:center;
+  background:var(--fondo);width:100%;height:100%;padding:8px;
+}
+#previa-compartida-montaje>section.apkc-superficie-expandida{
+  position:fixed;inset:0;z-index:35;
+}
+#previa-compartida-montaje>section:is(:fullscreen,.apkc-superficie-expandida) canvas:not([hidden]){
+  height:100%;width:auto;max-width:100%;min-height:0;
+}

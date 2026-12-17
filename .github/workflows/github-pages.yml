@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: ef1db114acd5a074d3c024446ce85ee3bbd7d86c
+          ref: da9e62bcf2badafbc7b2c6573a15a1cb9bb3a4d2
           path: emulator-ui
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
