@@ -337,6 +337,11 @@ export function cronometroCorriendo(modelo) {
     /^corriendo\b/.test(String(nodo.textoDinamico || "")));
 }
 
+// Solo el estado de la máquina invita un latido; el texto pintado no es un reloj.
+export function relojInvitadoPendiente(modelo) {
+  return modelo?.ejecucion?.relojPendiente === true;
+}
+
 // Bombeo del reloj lógico en la ruta VIVA de la pestaña. No sabe nada del DOM: el panel le entrega
 // cómo ejecutar la orden, cómo leer el modelo y un reloj de pared (el del navegador, o uno falso
 // en la prueba de node). El reloj no corre solo: lo mueve `--avanzar` con una cadencia de pared
@@ -793,8 +798,8 @@ export function crearPreviaPanel({
   // negro y evita ejecutar; encender vuelve a pedir `apkc preview` sobre la copia estable.
   let apagado = leerClave(CLAVE_ENERGIA, "encendido") === "apagado";
   let pantalla = leerPantalla();
-  // El reloj lógico no avanza solo: esta pestaña lo bombea con `--avanzar` mientras el modelo diga
-  // que el cronómetro corre. Es un temporizador SOLO de esta ruta viva: el comando `apkc preview`
+  // El reloj lógico no avanza solo: esta pestaña lo bombea con `--avanzar` mientras el
+  // intérprete reporte un Runnable pendiente (incluye TextWatcher con Handler.postDelayed). Es un temporizador SOLO de esta ruta viva: el comando `apkc preview`
   // y las pruebas de node siguen siendo deterministas porque nadie más lo enciende. La sesión, el
   // guion y los clics no se tocan; avanzar no es una interacción del usuario. Con la pestaña oculta
   // no se avanza: los temporizadores del navegador se estrangulan y un golpe atrasado movería el
@@ -804,12 +809,16 @@ export function crearPreviaPanel({
     cadencia: LATIDO_RELOJ_MS,
     idSesion: () => idSesion,
     modeloActual: () => modeloActual(),
+    estaCorriendo: relojInvitadoPendiente,
     // `document` no existe en las pruebas de node que construyen el panel: allí la pestaña se
     // considera siempre visible y el comportamiento es el de antes de este cambio.
     puedeAvanzar: () => !pulsando && !apagado && (typeof document === "undefined" || !document.hidden),
     ejecutar: async (argv) => {
+      const turno = idSesion;
       await hospedador.cwd(carpeta);
+      if (turno !== idSesion || apagado) return false;
       const r = await hospedador.ejecutar(argv);
+      if (turno !== idSesion || apagado) return false;
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {

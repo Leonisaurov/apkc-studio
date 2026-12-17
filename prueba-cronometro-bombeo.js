@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as panelReal from "./previa-panel.js";
-import { argvDeAvance, argvDeOrden, crearBombeoReloj, cronometroCorriendo, LATIDO_RELOJ_MS } from "./previa-panel.js";
+import { argvDeAvance, argvDeOrden, crearBombeoReloj, cronometroCorriendo, relojInvitadoPendiente, LATIDO_RELOJ_MS } from "./previa-panel.js";
 import { mensajeVistaPrevia, modeloActual } from "./vista-previa.js";
 
 let fallos = 0;
@@ -34,6 +34,7 @@ const IDS = new Set([
 ]);
 globalThis.document = {
   getElementById: (id) => (IDS.has(id) ? { id, textContent: "", title: "" } : null),
+  querySelectorAll: () => [],
   addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
 };
 globalThis.CustomEvent = class {
@@ -72,7 +73,7 @@ function modeloCronometro(ms, corriendo, pulsos) {
     pantalla: { ancho: 360, alto: 640 },
     raiz: { tipo: "LinearLayout", id: "", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [] },
     ejecucion: {
-      actividad: "MainActivity", metodo: "onCreate", pasos: 1,
+      actividad: "MainActivity", metodo: "onCreate", pasos: 1, relojPendiente:corriendo,
       capturas: [
         { origen: "TextView.setText", id: "id/tiempo", texto: textoDelTiempo(ms) },
         { origen: "TextView.setText", id: "id/estado",
@@ -152,6 +153,14 @@ async function correr(Modulo, latidos = 2) {
 }
 
 console.log("cronometro-bombeo (node, sin CDP):");
+
+await comprueba("un Runnable sin TextView de cronómetro pide reloj; un rótulo no lo pide", () => {
+  assert.equal(relojInvitadoPendiente({ejecucion:{relojPendiente:true}}),true);
+  const soloRotulo = modeloCronometro(0,true,0);
+  delete soloRotulo.ejecucion.relojPendiente;
+  assert.equal(cronometroCorriendo(soloRotulo),true);
+  assert.equal(relojInvitadoPendiente(soloRotulo),false);
+});
 
 await comprueba("argvDeAvance conserva --sesion y --avanzar con un entero", () => {
   assert.deepEqual(argvDeAvance("previa-7", 50),
