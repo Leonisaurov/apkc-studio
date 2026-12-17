@@ -1,12 +1,18 @@
 /* Opt-in e2e for exact SDKs supplied locally; no JAR or APK leaves Chromium. */
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
 const http=require("node:http"), {createHash}=require("node:crypto"), {chromium}=require("playwright");
-const [siteArg,jar33,jar34]=process.argv.slice(2);
+const [siteArg,jarOwn,jar34,api="33"]=process.argv.slice(2);
 const site=fs.realpathSync(siteArg), prefix="/apkc-studio/";
-const hash33="4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0";
+const hashes={
+  29:"c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943",
+  30:"c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4",
+  33:"4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0",
+};
+assert.ok(Object.hasOwn(hashes,api));
+const hashOwn=hashes[api];
 const hash34="930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204";
 const sha=file=>createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-assert.deepEqual([sha(jar33),sha(jar34)],[hash33,hash34]);
+assert.deepEqual([sha(jarOwn),sha(jar34)],[hashOwn,hash34]);
 const mime={".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",".html":"text/html",".json":"application/json",".wasm":"application/wasm",".webmanifest":"application/manifest+json"};
 const server=http.createServer((req,res)=>{
   const u=new URL(req.url,"http://127.0.0.1");
@@ -56,7 +62,7 @@ function compilacion(axml){
     await p.goto(origin);
     await p.waitForFunction(()=>window.crossOriginIsolated&&!!document.querySelector("#api-version")?.value&&!!navigator.serviceWorker.controller);
     const options=await p.locator("#api-version option").evaluateAll(os=>os.filter(o=>!o.disabled).map(o=>o.value));
-    assert.deepEqual(options,["33","34","35"]);
+    assert.deepEqual(options,["29","30","33","34","35"]);
     const seleccionar=api=>p.locator("#api-version").selectOption(api);
     const dialogo=async()=>{
       await p.evaluate(async()=>{const m=await import("./pestana.js"); m.mostrarPanel("compilar");document.querySelector("#detalle-sdk").open=true;});
@@ -71,25 +77,25 @@ function compilacion(axml){
       await p.locator("#android-jar").setInputFiles(file);
       return p.evaluate(async()=>await (await import("./pestana.js")).usarJarElegido().catch(e=>e.message));
     };
-    const huellas=()=>p.evaluate(async()=>{
+    const huellas=()=>p.evaluate(async api=>{
       const {hospedador}=await import("./pestana.js");
       const digest=async name=>{const b=await hospedador.bytes(name);return b?.length?
         Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),x=>x.toString(16).padStart(2,"0")).join(""):null;};
-      return Promise.all(["/sdk/android-33.jar","/sdk/android.jar","/sdk/android-35.jar"].map(digest));
-    });
+      return Promise.all(["/sdk/android-"+api+".jar","/sdk/android.jar","/sdk/android-35.jar"].map(digest));
+    },api);
     assert.equal(await p.locator("#api-version").inputValue(),"34");
     assert.deepEqual(await dialogo(),{open:true,google:true,focus:"sdk-entiendo",
       href:"https://dl.google.com/android/repository/platform-34-ext7_r03.zip",fuentes:false});
     await cerrar();
     assert.equal(await importar(jar34),true);
-    await seleccionar("33");
+    await seleccionar(api);
     assert.deepEqual(await dialogo(),{open:true,google:false,focus:"sdk-elegir-archivo",href:null,fuentes:true});
     await cerrar();
     assert.match(await importar(jar34),/JAR es de API 34/);
     assert.deepEqual(await huellas(),[null,hash34,null]);
-    assert.equal(await importar(jar33),true);
+    assert.equal(await importar(jarOwn),true);
     assert.match(await importar(jar34),/JAR es de API 34/);
-    assert.deepEqual(await huellas(),[hash33,hash34,null]);
+    assert.deepEqual(await huellas(),[hashOwn,hash34,null]);
     for(const plantilla of ["contador","lienzo","chatbt"]){
       await p.evaluate(async()=>{const {hospedador}=await import("./pestana.js");
         await hospedador.limpiar("/proyecto");(await import("./vistas.js")).mostrar("crear");});
@@ -109,17 +115,17 @@ function compilacion(axml){
       assert.ok(r.bytes>1000);
       assert.equal(r.codigo,0);
       assert.match(r.veredicto,/v2 \(APK Signature Scheme v2\): ok/);
-      assert.deepEqual(compilacion(r.axml),{compileSdkVersion:33,platformBuildVersionCode:33});
-      console.log("APKC_STUDIO_AOSP33_UI_COMPILE_SIGNED",plantilla,r.bytes);
+      assert.deepEqual(compilacion(r.axml),{compileSdkVersion:Number(api),platformBuildVersionCode:Number(api)});
+      console.log("APKC_STUDIO_OWN_SDK_UI_COMPILE_SIGNED",api,plantilla,r.bytes);
     }
     await p.evaluate(async()=>{(await import("./vistas.js")).mostrar("crear");});
     await seleccionar("35");
     assert.deepEqual(await dialogo(),{open:true,google:true,focus:"sdk-entiendo",
       href:"https://dl.google.com/android/repository/platform-35_r02.zip",fuentes:false});
     await cerrar();
-    assert.match(await importar(jar33),/JAR es de API 33/);
-    assert.deepEqual(await huellas(),[hash33,hash34,null]);
+    assert.match(await importar(jarOwn),new RegExp("JAR es de API "+api));
+    assert.deepEqual(await huellas(),[hashOwn,hash34,null]);
     assert.deepEqual([outside,errors],[[],[]]);
-    console.log("APKC_STUDIO_AOSP33_IMPORT_ONLY_ISOLATES_ADJACENT_SDKS");
+    console.log("APKC_STUDIO_OWN_SDK_IMPORT_ONLY_ISOLATES_ADJACENT_SDKS",api);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

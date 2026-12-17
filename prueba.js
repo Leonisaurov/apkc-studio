@@ -916,9 +916,10 @@ for (const m of html.matchAll(/<input[^>]*name="([^"]+)"/g))
 const inicio = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>"));
 for (const id of ["api-version", "sdk-version", "codename"])
   if (!inicio.includes(`id="${id}"`)) mal(`#${id} no está en el formulario de Inicio`);
-for (const api of [27, 28, 29, 30, 31, 32])
+for (const api of [27, 28, 31, 32])
   if (!inicio.includes(`<option value="${api}" disabled>`)) mal(`API ${api} todavía no verificada`);
-if (!inicio.includes('<option value="33">') || !inicio.includes('<option value="34" selected>') ||
+if (![29, 30, 33].every(api => inicio.includes(`<option value="${api}">`)) ||
+    !inicio.includes('<option value="34" selected>') ||
     !inicio.includes('<option value="35">') ||
     !pestana.includes('selectorApi.addEventListener("change", fijarPlataformaVerificada)') ||
     !pestana.includes('if (ficha?.api !== p.api)'))

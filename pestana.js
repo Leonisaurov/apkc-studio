@@ -3256,6 +3256,8 @@ const RUTA_LINAJE = "/lineage.bin";
 
 // Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
 const PLATAFORMAS_SDK = {
+  "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: null },
+  "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: null },
   "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: null },
   "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
   "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
@@ -3283,7 +3285,7 @@ function fijarPlataformaVerificada(evento) {
   const google = document.getElementById("sdk-google");
   if (google) google.hidden = !paquete;
   const titulo = document.getElementById("dialogo-sdk-titulo");
-  if (titulo) titulo.textContent = paquete ? "JAR para compilar · API " + api : "JAR propio de APKC · API 33";
+  if (titulo) titulo.textContent = (paquete ? "JAR para compilar · API " : "JAR propio de APKC · API ") + api;
   const enlace = document.getElementById("sdk-descarga");
   if (enlace) {
     if (paquete) {
@@ -3301,8 +3303,8 @@ function fijarPlataformaVerificada(evento) {
   const elegir = document.getElementById("sdk-elegir-archivo");
   if (elegir) elegir.textContent = paquete ? "Ya tengo el .jar o el .zip" : "Importar JAR propio";
   const aosp = document.getElementById("sdk-aosp-estado");
-  if (aosp) aosp.textContent = api === 33
-    ? "Importa android-stub-33.jar generado con APKC. Studio comprueba la huella y no sube el archivo."
+  if (aosp) aosp.textContent = !paquete
+    ? "Importa android-stub-" + api + ".jar generado con APKC. Studio comprueba la huella y no sube el archivo."
     : api === 34
       ? "AOSP propio: se puede importar el stub parcial de API 34 si ya lo tienes. Para Lienzo o Chat Bluetooth, usa el paquete de Google."
       : "AOSP propio: no hay un JAR verificado de API 35 para importar.";
@@ -3321,6 +3323,11 @@ function fijarPlataformaVerificada(evento) {
 // AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
 // el stub no implica que contenga toda la API, ni distribuye su binario.
 const JARS_VERIFICADOS = [
+  // Dos emisiones reproducibles de las fuentes fijadas Android 10 y 11.
+  { api: 29, tipo: "aosp", origen: "JAR propio de APKC", bytes: 2751414,
+    sha256: "c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943" },
+  { api: 30, tipo: "aosp", origen: "JAR propio de APKC", bytes: 2901002,
+    sha256: "c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4" },
   // JAR propio generado de fuentes AOSP, receta comprobada en apkc-web 3e7bddd.
   { api: 33, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3338420,
     sha256: "4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0" },
@@ -3343,7 +3350,7 @@ async function identificarJar(bytes) {
 function apiNoVerificada(p) {
   return p.paquete
     ? "No se pudo verificar la API del JAR. Elige el paquete Google de API " + p.api + " indicado."
-    : "No se pudo verificar la API del JAR. Importa el JAR propio de APKC para API 33.";
+    : "No se pudo verificar la API del JAR. Importa el JAR propio de APKC para API " + p.api + ".";
 }
 const sdkAnteriorNoVerificado = new Set();
 let serieEstadoSdk = 0;
@@ -3774,7 +3781,7 @@ async function consultarJarDelSdk(p = plataformaSdk) {
   if (!p.paquete) {
     Object.assign(JAR_SDK, vacio);
     pintarOfertaSdk();
-    aviso.textContent = "API 33: importa el JAR propio de APKC. No se busca un SDK en el servidor.";
+    aviso.textContent = "API " + p.api + ": importa el JAR propio de APKC. No se busca un SDK en el servidor.";
     return;
   }
   Object.assign(JAR_SDK, { ...vacio, consultado: false });
@@ -3821,7 +3828,7 @@ function sdkServidorCoincide(p) {
 async function usarJarElegido(p = plataformaSdk) {
   const entrada = document.getElementById("android-jar");
   if (!entrada.files.length) {
-    nota(p.paquete ? "elige el android.jar o el .zip oficial primero" : "elige el JAR propio de APKC para API 33");
+    nota(p.paquete ? "elige el android.jar o el .zip oficial primero" : "elige el JAR propio de APKC para API " + p.api);
     return false;
   }
   const archivo = entrada.files[0];
