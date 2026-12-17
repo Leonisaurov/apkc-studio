@@ -1,3 +1,4 @@
+import { crearTransporteAndroidStudio } from "./android-transporte-studio.mjs";
 import { Historial } from "./historial.js";
 import { fusionar } from "./fusion.js";
 import { esXml, resaltar } from "./editor.js";
@@ -227,6 +228,10 @@ const hospedador = (() => {
     // La sesión del emulador vive en el worker. Cerrarla es la única forma de resolver `_exitPromise`;
     // el siguiente `preview` con `--sesion` crea una instancia nueva (disparador del contador = 2).
     cerrarSesion: async () => { await bajarRaiz(); return pedir({ tipo: "cerrar-sesion" }); },
+    transporteAndroidGuardado: () => crearTransporteAndroidStudio({
+      modeloDeSalida,
+      enviar: async mensaje => { await bajarRaiz(); return pedir(mensaje); },
+    }),
     forzarNuevaInstancia: async () => { await bajarRaiz(); return pedir({ tipo: "forzar-nueva-instancia" }); },
     instanciasWasm: async () => { await bajarRaiz(); const r = await pedir({ tipo: "sondeo" }); return r.instanciasWasm; },
     instanciasSesion: async () => { await bajarRaiz(); const r = await pedir({ tipo: "sondeo" }); return r.instanciasSesion; },

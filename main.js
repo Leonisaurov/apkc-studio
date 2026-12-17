@@ -91,3 +91,15 @@ instalarPuenteEnReposo({
   contrato: CONTRATO_NUCLEO,
   enviar: (mensaje) => hospedador.wispEnReposo(mensaje.payload),
 });
+
+const compartida = document.getElementById("previa-compartida-experimental");
+if(compartida && new URLSearchParams(location.search).get("superficie-compartida")==="1"){
+  compartida.hidden=false;
+  compartida.addEventListener("toggle",()=>{
+    if(!compartida.open || compartida.dataset.montada) return;
+    compartida.dataset.montada="1";
+    import("./previa-compartida.mjs").catch(()=>{
+      document.getElementById("previa-compartida-carga").textContent="No se pudo cargar el panel experimental.";
+    });
+  });
+}

@@ -40,7 +40,14 @@ env -u DEPS_DIR -u ANDROID_STUB_JAR APKC_WASM="$scratch/apkc.wasm" \
   sh "$scratch/tools/sitio.sh" "$scratch/dist"
 rm -rf "$scratch/dist/arnes-widgets-fieles" "$scratch/dist/diagnostico-imagen"
 test ! -e "$scratch/dist/CNAME"
-if [ -n "$shared" ]; then cp "$module" "$scratch/dist/shared-emulator.mjs"; fi
+if [ -n "$shared" ]; then
+  shared_dir="$(dirname "$module")"
+  printf '%s  %s\n' \
+    6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
+    d876bda055a80fdd97e29a0fff351c32a9f7b1fa8827ba68bb7a7994b5660ee4 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs} "$scratch/dist/"
+  cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
+fi
 touch "$scratch/dist/.nojekyll"
 sed -i 's|href="/"|href="/apkc-studio/"|' "$scratch/dist/404.html"
 mkdir "$scratch/dist/avisos-compilador"

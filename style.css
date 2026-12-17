@@ -4209,3 +4209,8 @@ html.modo-telefono #previa-flotante { display: none !important; }
    del usuario y no puede quedar tapada por una opción de vista previa. La nav móvil sigue en 95
    y los diálogos nativos viven en la capa superior del navegador. */
 #conflicto-aviso { position: relative; z-index: 97; }
+
+#previa-compartida-experimental { margin-block: .6rem; }
+#previa-compartida-montaje canvas { width: min(100%, 360px); height: auto; aspect-ratio: 360 / 640; outline: 1px solid var(--borde); }
+#previa-compartida-montaje canvas[hidden] { display: none; }
+#previa-compartida-montaje button { min-block-size: 44px; margin-inline-end: .4rem; }
