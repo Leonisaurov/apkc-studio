@@ -479,10 +479,9 @@ const conductor = `(async () => {
       plantilla.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
-  // API 27 y 28 (parciales), 29, 30, 33, 34 y 35 se han verificado. Forzar por script el valor deshabilitado 32 no debe
-  // reetiquetar el SDK; elegir después 35 sí debe llegar al proyecto y a la configuración.
+  // Las API ofrecidas deben coincidir con su configuración. Una opción no admitida, incluso
+  // inyectada en el DOM, no debe reetiquetar el SDK ni la versión del proyecto.
   const apiVisible = document.getElementById("api-version");
-  const api32Bloqueada = !!apiVisible && [...apiVisible.options].some(o => o.value === "32" && o.disabled);
   const apiHabilitadas = apiVisible ? [...apiVisible.options].filter(o => !o.disabled).map(o => o.value) : [];
   const seleccionApi = () => [apiVisible ? apiVisible.value : "", document.getElementById("sdk-version").value,
     document.getElementById("codename").value, sa(() => localStorage.getItem("apkc-studio/sdk-verificado"))];
@@ -493,15 +492,25 @@ const conductor = `(async () => {
     apiVisible.dispatchEvent(new Event("change", { bubbles: true }));
     return intento;
   };
-  const intento32 = elegirApi("32");
-  const rechazo32 = seleccionApi();
-  elegirApi("33");
-  const seleccion33 = seleccionApi();
-  const dialogo33 = {
+  elegirApi("31");
+  const seleccion31 = seleccionApi();
+  elegirApi("32");
+  const seleccion32 = seleccionApi();
+  const importarSolo = () => ({
     googleOculto: document.getElementById("sdk-google").hidden,
     sinGoogle: ["sdk-terminos", "sdk-descarga"].every(id => !document.getElementById(id).hasAttribute("href")),
     fuenteVisible: !document.getElementById("sdk-aosp-fuentes").hidden,
-  };
+  });
+  const dialogo32 = importarSolo();
+  const falsa = document.createElement("option");
+  falsa.value = "99";
+  apiVisible?.append(falsa);
+  const intento99 = elegirApi("99");
+  const rechazo99 = seleccionApi();
+  falsa.remove();
+  elegirApi("33");
+  const seleccion33 = seleccionApi();
+  const dialogo33 = importarSolo();
   const intento35 = elegirApi("35");
   document.getElementById("crear-proyecto").click();
   // el aviso pasa de «creando…» al resultado: se espera, no se duerme
@@ -512,7 +521,7 @@ const conductor = `(async () => {
   const manifiesto = String(document.getElementById("codigo").value || "");
   const lineaApi = manifiesto.split("\\n").find((l) => /targetSdkVersion/.test(l)) || "";
   r.api = {
-    api32Bloqueada, apiHabilitadas, intento32, rechazo32, seleccion33, dialogo33, intento35,
+    apiHabilitadas, seleccion31, seleccion32, dialogo32, intento99, rechazo99, seleccion33, dialogo33, intento35,
     selector: apiVisible ? apiVisible.value : "",
     ocultos: [document.getElementById("sdk-version").value,
       document.getElementById("codename").value],
@@ -1892,14 +1901,16 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "un solo clic en Compilar no abre la pestaña ni deja el botón listo desde otra pestaña: " +
       JSON.stringify(cu));
     const api = v.api || {};
-    comprueba(api.api32Bloqueada && api.intento32 === "32" &&
-      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "27,28,29,30,33,34,35" &&
-      Array.isArray(api.rechazo32) && api.rechazo32.join(",") === "34,34,14,34" &&
+    comprueba(api.intento99 === "99" &&
+      Array.isArray(api.apiHabilitadas) && api.apiHabilitadas.join(",") === "27,28,29,30,31,32,33,34,35" &&
+      api.seleccion31?.join(",") === "31,31,12,31" && api.seleccion32?.join(",") === "32,32,12.1,32" &&
+      api.dialogo32?.googleOculto && api.dialogo32.sinGoogle && api.dialogo32.fuenteVisible &&
+      Array.isArray(api.rechazo99) && api.rechazo99.join(",") === "34,34,14,34" &&
       api.seleccion33?.join(",") === "33,33,13,33" && api.dialogo33?.googleOculto &&
       api.dialogo33.sinGoogle && api.dialogo33.fuenteVisible && api.intento35 === "35" && api.selector === "35" && api.destino === "35" &&
       Array.isArray(api.ocultos) && api.ocultos.join(",") === "35,15" &&
       api.preferencia === "35" && Array.isArray(api.seleccion34) && api.seleccion34.join(",") === "34,34,14,34",
-      "API 32 no se rechazó o la plataforma 34/35 no coincide en selector, SDK y manifiesto: " + JSON.stringify(api));
+      "El selector no conserva las plataformas admitidas o acepta una no verificada: " + JSON.stringify(api));
     console.log("  clic único:", JSON.stringify(cu).slice(0, 500), "| api:", JSON.stringify(api));
     const li = v.lienzoInicial || {};
     comprueba(li.ancho === 360 && li.alto === 640 && Array.isArray(li.fondo),
