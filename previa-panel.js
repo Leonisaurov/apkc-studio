@@ -44,10 +44,10 @@ import {
   leerPropiedades, escribirPropiedad, tiposRaizDisponibles, cambiarTipoRaiz,
   iconosSistema, tamanoDeTipo,
 } from "./layout-editor.js";
-import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
+import { RUTA_ULTIMA_APK, leerUltimaApk, leerUltimaApkVerificada, conBloqueoUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256 } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
-import { mountEmulatorControls as montarControlCompartido, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
+import { montarAndroidPredeterminado, montarVisorAndroid, montarDialogoPermisosAndroid, tamanosAndroid, tamanoAndroidValido, presetTamanoAndroid, montarSelectorTamanoAndroid } from "./shared-emulator.mjs";
 import { argumentosLocaleApp } from "./locale-app.js";
 import { crearMenuApp, menuAutorizaItem } from "./menu-app.js";
 import { htmlConfiable } from "./tt.js";
@@ -1464,8 +1464,8 @@ export function crearPreviaPanel({
   // `apkc preview` sobre el mismo fichero, así no dependen de que `build/app.apk` siga ahí.
   let apkActual = "build/app.apk";
   // Huella del artefacto que produjo el modelo, no del nombre mutable.
-  let shaBuildActivo = null;
-  const recibosBuild = new WeakMap();
+  let shaApkActiva = null;
+  const recibosApk = new WeakMap();
 
   // idioma de la APP en el emulador (no el de la interfaz, que vive en idioma.js). Viaja en el
   // arranque de `apkc preview` y se hereda en las órdenes vivas sin reempaquetar la apk.
@@ -3069,7 +3069,7 @@ export function crearPreviaPanel({
   async function aplicarUnaPropuesta(id, propuesto, mensaje) {
     const comprometido = leerDecision(id);
     for (const superficie of SUPERFICIES) resumenPermisos(el(superficie.permisos.dialogo));
-    const modelo = await conBuildActivoVerificado(sha => {
+    const modelo = await conApkActivaVerificada(sha => {
       // Una propuesta demorada no transfiere permisos al artefacto que
       // sustituyó la sesión mientras estaba abierto el diálogo.
       if (sha && id !== identidadPermisos(modeloActual()?.paquete, sha)) {
@@ -3199,8 +3199,10 @@ export function crearPreviaPanel({
           const ruta = apkActual;
           const sesion = idSesion;
           const identidad = idPermisosApk;
-          const declarados = await declaracionesDeLaApk(ruta);
-          if (!vigente() || ruta !== apkActual || sesion !== idSesion || identidad !== idPermisosApk || dialogo.open) return false;
+          const declarados = ruta === RUTA_ULTIMA_APK
+            ? await conApkActivaVerificada(() => declaracionesDeLaApk(ruta))
+            : await declaracionesDeLaApk(ruta);
+          if (!declarados || !vigente() || ruta !== apkActual || sesion !== idSesion || identidad !== idPermisosApk || dialogo.open) return false;
           permisosDeclarados = declarados;
           const decidido = decisionGuardada();
           permisosConcedidos = new Set(
@@ -3617,9 +3619,6 @@ export function crearPreviaPanel({
       hay = false;
       ultimaMeta = null;
     }
-    // El build publica la ficha antes de previsualizar: fijar aquí paquete y hash mantiene una
-    // sola clave entre el preview del build, `abrirFicha` y «Usar última APK».
-    if (hay && ultimaMeta && ultimaMeta.sha256) fijarIdentidadDeUltima(ultimaMeta);
     const reciente = await proyectoMasRecienteQueUltima(ultimaMeta);
     avisoApkVieja(hay && reciente ? textoApkVieja(reciente) : "");
     const fecha = fechaDeMeta(ultimaMeta);
@@ -3647,10 +3646,10 @@ export function crearPreviaPanel({
     mensajeEmulador(motivo);
   }
 
-  function pintarBuildVerificado(modelo, sha) {
+  function pintarBuildVerificado(modelo, sha, ruta = "build/app.apk") {
     if (modelo && typeof modelo === "object") {
-      if (typeof sha === "string" && /^[0-9a-f]{64}$/.test(sha)) recibosBuild.set(modelo, sha);
-      else recibosBuild.delete(modelo);
+      if (typeof sha === "string" && /^[0-9a-f]{64}$/.test(sha)) recibosApk.set(modelo, { ruta, sha });
+      else recibosApk.delete(modelo);
     }
     return pintarVistaPrevia(modelo);
   }
@@ -3659,19 +3658,22 @@ export function crearPreviaPanel({
   // recarga en vivo. No matar la ejecución visible hasta comprobar sus bytes.
   // Todas las compilaciones normales de Studio comparten este bloqueo OPFS;
   // refrescar evita validar una copia vieja aún en la caché del Worker.
-  async function conBuildActivoVerificado(accion) {
-    if (apkActual !== "build/app.apk") return accion(null);
-    const sesion = idSesion, esperado = shaBuildActivo;
-    const vigente = () => idSesion === sesion && apkActual === "build/app.apk" &&
-      shaBuildActivo === esperado && !apagado && sesionViva() && !pulsando;
+  async function conApkActivaVerificada(accion) {
+    const origen = apkActual, esUltima = origen === RUTA_ULTIMA_APK;
+    if (!esUltima && origen !== "build/app.apk") return accion(null);
+    const sesion = idSesion, esperado = shaApkActiva;
+    const vigente = () => idSesion === sesion && apkActual === origen &&
+      shaApkActiva === esperado && !apagado && sesionViva() && !pulsando;
     const fallo = () => {
-      if (vigente()) mensajeEmulador("La APK activa ya no coincide con el build guardado. No se reinició. Usa «Usar última APK» para abrir otra copia.");
+      if (vigente()) mensajeEmulador(esUltima
+        ? "La APK activa ya no coincide con la última copia guardada. No se reinició. Usa «Usar última APK» para abrir otra copia."
+        : "La APK activa ya no coincide con el build guardado. No se reinició. Usa «Usar última APK» para abrir otra copia.");
       return null;
     };
     if (!esperado || typeof globalThis.navigator?.locks?.request !== "function") return fallo();
-    return bloquear(async () => {
+    return (esUltima ? conBloqueoUltimaApk : bloquear)(async () => {
       if (!vigente()) return null;
-      const ruta = carpeta + "/build/app.apk";
+      const ruta = esUltima ? RUTA_ULTIMA_APK : carpeta + "/build/app.apk";
       try {
         const r = await hospedador.refrescar(ruta);
         if (r?.tipo === "error") return fallo();
@@ -3686,7 +3688,7 @@ export function crearPreviaPanel({
     });
   }
 
-  async function ejecutarPreviewDe(ruta, shaBuild = null) {
+  async function ejecutarPreviewDe(ruta, sha = null) {
     const fuente = ruta === RUTA_ULTIMA_APK ? "ultima"
       : ruta === RUTA_APK_SOLTADA ? "soltada" : "build";
     // un build o la última apk reemplazan el modelo: el resultado del arrastre anterior ya no vale
@@ -3707,7 +3709,7 @@ export function crearPreviaPanel({
       // La apk ejecutada ES la que respalda el modelo: reescribirla a `build/app.apk` cambiaba la
       // clave de permisos y el manifiesto leídos tras conceder un permiso a una apk instalada.
       apkActual = ruta;
-      return fuente === "build" ? pintarBuildVerificado(modelo, shaBuild) : pintarVistaPrevia(modelo);
+      return fuente !== "soltada" ? pintarBuildVerificado(modelo, sha, ruta) : pintarVistaPrevia(modelo);
     } catch (e) {
       fallarPreview("no se pudo leer la última apk: " + (e && e.message ? e.message : e));
       return null;
@@ -3743,7 +3745,7 @@ export function crearPreviaPanel({
     // No confirmar el nuevo idioma ni reiniciar si el build ya no contiene
     // la misma APK. El selector vuelve al valor de la ejecución que queda.
     mostrarLocale();
-    return conBuildActivoVerificado(sha => {
+    return conApkActivaVerificada(sha => {
       locale = valor;
       mostrarLocale();
       reiniciarGuion(false, "idioma");
@@ -3920,45 +3922,54 @@ export function crearPreviaPanel({
 
   // Enciende desde la copia estable. Si no hay copia no compila por su cuenta: lo dice y se queda
   // apagado, que es más honesto que inventar una pantalla.
-  async function encenderDesdeUltima({ apagarSiNoHay = false } = {}) {
-    let ultima;
-    try {
-      ultima = await leerUltimaApk(hospedador);
-    } catch (e) {
-      ultima = { hay: false, meta: null, bytes: 0 };
-    }
-    ultimaMeta = ultima.hay ? ultima.meta : null;
-    if (!ultima.hay) {
-      if (apagarSiNoHay) {
-        apagado = true;
-        guardarClave(CLAVE_ENERGIA, "apagado");
-        actualizarEnergiaBotones();
-        pintarRender();
-      }
-      mensajeEmulador(MENSAJE_SIN_ULTIMA);
+  async function encenderDesdeUltima({ apagarSiNoHay = false, reiniciar = false } = {}) {
+    if (typeof globalThis.navigator?.locks?.request !== "function") {
+      mensajeEmulador("No se pudo verificar la última APK sin el bloqueo de almacenamiento.");
       return null;
     }
-    apagado = false;
-    guardarClave(CLAVE_ENERGIA, "encendido");
-    actualizarEnergiaBotones();
-    reiniciarGuion(true, "última apk");
-    limpiarLog("Encendiendo desde la última APK guardada…");
-    mensajeEmulador("Encendiendo desde la última APK guardada…");
-    // La ficha de la copia estable trae paquete y SHA-256. Fijar la identidad e hidratar ANTES de
-    // la orden es lo que hace que «Usar última APK» arranque con `--permiso` después de recargar:
-    // la hidratación que llega con el modelo es demasiado tarde para el primer lanzamiento. Con
-    // `meta: null` (ficha ilegible) se deja la identidad anterior: ni hidratación ajena ni clave
-    // compartida `sin-paquete|sin-hash`.
-    if (fijarIdentidadDeUltima(ultima.meta)) hidratarPermisos();
-    // Avisar también al ejecutar: el proyecto puede haber cambiado desde que se actualizó el botón.
-    // No se compila automáticamente: el contrato del botón sigue siendo «sin compilar».
-    const reciente = await proyectoMasRecienteQueUltima(ultima.meta);
-    if (reciente) {
-      const aviso = textoApkVieja(reciente);
-      avisoApkVieja(aviso);
-      mensajeEmulador(aviso);
-    }
-    return ejecutarPreviewDe(RUTA_ULTIMA_APK);
+    return conBloqueoUltimaApk(async () => {
+      let ultima;
+      try {
+        ultima = await leerUltimaApkVerificada(hospedador);
+      } catch (e) {
+        ultima = { hay: false, meta: null, bytes: 0 };
+      }
+      ultimaMeta = ultima.hay ? ultima.meta : null;
+      if (!ultima.hay) {
+        if (apagarSiNoHay) {
+          apagado = true;
+          guardarClave(CLAVE_ENERGIA, "apagado");
+          actualizarEnergiaBotones();
+          pintarRender();
+        }
+        mensajeEmulador(MENSAJE_SIN_ULTIMA);
+        return null;
+      }
+      if (!ultima.sha) {
+        mensajeEmulador("No se pudo verificar la última APK guardada. No se cambió la sesión.");
+        return null;
+      }
+      apagado = false;
+      guardarClave(CLAVE_ENERGIA, "encendido");
+      actualizarEnergiaBotones();
+      reiniciarGuion(!reiniciar, reiniciar ? "reinicio" : "última apk");
+      limpiarLog("Encendiendo desde la última APK guardada…");
+      mensajeEmulador("Encendiendo desde la última APK guardada…");
+      // La ficha solo autoriza permisos si describe exactamente esos bytes. Una
+      // copia anterior sin ficha puede abrirse, pero nunca hereda permisos ajenos.
+      if (!fijarIdentidadDeUltima(ultima.meta) && !idPermisosApk.endsWith("|" + ultima.sha))
+        fijarIdentidadPermisos("", "");
+      hidratarPermisos();
+      // Avisar también al ejecutar: el proyecto puede haber cambiado desde que se actualizó el botón.
+      // No se compila automáticamente: el contrato del botón sigue siendo «sin compilar».
+      const reciente = await proyectoMasRecienteQueUltima(ultima.meta);
+      if (reciente) {
+        const aviso = textoApkVieja(reciente);
+        avisoApkVieja(aviso);
+        mensajeEmulador(aviso);
+      }
+      return ejecutarPreviewDe(RUTA_ULTIMA_APK, ultima.sha);
+    });
   }
 
   async function aplicarEnergia(encendido, persistir = true) {
@@ -3990,7 +4001,7 @@ export function crearPreviaPanel({
         mensajeEmulador("Espera a que termine la acción de Android antes de reiniciar.");
         return null;
       }
-      return conBuildActivoVerificado(sha => {
+      return conApkActivaVerificada(sha => {
         const actual = apkActual;
         reiniciarGuion(false, "reinicio");
         limpiarLog("Reiniciando la APK activa desde onCreate…");
@@ -3999,29 +4010,7 @@ export function crearPreviaPanel({
         return ejecutarPreviewDe(actual, sha);
       });
     }
-    let ultima;
-    try {
-      ultima = await leerUltimaApk(hospedador);
-    } catch (e) {
-      ultima = { hay: false, meta: null, bytes: 0 };
-    }
-    ultimaMeta = ultima.hay ? ultima.meta : null;
-    if (!ultima.hay) {
-      mensajeEmulador(MENSAJE_SIN_ULTIMA);
-      return null;
-    }
-    apagado = false;
-    guardarClave(CLAVE_ENERGIA, "encendido");
-    actualizarEnergiaBotones();
-    reiniciarGuion(false, "reinicio");
-    apkActual = RUTA_ULTIMA_APK;
-    limpiarLog("Reiniciando el emulador desde onCreate…");
-    for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
-    mensajeEmulador("Reiniciando el emulador desde onCreate…");
-    // Igual que al encender: la decisión se lee antes de la orden, con la identidad de la ficha.
-    // Sin ficha verificable no se fija nada, para no heredar la decisión de otra apk.
-    if (fijarIdentidadDeUltima(ultima.meta)) hidratarPermisos();
-    return ejecutarPreviewDe(RUTA_ULTIMA_APK);
+    return encenderDesdeUltima({ reiniciar: true });
   }
 
   function aplicarPantalla(datos, persistir = true) {
@@ -4325,27 +4314,28 @@ export function crearPreviaPanel({
       const botones = { power: energia, back: atras, restart: reiniciar, openLast: ultima, fullscreen: entrar, reload: recarga };
       const controles = Object.values(botones).filter(Boolean);
       const raiz = controles[0]?.parentElement;
-      if (raiz && controles.every(b => raiz.contains(b))) {
-        const control = montarControlCompartido(raiz, {
-          state: {
-            read: () => ({ enabled: {
-              power: true, restart: true, openLast: true, fullscreen: true,
-              back: !apagado && !!apkActual && sesionViva(),
-              reload: !!fichaMetodoExacto(),
-            } }),
-            subscribe: avisar => {
-              cambiosControlCompartido.add(avisar);
-              return () => cambiosControlCompartido.delete(avisar);
+      const canvas = el(superficieDe(superficie).canvasRender);
+      if (canvas && raiz && controles.every(b => raiz.contains(b))) {
+        const control = montarAndroidPredeterminado({canvas, raizControles:raiz,
+          visor:{pintar:pintarModelo, geometria:publicarGeometriaPintada}, controles:{
+            state: {
+              read: () => ({ enabled: {
+                power: true, restart: true, openLast: true, fullscreen: true,
+                back: !apagado && !!apkActual && sesionViva(),
+                reload: !!fichaMetodoExacto(),
+              } }),
+              subscribe: avisar => {
+                cambiosControlCompartido.add(avisar);
+                return () => cambiosControlCompartido.delete(avisar);
+              },
             },
-          },
-          actions: { power: () => aplicarEnergia(apagado), back: atrasAndroid,
-            restart: reiniciarEmulador, openLast: encenderDesdeUltima, reload: typeof actualizarRecursosDelProyecto === "function"
-              ? () => actualizarRecursosDelProyecto(mensajeVistaPreviaRender) : null,
-            fullscreen: () => aplicarCompleta(superficie, true) },
-        }, { existing: botones, reportStatus: mensajeVistaPreviaRender, interruptPower: true });
-        window.addEventListener("pagehide", event => {
-          if (!event.persisted) control.dispose();
-        }, { once: false });
+            actions: { power: () => aplicarEnergia(apagado), back: atrasAndroid,
+              restart: reiniciarEmulador, openLast: encenderDesdeUltima, reload: typeof actualizarRecursosDelProyecto === "function"
+                ? () => actualizarRecursosDelProyecto(mensajeVistaPreviaRender) : null,
+              fullscreen: () => aplicarCompleta(superficie, true) },
+          }, interfaz:{ existing: botones, reportStatus: mensajeVistaPreviaRender, interruptPower: true },
+        });
+        visoresRender.set(canvas, control);
       }
       const idioma = el(prefijo + "-idioma-app");
       if (idioma) idioma.addEventListener("change", () => { void cambiarLocale(idioma.value); });
@@ -5374,8 +5364,9 @@ export function crearPreviaPanel({
       // mover la consola) llega con `pulsando` en false y NO puede borrar los clics ya entregados.
       if (reiniciaPulsos({ pulsando, modelo: detalle.modelo, modeloDeClics })) {
         reiniciarGuion(false, "modelo");
-        apkActual = origenPrevia === "ultima" ? RUTA_ULTIMA_APK
-          : origenPrevia === "soltada" ? rutaApkSoltada : "build/app.apk";
+        const recibo = recibosApk.get(detalle.modelo);
+        apkActual = recibo?.ruta ?? (origenPrevia === "ultima" ? RUTA_ULTIMA_APK
+          : origenPrevia === "soltada" ? rutaApkSoltada : "build/app.apk");
         // La identidad ya se fijó ANTES de la orden en las puertas que leen bytes (arrastre y ficha).
         // En el build, en cambio, cada compilación cambia el artefacto y su SHA se mide de nuevo.
         // La medición es asíncrona: se publica en `identidadPreviaPendiente` para que el módulo de
@@ -5383,14 +5374,14 @@ export function crearPreviaPanel({
         // y descartar la petición. Un evento más nuevo la invalida por `generacion` y, al resolverse,
         // solo hidrata si sigue siendo la misma apk. Nunca se usa el sufijo compartido `sin-hash`.
         const esBuild = apkActual === "build/app.apk";
-        shaBuildActivo = esBuild ? recibosBuild.get(detalle.modelo) ?? null : null;
+        shaApkActiva = recibo?.sha ?? null;
         if (idPermisosApk) hidratarPermisos();
         const modelo = modeloActual();
         const generacion = ++generacionIdentidadPrevia;
-        if (modelo && modelo.paquete && esBuild && shaBuildActivo) {
+        if (modelo && modelo.paquete && shaApkActiva) {
           // El recibo viene de la APK ya abierta, no de una lectura posterior
           // del nombre mutable; identidad y permisos siguen al mismo artefacto.
-          fijarIdentidadPermisos(modelo.paquete, shaBuildActivo);
+          fijarIdentidadPermisos(modelo.paquete, shaApkActiva);
           hidratarPermisos();
           identidadPreviaPendiente = Promise.resolve(idPermisosApk);
         } else if (modelo && modelo.paquete && esBuild) {

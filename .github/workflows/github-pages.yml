@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: b9e211846ad86d6c2593ec6597259a21637fd5d0
+          ref: d2a63252415666b8774310a1eea29bb7d623fec4
           path: emulator-ui
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -74,12 +74,14 @@ jobs:
         run: |
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
             node studio/.github/scripts/pages-permissions-fallback.cjs "$RUNNER_TEMP/apkc-studio"
-      - name: Keep the active APK when another tab replaces the build
+      - name: Keep the active APK when another tab replaces a saved file
         run: |
           f="$RUNNER_TEMP/studio-menu-fixtures"
-          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
-            node studio/.github/scripts/pages-active-build-identity.cjs "$RUNNER_TEMP/apkc-studio" \
-            "$f/reload/original.apk" "$f/reload/recursos.apk" green "$f/simulated-permission.apk"
+          for origen in build latest; do
+            NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
+              node studio/.github/scripts/pages-active-build-identity.cjs "$RUNNER_TEMP/apkc-studio" \
+              "$f/reload/original.apk" "$f/reload/recursos.apk" green "$f/simulated-permission.apk" "$origen"
+          done
       - name: Change the Android frame without restarting the guest
         run: |
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \

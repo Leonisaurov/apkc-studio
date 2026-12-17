@@ -14,6 +14,15 @@ export const RUTA_ULTIMA_APK = "/sdk/ultimo.apk";
 export const RUTA_ULTIMA_META = "/sdk/ultimo.json";
 export const EVENTO_ULTIMA_APK = "apkc:ultima-apk";
 
+// Esta copia se comparte entre pestañas aunque se cambie de proyecto. Mantén
+// juntas la validación y el arranque frente a cualquier guardado de Studio.
+export function conBloqueoUltimaApk(tarea) {
+  const locks = globalThis.navigator?.locks;
+  return typeof locks?.request === "function"
+    ? locks.request("apkc-studio:/sdk/ultimo.apk", { mode: "exclusive" }, tarea)
+    : tarea();
+}
+
 // El manifiesto fuente del que sale `build/app.apk` se lee, nunca se escribe. Da el paquete
 // cuando el llamante no lo trae: es la misma fuente que `pestana.js` usa al exportar el zip.
 const RUTA_MANIFIESTO_FUENTE = "/proyecto/AndroidManifest.xml";
@@ -59,8 +68,6 @@ export async function guardarUltimaApk(hospedador, origen, datos = {}) {
   if (!hospedador || typeof hospedador.bytes !== "function") return null;
   const bytes = await hospedador.bytes(origen);
   if (!bytes || !bytes.length) return null;
-  const escrito = await hospedador.escribir(RUTA_ULTIMA_APK, bytes);
-  if (escrito && escrito.tipo === "error") throw new Error(escrito.error || "no se pudo escribir la copia");
   // El paquete se conserva en la ficha para que «Usar última APK» fije la identidad de permisos
   // `paquete|sha256`, la misma que fija `abrirFicha` con una app instalada. Se toma el que pase
   // el llamante y, si no lo hay, se lee del manifiesto fuente; una apk soltada sin ficha deja el
@@ -76,15 +83,19 @@ export async function guardarUltimaApk(hospedador, origen, datos = {}) {
     paquete,
     fecha: new Date().toISOString(),
   };
-  const ficha = await hospedador.escribir(
-    RUTA_ULTIMA_META, new TextEncoder().encode(JSON.stringify(meta)));
-  if (ficha && ficha.tipo === "error") throw new Error(ficha.error || "no se pudo escribir la ficha");
-  return meta;
+  return conBloqueoUltimaApk(async () => {
+    const escrito = await hospedador.escribir(RUTA_ULTIMA_APK, bytes);
+    if (escrito && escrito.tipo === "error") throw new Error(escrito.error || "no se pudo escribir la copia");
+    const ficha = await hospedador.escribir(
+      RUTA_ULTIMA_META, new TextEncoder().encode(JSON.stringify(meta)));
+    if (ficha && ficha.tipo === "error") throw new Error(ficha.error || "no se pudo escribir la ficha");
+    return meta;
+  });
 }
 
 // ¿Hay copia y qué dice su ficha? `hay` solo es true cuando los bytes del apk existen: una
 // ficha huérfana (por ejemplo tras borrar la copia) no cuenta como «hay última apk».
-export async function leerUltimaApk(hospedador) {
+export async function leerUltimaApk(hospedador, { verificar = false } = {}) {
   const vacio = { hay: false, meta: null, bytes: 0 };
   if (!hospedador) return vacio;
   let meta = null;
@@ -103,7 +114,19 @@ export async function leerUltimaApk(hospedador) {
     bytes = null;
   }
   if (!bytes || !bytes.length) return vacio;
-  return { hay: true, meta, bytes: bytes.length };
+  const ultima = { hay: true, meta, bytes: bytes.length };
+  if (!verificar) return ultima;
+  const sha = await hashSha256(bytes);
+  return { ...ultima, sha: !meta?.sha256 || meta.sha256 === sha ? sha : "" };
+}
+
+// Para abrir, usa la copia real y no el caché de otra versión. El llamante
+// mantiene la exclusión hasta que el intérprete consume la ruta validada.
+export async function leerUltimaApkVerificada(hospedador) {
+  await hospedador.refrescar?.(RUTA_ULTIMA_META);
+  const actualizado = await hospedador.refrescar?.(RUTA_ULTIMA_APK);
+  if (actualizado?.tipo === "error") return { hay: false, meta: null, sha: "" };
+  return leerUltimaApk(hospedador, { verificar: true });
 }
 
 // La fecha de la ficha, corta y legible, sin fingir una zona horaria que no se guardó.

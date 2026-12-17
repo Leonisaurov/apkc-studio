@@ -26,10 +26,20 @@ const server=http.createServer((req,res)=>{
     browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-dev-shm-usage','--disable-background-networking']});
     for(const touch of [false,true]){
       const ctx=await browser.newContext(touch?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{viewport:{width:1440,height:1000}});
+      await ctx.addInitScript(()=>{
+        const original=Worker;
+        window.workerAndroid=0;
+        window.Worker=class extends original {
+          constructor(...args) {
+            super(...args);
+            if(String(args[0]).endsWith('hospedador.js')) window.workerAndroid++;
+          }
+        };
+      });
       const p=await ctx.newPage(), errors=[];
       p.on('pageerror',e=>errors.push(String(e)));
       await ctx.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
-      await p.goto(origin);
+      await p.goto(origin+(touch?'?fullscreen-fallback=1':''));
 
       await p.evaluate(async()=>{
         window.modeloParaPrueba=(await import('./vista-previa.js')).modeloActual;
@@ -87,6 +97,19 @@ const server=http.createServer((req,res)=>{
       else await p.mouse.click(pos.x,pos.y);
       await p.waitForFunction(()=>modeloParaPrueba()?.raiz?.hijos?.some(n=>n.textoDinamico==='2'));
       const despues=await check(); assert.equal(despues.sesion,a.sesion);assert.equal(despues.instanciasSesion,1);
+      assert.equal(await p.locator('iframe').count(),0);
+      const expandir=p.locator('#vista-pantalla-completa');
+      if(touch) await expandir.tap(); else await expandir.press('Enter');
+      await p.waitForFunction(()=>document.documentElement.classList.contains('modo-telefono'));
+      const amplia=await check();
+      assert.equal(amplia.sesion,a.sesion); assert.equal(amplia.instanciasSesion,1);
+      if(touch) assert.equal(await p.evaluate(()=>!!document.fullscreenElement),false);
+      else await p.waitForFunction(()=>!!document.fullscreenElement);
+      if(touch) await p.keyboard.press('Escape');
+      else await p.locator('#telefono-salir').press('Enter');
+      await p.waitForFunction(()=>!document.documentElement.classList.contains('modo-telefono')&&!document.fullscreenElement);
+      assert.deepEqual(await check(),despues);
+      assert.equal(await p.evaluate(()=>workerAndroid),1);
       await p.reload();
       assert.equal(await p.locator('#vista-pantalla-tamano').inputValue(),'personalizado');
       assert.equal(await p.locator('#vista-pantalla-ancho').inputValue(),'300');

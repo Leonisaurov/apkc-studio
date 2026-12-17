@@ -1,9 +1,10 @@
 /* Opt-in local smoke: supply two synthetic APKs with the same package and different labels.
- * node .github/scripts/pages-active-build-identity.cjs SITE ORIGINAL_APK REPLACEMENT_APK [green|red] [APK_WITH_READ_PERMISSION]
+ * node .github/scripts/pages-active-build-identity.cjs SITE ORIGINAL_APK REPLACEMENT_APK [green|red] [APK_WITH_READ_PERMISSION] [build|latest]
  * The fixtures stay on disk and are passed only to localhost Chromium. */
 const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('playwright');
-const [site,a,b,mode='green',permiso]=process.argv.slice(2);
+const [site,a,b,mode='green',permiso,source='build']=process.argv.slice(2);
+assert.ok(['build','latest'].includes(source));
 const prefix='/apkc-studio/';
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0.0.1');
   if(req.method!=='GET'||!u.pathname.startsWith(prefix))return res.writeHead(404).end();
@@ -16,7 +17,7 @@ let chrome;try{
 chrome=await chromium.launch({executablePath:process.env.CHROME});
 for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
  const ctx=await chrome.newContext(); const p=await ctx.newPage(); await ctx.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
- await p.goto(origin);await p.waitForFunction(()=>!!navigator.serviceWorker.controller&&window.crossOriginIsolated);
+ await p.goto(origin);await p.waitForFunction(()=>window.crossOriginIsolated);
  await p.evaluate(async()=>{
    const m=await import('./pestana.js'); await m.correr(['create','/proyecto']);
    await m.hospedador.cwd('/proyecto');
@@ -28,7 +29,14 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
  const write=async f=>{await p.locator('#fixture').setInputFiles(f);
   return p.evaluate(async()=>{const b=new Uint8Array(await document.getElementById('fixture').files[0].arrayBuffer());return t.m.hospedador.escribir('/proyecto/build/app.apk',b);});};
  assert.notEqual((await write(action==='permisos'?permiso:a))?.tipo,'error');
- await p.evaluate(async()=>{const u=await import('./ultima-apk.js');await u.guardarUltimaApk(t.m.hospedador,'/proyecto/build/app.apk',{tipo:'debug'});return !!(await t.m.previsualizarLoCompilado());});
+ await p.evaluate(async({source,action})=>{
+  const u=await import('./ultima-apk.js');
+  await u.guardarUltimaApk(t.m.hospedador,'/proyecto/build/app.apk',{tipo:'debug',
+    paquete:action==='permisos'?'com.hola.navega':'com.hola.contador'});
+  if(source==='latest')document.getElementById('vista-usar-ultima').click();
+  else await t.m.previsualizarLoCompilado();
+ },{source,action});
+ if(source==='latest')await p.waitForFunction(()=>!!t.v.modeloActual()?.ejecucion);
  const estado=()=>p.evaluate(()=>{const m=t.v.modeloActual();const list=n=>n?[n,...(n.hijos||[]).flatMap(list)]:[];
    return {pkg:m?.paquete,txt:list(m?.raiz).map(n=>n.textoDinamico||n.texto).filter(Boolean),live:!!m?.ejecucion,permissions:t.m.PREVIA_PANEL.permisosConcedidos(),locale:document.getElementById("previa-idioma-app")?.value,session:t.m.PREVIA_PANEL.idSesion(),status:[document.getElementById('previa-detalle-modelo')?.textContent,document.getElementById('vista-lado-detalle')?.textContent,document.getElementById('vista-estado')?.textContent]};
  });
@@ -77,18 +85,34 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
    if(action==="idioma")assert.equal(before.locale,"es");
    console.log("UNCHANGED_APK_CAN_RESTART",action,control.session,before.session);
  }
- // A second tab writes the competing build into the same project OPFS.
+ if(mode==='red'&&action==='permisos'){
+   await p.locator('#vista-permisos').click();
+   await p.locator('#vista-permisos-dialogo').waitFor();
+ }
+ // A second tab uses the normal writer for the shared cache; for build it
+ // holds the same project lock used for compilation.
  const writer=await ctx.newPage();
  await writer.goto(origin);
- await writer.waitForFunction(()=>!!navigator.serviceWorker.controller&&window.crossOriginIsolated);
+ await writer.waitForFunction(()=>window.crossOriginIsolated);
  await writer.evaluate(()=>{const input=document.createElement('input');input.type='file';input.id='fixture';document.body.append(input);});
  await writer.locator('#fixture').setInputFiles(b);
- const rival=await writer.evaluate(async()=>{
+ const rival=await writer.evaluate(async(source)=>{
    const m=await import('./pestana.js');const b=new Uint8Array(await document.getElementById('fixture').files[0].arrayBuffer());
+   if(source==='latest'){
+     const u=await import('./ultima-apk.js');
+     const escrita=await m.hospedador.escribir('/proyecto/build/.otra.apk',b);
+     if(escrita?.tipo==='error')return escrita;
+     return u.guardarUltimaApk(m.hospedador,'/proyecto/build/.otra.apk',{paquete:'com.hola.contador'});
+   }
    return m.conBloqueo(()=>m.hospedador.escribir('/proyecto/build/app.apk',b));
- });
+ },source);
  assert.notEqual(rival?.tipo,'error');
  await writer.close();
+ if(source==='latest')await p.evaluate(async()=>{
+   await t.m.hospedador.refrescar('/sdk/ultimo.apk');
+   await t.m.hospedador.refrescar('/sdk/ultimo.json');
+   document.dispatchEvent(new CustomEvent('apkc:ultima-apk'));
+ });
  if(action==='reiniciar') await p.locator('#vista-reiniciar').evaluate(b=>b.click());
  else if(action==='permisos') await p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input').click();
  else await p.locator('#previa-idioma-app').evaluate(e=>{e.value='es-MX';e.dispatchEvent(new Event('change'));});
@@ -105,12 +129,40 @@ for(const action of ['reiniciar','idioma',...(permiso?['permisos']:[])]){
    if(action==="permisos"){
      assert.equal(await p.locator('#vista-permisos-dialogo label').filter({hasText:'android.permission.READ_EXTERNAL_STORAGE'}).locator('input').isChecked(),true);
      await p.keyboard.press('Escape');
+     if(source==='latest'){
+       await p.locator('#vista-permisos-dialogo').waitFor({state:'hidden'});
+       await p.evaluate(()=>document.getElementById('vista-lado-detalle').textContent='Comprobando…');
+       await p.locator('#vista-permisos').click();
+       await p.waitForFunction(()=>document.getElementById('vista-lado-detalle')?.textContent.includes('no coincide con la última copia guardada'));
+       assert.equal(await p.locator('#vista-permisos-dialogo').isVisible(),false);
+       console.log('LATEST_APK_REFUSES_TO_SHOW_REPLACEMENT_PERMISSIONS');
+     }
    }
  }
  // Deliberate "Use latest APK" can still reload the saved copy; it does not use mutable build path.
  await p.locator('#vista-usar-ultima').evaluate(b=>b.click());
- await p.waitForFunction(({pkg,txt,session})=>{const m=t.v.modeloActual();const list=n=>n?[n,...(n.hijos||[]).flatMap(list)]:[];
-  return m?.paquete===pkg&&t.m.PREVIA_PANEL.idSesion()!==session&&JSON.stringify(list(m?.raiz).map(n=>n.textoDinamico||n.texto).filter(Boolean))===JSON.stringify(txt);},{...before,session:after.session});
+ await p.waitForFunction(({pkg,txt,session,source})=>{const m=t.v.modeloActual();const list=n=>n?[n,...(n.hijos||[]).flatMap(list)]:[];
+  const textos=list(m?.raiz).map(n=>n.textoDinamico||n.texto).filter(Boolean);
+  return t.m.PREVIA_PANEL.idSesion()!==session&&(source==='latest'
+    ? m?.paquete==='com.hola.contador'&&textos.includes('CONTAR AHORA')&&t.m.PREVIA_PANEL.permisosConcedidos().length===0
+    : m?.paquete===pkg&&JSON.stringify(textos)===JSON.stringify(txt));},{...before,session:after.session,source});
+ if(mode==='green'&&source==='latest'&&action==='reiniciar'){
+   const copia=await estado();
+   await p.evaluate(async()=>{
+     const h=t.m.hospedador, ruta='/sdk/ultimo.json';
+     const guardada=await h.leer(ruta);
+     const meta=JSON.parse(new TextDecoder().decode(guardada.bytes));
+     meta.sha256='1'.repeat(64);
+     await h.escribir(ruta,new TextEncoder().encode(JSON.stringify(meta)));
+   });
+   await p.locator('#vista-usar-ultima').evaluate(b=>b.click());
+   await p.waitForFunction(()=>document.getElementById('vista-lado-detalle')?.textContent.includes('No se pudo verificar la última APK'));
+   const fallida=await estado();
+   assert.deepEqual({pkg:fallida.pkg,txt:fallida.txt,session:fallida.session,permissions:fallida.permissions},
+     {pkg:copia.pkg,txt:copia.txt,session:copia.session,permissions:copia.permissions});
+   console.log('LATEST_APK_REFUSES_TORN_METADATA');
+ }
+ console.log('ACTIVE_APK_IDENTITY_OK',source,action);
  await ctx.close();
 }
 }finally{await chrome?.close();await new Promise(r=>server.close(r));}
