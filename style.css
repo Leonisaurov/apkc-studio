@@ -3583,7 +3583,8 @@ pre {
 .paleta {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* El modal debe interceptar también la barra de navegación móvil (95). */
+  z-index: 110;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -3680,7 +3681,7 @@ pre {
 
   /* Una sola barra, siempre visible, con seis destinos: los cuatro estados pedidos
      (archivos, creador, Pantalla y editor) y las dos vistas auxiliares ya existentes. */
-  html.pantallas-movil .actividad {
+  html.pantallas-movil:not(.modo-telefono) .actividad {
     display: flex !important;
     position: fixed;
     inset: auto 0 0 0;
