@@ -19,7 +19,7 @@
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | DONE | Local → Dots | 9d2806d integrado; CI 50256555013 y 50256554937 verdes, APK firmada en Chromium, sin deploy |
-| A2.4-a | REVIEW CI, después de A2.1 | Local → Dots | b4e3a48 combina dd7be77 con candidato actual de A2.1 |
+| A2.4-a | DONE | Local → Dots | b4e3a48 integrado tras CI 50256677214 y 50256677222; contrato sin hardware |
 | A2.4-b-USB | IN_PROGRESS | Dots | f56937c: 12 pruebas aisladas; sigue transporte tipado con simulación, sin dispositivo |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
 | A2.4-c-WiFi | TODO posterior a USB | Por asignar | Emparejamiento ADB oficial mediante ayudante local acotado, sin exponer consola |

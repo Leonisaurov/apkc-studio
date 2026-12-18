@@ -12,4 +12,4 @@ Segunda entrega: PR #1 en 727fc5d. Dots comprobó que ya no se publica al fallar
 
 WebUSB/WebADB reabierto por Martín. Alcance y pruebas del adaptador en [TANGO-USB.md](TANGO-USB.md). Dots trabaja fuera de los archivos de A2.4-a de Local. Reusar integración externa si aparece, sin cliente duplicado.
 
-A2.1 ya integrado en 9d2806d: se mantuvo la historia de Local y el panel de Studio, gates del paquete y APK firmada en Chromium. A2.4-a candidato b4e3a48 conserva esa base; verificar sus propios gates antes del fast-forward. En Tango, independiente, f56937c solo prueba el ciclo simulado.
+A2.1 ya integrado en 9d2806d: se mantuvo la historia de Local y el panel de Studio, gates del paquete y APK firmada en Chromium. A2.4-a b4e3a48 integrado después de sus dos gates propios. En Tango, independiente, f56937c solo prueba el ciclo simulado.
