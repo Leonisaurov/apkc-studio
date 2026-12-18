@@ -6,7 +6,7 @@
   "description": "Crea, edita, compila y firma apps Android en el navegador, sin Gradle y sin backend.",
   "scripts": {
     "start": "node servidor.js",
-    "test": "node prueba.js && node --test prueba-servicio-build.mjs && node --test prueba-guardado-compilacion.mjs && node --test prueba-destinos-ejecucion.mjs && node --test prueba-catalogo-sdk.mjs && node --test prueba-inventario-sdk.mjs",
+    "test": "node prueba.js && node --test prueba-servicio-build.mjs && node --test prueba-guardado-compilacion.mjs && node --test prueba-destinos-ejecucion.mjs && node --test prueba-catalogo-sdk.mjs && node --test prueba-inventario-sdk.mjs && node --test prueba-almacen-proyectos.mjs",
     "test:navegador": "node prueba-navegador.js",
     "test:crear": "node prueba-crear.js",
     "test:pestana": "node prueba-pestana.js",
