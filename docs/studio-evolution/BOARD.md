@@ -18,9 +18,9 @@
 | A1.4-a | DONE | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
-| A2.1 | CAMBIOS SOLICITADOS | Local → Dots | 1202909 corrige v4, preview/swap y cancelación; el campo de clave release no se limpia ante guardado/solicitud fallidos. |
-| A2.4-a | APROBADO AISLADO, depende de A2.1 | Local → Dots | 24992c6: corregidos consentimiento reentrante y desconexión tardía A→B; sin hardware |
-| A2.4-b-USB | IN_PROGRESS | Dots | f5f1505: credencial y fachada probadas con mock; falta adaptador real Tango y UI |
+| A2.1 | REVIEW CI | Local → Dots | 2680d89 limpia contraseña; candidato conjunto 9d2806d conserva el panel con teclado |
+| A2.4-a | REVIEW CI, después de A2.1 | Local → Dots | b4e3a48 combina dd7be77 con candidato actual de A2.1 |
+| A2.4-b-USB | IN_PROGRESS | Dots | f56937c: 12 pruebas aisladas; sigue transporte tipado con simulación, sin dispositivo |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
 | A2.4-c-WiFi | TODO posterior a USB | Por asignar | Emparejamiento ADB oficial mediante ayudante local acotado, sin exponer consola |
 
