@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-test("el módulo local expone un único adaptador y usa la sesión real con un transporte inerte", async () => {
+test("el módulo local incluye un adaptador estrecho y usa la sesión real con un transporte inerte", async () => {
   const tango = await import("./dist/tango-usb.mjs");
-  assert.deepEqual(Object.keys(tango), ["crearAdaptadorTango"]);
+  assert.deepEqual(Object.keys(tango), ["crearAdaptadorTango", "crearTangoUsb"]);
   const adaptador = tango.crearAdaptadorTango();
   const llamadas = [];
   const enlace = adaptador.vincular({

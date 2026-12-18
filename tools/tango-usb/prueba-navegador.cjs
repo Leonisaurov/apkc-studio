@@ -13,7 +13,7 @@ const assert = require("node:assert/strict");
       res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'none'");
       res.setHeader("Permissions-Policy", "usb=()");
       res.setHeader("Content-Type", "text/html");
-      return res.end("<!doctype html><title>Tango USB audit</title>");
+      return res.end("<!doctype html><title>Tango USB audit</title><button>Elegir dispositivo</button><output></output>");
     }
     if (req.url === prefix + "tango-usb.mjs") {
       res.setHeader("Content-Type", "text/javascript");
@@ -38,17 +38,42 @@ const assert = require("node:assert/strict");
     await page.goto(url);
     const result = await page.evaluate(async () => {
       for (const [obj, name] of [[navigator, "usb"], [window, "indexedDB"]]) {
-        Object.defineProperty(obj, name, {get(){throw Error("Acceso inesperado: " + name);}});
+        Object.defineProperty(obj, name, {configurable:true,get(){throw Error("Acceso inesperado: " + name);}});
       }
       const modulo = await import("./tango-usb.mjs");
       const adaptador = modulo.crearAdaptadorTango();
-      return [Object.keys(modulo), Object.keys(adaptador)];
+      const puente = modulo.crearTangoUsb();
+      return [Object.keys(modulo), Object.keys(adaptador), Object.keys(puente)];
     });
-    assert.deepEqual(result, [["crearAdaptadorTango"], ["vincular", "abrir"]]);
+    assert.deepEqual(result, [["crearAdaptadorTango", "crearTangoUsb"], ["vincular", "abrir"], ["seleccionar", "cerrar", "abrirInstalacion"]]);
+    await page.evaluate(async () => {
+      let peticiones = 0;
+      Object.defineProperty(navigator, "usb", {configurable:true,value:{
+        requestDevice({filters}) {
+          if (!navigator.userActivation.isActive) throw Error("sin gesto");
+          if (!filters.some(f => f.classCode === 255 && f.subclassCode === 66 && f.protocolCode === 1)) {
+            throw Error("filtro ADB ausente");
+          }
+          peticiones++;
+          return Promise.reject(new DOMException("elección cancelada", "NotFoundError"));
+        },
+      }});
+      const {crearTangoUsb} = await import("./tango-usb.mjs");
+      const puente = crearTangoUsb();
+      const boton = document.querySelector("button");
+      boton.addEventListener("click", async evento => {
+        const {estado} = await puente.seleccionar(evento);
+        document.querySelector("output").value = estado + ":" + peticiones;
+      });
+      boton.click();
+    });
+    await page.waitForFunction(() => document.querySelector("output").value === "requiere-gesto:0");
+    await page.getByRole("button").click();
+    await page.waitForFunction(() => document.querySelector("output").value === "cancelado:1");
     assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, [prefix, prefix + "tango-usb.mjs"]);
-    console.log("PASS: importación estática, CSP restrictiva, sin red externa, USB ni IndexedDB");
+    console.log("PASS: importación estática, CSP restrictiva, sin red externa, hardware ni IndexedDB; filtro ADB y gesto reales contra WebUSB simulado");
   } finally {
     await browser?.close();
     await new Promise(ok => server.close(ok));

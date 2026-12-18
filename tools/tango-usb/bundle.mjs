@@ -20,6 +20,9 @@ const result = await build({
   entryPoints: ["entrada.mjs"],
   outfile: "tango-usb.mjs",
   bundle: true, format: "esm", platform: "browser", target: "es2022",
+  // Disable the upstream eager singleton; our bridge creates its own manager
+  // on a trusted gesture and reads navigator.usb explicitly via Reflect.
+  define: { "globalThis.navigator.usb": "undefined" },
   minify: true, legalComments: "inline", sourcemap: false, metafile: true, write: false,
 });
 const [bundle] = result.outputFiles;
