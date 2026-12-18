@@ -1,0 +1,463 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  crearAlmacenProyectos, crearIdentidadProyecto, RAIZ_PROYECTOS,
+} from "./almacen-proyectos.mjs";
+import {
+  VERSION_ESQUEMA_MIGRACION, migrarProyectoLegacy, retirarProyectoLegacy,
+} from "./migracion-proyectos.mjs";
+import { leerZip, zipDelArbol, normalizarEntradas } from "./proyecto.js";
+
+const ID_A = "123e4567-e89b-42d3-a456-426614174000";
+const ID_B = "123e4567-e89b-42d3-a456-426614174001";
+const ID_C = "123e4567-e89b-42d3-a456-426614174002";
+const T0 = "2026-12-18T10:00:00.000Z";
+const ROOT_A = RAIZ_PROYECTOS + "/" + ID_A;
+const ROOT_B = RAIZ_PROYECTOS + "/" + ID_B;
+const MANIFIESTO_A = '<manifest package="com.ejemplo.a"><application/></manifest>';
+const MANIFIESTO_B = '<manifest package="com.ejemplo.b"><application/></manifest>';
+const enc = (texto) => new TextEncoder().encode(texto);
+const dec = (bytes) => new TextDecoder().decode(bytes);
+const copia = (bytes) => new Uint8Array(bytes);
+
+function crearFsFalso() {
+  const disco = new Map([["/", { dir: true }]]);
+  const memoria = new Map([["/", { dir: true }]]);
+  const eventos = [];
+  const erroresRefresco = new Map();
+  let fallarEscritura = null;
+  let alterarEscritura = null;
+  let fallarLimpieza = null;
+  let sinConfirmarLimpieza = null;
+  const nodosBajo = (mapa, prefijo) => [...mapa.keys()].filter(
+    (k) => k === prefijo || k.startsWith(prefijo + "/"));
+  const asegurarPadres = (mapa, ruta) => {
+    const partes = ruta.split("/").filter(Boolean);
+    let acumulado = "";
+    for (let i = 0; i < partes.length - 1; i++) {
+      acumulado += "/" + partes[i];
+      if (!mapa.has(acumulado)) mapa.set(acumulado, { dir: true });
+    }
+  };
+  const escribirMapa = (mapa, ruta, valor) => {
+    asegurarPadres(mapa, ruta);
+    if (valor === null) mapa.set(ruta, { dir: true });
+    else mapa.set(ruta, { dir: false, bytes: copia(valor) });
+  };
+  const borrarMapa = (mapa, prefijo) => {
+    let n = 0;
+    for (const k of nodosBajo(mapa, prefijo)) { mapa.delete(k); n += 1; }
+    return n;
+  };
+  return {
+    disco, memoria, eventos,
+    poner(ruta, valor) { escribirMapa(disco, ruta, valor); escribirMapa(memoria, ruta, valor); },
+    ponerDisco(ruta, valor) { escribirMapa(disco, ruta, valor); },
+    leerDisco(ruta) { const n = disco.get(ruta); return n && !n.dir ? n.bytes : null; },
+    existeDisco(ruta) { return disco.has(ruta); },
+    setErrorRefresco(ruta, mensaje) {
+      if (mensaje === null) erroresRefresco.delete(ruta);
+      else erroresRefresco.set(ruta, mensaje);
+    },
+    setFallarEscritura(fn) { fallarEscritura = fn; },
+    setAlterarEscritura(fn) { alterarEscritura = fn; },
+    setFallarLimpieza(fn) { fallarLimpieza = fn; },
+    setSinConfirmarLimpieza(fn) { sinConfirmarLimpieza = fn; },
+    refrescar: async (ruta) => {
+      eventos.push(["refrescar", ruta]);
+      if (erroresRefresco.has(ruta)) {
+        return { tipo: "error", error: erroresRefresco.get(ruta) };
+      }
+      // Como fs-fragmento.recargar + sincronizar: tira el subárbol cacheado y redescubre del
+      // disco los nodos que falten, sin tocar lo cacheado fuera del prefijo.
+      borrarMapa(memoria, ruta);
+      for (const [k, v] of disco) {
+        if (!memoria.has(k)) {
+          memoria.set(k, v.dir ? { dir: true } : { dir: false, bytes: copia(v.bytes) });
+        }
+      }
+      return { tipo: "refrescado", ruta };
+    },
+    arbol: async () => {
+      eventos.push(["arbol"]);
+      return {
+        nodos: [...memoria].map(([ruta, n]) => ({
+          ruta, dir: n.dir, bytes: n.dir ? 0 : n.bytes.length,
+        })),
+      };
+    },
+    leer: async (ruta) => {
+      eventos.push(["leer", ruta]);
+      const n = memoria.get(ruta);
+      if (!n || n.dir) return { tipo: "contenido", ruta, bytes: null };
+      return { tipo: "contenido", ruta, bytes: copia(n.bytes) };
+    },
+    escribir: async (ruta, bytes) => {
+      eventos.push(["escribir", ruta, bytes.length]);
+      if (fallarEscritura) {
+        const error = fallarEscritura(ruta, bytes);
+        if (error) return { tipo: "error", error };
+      }
+      if (disco.has(ruta) && disco.get(ruta).dir) return { tipo: "error", error: "EISDIR " + ruta };
+      asegurarPadres(memoria, ruta);
+      memoria.set(ruta, { dir: false, bytes: copia(bytes) });
+      // La memoria del worker conserva los bytes montados; el disco puede divergir en la sonda.
+      const enDisco = alterarEscritura ? alterarEscritura(ruta, bytes) : bytes;
+      asegurarPadres(disco, ruta);
+      disco.set(ruta, { dir: false, bytes: copia(enDisco) });
+      return { tipo: "montado", ruta, bytes: bytes.length };
+    },
+    limpiar: async (prefijo) => {
+      eventos.push(["limpiar", prefijo]);
+      if (fallarLimpieza) {
+        const error = fallarLimpieza(prefijo);
+        if (error) return { tipo: "error", error };
+      }
+      if (sinConfirmarLimpieza && sinConfirmarLimpieza(prefijo)) {
+        return { tipo: "limpiado", nodos: 0, borradoDelDisco: false, existia: true };
+      }
+      const existia = nodosBajo(disco, prefijo).length > 0;
+      const nodos = borrarMapa(disco, prefijo);
+      borrarMapa(memoria, prefijo);
+      return { tipo: "limpiado", nodos, borradoDelDisco: true, existia };
+    },
+  };
+}
+
+function prepararLegacy(fs, manifiesto = MANIFIESTO_A, extra = {}) {
+  fs.poner("/proyecto", null);
+  fs.poner("/proyecto/AndroidManifest.xml", enc(manifiesto));
+  fs.poner("/proyecto/src/Main.java", enc("class Main {}\n"));
+  fs.poner("/proyecto/res/drawable", null);
+  for (const [ruta, bytes] of Object.entries(extra)) fs.poner("/proyecto/" + ruta, bytes);
+}
+
+function opcionesMigracion(fs, almacen, identidad, extra = {}) {
+  return { almacen, fs, identidad, ...extra };
+}
+
+test("migrarProyectoLegacy copia desde disco, conserva /proyecto y registra el UUID", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ generarId: () => ID_A, ahora: () => T0 });
+  prepararLegacy(fs);
+  fs.poner("/proyecto/res/drawable/icono.bin", new Uint8Array([0, 1, 2, 255]));
+  // La memoria del worker está vieja: manifiesto y un fichero nuevo solo existen en el disco.
+  fs.poner("/proyecto/AndroidManifest.xml", enc("viejo"));
+  fs.ponerDisco("/proyecto/AndroidManifest.xml", enc(MANIFIESTO_A));
+  fs.ponerDisco("/proyecto/res/nuevo.txt", enc("solo-disco"));
+  fs.eventos.length = 0;
+  const resultado = await migrarProyectoLegacy({
+    almacen, fs,
+    datosProyecto: { id: ID_A, package: "com.ejemplo.a", nombre: "Ejemplo A" },
+    ahora: () => T0,
+  });
+  assert.equal(resultado.version, VERSION_ESQUEMA_MIGRACION);
+  assert.equal(resultado.ok, true);
+  assert.equal(resultado.estado, "migrado");
+  assert.equal(resultado.identidad.id, ID_A);
+  assert.equal(resultado.root, ROOT_A);
+  assert.equal(resultado.respaldoLegacy, "/proyecto");
+  assert.equal(resultado.ficheros, 4);
+  assert.equal(resultado.directorios, 3);
+  assert.match(resultado.huella, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(resultado), true);
+  assert.deepEqual(almacen.obtener(ID_A), resultado.identidad);
+  assert.equal(almacen.listar().length, 1);
+
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/AndroidManifest.xml")), MANIFIESTO_A);
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/src/Main.java")), "class Main {}\n");
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/res/nuevo.txt")), "solo-disco");
+  assert.deepEqual(fs.leerDisco(ROOT_A + "/res/drawable/icono.bin"),
+    new Uint8Array([0, 1, 2, 255]));
+  assert.equal(fs.disco.get(ROOT_A + "/res/drawable").dir, true,
+    "conserva el directorio vacío");
+  assert.equal(dec(fs.leerDisco("/proyecto/AndroidManifest.xml")), MANIFIESTO_A);
+  assert.equal(fs.existeDisco("/proyecto/src/Main.java"), true, "el legacy no se toca");
+
+  const refrescos = fs.eventos.filter((e) => e[0] === "refrescar").map((e) => e[1]);
+  assert.equal(eventosIndice(fs.eventos, ["refrescar", "/proyecto"]) <
+    eventosIndice(fs.eventos, ["arbol"]), true, "refresca el legacy antes del árbol");
+  assert.equal(refrescos.filter((r) => r === ROOT_A).length, 2,
+    "refresca el destino antes de comprobar y después de escribir");
+  assert.equal(fs.eventos.some((e) => e[0] === "limpiar" && e[1] === "/proyecto"), false,
+    "la migración no borra el legacy");
+  const ultimoLeer = fs.eventos.map((e, i) => (e[0] === "leer" &&
+    e[1] === ROOT_A + "/AndroidManifest.xml" ? i : -1)).filter((i) => i >= 0).pop();
+  const ultimoEscribir = fs.eventos.map((e, i) => (e[0] === "escribir" &&
+    e[1] === ROOT_A + "/AndroidManifest.xml" ? i : -1)).filter((i) => i >= 0).pop();
+  assert.ok(ultimoLeer > ultimoEscribir, "la verificación relee el destino tras escribir");
+});
+
+function eventosIndice(eventos, buscado) {
+  return eventos.findIndex((e) => e.length >= buscado.length &&
+    buscado.every((valor, i) => valor === undefined || e[i] === valor));
+}
+
+test("migrarProyectoLegacy es idempotente y falla cerrado ante conflictos A/B", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ generarId: () => ID_A, ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "Ejemplo A",
+  }, { ahora: () => T0 });
+  const primera = await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+  assert.equal(primera.estado, "migrado");
+
+  fs.eventos.length = 0;
+  const segunda = await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+  assert.equal(segunda.estado, "reutilizado");
+  assert.equal(segunda.huella, primera.huella);
+  assert.equal(fs.eventos.some((e) => e[0] === "escribir"), false, "idempotente no reescribe");
+  assert.equal(fs.eventos.some((e) => e[0] === "limpiar"), false, "idempotente no limpia");
+  assert.equal(almacen.listar().length, 1);
+
+  // Destino existente con contenido distinto: no se sobrescribe.
+  fs.poner(ROOT_A + "/ajeno.txt", enc("no tocar"));
+  fs.eventos.length = 0;
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "CONFLICTO_DESTINO" && /contenido distinto/.test(e.message));
+  assert.equal(fs.eventos.some((e) => e[0] === "escribir"), false);
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/ajeno.txt")), "no tocar");
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/AndroidManifest.xml")), MANIFIESTO_A);
+  fs.limpiar("/proyectos/" + ID_A + "/ajeno.txt");
+
+  // Destino vacío preexistente: tampoco se ocupa.
+  fs.limpiar(ROOT_A);
+  fs.poner(ROOT_A, null);
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "CONFLICTO_DESTINO");
+  assert.equal(fs.existeDisco(ROOT_A + "/AndroidManifest.xml"), false);
+
+  // Id ya registrado con otra identidad.
+  const otraIdentidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.otra", nombre: "Joven distinto",
+  }, { ahora: () => T0 });
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, otraIdentidad)),
+    (e) => e.codigo === "CONFLICTO_ID");
+
+  // Raíz solapada en el almacén: se detecta antes de escribir.
+  const almacenSolapado = crearAlmacenProyectos({ ahora: () => T0 });
+  almacenSolapado.registrar(crearIdentidadProyecto({
+    id: ID_B, package: "com.ejemplo.b", nombre: "B",
+    root: ROOT_A + "/hijo",
+  }, { ahora: () => T0 }));
+  const fsVacio = crearFsFalso();
+  prepararLegacy(fsVacio);
+  fsVacio.eventos.length = 0;
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fsVacio, almacenSolapado, identidad)),
+    (e) => e.codigo === "CONFLICTO_ROOT");
+  assert.equal(fsVacio.eventos.some((e) => e[0] === "escribir"), false);
+
+  // Proyecto B convive aislado en su propio UUID y el legacy con bytes de A no pisa A.
+  const fsAB = crearFsFalso();
+  const almacenAB = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fsAB, MANIFIESTO_A);
+  const ida = crearIdentidadProyecto({ id: ID_A, package: "com.ejemplo.a", nombre: "A" },
+    { ahora: () => T0 });
+  const idb = crearIdentidadProyecto({ id: ID_B, package: "com.ejemplo.b", nombre: "B" },
+    { ahora: () => T0 });
+  await migrarProyectoLegacy(opcionesMigracion(fsAB, almacenAB, ida));
+  fsAB.limpiar("/proyecto");
+  fsAB.poner("/proyecto", null);
+  fsAB.poner("/proyecto/AndroidManifest.xml", enc(MANIFIESTO_B));
+  fsAB.poner("/proyecto/src/Main.java", enc("class B {}\n"));
+  const migradaB = await migrarProyectoLegacy(opcionesMigracion(fsAB, almacenAB, idb));
+  assert.equal(migradaB.estado, "migrado");
+  assert.equal(dec(fsAB.leerDisco(ROOT_A + "/AndroidManifest.xml")), MANIFIESTO_A);
+  assert.equal(dec(fsAB.leerDisco(ROOT_B + "/AndroidManifest.xml")), MANIFIESTO_B);
+  assert.equal(dec(fsAB.leerDisco(ROOT_B + "/src/Main.java")), "class B {}\n");
+  assert.equal(almacenAB.listar().length, 2);
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fsAB, almacenAB, ida)),
+    (e) => e.codigo === "CONFLICTO_DESTINO");
+  assert.equal(dec(fsAB.leerDisco(ROOT_A + "/AndroidManifest.xml")), MANIFIESTO_A,
+    "el intento de A con bytes de B no pisa el proyecto A");
+});
+
+test("migrarProyectoLegacy revierte cuota, verificación alterada y fallo de rollback", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A",
+  }, { ahora: () => T0 });
+
+  // Falla a mitad de escritura (cuota): limpia solo el destino nuevo y permite reintentar.
+  let llamadas = 0;
+  fs.setFallarEscritura(() => (++llamadas >= 3 ? "cuota" : null));
+  fs.eventos.length = 0;
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "MIGRACION_FALLIDA" && e.restaurado === true &&
+      e.causa === "cuota" && /se revirtió el destino/.test(e.message));
+  assert.equal(fs.existeDisco(ROOT_A), false, "el destino parcial se borra del disco");
+  assert.equal(fs.leerDisco("/proyecto/AndroidManifest.xml") !== null, true,
+    "/proyecto sigue intacto");
+  assert.equal(almacen.listar().length, 0, "no registra un proyecto fallido");
+  assert.equal(fs.eventos.some((e) => e[0] === "limpiar" && e[1] === ROOT_A), true);
+  fs.setFallarEscritura(null);
+  const reintento = await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+  assert.equal(reintento.estado, "migrado");
+  assert.equal(almacen.listar().length, 1);
+
+  // Verificación desde disco: al escribir se corrompe el disco pero la memoria tiene lo bueno.
+  const fs2 = crearFsFalso();
+  const almacen2 = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs2);
+  fs2.setAlterarEscritura((ruta, bytes) => {
+    if (!ruta.endsWith("/AndroidManifest.xml")) return bytes;
+    const malo = copia(bytes);
+    malo[0] ^= 0xff;
+    return malo;
+  });
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs2, almacen2, identidad)),
+    (e) => e.codigo === "MIGRACION_FALLIDA" && e.restaurado === true &&
+      /no coinciden/.test(e.causa));
+  assert.equal(fs2.existeDisco(ROOT_A), false);
+  assert.equal(almacen2.listar().length, 0);
+  assert.equal(fs2.leerDisco("/proyecto/AndroidManifest.xml") !== null, true);
+
+  // Rollback fallido: informa restaurado=false, conserva legacy y no sobrescribe al reintentar.
+  const fs3 = crearFsFalso();
+  const almacen3 = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs3);
+  let escrituras3 = 0;
+  fs3.setFallarEscritura(() => (++escrituras3 >= 2 ? "cuota" : null));
+  fs3.setFallarLimpieza((ruta) => (ruta === ROOT_A ? "EIO-rollback" : null));
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs3, almacen3, identidad)),
+    (e) => e.codigo === "MIGRACION_FALLIDA" && e.restaurado === false &&
+      /no se pudo revertir/.test(e.message) && /EIO-rollback/.test(e.message));
+  assert.equal(almacen3.listar().length, 0);
+  assert.equal(fs3.leerDisco("/proyecto/AndroidManifest.xml") !== null, true);
+  fs3.setFallarEscritura(null);
+  fs3.setFallarLimpieza(null);
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs3, almacen3, identidad)),
+    (e) => e.codigo === "CONFLICTO_DESTINO",
+    "un destino parcial no se sobrescribe automáticamente");
+});
+
+test("migrarProyectoLegacy valida entradas, manifiesto y refresco desde disco", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A",
+  }, { ahora: () => T0 });
+  await assert.rejects(migrarProyectoLegacy({ almacen, fs }),
+    /exactamente una de identidad o datosProyecto/);
+  await assert.rejects(migrarProyectoLegacy({
+    almacen, fs, identidad: { ...identidad, extra: true },
+  }), TypeError);
+  const noCanonica = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A", root: "/proyectos/custom",
+  }, { ahora: () => T0 });
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, noCanonica)),
+    /raíz de migración debe ser la canónica/);
+
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "LEGACY_AUSENTE");
+
+  fs.poner("/proyecto", null);
+  fs.poner("/proyecto/src/Main.java", enc("class Main {}\n"));
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "LEGACY_SIN_MANIFIESTO");
+
+  fs.poner("/proyecto/AndroidManifest.xml", enc(MANIFIESTO_A));
+  fs.eventos.length = 0;
+  fs.setErrorRefresco("/proyecto", "EIO-legacy");
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "LEGACY_AUSENTE" && /EIO-legacy/.test(e.message));
+  assert.equal(fs.eventos.some((e) => e[0] === "escribir"), false);
+  fs.setErrorRefresco("/proyecto", null);
+
+  // Disco con destino conflictivo pero espejo viejo que lo cree ausente: debe refrescar y verlo.
+  fs.poner(ROOT_A, null);
+  fs.poner(ROOT_A + "/ajeno.txt", enc("en disco"));
+  fs.memoria.delete(ROOT_A);
+  fs.memoria.delete(ROOT_A + "/ajeno.txt");
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "CONFLICTO_DESTINO");
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/ajeno.txt")), "en disco");
+});
+
+test("retirarProyectoLegacy exige autorización, titularidad y bytes idénticos", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A",
+  }, { ahora: () => T0 });
+  await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+
+  const base = { almacen, fs, identidad };
+  fs.eventos.length = 0;
+  await assert.rejects(retirarProyectoLegacy(base),
+    (e) => e.codigo === "AUTORIZACION_REQUERIDA");
+  await assert.rejects(retirarProyectoLegacy({ ...base, autorizar: "si" }),
+    (e) => e.codigo === "AUTORIZACION_REQUERIDA");
+  assert.equal(fs.eventos.some((e) => e[0] === "limpiar"), false);
+  assert.equal(fs.existeDisco("/proyecto"), true);
+
+  const noRegistrada = crearIdentidadProyecto({
+    id: ID_B, package: "com.ejemplo.b", nombre: "B",
+  }, { ahora: () => T0 });
+  fs.eventos.length = 0;
+  await assert.rejects(retirarProyectoLegacy({ almacen, fs, identidad: noRegistrada, autorizar: true }),
+    (e) => e.codigo === "RETIRO_SIN_TITULAR");
+  assert.equal(fs.eventos.some((e) => e[0] === "limpiar"), false);
+
+  // Cambió legacy después de migrar: negarse sin borrar.
+  fs.poner("/proyecto/nuevo.txt", enc("cambio posterior"));
+  await assert.rejects(retirarProyectoLegacy({ ...base, autorizar: true }),
+    (e) => e.codigo === "RETIRO_CONFLICTO");
+  assert.equal(fs.existeDisco("/proyecto/AndroidManifest.xml"), true);
+  assert.equal(fs.existeDisco(ROOT_A + "/AndroidManifest.xml"), true);
+  fs.limpiar("/proyecto/nuevo.txt");
+
+  // Borrado no confirmado por el disco: error y no se afirma éxito.
+  fs.setSinConfirmarLimpieza((ruta) => ruta === "/proyecto");
+  await assert.rejects(retirarProyectoLegacy({ ...base, autorizar: true }),
+    (e) => e.codigo === "RETIRO_FALLIDO");
+  fs.setSinConfirmarLimpieza(null);
+  assert.equal(fs.existeDisco("/proyecto/AndroidManifest.xml"), true);
+
+  fs.eventos.length = 0;
+  const retirado = await retirarProyectoLegacy({ ...base, autorizar: true });
+  assert.equal(retirado.ok, true);
+  assert.equal(retirado.estado, "retirado");
+  assert.equal(retirado.root, ROOT_A);
+  assert.equal(fs.existeDisco("/proyecto"), false);
+  assert.equal(fs.existeDisco(ROOT_A + "/AndroidManifest.xml"), true,
+    "el destino verificado permanece");
+  assert.equal(aminora(fs.eventos, "limpiar", "/proyecto") >= 0, true);
+  assert.equal(fs.eventos.some((e) => e[0] === "limpiar" && e[1] === ROOT_A), false,
+    "retirar no toca el destino");
+});
+
+function aminora(eventos, tipo, ruta) {
+  return eventos.findIndex((e) => e[0] === tipo && e[1] === ruta);
+}
+
+test("el snapshot de migración conserva lo mismo que un ZIP STORE y rechaza CRC corrupto", async () => {
+  const entradas = [
+    ["AndroidManifest.xml", enc(MANIFIESTO_A)],
+    ["src/Main.java", enc("class Main {}\n")],
+    ["res/drawable/icono.bin", new Uint8Array([0, 255, 1, 2, 3])],
+  ];
+  const zip = zipDelArbol(entradas);
+  const leidas = normalizarEntradas(await leerZip(zip));
+  const porRuta = new Map(leidas.map((e) => [e.ruta, e]));
+  for (const [ruta, bytes] of entradas) {
+    assert.deepEqual(porRuta.get(ruta).datos, bytes);
+  }
+  const malo = copia(zip);
+  const patron = enc("com.ejemplo.a");
+  let hallado = -1;
+  for (let i = 0; i <= malo.length - patron.length; i++) {
+    let igual = true;
+    for (let j = 0; j < patron.length; j++) {
+      if (malo[i + j] !== patron[j]) { igual = false; break; }
+    }
+    if (igual) { hallado = i; break; }
+  }
+  assert.ok(hallado >= 0, "el texto plano está en el zip STORE");
+  malo[hallado] ^= 0xff;
+  await assert.rejects(leerZip(malo), /CRC/);
+});
