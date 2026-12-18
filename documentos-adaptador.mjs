@@ -16,15 +16,19 @@
 //   compartido falta o quedó obsoleto respecto del contenido real en disco (por ejemplo, un
 //   cambio externo sin marca de revisión), el adaptador detecta la discrepancia y deriva una
 //   revisión de contenido; nunca trata como igual un texto distinto por una marca vieja.
-// - `escribir` revalida justo antes de escribir la revisión esperada y el texto remoto; si el
-//   remoto cambió de forma incompatible devuelve conflicto con `{revision, texto}` sin
-//   sobrescribir. El almacén marca el conflicto por documento.
+// - `escribir` revalida justo antes de escribir la revisión esperada bajo el candado: si el
+//   remoto existe con otra revisión devuelve conflicto con `{revision, texto}` sin sobrescribir,
+//   aunque el texto coincida. Si el archivo existente desapareció de disco no se recrea: la
+//   creación solo se permite si el documento se abrió con `crear: true`, y esa autorización se
+//   consume al guardar (o al adoptar un remoto existente).
 // - `recibirRemoto` y las notificaciones del canal releen el remoto fresco desde disco bajo el
 //   candado en vez de confiar en el mensaje; las entregas se encolan por ruta y los avisos
 //   propios, de otro proyecto o malformados se ignoran.
-// - `descartarConflicto` y `resolverConflicto` releen el remoto actual bajo el candado antes de
-//   adoptarlo, cerrando el borde N8 de A3.3-a en el adaptador. Si no hay remoto legible, fallan
-//   sin mutar el documento.
+// - `descartarConflicto` y `resolverConflicto` releen el remoto actual bajo el candado.
+//   `descartarConflicto` adopta explícitamente la copia remota fresca. `resolverConflicto`
+//   exige `revisionMostrada` y solo aplica la decisión si coincide con la revisión fresca; si el
+//   remoto cambió, actualiza el conflicto expuesto y devuelve `estado:"conflicto"` para exigir
+//   una nueva decisión. Si no hay remoto legible, fallan sin mutar el documento.
 import {
   crearAlmacenDocumentos, nombreCanalProyecto, nombreBloqueoDocumento,
 } from "./documentos-proyecto.mjs";
@@ -371,10 +375,19 @@ export function crearAdaptadorDocumentos(entrada = {}) {
       await refrescarRuta(fs, ruta);
       const lectura = await fs.leer(ruta);
       const bytesActuales = bytesDeLectura(lectura, ruta);
-      if (bytesActuales !== null) {
+      if (bytesActuales === null) {
+        if (!creacionesAutorizadas.has(ruta)) {
+          return Object.freeze({
+            ok: false, noExiste: true, ruta,
+            motivo: "el archivo remoto no existe y la creación no está autorizada; " +
+              "abre el documento con crear:true para crearlo",
+          });
+        }
+      } else {
         const textoActual = textoDeBytes(bytesActuales, ruta);
         const revisionActual = await revisionGuardada(ruta, textoActual);
-        if (revisionActual !== meta.revisionEsperada && textoActual !== texto) {
+        if (revisionActual !== meta.revisionEsperada) {
+          creacionesAutorizadas.delete(ruta);
           return Object.freeze({
             ok: false, conflicto: true,
             motivo: "la revisión remota cambió antes de escribir",
@@ -396,6 +409,8 @@ export function crearAdaptadorDocumentos(entrada = {}) {
         throw new Error("Los bytes escritos en " + ruta + " no coinciden con el texto.");
       }
       await escribirRevision(ruta, meta.revision);
+      // La creación ya existe en disco: si luego desaparece, no se recrea sin nueva autorización.
+      creacionesAutorizadas.delete(ruta);
       aviso = Object.freeze({
         tipo: "guardado", proyectoId, origen: ventanaId, ruta, revision: meta.revision,
       });
@@ -415,6 +430,35 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     debounceMs: entrada.debounceMs,
     generarRevision,
   });
+
+  // Rutas abiertas con `crear: true` mientras sigan sin un remoto guardado/adoptado. Abrir un
+  // documento existente (sin `crear`) no autoriza a recrearlo si desaparece del disco.
+  const creacionesAutorizadas = new Set();
+
+  function abrir(opciones = {}) {
+    if (!esObjetoPlano(opciones)) {
+      throw new TypeError("Las opciones de abrir deben ser un objeto.");
+    }
+    if (opciones.crear !== undefined && typeof opciones.crear !== "boolean") {
+      throw new TypeError("crear debe ser booleano.");
+    }
+    const crear = opciones.crear === true;
+    const resto = { ...opciones };
+    delete resto.crear;
+    const yaAbierto = almacen.estado(resto.ruta) !== null;
+    const estadoDoc = almacen.abrir(resto);
+    if (!yaAbierto) {
+      if (crear) creacionesAutorizadas.add(resto.ruta);
+      else creacionesAutorizadas.delete(resto.ruta);
+    }
+    return estadoDoc;
+  }
+
+  function cerrar(ruta, opciones = {}) {
+    const resultado = almacen.cerrar(ruta, opciones);
+    if (resultado && resultado.ok === true) creacionesAutorizadas.delete(ruta);
+    return resultado;
+  }
 
   const nombreCanal = nombreCanalProyecto(proyectoId);
   const canal = entrada.crearCanal === undefined
@@ -460,9 +504,11 @@ export function crearAdaptadorDocumentos(entrada = {}) {
       if (remoto === null) {
         return Object.freeze({ aplicado: false, motivo: "sin remoto", ruta });
       }
-      return almacen.recibirRemoto({
+      const recibido = almacen.recibirRemoto({
         ruta, revision: remoto.revision, texto: remoto.texto,
       });
+      if (recibido && recibido.aplicado === true) creacionesAutorizadas.delete(ruta);
+      return recibido;
     });
   }
 
@@ -515,9 +561,11 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     const estadoActual = almacen.estado(ruta);
     if (!estadoActual) return Object.freeze({ ok: false, motivo: "no abierto", ruta });
     if (almacen.estadoAutoguardado(ruta).estado !== "conflicto") {
-      return almacen.descartarConflicto(ruta);
+      const directo = almacen.descartarConflicto(ruta);
+      if (directo && directo.ok === true) creacionesAutorizadas.delete(ruta);
+      return directo;
     }
-    return conBloqueoDocumento(ruta, async () => {
+    const resultado = await conBloqueoDocumento(ruta, async () => {
       const remoto = await leerRemotoActualParaConflicto(ruta);
       if (remoto && remoto.error) {
         return Object.freeze({
@@ -534,26 +582,35 @@ export function crearAdaptadorDocumentos(entrada = {}) {
         return Object.freeze({ ok: false, motivo: "no abierto", ruta });
       }
       if (almacen.estadoAutoguardado(ruta).estado !== "conflicto") {
-        return almacen.descartarConflicto(ruta);
+        const directo = almacen.descartarConflicto(ruta);
+        if (directo && directo.ok === true) creacionesAutorizadas.delete(ruta);
+        return directo;
       }
       if (almacen.exportar().estado === "guardando") {
         return Object.freeze({ ok: false, ruta, motivo: "guardado en curso" });
       }
       almacen.recibirRemoto({ ruta, revision: remoto.revision, texto: remoto.texto });
-      return almacen.descartarConflicto(ruta);
+      const adoptado = almacen.descartarConflicto(ruta);
+      if (adoptado && adoptado.ok === true) creacionesAutorizadas.delete(ruta);
+      return adoptado;
     });
+    return resultado;
   }
 
-  async function resolverConflicto(ruta, textoFinal) {
+  async function resolverConflicto(ruta, textoFinal, revisionMostrada) {
     const estadoActual = almacen.estado(ruta);
     if (!estadoActual) return Object.freeze({ ok: false, motivo: "no abierto", ruta });
     if (typeof textoFinal !== "string") {
       throw new TypeError("textoFinal debe ser una cadena.");
     }
+    if (typeof revisionMostrada !== "string" || !revisionMostrada.trim() ||
+        revisionMostrada.length > 256 || RE_CONTROL.test(revisionMostrada)) {
+      throw new TypeError("revisionMostrada debe ser la revisión mostrada del conflicto.");
+    }
     if (almacen.estadoAutoguardado(ruta).estado !== "conflicto") {
       return almacen.resolverConflicto(ruta, textoFinal);
     }
-    return conBloqueoDocumento(ruta, async () => {
+    const resultado = await conBloqueoDocumento(ruta, async () => {
       const remoto = await leerRemotoActualParaConflicto(ruta);
       if (remoto && remoto.error) {
         return Object.freeze({
@@ -575,9 +632,22 @@ export function crearAdaptadorDocumentos(entrada = {}) {
       if (almacen.exportar().estado === "guardando") {
         return Object.freeze({ ok: false, ruta, motivo: "guardado en curso" });
       }
+      if (remoto.revision !== revisionMostrada) {
+        // El usuario decidió sobre una revisión antigua del conflicto: se expone el remoto
+        // fresco y se exige nueva decisión, sin aplicar el texto elegido ni programar guardado.
+        almacen.recibirRemoto({ ruta, revision: remoto.revision, texto: remoto.texto });
+        return Object.freeze({
+          ok: false, estado: "conflicto", ruta,
+          motivo: "la revisión remota cambió desde la mostrada; decide de nuevo con el " +
+            "conflicto actualizado",
+          remoto: Object.freeze({ revision: remoto.revision, texto: remoto.texto }),
+        });
+      }
       almacen.recibirRemoto({ ruta, revision: remoto.revision, texto: remoto.texto });
       return almacen.resolverConflicto(ruta, textoFinal);
     });
+    if (resultado && resultado.ok === true) creacionesAutorizadas.delete(ruta);
+    return resultado;
   }
 
   function desconectar() {
@@ -602,8 +672,8 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     descartarConflicto,
     resolverConflicto,
     desconectar,
-    abrir: almacen.abrir,
-    cerrar: almacen.cerrar,
+    abrir,
+    cerrar,
     activar: almacen.activar,
     estado: almacen.estado,
     listar: almacen.listar,

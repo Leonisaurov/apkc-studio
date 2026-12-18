@@ -574,7 +574,7 @@ test("revalida la revisión justo antes de escribir y marca conflicto sin sobres
   }
 });
 
-test("resolverConflicto relee el remoto más nuevo y el guardado posterior lo verifica", async () => {
+test("resolverConflicto exige la revisión mostrada y si el remoto avanzó expone conflicto fresco", async () => {
   const mundo = crearMundo();
   mundo.fs.ponerArchivo(RUTA, "base\n");
   let carreraArmada = true;
@@ -594,10 +594,34 @@ test("resolverConflicto relee el remoto más nuevo y el guardado posterior lo ve
     const choque = await A.adaptador.guardar(RUTA);
     assert.equal(choque.estado, "conflicto");
     assert.equal(mundo.escrituras.length, 0);
+    const revisionMostrada = choque.remoto?.revision;
+    assert.match(revisionMostrada, /^contenido#/);
+    assert.equal(choque.remoto.texto, "OTRO\n");
 
-    // El remoto avanza sin broadcast; al resolver se adopta como base actual y se guarda FINAL.
+    // El remoto avanza sin broadcast. Una decisión ligada a la revisión antigua no se aplica:
+    // no escribe, no programa guardado y deja expuesto el conflicto fresco.
     mundo.fs.ponerArchivo(RUTA, "OTRO3\n");
-    const resuelto = await A.adaptador.resolverConflicto(RUTA, "FINAL\n");
+    const obsoleta = await A.adaptador.resolverConflicto(
+      RUTA, "FINAL\n", revisionMostrada);
+    assert.equal(obsoleta.ok, false);
+    assert.equal(obsoleta.estado, "conflicto");
+    assert.match(obsoleta.motivo, /cambió desde la mostrada/);
+    assert.equal(obsoleta.remoto.texto, "OTRO3\n");
+    assert.notEqual(obsoleta.remoto.revision, revisionMostrada);
+    assert.equal(A.timers.pendientes(), 0);
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(mundo.canalBus.mensajes.length, 0);
+    assert.equal(A.adaptador.estado(RUTA).texto, "base\nMIO\n",
+      "la decisión obsoleta no sustituye el buffer local");
+    assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
+    assert.equal(A.adaptador.exportar().estado, "conflicto");
+    await A.timers.avanzar();
+    await turno();
+    assert.equal(mundo.escrituras.length, 0, "no hay guardado programado con decisión obsoleta");
+
+    // Con la revisión fresca que se acaba de exponer, la nueva decisión sí se aplica y verifica.
+    const resuelto = await A.adaptador.resolverConflicto(
+      RUTA, "FINAL\n", obsoleta.remoto.revision);
     assert.equal(resuelto.ok, true);
     assert.equal(resuelto.estado, "pendiente");
     assert.equal(A.adaptador.estado(RUTA).texto, "FINAL\n");
@@ -639,7 +663,7 @@ test("conflicto sin remoto legible o con guardado en curso no muta ni resuelve",
     const noDescarte = await A.adaptador.descartarConflicto(RUTA);
     assert.equal(noDescarte.ok, false);
     assert.match(noDescarte.motivo, /no se pudo leer/);
-    const noResuelto = await A.adaptador.resolverConflicto(RUTA, "X\n");
+    const noResuelto = await A.adaptador.resolverConflicto(RUTA, "X\n", "mostrada");
     assert.equal(noResuelto.ok, false);
     assert.match(noResuelto.motivo, /no se pudo leer/);
     assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
@@ -666,7 +690,7 @@ test("conflicto sin remoto legible o con guardado en curso no muta ni resuelve",
     const rechazoDescarte = await A.adaptador.descartarConflicto(RUTA);
     assert.equal(rechazoDescarte.ok, false);
     assert.equal(rechazoDescarte.motivo, "guardado en curso");
-    const rechazoResolver = await A.adaptador.resolverConflicto(RUTA, "Y\n");
+    const rechazoResolver = await A.adaptador.resolverConflicto(RUTA, "Y\n", "mostrada");
     assert.equal(rechazoResolver.ok, false);
     assert.equal(rechazoResolver.motivo, "guardado en curso");
     assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
@@ -676,15 +700,18 @@ test("conflicto sin remoto legible o con guardado en curso no muta ni resuelve",
     assert.equal(guardadoB.ok, true);
 
     // Validaciones directas.
-    await assert.rejects(() => A.adaptador.resolverConflicto(RUTA, 123), TypeError);
+    await assert.rejects(() => A.adaptador.resolverConflicto(RUTA, 123, "r"), TypeError);
+    await assert.rejects(() => A.adaptador.resolverConflicto(RUTA, "x"), TypeError);
+    await assert.rejects(() => A.adaptador.resolverConflicto(RUTA, "x", ""), TypeError);
+    await assert.rejects(() => A.adaptador.resolverConflicto(RUTA, "x", "a".repeat(257)), TypeError);
     assert.equal((await A.adaptador.descartarConflicto("/proyecto/ausente.java")).ok, false);
-    assert.equal((await A.adaptador.resolverConflicto("/proyecto/ausente.java", "x")).ok, false);
+    assert.equal((await A.adaptador.resolverConflicto("/proyecto/ausente.java", "x", "r")).ok, false);
   } finally {
     A.adaptador.desconectar();
   }
 });
 
-test("cambio remoto al mismo texto con otra revisión no bloquea la escritura", async () => {
+test("otra revisión remota con el mismo texto se rechaza como conflicto bajo candado", async () => {
   const mundo = crearMundo();
   mundo.fs.ponerArchivo(RUTA, "base\n");
   let armar = true;
@@ -703,10 +730,116 @@ test("cambio remoto al mismo texto con otra revisión no bloquea la escritura", 
     await abrirEn(A, RUTA);
     A.adaptador.cambiarTexto(RUTA, "base\nMIO\n");
     const resultado = await A.adaptador.guardar(RUTA);
-    assert.equal(resultado.ok, true);
-    assert.equal(mundo.escrituras.length, 1);
-    assert.equal(mundo.revisionesMap.get(RUTA), resultado.revision);
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.estado, "conflicto");
+    assert.equal(resultado.remoto.texto, "base\nMIO\n");
+    assert.match(resultado.remoto.revision, /^contenido#/);
+    assert.equal(mundo.escrituras.length, 0,
+      "la revisión esperada no coincide aunque el texto sea igual");
+    assert.equal(mundo.revisionesMap.get(RUTA), "ajena#3333333333333333-1");
     assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "base\nMIO\n");
+    assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
+    assert.equal(mundo.canalBus.mensajes.length, 0);
+  } finally {
+    A.adaptador.desconectar();
+  }
+});
+
+test("un documento existente que desaparece de disco no se recrea sin crear:true", async () => {
+  const mundo = crearMundo();
+  const rutaB = "/proyecto/B.java";
+  const rutaC = "/proyecto/C.java";
+  const rutaD = "/proyecto/D.java";
+  mundo.fs.ponerArchivo(RUTA, "base\n");
+  let borrar = true;
+  let base = 0;
+  const A = crearVentana(mundo, "A", {
+    generarRevision: () => {
+      if (borrar) { borrar = false; mundo.archivos.delete(RUTA); }
+      return "b" + (++base);
+    },
+  });
+  try {
+    await abrirEn(A, RUTA);
+    A.adaptador.cambiarTexto(RUTA, "base\nMIO\n");
+    const resultado = await A.adaptador.guardar(RUTA);
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.estado, "error");
+    assert.match(resultado.motivo, /no existe y la creación no está autorizada/);
+    assert.equal(mundo.archivos.has(RUTA), false, "no recrea el archivo desaparecido");
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(mundo.canalBus.mensajes.length, 0);
+    assert.equal(mundo.revisiones.guardados.length, 0);
+    assert.equal(A.adaptador.estado(RUTA).sucio, true);
+    assert.equal(A.adaptador.estadoAutoguardado().estado, "error");
+
+    // Si desaparece antes de `leerRemoto` (no entre lectura y escritura), tampoco se recrea.
+    mundo.fs.ponerArchivo(rutaB, "otro\n");
+    await abrirEn(A, rutaB);
+    A.adaptador.cambiarTexto(rutaB, "otro\nMIO\n");
+    mundo.archivos.delete(rutaB);
+    const antesDeLeer = await A.adaptador.guardar(rutaB);
+    assert.equal(antesDeLeer.ok, false);
+    assert.equal(antesDeLeer.estado, "error");
+    assert.match(antesDeLeer.motivo, /no existe y la creación no está autorizada/);
+    assert.equal(mundo.archivos.has(rutaB), false);
+    assert.equal(mundo.escrituras.length, 0);
+
+    // Abrir un archivo ausente sin crear:true no autoriza a crearlo al guardar.
+    assert.equal(await A.adaptador.leerDocumento(rutaC), null);
+    A.adaptador.abrir({ ruta: rutaC, texto: "", revision: "inicial" });
+    A.adaptador.cambiarTexto(rutaC, "nuevo\n");
+    const sinAutorizacion = await A.adaptador.guardar(rutaC);
+    assert.equal(sinAutorizacion.ok, false);
+    assert.equal(sinAutorizacion.estado, "error");
+    assert.match(sinAutorizacion.motivo, /no existe y la creación no está autorizada/);
+    assert.equal(mundo.archivos.has(rutaC), false);
+    assert.throws(() => A.adaptador.abrir({
+      ruta: rutaC, texto: "", revision: "inicial", crear: "sí",
+    }), /crear debe ser booleano/);
+
+    // Creación expresamente autorizada con crear:true: crea una vez y consume la autorización.
+    A.adaptador.abrir({ ruta: rutaD, texto: "", revision: "inicial", crear: true });
+    A.adaptador.cambiarTexto(rutaD, "creado\n");
+    const creado = await A.adaptador.guardar(rutaD);
+    assert.equal(creado.ok, true);
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(rutaD)), "creado\n");
+    assert.equal(mundo.canalBus.mensajes.at(-1).mensaje.ruta, rutaD);
+    mundo.archivos.delete(rutaD);
+    A.adaptador.cambiarTexto(rutaD, "creado\nMIO\n");
+    const trasBorrar = await A.adaptador.guardar(rutaD);
+    assert.equal(trasBorrar.ok, false);
+    assert.equal(trasBorrar.estado, "error");
+    assert.match(trasBorrar.motivo, /no existe y la creación no está autorizada/);
+    assert.equal(mundo.archivos.has(rutaD), false);
+  } finally {
+    A.adaptador.desconectar();
+  }
+});
+
+test("creación explícita no pisa si otro archivo aparece entre lectura y escritura", async () => {
+  const mundo = crearMundo();
+  let base = 0;
+  let armar = true;
+  const A = crearVentana(mundo, "A", {
+    generarRevision: () => {
+      if (armar) {
+        armar = false;
+        mundo.fs.ponerArchivo(RUTA, "ajeno\n");
+      }
+      return "b" + (++base);
+    },
+  });
+  try {
+    A.adaptador.abrir({ ruta: RUTA, texto: "", revision: "inicial", crear: true });
+    A.adaptador.cambiarTexto(RUTA, "mia\n");
+    const resultado = await A.adaptador.guardar(RUTA);
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.estado, "conflicto");
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "ajeno\n");
+    assert.equal(A.adaptador.exportar().estado, "conflicto");
+    assert.equal(mundo.canalBus.mensajes.length, 0);
   } finally {
     A.adaptador.desconectar();
   }
@@ -998,7 +1131,11 @@ test("dos ventanas con ediciones concurrentes fusionan o marcan conflicto sin pe
     assert.equal(B.adaptador.exportar().estado, "conflicto");
 
     // Resolver explícitamente con el remoto actual y guardar el texto elegido.
-    const resuelto = await B.adaptador.resolverConflicto(RUTA, "UNO-FINAL\ndos\nTRES-B\n");
+    const revisionConflicto = choque.revisionRemota ||
+      (choque.remoto && typeof choque.remoto === "object" ? choque.remoto.revision : null);
+    assert.equal(typeof revisionConflicto, "string");
+    const resuelto = await B.adaptador.resolverConflicto(
+      RUTA, "UNO-FINAL\ndos\nTRES-B\n", revisionConflicto);
     assert.equal(resuelto.ok, true);
     await B.timers.avanzar();
     await turno();
