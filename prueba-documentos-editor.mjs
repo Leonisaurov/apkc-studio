@@ -469,6 +469,7 @@ test("cerrarTodo cancela temporizadores, espera escrituras en vuelo y puede vaci
     assert.equal(cerrado.ok, true);
     assert.equal(cerrado.cerrado, true);
     assert.equal(A.editor.pestanas().length, 0);
+    assert.equal((await A.editor.cerrarTodo()).ok, true, "cerrarTodo es idempotente");
     assert.equal(A.timers.pendientes(), 0);
     await A.timers.avanzar();
     await turno();
@@ -544,6 +545,53 @@ test("cerrarTodo cancela temporizadores, espera escrituras en vuelo y puede vaci
     assert.equal(C.editor.pestanas().length, 0);
   } finally {
     C.editor.desconectar();
+  }
+});
+
+test("cerrarTodo no confirma si el cierre falla y deja inerte el temporizador crudo", async () => {
+  const mundo = crearMundo();
+  mundo.ponerArchivo(RUTA, "base\n");
+  const crudos = new Map();
+  const errores = [];
+  let secuencia = 0;
+  const programar = (fn) => {
+    const id = ++secuencia;
+    crudos.set(id, fn);
+    return id;
+  };
+  const cancelar = () => { throw new Error("cancelar roto"); };
+  const A = crearDocumentosEditor({
+    proyectoId: PROYECTO,
+    ventanaId: "A",
+    fs: mundo.fs,
+    revisiones: mundo.revisiones,
+    bloqueos: mundo.bloqueos,
+    crearCanal: (nombre) => mundo.canales.abrir(nombre),
+    programar,
+    cancelar,
+    debounceMs: 5,
+    alError: (e) => errores.push(String((e && e.message) || e)),
+  });
+  try {
+    await A.abrirRuta(RUTA);
+    A.cambiarTexto(RUTA, "editado\n");
+    assert.equal(crudos.size, 1);
+    const resultado = await A.cerrarTodo();
+    assert.equal(resultado.ok, false, "no puede devolver ok:true si el cierre falló");
+    assert.equal(resultado.estado, "cierre");
+    assert.equal(resultado.cerrado, false);
+    assert.deepEqual([...resultado.documentos], [RUTA]);
+    assert.equal(A.pestanas().length, 1);
+    assert.ok(errores.length > 0);
+    // El temporizador crudo del llamador sigue vivo, pero su control cancelado no ejecuta fn.
+    for (const fn of crudos.values()) await fn();
+    await turno();
+    await turno();
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(mundo.fs.intentosEscritura, 0);
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo.bytes(RUTA)), "base\n");
+  } finally {
+    A.desconectar();
   }
 });
 

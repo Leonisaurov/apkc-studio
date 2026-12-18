@@ -119,8 +119,15 @@ export function crearDocumentosEditor(entrada = {}) {
   let desconectado = false;
   let canalBase = null;
   let cancelarEscucha = null;
-  const temporizadoresProgramados = new Set();
+  const temporizadoresProgramados = new Map();
   const operacionesEnVuelo = new Set();
+
+  function quitarControlTemporizador(control) {
+    const controles = temporizadoresProgramados.get(control.id);
+    if (!controles) return;
+    controles.delete(control);
+    if (!controles.size) temporizadoresProgramados.delete(control.id);
+  }
 
   function seguirOperacion(promesa) {
     if (!promesa || typeof promesa.then !== "function") return promesa;
@@ -145,12 +152,14 @@ export function crearDocumentosEditor(entrada = {}) {
 
   const programarEnvuelto = (fn, ms) => {
     if (typeof fn !== "function") throw new TypeError("programar requiere una función.");
-    let id;
-    let disparado = false;
+    const control = { id: undefined, cancelado: false, disparado: false };
     const envuelta = () => {
-      if (!disparado) {
-        disparado = true;
-        if (id !== undefined) temporizadoresProgramados.delete(id);
+      // Aunque el `cancelar` inyectado falle y el temporizador del llamador siga vivo, un
+      // control cancelado no ejecuta ni guarda ni avisa.
+      if (control.cancelado) return undefined;
+      if (!control.disparado) {
+        control.disparado = true;
+        quitarControlTemporizador(control);
       }
       let resultado;
       try { resultado = fn(); }
@@ -165,13 +174,27 @@ export function crearDocumentosEditor(entrada = {}) {
       notificar("autoguardado");
       return resultado;
     };
-    id = programarBase(envuelta, ms);
-    if (!disparado) temporizadoresProgramados.add(id);
+    const id = programarBase(envuelta, ms);
+    control.id = id;
+    if (!control.disparado && !control.cancelado) {
+      let controles = temporizadoresProgramados.get(id);
+      if (!controles) {
+        controles = new Set();
+        temporizadoresProgramados.set(id, controles);
+      }
+      controles.add(control);
+    }
     return id;
   };
 
   const cancelarEnvuelto = (id) => {
-    temporizadoresProgramados.delete(id);
+    const controles = temporizadoresProgramados.get(id);
+    if (controles) {
+      for (const control of controles) control.cancelado = true;
+      temporizadoresProgramados.delete(id);
+    }
+    // Si el `cancelar` del llamador lanza, el fallo se propaga (el cierre no puede darse por
+    // bueno), pero el control ya quedó inerte para que el temporizador no escriba después.
     return cancelarBase(id);
   };
 
@@ -412,7 +435,8 @@ export function crearDocumentosEditor(entrada = {}) {
   }
 
   function cancelarTemporizadoresPendientes() {
-    for (const id of [...temporizadoresProgramados]) {
+    for (const [id, controles] of [...temporizadoresProgramados]) {
+      for (const control of controles) control.cancelado = true;
       temporizadoresProgramados.delete(id);
       try { cancelarBase(id); } catch (e) { reportarError(e); }
     }
@@ -448,11 +472,20 @@ export function crearDocumentosEditor(entrada = {}) {
     if (!desconectado) desconectar();
     await esperarOperacionesEnVuelo();
     cancelarTemporizadoresPendientes();
+    const cierresFallidos = [];
     for (const ruta of [...adaptador.pestanas()]) {
       try { adaptador.cerrar(ruta, { forzar: true }); }
-      catch (e) { reportarError(e); }
+      catch (e) { cierresFallidos.push(ruta + ": " + mensajeError(e)); }
     }
     await esperarOperacionesEnVuelo();
+    const restantes = adaptador.pestanas();
+    if (cierresFallidos.length || restantes.length) {
+      return Object.freeze({
+        ok: false, estado: "cierre", cerrado: false,
+        motivo: cierresFallidos.join("; ") || "quedaron documentos sin cerrar",
+        documentos: restantes,
+      });
+    }
     return Object.freeze({ ok: true, cerrado: true });
   }
 
