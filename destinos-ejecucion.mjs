@@ -189,6 +189,10 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     }
     artefacto = validado;
     artefactoFallido = null;
+    // Una preparación aceptada estrena identidad de ejecución: no hereda destino/run anteriores.
+    destinoFijado = null;
+    runId = null;
+    if (abortActual) { abortActual.abort(); abortActual = null; }
     if (sdkPendiente) return transicion("sdk-pendiente");
     return transicion("listo");
   }
@@ -246,10 +250,48 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     const abort = new AbortController();
     abortActual = abort;
     transicion("desplegando");
-    // Un observador pudo cancelar o desconectar durante la notificación de `desplegando`.
-    if (abort.signal.aborted || abortActual !== abort) {
-      return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivo || "detenido" });
+    // Un observador pudo cancelar, revocar permiso, cambiar estado/capacidades o la selección
+    // durante la notificación de `desplegando`: revalidar todo justo antes de llamar al adaptador.
+    function revalidarAntesDeLlamar() {
+      if (abort.signal.aborted || abortActual !== abort) {
+        return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivo || "detenido" });
+      }
+      const actual = registro.obtener(destino.id);
+      if (!actual || actual.id !== destino.id || actual.tipo !== destino.tipo) {
+        abortActual = null; abort.abort();
+        const texto = "El destino fijado ya no está disponible.";
+        transicion("no-soportado", { motivo: texto });
+        return Object.freeze({ ok: false, estado: "no-soportado", motivo: texto });
+      }
+      const seleccion = registro.seleccionado();
+      if (!seleccion || seleccion.id !== destino.id) {
+        abortActual = null; abort.abort();
+        const texto = "La selección del destino cambió durante el despliegue.";
+        transicion("detenido", { motivo: texto });
+        return Object.freeze({ ok: false, estado: "detenido", motivo: texto });
+      }
+      if (actual.estado !== "conectado") {
+        abortActual = null; abort.abort();
+        const texto = "El destino cambió de estado antes del despliegue: " + actual.estado + ".";
+        transicion(actual.estado === "desconectado" ? "desconectado" : "no-soportado", { motivo: texto });
+        return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: texto });
+      }
+      if (actual.tipo === "physical" && !actual.consentido) {
+        abortActual = null; abort.abort();
+        const texto = "El dispositivo físico necesita autorización explícita.";
+        transicion("detenido", { motivo: texto });
+        return Object.freeze({ ok: false, estado: "detenido", motivo: texto });
+      }
+      if (!actual.capacidades.desplegar || !actual.capacidades.iniciar) {
+        abortActual = null; abort.abort();
+        const texto = "El destino ya no declara capacidad de despliegue e inicio.";
+        transicion("no-soportado", { motivo: texto });
+        return Object.freeze({ ok: false, estado: "no-soportado", motivo: texto });
+      }
+      return null;
     }
+    const rechazoPrevio = revalidarAntesDeLlamar();
+    if (rechazoPrevio) return rechazoPrevio;
     try {
       const resultado = await adaptador.deployAndLaunch(artefacto, abort.signal);
       if (abort.signal.aborted || abortActual !== abort) {
@@ -313,7 +355,9 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
   }
   function marcarDestinoDesconectado(id, texto = "conexión perdida") {
     if (!registro.actualizarEstado(id, "desconectado")) return false;
-    if (destinoFijado && destinoFijado.id === id) {
+    // Solo afecta a la ejecución vigente en ese destino; eventos tardíos de un run/destino
+    // anterior no cambian el estado de un build nuevo.
+    if (destinoFijado && destinoFijado.id === id && (activo() || abortActual)) {
       if (abortActual) { abortActual.abort(); abortActual = null; }
       transicion("desconectado", { motivo: String(texto ?? "") });
     }

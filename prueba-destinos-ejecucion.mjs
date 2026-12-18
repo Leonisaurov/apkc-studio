@@ -152,6 +152,59 @@ test("físico sin consentimiento o desconectado no despliega ni cambia de destin
   assert.match(res.motivo, /autorización explícita/);
 });
 
+test("revocar permiso al anunciar desplegando impide llamar al adaptador", async () => {
+  const r = crearRegistroDestinos();
+  r.registrar({ id: "usb-1", tipo: "physical", nombre: "A", capacidades: caps(), consentido: true });
+  r.seleccionar("usb-1");
+  let llamadas = 0;
+  let c = null;
+  c = crearControladorEjecucion({ registro: r, adaptadores: {
+    "usb-1": { deployAndLaunch: async () => { llamadas += 1; return "r"; }, stop: async () => {} },
+  } });
+  c.suscribir((vista) => {
+    if (vista.estado === "desplegando") r.autorizar("usb-1", false);
+  });
+  c.preparar(artifact());
+  const res = await c.iniciar();
+  assert.equal(res.ok, false);
+  assert.equal(llamadas, 0, "el adaptador no se llama tras revocar permiso en la notificación");
+  assert.equal(c.estadoActual().estado, "detenido");
+  assert.match(res.motivo, /autorización explícita/);
+});
+
+test("un build nuevo no hereda identidad del anterior ni desorden con eventos tardíos", async () => {
+  const r = crearRegistroDestinos();
+  r.registrar({ id: "a", tipo: "apk-simulator", nombre: "A", capacidades: caps() });
+  r.registrar({ id: "b", tipo: "apk-simulator", nombre: "B", capacidades: caps() });
+  r.seleccionar("a");
+  const llamadas = [];
+  const c = crearControladorEjecucion({ registro: r, adaptadores: {
+    a: { deployAndLaunch: async () => { llamadas.push("a"); return "run-a"; }, stop: async () => {} },
+    b: { deployAndLaunch: async () => { llamadas.push("b"); return "run-b"; }, stop: async () => {} },
+  } });
+  c.preparar(artifact());
+  assert.equal((await c.iniciar()).ok, true);
+  assert.equal(c.estadoActual().destinoId, "a");
+  assert.equal(c.estadoActual().runId, "run-a");
+  await c.detener();
+
+  r.seleccionar("b");
+  c.preparar(artifact({ buildId: "b2" }));
+  assert.equal(c.estadoActual().estado, "listo");
+  assert.equal(c.estadoActual().destinoId, null, "la preparación reinicia la identidad fijada");
+  assert.equal(c.estadoActual().runId, null);
+  assert.equal(c.marcarDestinoDesconectado("a"), true);
+  assert.equal(c.estadoActual().estado, "listo", "la desconexión tardía de A no afecta al build nuevo");
+  assert.equal((await c.iniciar()).ok, true);
+  assert.equal(c.estadoActual().estado, "ejecutando");
+  assert.equal(c.estadoActual().destinoId, "b");
+  assert.equal(c.estadoActual().runId, "run-b");
+  assert.deepEqual(llamadas, ["a", "b"]);
+  c.marcarDestinoDesconectado("a");
+  assert.equal(c.estadoActual().estado, "ejecutando", "un evento de A no alcanza la ejecución B");
+  assert.equal(c.estadoActual().destinoId, "b");
+});
+
 test("el controlador captura destino y artefacto al iniciar y rechaza cambios durante la ejecución", async () => {
   const r = crearRegistroDestinos();
   r.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
