@@ -10,6 +10,10 @@ const ID_A = "123e4567-e89b-42d3-a456-426614174000";
 const ID_B = "123e4567-e89b-42d3-a456-426614174001";
 const ID_C = "123e4567-e89b-42d3-a456-426614174002";
 const ID_D = "123e4567-e89b-42d3-a456-426614174003";
+const ID_E = "123e4567-e89b-42d3-a456-426614174004";
+const ID_F = "123e4567-e89b-42d3-a456-426614174005";
+const ID_G = "123e4567-e89b-42d3-a456-426614174006";
+const ID_H = "123e4567-e89b-42d3-a456-426614174007";
 const T0 = "2026-12-18T10:00:00.000Z";
 const T1 = "2026-12-18T10:05:00.000Z";
 const base = (extra = {}) => ({
@@ -138,6 +142,20 @@ test("validarIdentidadProyecto exige la forma canónica y actualizar conserva id
   ]) {
     assert.throws(() => actualizarIdentidadProyecto(original, cambio, { ahora: () => T1 }), TypeError);
   }
+
+  // Reloj hacia atrás: actualizadoEn se ancla a creadoEn y el volcado sigue siendo recargable.
+  let reloj = T1;
+  const almacenReloj = crearAlmacenProyectos({ generarId: () => ID_C, ahora: () => reloj });
+  const creado = almacenReloj.crear(base({ nombre: "Reloj" }));
+  reloj = T0;
+  const retrocedido = almacenReloj.actualizar(creado.id, { nombre: "Reloj atrás" });
+  assert.equal(retrocedido.creadoEn, T1);
+  assert.equal(retrocedido.actualizadoEn, T1);
+  const recargadoReloj = crearAlmacenProyectos({
+    estado: JSON.parse(JSON.stringify(almacenReloj.volcar())),
+  });
+  assert.equal(recargadoReloj.obtener(creado.id).nombre, "Reloj atrás");
+  assert.equal(recargadoReloj.obtener(creado.id).actualizadoEn, T1);
 });
 
 test("rutasProyecto separa root, llaves privadas y raíces compartidas", () => {
@@ -201,6 +219,22 @@ test("crearAlmacenProyectos crea, registra, actualiza y elimina con unicidad de 
   const reuso = almacen.crear(base({ nombre: "Reuso", id: ID_D, root: RAIZ_PROYECTOS + "/" + ID_A }));
   assert.equal(reuso.id, ID_D);
   assert.equal(reuso.root, RAIZ_PROYECTOS + "/" + ID_A);
+
+  // Solapamiento inverso: existe el hijo y luego se intenta crear/registrar el padre.
+  const hijo = almacen.crear(base({ nombre: "Hijo", id: ID_E, root: "/proyectos/padre/hijo" }));
+  assert.equal(hijo.root, "/proyectos/padre/hijo");
+  assert.throws(() => almacen.crear(base({ nombre: "Padre", id: ID_F, root: "/proyectos/padre" })),
+    /solapado/);
+  const hijoRegistrado = crearIdentidadProyecto(
+    base({ nombre: "Hijo registrado", id: ID_G, root: "/proyectos/otro/hijo" }),
+    { ahora: () => T0 },
+  );
+  almacen.registrar(hijoRegistrado);
+  const padreParaRegistrar = crearIdentidadProyecto(
+    base({ nombre: "Padre registrado", id: ID_H, root: "/proyectos/otro" }),
+    { ahora: () => T0 },
+  );
+  assert.throws(() => almacen.registrar(padreParaRegistrar), /solapado/);
 });
 
 test("las ventanas activas se aíslan y eliminar un proyecto limpia solo las suyas", () => {
@@ -230,6 +264,14 @@ test("las ventanas activas se aíslan y eliminar un proyecto limpia solo las suy
   assert.equal(almacen.activoEnVentana("v3"), null);
   assert.equal(almacen.activoEnVentana("v2"), b);
   assert.equal(almacen.activoEnVentana("v4"), b);
+  assert.deepEqual(Object.keys(almacen.volcar().ventanas), ["v2", "v4"],
+    "el volcado no puede conservar ventanas colgantes del proyecto eliminado");
+  const recargadoVentanas = crearAlmacenProyectos({
+    estado: JSON.parse(JSON.stringify(almacen.volcar())),
+  });
+  assert.equal(recargadoVentanas.activoEnVentana("v2").id, ID_B);
+  assert.equal(recargadoVentanas.activoEnVentana("v4").id, ID_B);
+  assert.equal(recargadoVentanas.activoEnVentana("v1"), null);
 
   assert.throws(() => almacen.abrirEnVentana("", ID_B), /ventanaId/);
   assert.throws(() => almacen.abrirEnVentana("v1", "inexistente"), /Proyecto no encontrado/);
