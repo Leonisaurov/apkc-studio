@@ -70,6 +70,8 @@ jobs:
         run: node --test studio/prueba-documentos-proyecto.mjs
       - name: Check the DocumentStore persistence adapter
         run: node --test studio/prueba-documentos-adaptador.mjs
+      - name: Check the DocumentStore editor facade
+        run: node --test studio/prueba-documentos-editor.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
@@ -85,6 +87,6 @@ jobs:
           for archivo in prueba-navegacion-workspace.cjs prueba-paleta-comandos.cjs \
             prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
             prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
-            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs; do
+            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs prueba-documentos-editor.cjs; do
             SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
