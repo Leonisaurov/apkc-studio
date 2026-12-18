@@ -5,13 +5,18 @@
 //
 // Garantías:
 // - `/proyecto` no se modifica ni se borra durante la migración; solo `retirarProyectoLegacy`
-//   puede borrarlo con autorización explícita y tras comprobar que sigue byte a byte igual al
-//   destino verificado.
+//   puede borrarlo con autorización explícita. La retirada aparta `/proyecto` con un renombrado
+//   atómico, verifica la copia apartada byte a byte contra el destino y la restaura si cambió
+//   durante el proceso; solo borra la copia cuando coincide.
 // - Toda lectura de árbol o bytes se hace después de `refrescar` la ruta, para no confiar en la
 //   copia en memoria del worker; la verificación posterior a escribir se relee desde disco.
 // - Un destino existente con contenido distinto, una raíz solapada o un id ya registrado con otra
 //   identidad falla cerrado sin sobrescribir. Si falla la escritura, cuota o verificación, se
-//   revierte solo el destino nuevo y se conserva `/proyecto`.
+//   revierte solo el destino nuevo si su contenido releído del disco sigue siendo exactamente el
+//   escrito por esta migración (o marcadores `.keep` propios); si otra pestaña añadió o modificó
+//   algo, no se borra ningún dato ajeno y se informa `restaurado: false`.
+// - El llamador debe ejecutar la migración bajo el candado de OPFS (`conBloqueo`); este contrato
+//   puro no crea el candado.
 import {
   ORIGEN_LEGACY_PROYECTO, RAIZ_PROYECTOS, validarIdentidadProyecto,
   crearIdentidadProyectoLegacy,
@@ -51,7 +56,7 @@ function comprobarAlmacen(almacen) {
 
 function comprobarFs(fs) {
   if (!fs || typeof fs !== "object") throw new TypeError("fs debe ser un adaptador de FS.");
-  for (const metodo of ["refrescar", "arbol", "leer", "escribir", "limpiar"]) {
+  for (const metodo of ["refrescar", "arbol", "leer", "escribir", "limpiar", "renombrar"]) {
     if (typeof fs[metodo] !== "function") {
       throw new TypeError("fs." + metodo + " debe ser una función.");
     }
@@ -282,11 +287,52 @@ async function escribirSnapshot(fs, prefijo, snapshot) {
   }
 }
 
-async function revertirDestino(fs, root) {
+function entradaEsMarcadorPropio(entrada, origen) {
+  if (entrada.dir || !entrada.ruta.endsWith("/.keep")) return false;
+  const padre = entrada.ruta.slice(0, -"/.keep".length);
+  return origen.entradas.some((e) => e.dir && e.ruta === padre) &&
+    entrada.datos.length === 0;
+}
+
+// Antes de revertir, comprueba que el destino solo contiene lo que esta migración escribió
+// (o marcadores `.keep` propios): si otra pestaña añadió o cambió algo, no se borra nada ajeno.
+async function destinoSoloEsNuestro(fs, root, origen) {
+  let actual;
+  try {
+    actual = await tomarSnapshot(fs, root, "No se pudo leer el destino para revertir");
+  } catch (e) {
+    return { seguro: false, motivo: "no se pudo releer el destino antes de revertir: " +
+      String((e && e.message) || e) };
+  }
+  const dirs = new Set(origen.entradas.filter((e) => e.dir).map((e) => e.ruta));
+  const ficheros = new Map(origen.entradas.filter((e) => !e.dir).map((e) => [e.ruta, e.datos]));
+  for (const entrada of actual.entradas) {
+    if (entrada.dir) {
+      if (!dirs.has(entrada.ruta)) {
+        return { seguro: false, motivo: "el destino tiene un directorio ajeno: " + entrada.ruta };
+      }
+      continue;
+    }
+    if (ficheros.has(entrada.ruta)) {
+      if (!mismoContenido(ficheros.get(entrada.ruta), entrada.datos)) {
+        return { seguro: false,
+          motivo: "el destino modificó " + entrada.ruta + " después de escribir" };
+      }
+      continue;
+    }
+    if (entradaEsMarcadorPropio(entrada, origen)) continue;
+    return { seguro: false, motivo: "el destino tiene un fichero ajeno: " + entrada.ruta };
+  }
+  return { seguro: true, motivo: "" };
+}
+
+async function revertirDestino(fs, root, origen) {
+  const propio = await destinoSoloEsNuestro(fs, root, origen);
+  if (!propio.seguro) return { restaurado: false, motivo: propio.motivo };
   try {
     const limpieza = await fs.limpiar(root);
     if (!limpieza || limpieza.tipo === "error") {
-      return { restaurado: false, motivo: (limpieza && limpieza.error) || "límpiado con error" };
+      return { restaurado: false, motivo: (limpieza && limpieza.error) || "limpiado con error" };
     }
     if (limpieza.borradoDelDisco !== true && limpieza.existia !== false) {
       return { restaurado: false, motivo: "el destino no se borró del disco" };
@@ -367,7 +413,7 @@ export async function migrarProyectoLegacy(entrada) {
       if (diferencia) throw new Error("la verificación del destino falló: " + diferencia);
     } catch (e) {
       const causa = String((e && e.message) || e);
-      const reversion = escribio ? await revertirDestino(fs, identidadValida.root)
+      const reversion = escribio ? await revertirDestino(fs, identidadValida.root, origen)
         : { restaurado: true, motivo: "" };
       throw errorMigracion("MIGRACION_FALLIDA",
         "La migración falló: " + causa + (reversion.restaurado
@@ -387,7 +433,7 @@ export async function migrarProyectoLegacy(entrada) {
       almacen.registrar(identidadValida);
     } catch (e) {
       const causa = String((e && e.message) || e);
-      const reversion = escribio ? await revertirDestino(fs, identidadValida.root)
+      const reversion = escribio ? await revertirDestino(fs, identidadValida.root, origen)
         : { restaurado: false, motivo: "el destino existente no se toca" };
       throw errorMigracion("MIGRACION_FALLIDA",
         "No se pudo registrar el proyecto migrado: " + causa +
@@ -416,6 +462,21 @@ export async function migrarProyectoLegacy(entrada) {
     huella: origen.huella,
     verificado: true,
   });
+}
+
+async function restaurarTumba(fs, tumba) {
+  try {
+    const r = await fs.renombrar(tumba, ORIGEN_LEGACY_PROYECTO);
+    if (!r || r.tipo !== "renombrado") return false;
+    await refrescarDesdeDisco(fs, ORIGEN_LEGACY_PROYECTO,
+      "No se pudo refrescar /proyecto tras restaurarlo");
+    try {
+      await refrescarDesdeDisco(fs, tumba, "No se pudo refrescar la tumba tras restaurar");
+    } catch { /* la ruta ya no existe; el siguiente snapshot lo confirma */ }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function retirarProyectoLegacy(entrada) {
@@ -473,35 +534,83 @@ export async function retirarProyectoLegacy(entrada) {
       });
   }
 
-  let limpieza;
-  try { limpieza = await fs.limpiar(ORIGEN_LEGACY_PROYECTO); }
+  // Apartar /proyecto con un rename atómico y verificar la copia apartada contra el destino:
+  // si otra pestaña cambió /proyecto entre la comparación y el retiro, la tumba no coincide y
+  // se restaura sin borrar nada.
+  const tumba = ORIGEN_LEGACY_PROYECTO + ".retirando." + identidadValida.id;
+  let renombrado;
+  try { renombrado = await fs.renombrar(ORIGEN_LEGACY_PROYECTO, tumba); }
   catch (e) {
     throw errorMigracion("RETIRO_FALLIDO",
-      "No se pudo retirar /proyecto: " + String((e && e.message) || e), {
-        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO,
+      "No se pudo apartar /proyecto para retirarlo: " + String((e && e.message) || e), {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba,
+      });
+  }
+  if (!renombrado || renombrado.tipo !== "renombrado") {
+    throw errorMigracion("RETIRO_FALLIDO",
+      "No se pudo apartar /proyecto para retirarlo: " +
+      ((renombrado && renombrado.error) || "respuesta de renombrado inválida"), {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba,
+      });
+  }
+  let apartado;
+  try {
+    apartado = await tomarSnapshot(fs, tumba, "No se pudo leer /proyecto apartado");
+  } catch (e) {
+    const restaurado = await restaurarTumba(fs, tumba);
+    throw errorMigracion("RETIRO_FALLIDO",
+      "No se pudo verificar /proyecto apartado: " + String((e && e.message) || e) +
+      (restaurado ? "; se restauró /proyecto." : "; no se pudo restaurar /proyecto; queda en " + tumba + "."), {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba, restaurado,
+      });
+  }
+  const diferenciaApartada = (apartado.existeRaiz && apartado.raizEsDirectorio)
+    ? compararSnapshots(destino, apartado)
+    : "la copia apartada no es un directorio de proyecto";
+  if (diferenciaApartada) {
+    const restaurado = await restaurarTumba(fs, tumba);
+    throw errorMigracion("RETIRO_CONFLICTO",
+      "/proyecto cambió durante el retiro y no coincide con el destino verificado: " +
+      diferenciaApartada + "." +
+      (restaurado ? " Se restauró /proyecto sin borrar nada."
+        : " No se pudo restaurar /proyecto; queda en " + tumba + "."), {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba, restaurado,
+      });
+  }
+
+  let limpieza;
+  try { limpieza = await fs.limpiar(tumba); }
+  catch (e) {
+    const restaurado = await restaurarTumba(fs, tumba);
+    throw errorMigracion("RETIRO_FALLIDO",
+      "No se pudo borrar la copia apartada de /proyecto: " + String((e && e.message) || e) +
+      (restaurado ? "; se restauró /proyecto." : "; queda en " + tumba + "."), {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba, restaurado,
       });
   }
   if (!limpieza || limpieza.tipo === "error" ||
       (limpieza.borradoDelDisco !== true && limpieza.existia !== false)) {
+    const restaurado = await restaurarTumba(fs, tumba);
     throw errorMigracion("RETIRO_FALLIDO",
       "No se pudo retirar /proyecto del disco: " +
-      ((limpieza && limpieza.error) || "el borrado no se confirmó"), {
-        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO,
+      ((limpieza && limpieza.error) || "el borrado no se confirmó") +
+      (restaurado ? "; se restauró /proyecto." : "; queda en " + tumba + "."), {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba, restaurado,
       });
   }
-  try { await refrescarDesdeDisco(fs, ORIGEN_LEGACY_PROYECTO, "No se pudo refrescar /proyecto tras retirarlo"); }
+  try { await refrescarDesdeDisco(fs, tumba, "No se pudo refrescar la tumba tras retirarla"); }
   catch (e) {
     throw errorMigracion("RETIRO_FALLIDO",
       "No se pudo confirmar el retiro de /proyecto: " + String((e && e.message) || e), {
-        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO,
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba,
       });
   }
-  const tras = await tomarSnapshot(fs, ORIGEN_LEGACY_PROYECTO,
-    "No se pudo confirmar el estado de /proyecto tras retirarlo");
+  const tras = await tomarSnapshot(fs, tumba,
+    "No se pudo confirmar el estado de la tumba tras retirarla");
   if (tras.existeRaiz || tras.entradas.length > 0) {
     throw errorMigracion("RETIRO_FALLIDO",
-      "/proyecto sigue existiendo después de retirarlo.", {
-        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO,
+      "La copia apartada de /proyecto sigue existiendo después de retirarla.", {
+        root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, tumba,
       });
   }
 
