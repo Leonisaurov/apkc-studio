@@ -3550,6 +3550,20 @@ async function huellaSha256Sdk(bytes) {
 
 async function verificarJarSdkParaCompilar(ruta, seleccion) {
   try {
+    // Invalidar el espejo del worker: otra pestaña pudo reemplazar el JAR en OPFS y una copia
+    // cacheada con los bytes viejos haría pasar la verificación.
+    let refresco;
+    try { refresco = await hospedador.refrescar(ruta); }
+    catch (e) {
+      throw new Error("No se pudo refrescar el android.jar antes de compilar: " +
+        String((e && e.message) || e));
+    }
+    if (!refresco || refresco.tipo !== "refrescado") {
+      throw new Error("No se pudo refrescar el android.jar antes de compilar: " +
+        ((refresco && refresco.error) ||
+          (refresco ? "respuesta de refresco inválida (" + String(refresco.tipo) + ")" :
+            "sin respuesta de refresco")));
+    }
     const lectura = await hospedador.leer(ruta);
     if (lectura?.tipo === "error") {
       return "no se pudo leer el android.jar para verificar: " + (lectura.error || "error de lectura");
