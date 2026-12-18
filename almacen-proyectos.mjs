@@ -24,7 +24,9 @@ const AJUSTES_BUILD_DEFECTO = Object.freeze({
 });
 
 function esObjetoPlano(valor) {
-  return !!valor && typeof valor === "object" && !Array.isArray(valor);
+  if (!valor || typeof valor !== "object" || Array.isArray(valor)) return false;
+  const prototipo = Object.getPrototypeOf(valor);
+  return prototipo === Object.prototype || prototipo === null;
 }
 
 function textoNoVacio(valor, campo) {
@@ -226,15 +228,17 @@ export function crearIdentidadProyectoLegacy(entrada = {}, {
 } = {}) {
   const origen = validarOrigenLegacyProyecto(origenLegacy);
   if (!esObjetoPlano(entrada)) throw new TypeError("Los datos legacy del proyecto deben ser un objeto.");
-  if (Object.hasOwn(entrada, "root")) {
+  if ("root" in entrada) {
     throw new TypeError("La importación legacy no acepta root; el destino se asigna en " + RAIZ_PROYECTOS + "/<uuid>.");
   }
+  const datos = {};
   for (const clave of Object.keys(entrada)) {
     if (!["id", "package", "nombre", "build"].includes(clave)) {
       throw new TypeError("Campo legacy desconocido: " + clave + ".");
     }
+    datos[clave] = entrada[clave];
   }
-  const identidad = crearIdentidadProyecto(entrada, { generarId, ahora });
+  const identidad = crearIdentidadProyecto(datos, { generarId, ahora });
   return Object.freeze({ identidad, origenLegacy: origen });
 }
 
