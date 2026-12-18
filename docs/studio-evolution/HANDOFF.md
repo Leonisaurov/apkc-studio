@@ -23,3 +23,5 @@ Tango paquete 0e1a258eca2ea4aaad52e2a86446ccb449c1468f: lock npm y avisos de lic
 A2.2-b promovido a integración tras los dos workflows exactos de push 50264777530 y 50264777497; ref remoto verificado. A2.2-c sigue en Local.
 
 Selector de Tango en 775e4816563a25c75e2b602069559534596a2d0e: 23 casos Node; Chromium distinguió un clic de navegador de uno sintético con USB inerte. No enumera dispositivos, devuelve token opaco y cierra una sesión autenticada tarde tras cancelar. Falta conectar gestor WebUSB, autenticación y UI; sin hardware ni producción.
+
+Tango bb4c33b8bd7b67b513ec47fd64631b312b0438c7: gestor WebUSB fijado y autenticación con clave efímera conectados al selector en el bundle local. 30 pruebas Node (23 del núcleo y 7 del paquete), más Chromium con USB simulado: clic sintético rechazado, clic explícito pide interfaz ADB y cancelar no autentica. El puente invalida el token en desconexión y bloquea otro selector hasta finalizar el cierre. Siguiente: conectar la fachada de verificación y consentimiento de segunda etapa antes de exponer destino en UI. No físico, no producción.
