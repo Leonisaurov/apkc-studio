@@ -375,13 +375,24 @@ export function crearAdaptadorDocumentos(entrada = {}) {
         motivo: "conflicto pendiente; no se escribe hasta resolverlo o descartarlo",
       });
     }
+    const rechazoConflicto = () => Object.freeze({
+      ok: false, estado: "conflicto", ruta,
+      motivo: "conflicto pendiente; no se escribe hasta resolverlo o descartarlo",
+    });
+    const hayConflicto = () => almacen.estadoAutoguardado(ruta).estado === "conflicto";
     // Se valida el viaje UTF-8 antes de tocar el disco: nada de escribir bytes ya sustituidos
     // para descubrirlo en la verificación posterior.
     const bytesNuevos = bytesUtf8Exactos(texto);
     let aviso = null;
     const resultado = await conBloqueoDocumento(ruta, async () => {
+      // La cola del candado puede haber ejecutado otra operación que estableció un conflicto
+      // después del chequeo inicial: se revalida bajo el candado antes de cada paso y antes
+      // de escribir, conservando el detalle del conflicto ajeno.
+      if (hayConflicto()) return rechazoConflicto();
       await refrescarRuta(fs, ruta);
+      if (hayConflicto()) return rechazoConflicto();
       const lectura = await fs.leer(ruta);
+      if (hayConflicto()) return rechazoConflicto();
       const bytesActuales = bytesDeLectura(lectura, ruta);
       if (bytesActuales === null) {
         if (!creacionesAutorizadas.has(ruta)) {
@@ -413,11 +424,15 @@ export function crearAdaptadorDocumentos(entrada = {}) {
           });
         }
       }
+      if (hayConflicto()) return rechazoConflicto();
       const respuesta = await fs.escribir(ruta, bytesNuevos);
+      if (hayConflicto()) return rechazoConflicto();
       comprobarRespuestaEscritura(respuesta, ruta);
       // La copia en memoria del worker no es prueba: se relee del disco lo recién escrito.
       await refrescarRuta(fs, ruta);
+      if (hayConflicto()) return rechazoConflicto();
       const verificacion = await fs.leer(ruta);
+      if (hayConflicto()) return rechazoConflicto();
       const bytesVerificados = bytesDeLectura(verificacion, ruta);
       if (bytesVerificados === null) {
         throw new Error("La verificación no encontró " + ruta + " después de escribir.");
@@ -478,17 +493,27 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     return resultado;
   }
 
-  function guardar(ruta) {
+  async function guardar(ruta) {
     const estadoDoc = almacen.estado(ruta);
     if (!estadoDoc) return almacen.guardar(ruta);
-    const auto = almacen.estadoAutoguardado(ruta);
-    if (auto.estado === "conflicto") {
-      return Promise.resolve(Object.freeze({
+    const autoPrevio = almacen.estadoAutoguardado(ruta);
+    if (autoPrevio.estado === "conflicto") {
+      return Object.freeze({
         ok: false, estado: "conflicto", ruta,
-        motivo: auto.motivo || "conflicto pendiente; resuélvelo o descártalo explícitamente",
-      }));
+        motivo: autoPrevio.motivo || "conflicto pendiente; resuélvelo o descártalo explícitamente",
+      });
     }
-    return almacen.guardar(ruta);
+    const resultado = await almacen.guardar(ruta);
+    if (resultado && resultado.ok === false && resultado.estado !== "conflicto") {
+      const autoPost = almacen.estadoAutoguardado(ruta);
+      if (autoPost.estado === "conflicto") {
+        return Object.freeze({
+          ...resultado, estado: "conflicto", ruta,
+          motivo: autoPost.motivo || resultado.motivo || "conflicto pendiente",
+        });
+      }
+    }
+    return resultado;
   }
 
   const nombreCanal = nombreCanalProyecto(proyectoId);

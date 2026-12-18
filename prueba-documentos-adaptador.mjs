@@ -939,6 +939,78 @@ test("el conflicto de creación bloquea reintentos, edición, autosave y vaciado
   }
 });
 
+test("una escritura en cola no pisa un conflicto establecido mientras esperaba el candado", async () => {
+  const mundo = crearMundo();
+  const base = "uno\ndos\ntres\n";
+  mundo.fs.ponerArchivo(RUTA, base);
+  // Revisión y contenido remotos R2 (cambio en la primera línea).
+  const remoto = "UNO\ndos\ntres\n";
+  let pausarGeneracion = true;
+  let soltarGeneracion;
+  const generacionPausada = new Promise((r) => { soltarGeneracion = r; });
+  let avisarRevision;
+  const entrandoRevision = new Promise((r) => { avisarRevision = r; });
+  let baseA = 0;
+  const A = crearVentana(mundo, "A", {
+    generarRevision: async () => {
+      if (pausarGeneracion) {
+        pausarGeneracion = false;
+        avisarRevision();
+        await generacionPausada;
+      }
+      return "b" + (++baseA);
+    },
+  });
+  try {
+    await abrirEn(A, RUTA);
+    A.adaptador.cambiarTexto(RUTA, base + "MIO\n");
+    // Otra ventana publica R2 en disco (sin aviso todavía): cambiar línea 1.
+    mundo.fs.ponerArchivo(RUTA, remoto);
+    const guardado = A.adaptador.guardar(RUTA);
+    await entrandoRevision;
+    // Mientras el guardado espera en `generarRevision`, el usuario edita la misma línea que
+    // cambió el remoto y llega el aviso remoto; se retiene su lectura bajo el candado para que
+    // la escritura quede en cola detrás del aviso.
+    A.adaptador.cambiarTexto(RUTA, "MIO-LINEA-1\ndos\ntres\n");
+    let soltarLecturaAviso;
+    const lecturaAvisoPausada = new Promise((r) => { soltarLecturaAviso = r; });
+    let avisoEnLectura;
+    const avisoLeyendo = new Promise((r) => { avisoEnLectura = r; });
+    const leerBase = mundo.fs.alLeer;
+    let pausarProxima = true;
+    mundo.fs.alLeer = async (ruta) => {
+      if (ruta === RUTA && pausarProxima) {
+        pausarProxima = false;
+        avisoEnLectura();
+        await lecturaAvisoPausada;
+      }
+      if (leerBase) return leerBase(ruta);
+      return undefined;
+    };
+    const aviso = A.adaptador.recibirRemoto({ ruta: RUTA });
+    await avisoLeyendo;
+    // Se suelta la generación: la escritura pasa el chequeo inicial (aún no hay conflicto) y
+    // queda esperando el candado que tiene el aviso.
+    soltarGeneracion();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    soltarLecturaAviso();
+    await aviso;
+    const resultado = await guardado;
+    mundo.fs.alLeer = leerBase;
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.estado, "conflicto");
+    assert.equal(mundo.escrituras.length, 0, "no escribe tras el aviso remoto");
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), remoto);
+    assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
+    assert.equal(A.adaptador.exportar().estado, "conflicto");
+    assert.equal(mundo.canalBus.mensajes.length, 0);
+  } finally {
+    soltarGeneracion?.();
+    A.adaptador.desconectar();
+  }
+});
+
 test("verificación posterior falla cerrada y no actualiza revisión ni avisa", async () => {
   const casos = [
     ["bytes distintos", (m) => { m.fs.corromperProximaEscritura = "cortado"; }, /no coinciden/],
