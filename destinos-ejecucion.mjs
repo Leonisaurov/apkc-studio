@@ -14,7 +14,7 @@ export const ESTADOS_EJECUCION = Object.freeze([
   "build-fallido", "desplegando", "ejecutando", "detenido", "desconectado", "no-soportado",
 ]);
 
-const PAQUETE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const PAQUETE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 
 function textoNoVacio(valor, campo) {
   if (typeof valor !== "string" || !valor.trim()) throw new TypeError(campo + " debe ser texto no vacío.");
@@ -109,6 +109,8 @@ export function crearArtefactoEjecucion(entrada) {
   const minSdk = entero(entrada.minSdk, "minSdk");
   const targetSdk = entero(entrada.targetSdk, "targetSdk");
   const compileSdk = entero(entrada.compileSdk, "compileSdk");
+  if (targetSdk < minSdk) throw new TypeError("artefacto.targetSdk no puede ser menor que minSdk.");
+  if (compileSdk < targetSdk) throw new TypeError("artefacto.compileSdk no puede ser menor que targetSdk.");
   if (entrada.formato !== "apk") throw new TypeError("Solo se ejecuta un artefacto APK.");
   return Object.freeze({
     proyectoId, buildId, paquete, actividad, digest, minSdk, targetSdk, compileSdk, formato: "apk",
@@ -124,17 +126,20 @@ export function mismoArtefacto(a, b) {
 }
 
 export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
-  if (!registro || typeof registro.seleccionado !== "function" || typeof registro.obtener !== "function") {
+  if (!registro || typeof registro.seleccionado !== "function" || typeof registro.obtener !== "function" ||
+      typeof registro.actualizarEstado !== "function") {
     throw new TypeError("registro de destinos inválido.");
   }
   if (!adaptadores || typeof adaptadores !== "object") throw new TypeError("adaptadores inválidos.");
   let estado = "sin-proyecto";
   let artefacto = null;
   let destinoFijado = null;
+  let artefactoFallido = null;
   let runId = null;
   let error = "";
   let motivo = "";
   let abortActual = null;
+  let deteniendo = false;
   let secuencia = 0;
   const suscriptores = new Set();
 
@@ -163,6 +168,7 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
   }
   function rechazar(motivoRechazo, estadoNuevo = null) {
     if (estadoNuevo) estado = estadoNuevo;
+    error = "";
     motivo = motivoRechazo;
     notificar();
     return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivoRechazo });
@@ -171,10 +177,18 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     if (activo()) return rechazar("Hay una ejecución en curso.");
     if (artefactoNuevo === null) {
       artefacto = null;
+      artefactoFallido = null;
+      destinoFijado = null;
+      runId = null;
       error = ""; motivo = "";
       return transicion("sin-proyecto");
     }
-    artefacto = crearArtefactoEjecucion(artefactoNuevo);
+    const validado = crearArtefactoEjecucion(artefactoNuevo);
+    if (artefactoFallido && mismoArtefacto(validado, artefactoFallido)) {
+      return rechazar("El artefacto pertenece a un build fallido; prepara uno nuevo.");
+    }
+    artefacto = validado;
+    artefactoFallido = null;
     if (sdkPendiente) return transicion("sdk-pendiente");
     return transicion("listo");
   }
@@ -194,10 +208,11 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
   }
   function marcarBuildFallido(mensaje = "") {
     if (activo()) return rechazar("Hay una ejecución en curso.");
+    artefactoFallido = artefacto;
     return transicion("build-fallido", { error: String(mensaje ?? "") });
   }
   async function iniciar() {
-    if (activo()) return rechazar("Ya hay una ejecución en curso.");
+    if (activo() || deteniendo) return rechazar("Ya hay una ejecución en curso.");
     if (!artefacto) return rechazar("No hay proyecto o artefacto preparado.", "sin-proyecto");
     if (estado === "sdk-pendiente") return rechazar("Falta preparar el SDK.", "sdk-pendiente");
     if (estado === "compilando" || estado === "guardando") {
@@ -210,8 +225,8 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     if (!seleccionado) return rechazar("Selecciona un destino antes de ejecutar.");
     const destino = registro.obtener(seleccionado.id);
     if (!destino) return rechazar("El destino seleccionado ya no existe.");
-    if (!destino.capacidades.desplegar) {
-      return rechazar("El destino no declara capacidad de despliegue.", "no-soportado");
+    if (!destino.capacidades.desplegar || !destino.capacidades.iniciar) {
+      return rechazar("El destino no declara capacidad de despliegue e inicio.", "no-soportado");
     }
     if (destino.tipo === "physical" && !destino.consentido) {
       return rechazar("El dispositivo físico necesita autorización explícita.");
@@ -228,10 +243,25 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     const abort = new AbortController();
     abortActual = abort;
     transicion("desplegando");
+    // Un observador pudo cancelar o desconectar durante la notificación de `desplegando`.
+    if (abort.signal.aborted || abortActual !== abort) {
+      return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivo || "detenido" });
+    }
     try {
       const resultado = await adaptador.deployAndLaunch(artefacto, abort.signal);
       if (abort.signal.aborted || abortActual !== abort) {
         return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivo || "detenido" });
+      }
+      // El registro pudo cambiar por otra vía mientras el despliegue esperaba.
+      const actual = registro.obtener(destino.id);
+      if (!actual || actual.estado !== "conectado") {
+        abortActual = null;
+        abort.abort();
+        const motivoFinal = !actual ? "El destino desapareció durante el despliegue."
+          : "El destino cambió de estado durante el despliegue: " + actual.estado + ".";
+        transicion(actual && actual.estado === "desconectado" ? "desconectado" : "no-soportado",
+          { motivo: motivoFinal });
+        return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivoFinal });
       }
       runId = typeof resultado === "string" && resultado ? resultado
         : (resultado && typeof resultado.runId === "string" && resultado.runId ? resultado.runId
@@ -249,18 +279,24 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     }
   }
   async function detener() {
+    if (deteniendo) return Object.freeze({ ok: false, motivo: "Ya se está deteniendo." });
     if (!activo() && !abortActual) return Object.freeze({ ok: false, motivo: "No hay ejecución activa." });
-    const motor = abortActual;
-    abortActual = null;
-    if (motor) motor.abort();
-    const id = runId;
-    let errorDetener = "";
-    const adaptador = destinoFijado ? adaptadores[destinoFijado.id] : null;
-    if (id && destinoFijado?.capacidades.detener && typeof adaptador?.stop === "function") {
-      try { await adaptador.stop(id); } catch (e) { errorDetener = String((e && e.message) || e); }
+    deteniendo = true;
+    try {
+      const motor = abortActual;
+      abortActual = null;
+      if (motor) motor.abort();
+      const id = runId;
+      let errorDetener = "";
+      const adaptador = destinoFijado ? adaptadores[destinoFijado.id] : null;
+      if (id && destinoFijado?.capacidades.detener && typeof adaptador?.stop === "function") {
+        try { await adaptador.stop(id); } catch (e) { errorDetener = String((e && e.message) || e); }
+      }
+      transicion("detenido", { motivo: "detenido", error: errorDetener });
+      return Object.freeze({ ok: true, estado: "detenido", runId: id });
+    } finally {
+      deteniendo = false;
     }
-    transicion("detenido", { motivo: "detenido", error: errorDetener });
-    return Object.freeze({ ok: true, estado: "detenido", runId: id });
   }
   function marcarDestinoDesconectado(id, texto = "conexión perdida") {
     if (!registro.actualizarEstado(id, "desconectado")) return false;
@@ -275,8 +311,12 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     if (!activo() || !runId || !destinoFijado?.capacidades.registrar) return null;
     const adaptador = adaptadores[destinoFijado.id];
     if (!adaptador || typeof adaptador.subscribeLogs !== "function") return null;
-    const baja = adaptador.subscribeLogs(runId, alRecibir);
-    return typeof baja === "function" ? baja : () => {};
+    try {
+      const baja = adaptador.subscribeLogs(runId, alRecibir);
+      return typeof baja === "function" ? baja : () => {};
+    } catch {
+      return () => {};
+    }
   }
   return Object.freeze({
     estadoActual, suscribir, preparar, marcarSdkListo, marcarGuardando, marcarCompilando,

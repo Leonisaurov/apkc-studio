@@ -68,12 +68,18 @@ test("artefacto inmutable validado y comparación de identidad", () => {
   assert.equal(mismoArtefacto(a, artifact()), true);
   assert.equal(mismoArtefacto(a, artifact({ buildId: "b2" })), false);
   assert.equal(mismoArtefacto(a, artifact({ digest: "b".repeat(64) })), false);
+  assert.equal(mismoArtefacto(a, artifact({ minSdk: 22 })), false);
+  assert.equal(mismoArtefacto(a, artifact({ targetSdk: 34 })), false);
+  assert.equal(mismoArtefacto(a, artifact({ compileSdk: 35 })), false);
   assert.equal(mismoArtefacto(a, null), false);
   assert.throws(() => artifact({ paquete: "invalido" }), /paquete/);
+  assert.throws(() => artifact({ paquete: "Com.Ejemplo.App" }), /paquete/);
   assert.throws(() => artifact({ digest: "abc" }), /SHA-256/);
   assert.throws(() => artifact({ formato: "aab" }), /APK/);
   assert.throws(() => artifact({ minSdk: 0 }), /entero positivo/);
   assert.throws(() => artifact({ compileSdk: "34" }), /entero positivo/);
+  assert.throws(() => artifact({ minSdk: 33, targetSdk: 21 }), /targetSdk/);
+  assert.throws(() => artifact({ targetSdk: 35, compileSdk: 34 }), /compileSdk/);
 });
 
 test("capacidad no soportada no llama al adaptador y queda no-soportado", async () => {
@@ -90,6 +96,26 @@ test("capacidad no soportada no llama al adaptador y queda no-soportado", async 
   assert.equal(res.estado, "no-soportado");
   assert.equal(llamado, 0);
   assert.equal(c.estadoActual().estado, "no-soportado");
+
+  const r2 = crearRegistroDestinos();
+  r2.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim",
+    capacidades: caps({ iniciar: false }) });
+  r2.seleccionar("sim");
+  let llamado2 = 0;
+  const c2 = crearControladorEjecucion({ registro: r2,
+    adaptadores: { sim: { deployAndLaunch: async () => { llamado2 += 1; return "r"; } } } });
+  c2.preparar(artifact());
+  const res2 = await c2.iniciar();
+  assert.equal(res2.ok, false);
+  assert.equal(res2.estado, "no-soportado");
+  assert.equal(llamado2, 0);
+
+  const r3 = crearRegistroDestinos();
+  r3.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
+  r3.seleccionar("sim");
+  const c3 = crearControladorEjecucion({ registro: r3, adaptadores: {} });
+  c3.preparar(artifact());
+  assert.equal((await c3.iniciar()).estado, "no-soportado");
 });
 
 test("físico sin consentimiento o desconectado no despliega ni cambia de destino", async () => {
@@ -170,6 +196,32 @@ test("detener cancela despliegue asíncrono, llama a stop si está soportado y n
   assert.equal(señal.aborted, true);
   assert.equal(detenidoId, "run-1");
   assert.equal((await c.detener()).ok, false, "detener es idempotente y no relanza");
+  const r3 = crearRegistroDestinos();
+  r3.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim",
+    capacidades: caps({ detener: false }) });
+  r3.seleccionar("sim");
+  let stopNoSoportado = 0;
+  const c3 = crearControladorEjecucion({ registro: r3, adaptadores: { sim: {
+    deployAndLaunch: async () => "run-x", stop: async () => { stopNoSoportado += 1; },
+  } } });
+  c3.preparar(artifact());
+  await c3.iniciar();
+  assert.equal((await c3.detener()).ok, true);
+  assert.equal(stopNoSoportado, 0, "sin capacidad detener no se llama stop");
+
+  const r4 = crearRegistroDestinos();
+  r4.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
+  r4.seleccionar("sim");
+  let stopsConcurrentes = 0;
+  const c4 = crearControladorEjecucion({ registro: r4, adaptadores: { sim: {
+    deployAndLaunch: async () => "run-concurrente",
+    stop: async () => { stopsConcurrentes += 1; await new Promise((ok) => setTimeout(ok, 1)); },
+  } } });
+  c4.preparar(artifact());
+  await c4.iniciar();
+  const dosDetener = await Promise.all([c4.detener(), c4.detener()]);
+  assert.equal(dosDetener.filter((x) => x.ok).length, 1);
+  assert.equal(stopsConcurrentes, 1, "dos detener concurrentes no llaman stop dos veces");
 
   const r2 = crearRegistroDestinos();
   r2.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
@@ -217,10 +269,20 @@ test("estados de build y SDK: no se ejecuta un build fallido o sin SDK", async (
   assert.match(c.estadoActual().error, /android\.jar/);
   assert.equal((await c.iniciar()).ok, false);
   assert.equal(llamado, 0, "un build fallido no instala el artefacto anterior");
+  const mismoFallido = c.preparar(artifact());
+  assert.equal(mismoFallido.estado, "build-fallido");
+  assert.match(mismoFallido.motivo, /build fallido/);
+  assert.equal(c.estadoActual().error, "", "un rechazo no arrastra el error anterior");
   c.preparar(artifact({ buildId: "b2" }));
   assert.equal(c.estadoActual().estado, "listo");
   assert.equal((await c.iniciar()).ok, true);
   assert.equal(llamado, 1);
+  await c.detener();
+  c.preparar(null);
+  assert.equal(c.estadoActual().estado, "sin-proyecto");
+  assert.equal(c.estadoActual().artefacto, null);
+  assert.equal(c.estadoActual().destinoId, null);
+  assert.throws(() => crearControladorEjecucion({ registro: { seleccionado() {}, obtener() {} } }), /registro/);
 });
 
 test("desconexión del destino activo no cambia la selección ni reinstala en otro", async () => {
@@ -249,6 +311,23 @@ test("desconexión del destino activo no cambia la selección ni reinstala en ot
   assert.equal(c.estadoActual().estado, "desconectado");
   assert.equal(llamadas, 0);
   assert.equal(c.marcarDestinoDesconectado("no-existe"), false);
+
+  // También una actualización directa del registro durante el despliegue invalida el inicio.
+  const r2 = crearRegistroDestinos();
+  r2.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
+  r2.seleccionar("sim");
+  const d2 = diferido();
+  const c2 = crearControladorEjecucion({ registro: r2, adaptadores: {
+    sim: { deployAndLaunch: async () => d2.promesa, stop: async () => {} },
+  } });
+  c2.preparar(artifact());
+  const p2 = c2.iniciar();
+  assert.equal(r2.actualizarEstado("sim", "desconectado"), true);
+  d2.resolver({ runId: "tarde-2" });
+  const res2 = await p2;
+  assert.equal(res2.ok, false);
+  assert.equal(c2.estadoActual().estado, "desconectado");
+  assert.equal(c2.estadoActual().runId, null);
 });
 
 test("observadores, error de despliegue y suscripción de registro opcional", async () => {
@@ -299,6 +378,34 @@ test("observadores, error de despliegue y suscripción de registro opcional", as
   c3.preparar(artifact());
   await c3.iniciar();
   assert.equal(c3.suscribirRegistro(() => {}), null);
+
+  const r2 = crearRegistroDestinos();
+  r2.registrar({ id: "sim-lanza", tipo: "apk-simulator", nombre: "Lanza", capacidades: caps() });
+  r2.seleccionar("sim-lanza");
+  const c4 = crearControladorEjecucion({ registro: r2, adaptadores: {
+    "sim-lanza": { deployAndLaunch: async () => "run-9", subscribeLogs: () => { throw new Error("roto"); } },
+  } });
+  c4.preparar(artifact());
+  await c4.iniciar();
+  const bajaRota = c4.suscribirRegistro(() => {});
+  assert.equal(typeof bajaRota, "function");
+  bajaRota();
+
+  // Un observador que detiene al entrar en `desplegando` impide llamar al adaptador.
+  const r3 = crearRegistroDestinos();
+  r3.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
+  r3.seleccionar("sim");
+  let llamado = 0;
+  let c5 = null;
+  c5 = crearControladorEjecucion({ registro: r3, adaptadores: {
+    sim: { deployAndLaunch: async () => { llamado += 1; return "r"; }, stop: async () => {} },
+  } });
+  c5.suscribir((vista) => { if (vista.estado === "desplegando") void c5.detener(); });
+  c5.preparar(artifact());
+  const resReentrante = await c5.iniciar();
+  assert.equal(resReentrante.ok, false);
+  assert.equal(llamado, 0);
+  assert.equal(c5.estadoActual().estado, "detenido");
 });
 
 test("el contrato queda encadenado a npm test y CI", () => {
