@@ -85,9 +85,24 @@ const servidor=createServer((req,res)=>{
     await a.waitForFunction(()=>!!window.adaptador);
     await a.evaluate(()=>abrir());
     assert.equal(await a.evaluate(()=>estado().texto),"class A { int n; }\n");
+    const remoto="class A { int a; }\n", local="class A { int b; }\n";
+    await b.evaluate(t=>cambiar(t),local);
+    await a.evaluate(t=>cambiar(t),remoto);
+    assert.equal((await a.evaluate(()=>adaptador.guardar(ruta))).ok,true);
+    await b.waitForFunction(()=>adaptador.estadoAutoguardado(ruta).estado==="conflicto");
+    const conflicto=await b.evaluate(async()=>(await adaptador.vaciarAutoguardado()).find(x=>x.estado==="conflicto"));
+    assert.equal(conflicto.remoto.texto,remoto);
+    assert.equal((await b.evaluate(()=>adaptador.guardar(ruta))).estado,"conflicto");
+    assert.equal(await a.evaluate(()=>copiar()),remoto);
+    const revision=conflicto.remoto.revision;
+    const resultado=await b.evaluate(({texto,revision})=>adaptador.resolverConflicto(ruta,texto,revision),{texto:local,revision});
+    assert.equal(resultado.ok,true,JSON.stringify(resultado));
+    assert.equal((await b.evaluate(()=>adaptador.guardar(ruta))).ok,true);
+    await a.waitForFunction(t=>estado().texto===t,local);
+    assert.equal(await a.evaluate(()=>copiar()),local);
     assert.deepEqual(await a.evaluate(()=>window.errores),[]);
     assert.deepEqual(await b.evaluate(()=>window.errores),[]);
     assert.deepEqual(errores,[]);
-    console.log("PASS: OPFS, cola Web Locks, aviso BroadcastChannel y recarga entre dos pestañas reales");
+    console.log("PASS: OPFS: cola, recarga, conflicto y resolución explícita en dos pestañas reales");
   } finally {await browser?.close();await new Promise(r=>servidor.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
