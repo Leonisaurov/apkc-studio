@@ -17,6 +17,12 @@ export const ESTADOS_AUTOGUARDADO = Object.freeze([
   "inactivo", "pendiente", "guardando", "guardado", "error", "conflicto",
 ]);
 
+// Cota de intentos de guardado por documento en una llamada a `vaciarAutoguardado`. Si el
+// usuario sigue editando durante los guardados, el vaciado no encadena escrituras sin fin ni
+// monopoliza otros documentos: al agotar la cota informa `estado: "pendiente"` por cada
+// documento que sigue sucio o en vuelo, y el llamador no puede darlo por listo.
+export const MAX_INTENTOS_VACIADO_POR_DOCUMENTO = 2;
+
 const RE_CONTROL = /[\u0000-\u001f\u007f]/;
 const OPCIONES = new Set([
   "proyectoId", "ventanaId", "leerRemoto", "escribir", "generarRevision",
@@ -727,9 +733,16 @@ export function crearAlmacenDocumentos(entrada = {}) {
   async function vaciarAutoguardado() {
     const resultados = [];
     const conflictosReportados = new Set();
-    for (;;) {
-      for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
-      for (const doc of [...docs.values()].sort((a, b) => a.ruta < b.ruta ? -1 : a.ruta > b.ruta ? 1 : 0)) {
+    const rutasConError = new Set();
+    const intentos = new Map();
+    const docsOrdenados = () => [...docs.values()]
+      .sort((a, b) => a.ruta < b.ruta ? -1 : a.ruta > b.ruta ? 1 : 0);
+    const conRuta = (resultado, ruta) => {
+      if (!resultado || typeof resultado !== "object" || resultado.ruta === ruta) return resultado;
+      return Object.freeze({ ...resultado, ruta });
+    };
+    const reportarConflictos = () => {
+      for (const doc of docsOrdenados()) {
         if (doc.cerrado || !doc.conflicto || conflictosReportados.has(doc.ruta)) continue;
         conflictosReportados.add(doc.ruta);
         resultados.push(Object.freeze({
@@ -738,18 +751,42 @@ export function crearAlmacenDocumentos(entrada = {}) {
           remoto: doc.conflicto.remoto || null,
         }));
       }
-      const pendientes = [...docs.values()].filter((d) =>
+    };
+    let detenidoPorError = false;
+    for (;;) {
+      reportarConflictos();
+      if (detenidoPorError) break;
+      const pendientes = docsOrdenados().filter((d) =>
         !d.cerrado && !d.conflicto && (!!d.guardando || d.texto !== d.guardado));
       if (!pendientes.length) break;
-      const doc = pendientes[0];
-      const resultado = await guardar(doc.ruta);
+      const doc = pendientes.find((d) =>
+        (intentos.get(d.ruta) || 0) < MAX_INTENTOS_VACIADO_POR_DOCUMENTO);
+      if (!doc) break;
+      // Solo se cancela el temporizador del documento que se va a intentar: si la cota deja
+      // pendiente a otro, su autosave programado sigue vivo para reintentarlo más tarde.
+      cancelarTemporizador(doc.ruta);
+      intentos.set(doc.ruta, (intentos.get(doc.ruta) || 0) + 1);
+      const resultado = conRuta(await guardar(doc.ruta), doc.ruta);
       if (resultado.ok) {
         resultados.push(resultado);
         continue;
       }
       if (resultado.estado === "conflicto") continue;
       resultados.push(resultado);
-      break;
+      rutasConError.add(doc.ruta);
+      detenidoPorError = true;
+    }
+    // Recolección final: todo conflicto o cambio pendiente debe verse aunque el vaciado se
+    // haya detenido por un error o por agotar la cota de intentos.
+    reportarConflictos();
+    for (const doc of docsOrdenados()) {
+      if (doc.cerrado || doc.conflicto || rutasConError.has(doc.ruta)) continue;
+      if (!doc.guardando && doc.texto === doc.guardado) continue;
+      if (resultados.some((r) => r.ruta === doc.ruta && r.estado === "pendiente")) continue;
+      resultados.push(Object.freeze({
+        ok: false, estado: "pendiente", ruta: doc.ruta,
+        motivo: "quedaron cambios pendientes sin vaciar",
+      }));
     }
     return Object.freeze(resultados);
   }
