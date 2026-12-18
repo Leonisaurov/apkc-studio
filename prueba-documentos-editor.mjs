@@ -102,12 +102,16 @@ function crearMundo() {
   const fs = {
     intentosEscritura: 0,
     fallarEscritura: null,
+    alLeer: null,
+    alEscribir: null,
     async refrescar(ruta) { return { tipo: "refrescado", ruta }; },
     async leer(ruta) {
+      if (fs.alLeer) await fs.alLeer(ruta);
       const bytes = archivos.get(ruta);
       return { tipo: "contenido", bytes: bytes ? new Uint8Array(bytes) : null };
     },
     async escribir(ruta, bytes) {
+      if (fs.alEscribir) await fs.alEscribir(ruta);
       fs.intentosEscritura += 1;
       escrituras.push(ruta);
       if (fs.fallarEscritura === ruta || fs.fallarEscritura === "*") {
@@ -296,6 +300,11 @@ test("dos ventanas: conflicto bajo candado, puerta bloqueada y resolución con r
     assert.equal(puertaCerrada.ok, false);
     assert.equal(puertaCerrada.estado, "conflicto");
     assert.equal(mundo.escrituras.length, 2);
+    const cierreConflictivo = await B.editor.cerrarTodo({ vaciar: true });
+    assert.equal(cierreConflictivo.ok, false);
+    assert.equal(cierreConflictivo.estado, "conflicto");
+    assert.equal(cierreConflictivo.cerrado, false);
+    assert.notEqual(B.editor.estado(RUTA), null, "un cierre con vaciado fallido no cierra");
 
     // Guardar otro documento no limpia el conflicto de RUTA.
     await B.editor.abrirRuta(RUTA_B);
@@ -407,6 +416,134 @@ test("puerta guarda lo sucio y bloquea error de escritura, surrogado suelto y cu
     assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo.bytes(RUTA)), "recuperado\n");
   } finally {
     A.editor.desconectar();
+  }
+});
+
+test("puerta bloquea cierre forzado durante el vaciado (estado cerrado no es éxito)", async () => {
+  const mundo = crearMundo();
+  mundo.ponerArchivo(RUTA, "base\n");
+  const A = crearVentana(mundo, "A");
+  try {
+    await A.editor.abrirRuta(RUTA);
+    A.editor.cambiarTexto(RUTA, "editado\n");
+    let soltar;
+    const pausa = new Promise((resuelve) => { soltar = resuelve; });
+    let avisar;
+    const entrando = new Promise((resuelve) => { avisar = resuelve; });
+    let primero = true;
+    mundo.fs.alLeer = async (ruta) => {
+      if (ruta === RUTA && primero) {
+        primero = false;
+        avisar();
+        await pausa;
+      }
+    };
+    const puertaPromesa = A.editor.puerta();
+    await entrando;
+    const cerrado = A.editor.cerrar(RUTA, { forzar: true });
+    assert.equal(cerrado.ok, true);
+    soltar();
+    mundo.fs.alLeer = null;
+    const resultado = await puertaPromesa;
+    assert.equal(resultado.ok, false, "un resultado interno cerrado debe bloquear la puerta");
+    assert.equal(resultado.estado, "cerrado");
+    assert.equal(resultado.resultados.some((r) => r.ok === false && r.estado === "cerrado"), true);
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(mundo.fs.intentosEscritura, 0);
+  } finally {
+    A.editor.desconectar();
+  }
+});
+
+test("cerrarTodo cancela temporizadores, espera escrituras en vuelo y puede vaciar antes de cerrar", async () => {
+  // Sin vaciar: se cancela el autosave pendiente y no queda ninguna escritura tras el cierre.
+  const mundo = crearMundo();
+  mundo.ponerArchivo(RUTA, "base\n");
+  const A = crearVentana(mundo, "A");
+  try {
+    await A.editor.abrirRuta(RUTA);
+    A.editor.cambiarTexto(RUTA, "pendiente\n");
+    assert.equal(A.timers.pendientes(), 1);
+    assert.equal(await A.editor.cerrarTodo({ otro: true }).catch((e) => e.message), "Opción desconocida: otro.");
+    const cerrado = await A.editor.cerrarTodo();
+    assert.equal(cerrado.ok, true);
+    assert.equal(cerrado.cerrado, true);
+    assert.equal(A.editor.pestanas().length, 0);
+    assert.equal(A.timers.pendientes(), 0);
+    await A.timers.avanzar();
+    await turno();
+    await turno();
+    assert.equal(mundo.escrituras.length, 0, "no escribe tras el cierre confirmado");
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo.bytes(RUTA)), "base\n");
+  } finally {
+    A.editor.desconectar();
+  }
+
+  // Con vaciar:true: guarda antes de cerrar y después no queda temporizador que vuelva a escribir.
+  const mundo2 = crearMundo();
+  mundo2.ponerArchivo(RUTA, "base\n");
+  const B = crearVentana(mundo2, "B");
+  try {
+    await B.editor.abrirRuta(RUTA);
+    B.editor.cambiarTexto(RUTA, "guardar al cerrar\n");
+    assert.equal(B.timers.pendientes(), 1);
+    const cerrado = await B.editor.cerrarTodo({ vaciar: true });
+    assert.equal(cerrado.ok, true);
+    assert.equal(cerrado.cerrado, true);
+    assert.equal(mundo2.escrituras.length, 1);
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo2.bytes(RUTA)), "guardar al cerrar\n");
+    assert.equal(B.timers.pendientes(), 0);
+    await B.timers.avanzar();
+    await turno();
+    await turno();
+    assert.equal(mundo2.escrituras.length, 1);
+    assert.equal(B.editor.pestanas().length, 0);
+  } finally {
+    B.editor.desconectar();
+  }
+
+  // Con una escritura en vuelo: el cierre espera a que termine y no deja escrituras posteriores.
+  const mundo3 = crearMundo();
+  mundo3.ponerArchivo(RUTA, "base\n");
+  const C = crearVentana(mundo3, "C");
+  try {
+    await C.editor.abrirRuta(RUTA);
+    C.editor.cambiarTexto(RUTA, "en vuelo\n");
+    let soltar;
+    const pausa = new Promise((resuelve) => { soltar = resuelve; });
+    let avisar;
+    const entrando = new Promise((resuelve) => { avisar = resuelve; });
+    let pausado = false;
+    mundo3.fs.alEscribir = async (ruta) => {
+      if (ruta === RUTA && !pausado) {
+        pausado = true;
+        avisar();
+        await pausa;
+      }
+    };
+    const guardado = C.editor.guardar(RUTA);
+    await entrando;
+    let confirmado = false;
+    const cierre = C.editor.cerrarTodo().then((resultado) => {
+      confirmado = true;
+      return resultado;
+    });
+    await turno();
+    await turno();
+    assert.equal(confirmado, false, "el cierre espera la escritura en vuelo");
+    soltar();
+    mundo3.fs.alEscribir = null;
+    assert.equal((await guardado).ok, true);
+    const resultadoCierre = await cierre;
+    assert.equal(resultadoCierre.ok, true);
+    assert.equal(mundo3.escrituras.length, 1);
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo3.bytes(RUTA)), "en vuelo\n");
+    await turno();
+    await turno();
+    assert.equal(mundo3.escrituras.length, 1, "no hay escritura posterior al cierre confirmado");
+    assert.equal(C.editor.pestanas().length, 0);
+  } finally {
+    C.editor.desconectar();
   }
 });
 

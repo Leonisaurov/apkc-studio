@@ -119,6 +119,16 @@ export function crearDocumentosEditor(entrada = {}) {
   let desconectado = false;
   let canalBase = null;
   let cancelarEscucha = null;
+  const temporizadoresProgramados = new Set();
+  const operacionesEnVuelo = new Set();
+
+  function seguirOperacion(promesa) {
+    if (!promesa || typeof promesa.then !== "function") return promesa;
+    operacionesEnVuelo.add(promesa);
+    const limpiar = () => { operacionesEnVuelo.delete(promesa); };
+    promesa.then(limpiar, limpiar);
+    return promesa;
+  }
 
   function notificar(motivo) {
     if (!adaptador || desconectado || typeof alCambiar !== "function") return;
@@ -135,11 +145,18 @@ export function crearDocumentosEditor(entrada = {}) {
 
   const programarEnvuelto = (fn, ms) => {
     if (typeof fn !== "function") throw new TypeError("programar requiere una función.");
-    return programarBase(() => {
+    let id;
+    let disparado = false;
+    const envuelta = () => {
+      if (!disparado) {
+        disparado = true;
+        if (id !== undefined) temporizadoresProgramados.delete(id);
+      }
       let resultado;
       try { resultado = fn(); }
       catch (e) { notificar("autoguardado"); throw e; }
       if (resultado && typeof resultado.then === "function") {
+        seguirOperacion(resultado);
         return resultado.then(
           (valor) => { notificar("autoguardado"); return valor; },
           (error) => { notificar("autoguardado"); throw error; },
@@ -147,7 +164,15 @@ export function crearDocumentosEditor(entrada = {}) {
       }
       notificar("autoguardado");
       return resultado;
-    }, ms);
+    };
+    id = programarBase(envuelta, ms);
+    if (!disparado) temporizadoresProgramados.add(id);
+    return id;
+  };
+
+  const cancelarEnvuelto = (id) => {
+    temporizadoresProgramados.delete(id);
+    return cancelarBase(id);
   };
 
   function crearCanalEnvuelto(nombre) {
@@ -196,7 +221,7 @@ export function crearDocumentosEditor(entrada = {}) {
     revisiones: entrada.revisiones,
     bloqueos: entrada.bloqueos,
     programar: programarEnvuelto,
-    cancelar: cancelarBase,
+    cancelar: cancelarEnvuelto,
     debounceMs: entrada.debounceMs,
     generarRevision: entrada.generarRevision,
     alError: entrada.alError,
@@ -207,7 +232,9 @@ export function crearDocumentosEditor(entrada = {}) {
     try {
       const cancelar = canalBase.escuchar((mensaje) => {
         if (desconectado || !avisoRemotoValido(mensaje)) return;
-        adaptador.recibirRemoto(mensaje).then(
+        const recibido = adaptador.recibirRemoto(mensaje);
+        seguirOperacion(recibido);
+        recibido.then(
           () => { if (!desconectado) notificar("remoto"); },
           (e) => reportarError(e),
         );
@@ -244,6 +271,7 @@ export function crearDocumentosEditor(entrada = {}) {
     return (...args) => {
       const resultado = fn(...args);
       if (resultado && typeof resultado.then === "function") {
+        seguirOperacion(resultado);
         return resultado.then(
           (valor) => { notificar(motivo); return valor; },
           (error) => { notificar(motivo); throw error; },
@@ -314,7 +342,19 @@ export function crearDocumentosEditor(entrada = {}) {
           motivo: previo.motivo || "conflicto pendiente", resultados: Object.freeze([]),
         });
       }
-      const resultados = await adaptador.vaciarAutoguardado();
+      let resultados;
+      try {
+        const vaciado = adaptador.vaciarAutoguardado();
+        seguirOperacion(vaciado);
+        resultados = await vaciado;
+      } catch (e) {
+        // Un cierre forzado entre la selección y el guardado, o cualquier otro fallo, bloquea:
+        // nunca se compila ni exporta con un vaciado que no terminó limpio.
+        return Object.freeze({
+          ok: false, estado: "error", ruta: null, motivo: mensajeError(e),
+          resultados: Object.freeze([]),
+        });
+      }
       const conflictoResultado = resultados.find((r) => r && r.estado === "conflicto");
       const auto = adaptador.estadoAutoguardado();
       if (conflictoResultado || auto.estado === "conflicto") {
@@ -341,6 +381,16 @@ export function crearDocumentosEditor(entrada = {}) {
           motivo: pendiente.motivo || "", resultados,
         });
       }
+      // Cualquier otro resultado fallido (p. ej. `cerrado` por un cierre forzado durante el
+      // vaciado, o un estado futuro desconocido) también bloquea la compuerta.
+      const otroFallo = resultados.find((r) => r && r.ok === false);
+      if (otroFallo) {
+        return Object.freeze({
+          ok: false, estado: otroFallo.estado || "error",
+          ruta: otroFallo.ruta || null,
+          motivo: otroFallo.motivo || "guardado no completado", resultados,
+        });
+      }
       const guardando = adaptador.listar()
         .filter((d) => adaptador.estadoAutoguardado(d.ruta).estado === "guardando")
         .map((d) => d.ruta);
@@ -359,6 +409,51 @@ export function crearDocumentosEditor(entrada = {}) {
     } finally {
       notificar("puerta");
     }
+  }
+
+  function cancelarTemporizadoresPendientes() {
+    for (const id of [...temporizadoresProgramados]) {
+      temporizadoresProgramados.delete(id);
+      try { cancelarBase(id); } catch (e) { reportarError(e); }
+    }
+  }
+
+  async function esperarOperacionesEnVuelo() {
+    for (;;) {
+      const pendientes = [...operacionesEnVuelo];
+      if (!pendientes.length) return;
+      await Promise.allSettled(pendientes);
+    }
+  }
+
+  async function cerrarTodo(opciones = {}) {
+    if (!esObjetoPlano(opciones)) {
+      throw new TypeError("Las opciones de cerrarTodo deben ser un objeto.");
+    }
+    for (const clave of Object.keys(opciones)) {
+      if (clave !== "vaciar") throw new TypeError("Opción desconocida: " + clave + ".");
+    }
+    if (opciones.vaciar !== undefined && typeof opciones.vaciar !== "boolean") {
+      throw new TypeError("vaciar debe ser booleano.");
+    }
+    if (opciones.vaciar === true) {
+      const compuerta = await puerta();
+      if (!compuerta.ok) return Object.freeze({ ...compuerta, cerrado: false });
+    }
+    // Cierre explícito para cambio de proyecto: se cancelan los temporizadores pendientes, se
+    // corta el canal para no recibir más remotos, se esperan las escrituras en vuelo y se
+    // cierran los documentos a la fuerza sin disparar guardados nuevos. Al volver `ok:true` no
+    // queda temporizador ni operación de esta instancia que pueda escribir después.
+    cancelarTemporizadoresPendientes();
+    if (!desconectado) desconectar();
+    await esperarOperacionesEnVuelo();
+    cancelarTemporizadoresPendientes();
+    for (const ruta of [...adaptador.pestanas()]) {
+      try { adaptador.cerrar(ruta, { forzar: true }); }
+      catch (e) { reportarError(e); }
+    }
+    await esperarOperacionesEnVuelo();
+    return Object.freeze({ ok: true, cerrado: true });
   }
 
   function desconectar() {
@@ -394,6 +489,7 @@ export function crearDocumentosEditor(entrada = {}) {
     estadoAutoguardado: (ruta) => adaptador.estadoAutoguardado(ruta),
     conflicto,
     puerta,
+    cerrarTodo,
     foto,
     desconectar,
   });
