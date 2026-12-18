@@ -884,6 +884,61 @@ test("creación explícita no pisa si otro archivo aparece entre lectura y escri
   }
 });
 
+test("el conflicto de creación bloquea reintentos, edición, autosave y vaciado hasta resolver", async () => {
+  const mundo = crearMundo();
+  const A = crearVentana(mundo, "A");
+  try {
+    A.adaptador.abrir({ ruta: RUTA, texto: "", revision: "inicial", crear: true });
+    A.adaptador.cambiarTexto(RUTA, "MIO\n");
+    mundo.fs.ponerArchivo(RUTA, "");
+    const primero = await A.adaptador.guardar(RUTA);
+    assert.equal(primero.ok, false);
+    assert.equal(primero.estado, "conflicto");
+    const revisionMostrada = primero.remoto?.revision;
+    assert.match(revisionMostrada, /^contenido#/);
+    assert.equal(mundo.escrituras.length, 0);
+
+    // Dos reintentos manuales sin resolver no escriben ni limpian el conflicto.
+    for (let i = 0; i < 2; i++) {
+      const reintento = await A.adaptador.guardar(RUTA);
+      assert.equal(reintento.ok, false);
+      assert.equal(reintento.estado, "conflicto");
+      assert.equal(mundo.escrituras.length, 0);
+      assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "");
+      assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
+      assert.equal(A.adaptador.exportar().estado, "conflicto");
+    }
+
+    // Editar durante el conflicto y dejar correr el autoguardado tampoco escribe.
+    A.adaptador.cambiarTexto(RUTA, "MIO-2\n");
+    await A.timers.avanzar();
+    await turno();
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(mundo.canalBus.mensajes.length, 0);
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "");
+    assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
+
+    // `vaciarAutoguardado` informa el conflicto y no toca el archivo ajeno.
+    const vaciado = await A.adaptador.vaciarAutoguardado();
+    assert.equal(vaciado.some((r) => r.ruta === RUTA && r.estado === "conflicto"), true);
+    assert.equal(mundo.escrituras.length, 0);
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "");
+
+    // La resolución explícita con la revisión fresca mostrada sí escribe y avisa una vez.
+    const resuelto = await A.adaptador.resolverConflicto(RUTA, "FINAL\n", revisionMostrada);
+    assert.equal(resuelto.ok, true);
+    await A.timers.avanzar();
+    await turno();
+    assert.equal(mundo.escrituras.length, 1);
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "FINAL\n");
+    assert.equal(mundo.canalBus.mensajes.length, 1);
+    assert.equal(A.adaptador.exportar().ok, true);
+    assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "guardado");
+  } finally {
+    A.adaptador.desconectar();
+  }
+});
+
 test("verificación posterior falla cerrada y no actualiza revisión ni avisa", async () => {
   const casos = [
     ["bytes distintos", (m) => { m.fs.corromperProximaEscritura = "cortado"; }, /no coinciden/],
@@ -1170,8 +1225,7 @@ test("dos ventanas con ediciones concurrentes fusionan o marcan conflicto sin pe
     assert.equal(B.adaptador.exportar().estado, "conflicto");
 
     // Resolver explícitamente con el remoto actual y guardar el texto elegido.
-    const revisionConflicto = choque.revisionRemota ||
-      (choque.remoto && typeof choque.remoto === "object" ? choque.remoto.revision : null);
+    const revisionConflicto = guardadoA2.revision;
     assert.equal(typeof revisionConflicto, "string");
     const resuelto = await B.adaptador.resolverConflicto(
       RUTA, "UNO-FINAL\ndos\nTRES-B\n", revisionConflicto);

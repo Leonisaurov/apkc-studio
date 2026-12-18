@@ -367,6 +367,14 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     if (!meta || typeof meta.revision !== "string" || typeof meta.revisionEsperada !== "string") {
       throw new Error("Metadatos de escritura inválidos para " + ruta + ".");
     }
+    if (almacen.estadoAutoguardado(ruta).estado === "conflicto") {
+      // Barrera de conflicto: ni el autoguardado ni un reintento interno pueden escribir
+      // mientras exista un conflicto sin resolver/descartar explícitamente.
+      return Object.freeze({
+        ok: false, estado: "conflicto", ruta,
+        motivo: "conflicto pendiente; no se escribe hasta resolverlo o descartarlo",
+      });
+    }
     // Se valida el viaje UTF-8 antes de tocar el disco: nada de escribir bytes ya sustituidos
     // para descubrirlo en la verificación posterior.
     const bytesNuevos = bytesUtf8Exactos(texto);
@@ -468,6 +476,19 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     const resultado = almacen.cerrar(ruta, opciones);
     if (resultado && resultado.ok === true) creacionesAutorizadas.delete(ruta);
     return resultado;
+  }
+
+  function guardar(ruta) {
+    const estadoDoc = almacen.estado(ruta);
+    if (!estadoDoc) return almacen.guardar(ruta);
+    const auto = almacen.estadoAutoguardado(ruta);
+    if (auto.estado === "conflicto") {
+      return Promise.resolve(Object.freeze({
+        ok: false, estado: "conflicto", ruta,
+        motivo: auto.motivo || "conflicto pendiente; resuélvelo o descártalo explícitamente",
+      }));
+    }
+    return almacen.guardar(ruta);
   }
 
   const nombreCanal = nombreCanalProyecto(proyectoId);
@@ -676,7 +697,7 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     proyectoId,
     ventanaId,
     leerDocumento,
-    guardar: almacen.guardar,
+    guardar,
     vaciarAutoguardado: almacen.vaciarAutoguardado,
     recibirRemoto,
     descartarConflicto,
