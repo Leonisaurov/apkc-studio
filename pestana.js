@@ -23,7 +23,7 @@ import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
-  crearEjecucionBuild, crearArtefactoBuild, ultimaLineaDeSalida } from "./servicio-build.mjs";
+  crearEjecucionBuild, sellarArtefactoBuild, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -3094,7 +3094,7 @@ async function correr(argv, opciones = {}) {
     // crece y el `slice` final vuelve a incluir el trozo, así que no se pierde salida.
     CONSOLA.escribir(texto);
     recibido += texto.length;
-    if (EJECUCION_BUILD_ACTIVA) EJECUCION_BUILD_ACTIVA.registrarSalida(texto);
+    if (EJECUCION_BUILD_ACTIVA && opciones.build) EJECUCION_BUILD_ACTIVA.registrarSalida(texto);
     const ultima = ultimaLineaDeSalida(texto);
     if (ocupado && ultima) ocupado.textContent = "apkc: " + ultima;
   });
@@ -3112,7 +3112,7 @@ async function correr(argv, opciones = {}) {
   }
   const completa = String(r.consola || "");
   const resto = completa.slice(recibido);
-  if (EJECUCION_BUILD_ACTIVA && resto) EJECUCION_BUILD_ACTIVA.registrarSalida(resto);
+  if (EJECUCION_BUILD_ACTIVA && opciones.build && resto) EJECUCION_BUILD_ACTIVA.registrarSalida(resto);
   CONSOLA.escribir(resto + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
   if (recordar && r.tipo === "terminado") codigoUltimo(r.codigo);
   await refrescarArbol();
@@ -4356,7 +4356,6 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       // cubierto antes de entrar a compilar.
       ejecucion.avanzar("guardando");
       ejecucion.avanzar("compilando");
-      EJECUCION_BUILD_ACTIVA = ejecucion;
     }
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
     let r;
@@ -4365,8 +4364,15 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
         if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
         await hospedador.cwd(PROYECTO);
         if (!opciones.metodoExacto) {
-          const r = await correr(argv, { build: tipo });
-          return r;
+          // La ejecución activa se fija dentro del bloqueo: dos builds encolados no comparten
+          // salida ni cancelación, y solo la orden con `build` captura salida (verify no).
+          if (ejecucion) EJECUCION_BUILD_ACTIVA = ejecucion;
+          try {
+            const r = await correr(argv, { build: tipo });
+            return r;
+          } finally {
+            if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
+          }
         }
         const respuesta = await correr(argv, { build: tipo, recordar:false });
         if (respuesta?.codigo === 0 && opciones.metodoExacto())
@@ -4398,26 +4404,22 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
     }
     if (r && r.codigo === 0) {
-      await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
-      await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
-      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("verificando");
-      await verificarLoCompilado();
-      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("publicando");
-      if (ejecucion && ejecucion.puedeContinuar()) {
-        try {
-          const bytes = await hospedador.bytes(PROYECTO + "/build/app.apk");
-          if (!bytes || !bytes.length) throw new Error("build/app.apk no existe o está vacío");
-          const artefacto = await crearArtefactoBuild(solicitud, {
-            ruta: PROYECTO + "/build/app.apk", bytes,
-          });
-          ejecucion.terminar({ codigo: 0, artefacto });
-        } catch (e) {
-          if (ejecucion.puedeContinuar()) {
-            ejecucion.terminar({ codigo: 1,
-              error: "no se pudo identificar el artefacto: " + (e && e.message ? e.message : e) });
-          }
+      try {
+        await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
+        await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
+        if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("verificando");
+        await verificarLoCompilado();
+      } catch (e) {
+        if (ejecucion && ejecucion.puedeContinuar()) {
+          ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
         }
+        throw e;
       }
+      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("publicando");
+      await sellarArtefactoBuild(ejecucion, solicitud, {
+        ruta: PROYECTO + "/build/app.apk",
+        leerBytes: (ruta) => hospedador.bytes(ruta),
+      });
       // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
       // falla se dice en la barra, pero no se invalida un build que ya salió bien
       try {

@@ -374,6 +374,28 @@ export function coincideArtefacto(artefacto, solicitud) {
   return pareceArtefactoValido(artefacto, s.id);
 }
 
+// Sella el artefacto del build al final del flujo. La guarda de cancelación se comprueba
+// antes de leer bytes y otra vez antes de terminar, porque detener() puede llegar durante
+// la lectura o el cálculo del digest. Un fallo deja la ejecución en `fallido`, no colgada.
+export async function sellarArtefactoBuild(ejecucion, solicitud, { ruta, leerBytes } = {}) {
+  if (!ejecucion || typeof ejecucion.puedeContinuar !== "function" ||
+      typeof ejecucion.terminar !== "function" || !ejecucion.puedeContinuar()) return null;
+  try {
+    const bytes = await leerBytes(ruta);
+    if (!bytes || !bytes.length) throw new Error("build/app.apk no existe o está vacío");
+    const artefacto = await crearArtefactoBuild(solicitud, { ruta, bytes });
+    if (!ejecucion.puedeContinuar()) return null;
+    ejecucion.terminar({ codigo: 0, artefacto });
+    return artefacto;
+  } catch (e) {
+    if (ejecucion.puedeContinuar()) {
+      ejecucion.terminar({ codigo: 1,
+        error: "no se pudo identificar el artefacto: " + (e && e.message ? e.message : e) });
+    }
+    return null;
+  }
+}
+
 // Comprobación con bytes para artefactos que se copiaron o serializaron fuera del módulo:
 // recalcula el digest en lugar de confiar en la forma declarada.
 export async function verificarArtefactoBuild(solicitud, artefacto, bytes) {

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   TIPOS_BUILD, FASES_BUILD, crearSolicitudBuild, identidadSolicitud,
   argvDeSolicitud, redactarArgv, ultimaLineaDeSalida, crearEjecucionBuild, crearArtefactoBuild,
-  coincideArtefacto, verificarArtefactoBuild,
+  coincideArtefacto, verificarArtefactoBuild, sellarArtefactoBuild,
 } from "./servicio-build.mjs";
 
 const base = (extra = {}) => ({
@@ -231,6 +231,55 @@ test("terminar distingue fallo, éxito, fases incompletas y artefactos forjados"
     .terminar({ codigo: 0, artefacto: { ...artefacto, solicitud: otra.id } }), /no pertenece/);
 });
 
+test("sellarArtefactoBuild sella solo si sigue activo y deja la ejecución fallida o cancelada", async () => {
+  const s = crearSolicitudBuild(base({ tipo: "debug" }));
+  const bytes = new TextEncoder().encode("apk");
+  const hastaPublicar = () => {
+    const e = crearEjecucionBuild(s);
+    for (const fase of ["guardando", "compilando", "verificando", "publicando"]) e.avanzar(fase);
+    return e;
+  };
+  const e1 = hastaPublicar();
+  const art = await sellarArtefactoBuild(e1, s, {
+    ruta: "/proyecto/build/app.apk", leerBytes: async () => bytes,
+  });
+  assert.equal(e1.estado().fase, "completado");
+  assert.equal(e1.estado().artefacto, art);
+  assert.equal(coincideArtefacto(art, s), true);
+
+  const e2 = hastaPublicar();
+  e2.cancelar("durante verify");
+  assert.equal(await sellarArtefactoBuild(e2, s, {
+    ruta: "/proyecto/build/app.apk", leerBytes: async () => { throw new Error("no se debe leer"); },
+  }), null);
+  assert.equal(e2.estado().fase, "cancelado");
+  assert.equal(e2.estado().artefacto, null);
+
+  const e3 = hastaPublicar();
+  assert.equal(await sellarArtefactoBuild(e3, s, {
+    ruta: "/proyecto/build/app.apk",
+    leerBytes: async () => { e3.cancelar("a mitad de lectura"); return bytes; },
+  }), null);
+  assert.equal(e3.estado().fase, "cancelado");
+  assert.equal(e3.estado().artefacto, null);
+
+  const e4 = hastaPublicar();
+  assert.equal(await sellarArtefactoBuild(e4, s, {
+    ruta: "/proyecto/build/app.apk", leerBytes: async () => new Uint8Array(),
+  }), null);
+  assert.equal(e4.estado().fase, "fallido");
+  assert.equal(e4.estado().codigo, 1);
+  assert.match(e4.estado().error, /no se pudo identificar el artefacto/);
+
+  const e5 = hastaPublicar();
+  assert.equal(await sellarArtefactoBuild(e5, s, {
+    ruta: "/proyecto/build/app.apk", leerBytes: async () => { throw new Error("OPFS caído"); },
+  }), null);
+  assert.equal(e5.estado().fase, "fallido");
+  assert.match(e5.estado().error, /OPFS caído/);
+  assert.equal(await sellarArtefactoBuild(null, s, { ruta: "/x", leerBytes: async () => bytes }), null);
+});
+
 test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /revisionProyecto: opciones\.revisionProyecto \|\| revisionDeProyecto\(\)/);
@@ -246,10 +295,11 @@ test("pestana conecta fases, salida, cancelación y artefacto del build real", (
   assert.match(pestana, /ejecucion = crearEjecucionBuild\(solicitud\)/);
   assert.match(pestana, /EJECUCION_BUILD_ACTIVA = ejecucion/);
   assert.match(pestana, /EJECUCION_BUILD_ACTIVA\.cancelar\("detenido"\)/);
-  assert.match(pestana, /EJECUCION_BUILD_ACTIVA\.registrarSalida\(texto\)/);
-  assert.match(pestana, /crearArtefactoBuild\(solicitud, \{/);
-  assert.match(pestana, /ejecucion\.terminar\(\{ codigo: 0, artefacto \}\)/);
-  assert.match(pestana, /if \(ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion\) EJECUCION_BUILD_ACTIVA = null/);
+  assert.match(pestana, /if \(EJECUCION_BUILD_ACTIVA && opciones\.build\) EJECUCION_BUILD_ACTIVA\.registrarSalida\(texto\)/);
+  assert.match(pestana, /await sellarArtefactoBuild\(ejecucion, solicitud, \{/);
+  // La ejecución activa se fija y se suelta dentro de la tarea bloqueada del build.
+  assert.match(pestana, /if \(ejecucion\) EJECUCION_BUILD_ACTIVA = ejecucion;/);
+  assert.match(pestana, /if \(ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion\) EJECUCION_BUILD_ACTIVA = null;/);
   // La cadena exacta que vigila prueba.js no puede desaparecer al conectar el flujo.
   assert.ok(pestana.includes("const r = await correr(argv, { build: tipo });"));
 });
