@@ -32,3 +32,7 @@ Revisión Dots de Local (no modificar sus ramas):
 - A3.1 6e4b80d: npm test y 7/7 PASS; antes de conectar A3.2, acotar raíces al namespace de proyectos y validar importación legacy explícita; armonizar compileSdk < targetSdk con A2.4 y conectar los tests de almacén al workflow. No integrar A3.2 sobre esta divergencia.
 
 Tango d0789b86fc91a4704e4986824738c16cc635b543: la salida empaquetada solo expone la fachada con un verificador requerido; se exige un segundo clic para instalar una vez la APK confirmada. 34 pruebas Node y smoke Chromium con WebUSB inerte. La caída durante commit queda no-confirmada. Falta enchufar verificador BuildService y UI/permiso físico. Sin main/Pages.
+
+A2.2-c 63bf9727 integrado tras CI 50353807151 y 50353806939 en success; origen verificado. OPFS d/e no se incluye.
+A3.1 Local 17b35d1 corrigió orden de APIs y aisló raíces bajo /proyectos, con tratamiento explícito para /proyecto legacy. Candidato 2f2412319b7e757b9b12227717221bc35c0458bf sobre 63bf9727: npm test y 8/8 dirigidas, sin migración persistente. No usar raíces no canónicas para migración ni sobreescribir directorios existentes; esperar CI.
+Tango recibo 5fdcdb868ac02e94aab64d98a1391b4d72b7da7c en su rama: 14 pruebas del paquete, incluidas 3 del recibo. Prueba con BuildService de 63bf9727 y APK real de browser API35 (replay del veredicto, no nueva prueba criptográfica): aapt2 leyó com.mi.app, SHA exacta, cambió un byte y se rechazó. No vuelve a leer build/app.apk. El puente requiere pasar el recibo del callback real y conectar interfaz; no se instaló nada.
