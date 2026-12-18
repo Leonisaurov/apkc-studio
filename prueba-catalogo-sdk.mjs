@@ -140,6 +140,8 @@ test("el catálogo rechaza fichas duplicadas, inconsistentes o incompletas", () 
   }), /minúsculas/);
   assert.throws(() => crearCatalogoSdk({ descriptores: [{ ...base, bytes: 0 }] }), /bytes/);
   assert.throws(() => crearCatalogoSdk({ descriptores: [{ ...base, revision: "" }] }), /revision/);
+  assert.throws(() => crearCatalogoSdk({ descriptores: [{ ...base, revision: "zip " }] }), /espacios/);
+  assert.throws(() => crearCatalogoSdk({ descriptores: [{ ...base, revision: "a\0b" }] }), /espacios/);
   assert.throws(() => crearCatalogoSdk({
     descriptores: [{ ...base, cobertura: { ...base.cobertura, estado: "inventada" } }],
   }), /cobertura\.estado/);
@@ -244,6 +246,11 @@ test("admite varias revisiones del mismo proveedor y API con id, revisión y hue
   assert.throws(() => crearCatalogoSdk({
     descriptores: [revisionB, { ...revisionB, id: "google-34-otra", revision: "otra-revision" }],
   }), /Huella duplicada/);
+  assert.throws(() => crearCatalogoSdk({
+    descriptores: [revisionB, {
+      ...revisionB, id: "google-34-otra", revision: "otra-revision", bytes: revisionB.bytes + 1,
+    }],
+  }), /Huella duplicada/, "el mismo SHA-256 no puede colisionar en la ruta canónica");
 });
 
 test("las listas del catálogo son inmutables", () => {

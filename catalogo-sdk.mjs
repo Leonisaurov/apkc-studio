@@ -152,6 +152,9 @@ export function validarDescriptor(entrada) {
   if (!Number.isInteger(entrada.api) || entrada.api < 1) throw new TypeError("descriptor.api inválido.");
   if (!RE_PROVEEDOR.test(entrada.proveedor)) throw new TypeError("descriptor.proveedor inválido.");
   texto(entrada.revision, "descriptor.revision");
+  if (/[\s\0]/.test(entrada.revision)) {
+    throw new TypeError("descriptor.revision no puede contener espacios ni NUL.");
+  }
   if (!Number.isInteger(entrada.bytes) || entrada.bytes < 1) throw new TypeError("descriptor.bytes inválido.");
   if (typeof entrada.sha256 !== "string" || !RE_SHA256.test(entrada.sha256)) {
     throw new TypeError("descriptor.sha256 debe ser SHA-256 hexadecimal en minúsculas.");
@@ -225,15 +228,16 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     if (porRevision.has(claveRevision)) {
       throw new TypeError("Revisión duplicada para " + entrada.proveedor + " API " + entrada.api + ": " + entrada.revision + ".");
     }
-    const claveHuella = entrada.bytes + ":" + entrada.sha256;
-    if (porHuella.has(claveHuella)) {
+    // Un mismo SHA-256 no puede repetirse aunque cambien bytes o revisión: la ruta canónica se
+    // indexa por huella y dos fichas con el mismo hash se pisarían.
+    if (porHuella.has(entrada.sha256)) {
       throw new TypeError("Huella duplicada: " + entrada.sha256);
     }
     const copia = Object.isFrozen(entrada) && Object.isFrozen(entrada.cobertura) &&
       Object.isFrozen(entrada.capacidades) ? entrada : ficha(entrada);
     porId.set(copia.id, copia);
     porRevision.set(claveRevision, copia);
-    porHuella.set(claveHuella, copia);
+    porHuella.set(entrada.sha256, copia);
     lista.push(copia);
   }
   const listaFija = Object.freeze(lista);
@@ -293,7 +297,8 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     if (typeof sha256 !== "string" || !RE_SHA256.test(sha256)) {
       throw new TypeError("sha256 debe ser SHA-256 hexadecimal en minúsculas.");
     }
-    return porHuella.get(bytes + ":" + sha256) || null;
+    const descriptor = porHuella.get(sha256) || null;
+    return descriptor && descriptor.bytes === bytes ? descriptor : null;
   }
   function rutaLegacy(descriptor) {
     const fichaValida = porId.get(descriptor?.id);
