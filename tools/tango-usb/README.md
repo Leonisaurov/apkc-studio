@@ -18,3 +18,9 @@ argumento la raíz exacta de Studio que contiene `servicio-build.mjs` y
 `catalogo-sdk.mjs` a `node tools/tango-usb/prueba-flujo-build.cjs <studio>`.
 Usa bytes, veredicto de firma y dispositivo de prueba. Prueba la huella real
 y el flujo de publicación, no la criptografía de firmas, ADB ni un teléfono.
+
+Para repetir el traspaso con una APK real ya generada y verificada por Studio:
+`AAPT2=/ruta/aapt2 node tools/tango-usb/prueba-flujo-build.cjs <studio> <app.apk>`.
+AAPT2 lee el nombre del paquete; la prueba compara SHA-256 y longitud de lo que recibe
+el instalador simulado, también tras intentar registrar una copia alterada.
+El veredicto del verificador en este fixture y el instalador siguen simulados.
