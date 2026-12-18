@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 891543b40bdffd60ecc09e30485b169bec64d148
+          ref: 79385156dbf37134b59f246771ad2f535263fb49
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -141,6 +141,9 @@ jobs:
           "$work/browser/bin/python" emulator-ui/laboratorio/pages/smoke-share-bridge.py \
             "$RUNNER_TEMP/apkc-studio" "$work/fixture/share-fixture.apk" "$work/fixture/expected.txt" \
             --chromium "$(command -v google-chrome)"
+          "$work/browser/bin/python" emulator-ui/laboratorio/pages/smoke-share-bridge.py \
+            "$RUNNER_TEMP/apkc-studio" "$work/fixture/share-fixture.apk" "$work/fixture/expected.txt" \
+            --chromium "$(command -v google-chrome)" --max-size
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "${{ runner.temp }}/apkc-studio"

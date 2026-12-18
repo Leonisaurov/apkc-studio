@@ -74,8 +74,8 @@ if [ -n "$shared" ]; then
   cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs} "$scratch/dist/"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
   printf '%s  %s\n' \
-    ec7bff216229b33e1afccfc840abaf6f6f3661ace610dc0d2b93d79cd05941cf "$shared_dir/archivo-compartido.mjs" \
-    d88faf9c4319e5e723af2e9efc9dd08a24aabcbccb706bef2f17673d87f8d426 "$shared_dir/panel-archivo-compartido.mjs" | sha256sum -c -
+    352c722460f69e99ee6285a8e4211b877d7bbc8c84e255d341c7e7f3d7019493 "$shared_dir/archivo-compartido.mjs" \
+    0a2d55b9a49b0aecc56d29d87a110b02006cf43951ec716ae11be699ec618e8c "$shared_dir/panel-archivo-compartido.mjs" | sha256sum -c -
   for artefacto in archivo-compartido.mjs panel-archivo-compartido.mjs; do
     cmp "$shared_dir/$artefacto" "$studio/$artefacto"
     cmp "$shared_dir/$artefacto" "$scratch/dist/$artefacto"
