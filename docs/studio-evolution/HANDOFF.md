@@ -4,4 +4,4 @@ Integrador: Dots. Base 38c8903a en Studio, ramas de coordinación e integración
 
 Local: usa el ZIP del propietario y este directorio sin depender del chat. Abre worktrees separados, confirma la versión del navegador/JDK/SDK y toma únicamente el alcance complementario A0.2 (perfil visual/SDK local no ejercido en CI). Después de A1.1, reclama A2.1 con rutas propias de caracterización/extracción y deja el enlace. No editar los mismos archivos del shell a la vez. No hay aceptación local registrada todavía.
 
-Siguiente en Dots: A1.2 integrado en f183a710 tras CI 50233517653. La navegación única ya pasó el paquete local en cinco anchos. A1.3-a reclama la siguiente unidad responsive. A2.1 sigue separado para Local, pendiente confirmación por claim.
+Siguiente en Dots: A1.3-a validado en paquete real local, candidato 2b87c2e8, falta CI 50233937109 para integrar. Ver checkpoint responsive. A2.1 sigue en el frente de Local.
