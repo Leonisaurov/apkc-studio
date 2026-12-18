@@ -77,6 +77,9 @@ test("crearIdentidadProyecto normaliza UUID, root y ajustes de build con esquema
     () => crearIdentidadProyecto(base({ root: "/sdk/x" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "/deps" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: RAIZ_LLAVES + "/x" }), { generarId: () => ID_A, ahora: () => T0 }),
+    () => crearIdentidadProyecto(base({ root: "/proyectos/x/../y" }), { generarId: () => ID_A, ahora: () => T0 }),
+    () => crearIdentidadProyecto(base({ root: "/proyectos/../sdk" }), { generarId: () => ID_A, ahora: () => T0 }),
+    () => crearIdentidadProyecto(base({ root: "/proyectos/a/./b" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "/x/../y" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "/x\\y" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "/x\0y" }), { generarId: () => ID_A, ahora: () => T0 }),
@@ -112,6 +115,11 @@ test("la importación legacy exige /proyecto explícito y asigna el root al name
   assert.throws(() => crearIdentidadProyectoLegacy(base({ root: "/proyecto" }), {
     generarId: () => ID_B, ahora: () => T0,
   }), /no acepta root/);
+  const heredado = Object.create({ root: "/proyectos/otro" });
+  heredado.package = "com.x"; heredado.nombre = "Heredado";
+  assert.throws(() => crearIdentidadProyectoLegacy(heredado, {
+    generarId: () => ID_B, ahora: () => T0,
+  }), TypeError);
   assert.throws(() => crearIdentidadProyectoLegacy(base({ otro: 1 }), {
     generarId: () => ID_B, ahora: () => T0,
   }), /legacy desconocido/);
@@ -166,6 +174,7 @@ test("validarIdentidadProyecto exige la forma canónica y actualizar conserva id
     { id: ID_B }, { root: "/otro" }, { version: 2 },
     { creadoEn: T1 }, { actualizadoEn: T1 }, { desconocido: 1 },
     { package: "Mal" }, { nombre: "" }, { build: { minSdk: 35, targetSdk: 34 } },
+    { build: { targetSdk: 35 } }, { build: { compileSdk: 33 } },
   ]) {
     assert.throws(() => actualizarIdentidadProyecto(original, cambio, { ahora: () => T1 }), TypeError);
   }
