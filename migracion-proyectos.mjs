@@ -304,6 +304,12 @@ async function destinoSoloEsNuestro(fs, root, origen) {
     return { seguro: false, motivo: "no se pudo releer el destino antes de revertir: " +
       String((e && e.message) || e) };
   }
+  if (actual.existeRaiz && !actual.raizEsDirectorio) {
+    return { seguro: false, motivo: "la raíz del destino ya no es un directorio" };
+  }
+  if (!actual.existeRaiz && actual.entradas.length > 0) {
+    return { seguro: false, motivo: "el destino tiene entradas sin raíz" };
+  }
   const dirs = new Set(origen.entradas.filter((e) => e.dir).map((e) => e.ruta));
   const ficheros = new Map(origen.entradas.filter((e) => !e.dir).map((e) => [e.ruta, e.datos]));
   for (const entrada of actual.entradas) {

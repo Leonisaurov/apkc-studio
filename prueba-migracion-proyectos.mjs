@@ -30,6 +30,7 @@ function crearFsFalso() {
   let fallarLimpieza = null;
   let sinConfirmarLimpieza = null;
   let antesDeRenombrar = null;
+  let fallarRenombrar = null;
   const nodosBajo = (mapa, prefijo) => [...mapa.keys()].filter(
     (k) => k === prefijo || k.startsWith(prefijo + "/"));
   const asegurarPadres = (mapa, ruta) => {
@@ -65,6 +66,11 @@ function crearFsFalso() {
     setFallarLimpieza(fn) { fallarLimpieza = fn; },
     setSinConfirmarLimpieza(fn) { sinConfirmarLimpieza = fn; },
     setAntesDeRenombrar(fn) { antesDeRenombrar = fn; },
+    setFallarRenombrar(fn) { fallarRenombrar = fn; },
+    forzarFicheroEnDisco(ruta, bytes) {
+      for (const k of nodosBajo(disco, ruta)) disco.delete(k);
+      escribirMapa(disco, ruta, bytes);
+    },
     refrescar: async (ruta) => {
       eventos.push(["refrescar", ruta]);
       if (erroresRefresco.has(ruta)) {
@@ -125,6 +131,10 @@ function crearFsFalso() {
     },
     renombrar: async (de, a) => {
       eventos.push(["renombrar", de, a]);
+      if (fallarRenombrar) {
+        const error = fallarRenombrar(de, a);
+        if (error) return { tipo: "error", error };
+      }
       if (antesDeRenombrar) {
         const error = antesDeRenombrar(de, a);
         if (error) return { tipo: "error", error };
@@ -362,6 +372,24 @@ test("migrarProyectoLegacy revierte cuota, verificación alterada y fallo de rol
   assert.equal(fsAjeno.leerDisco("/proyecto/AndroidManifest.xml") !== null, true);
   assert.equal(almacenAjeno.listar().length, 0);
 
+  // Si el destino se convierte en un fichero ajeno en la raíz, tampoco se borra a ciegas.
+  const fsRaiz = crearFsFalso();
+  const almacenRaiz = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fsRaiz);
+  let escriturasRaiz = 0;
+  fsRaiz.setFallarEscritura(() => {
+    if (++escriturasRaiz >= 2) {
+      fsRaiz.forzarFicheroEnDisco(ROOT_A, enc("fichero-raiz-ajeno"));
+      return "cuota";
+    }
+    return null;
+  });
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fsRaiz, almacenRaiz, identidad)),
+    (e) => e.codigo === "MIGRACION_FALLIDA" && e.restaurado === false &&
+      /raíz del destino ya no es un directorio/.test(e.message));
+  assert.equal(dec(fsRaiz.leerDisco(ROOT_A)), "fichero-raiz-ajeno");
+  assert.equal(almacenRaiz.listar().length, 0);
+
   // Rollback fallido: informa restaurado=false, conserva legacy y no sobrescribe al reintentar.
   const fs3 = crearFsFalso();
   const almacen3 = crearAlmacenProyectos({ ahora: () => T0 });
@@ -507,6 +535,46 @@ test("retirarProyectoLegacy restaura si /proyecto cambia durante el renombre at�
   assert.equal(fs.eventos.some((e) => e[0] === "limpiar"), false,
     "si la copia apartada no coincide, no se borra nada");
   assert.equal(almacen.obtener(ID_A)?.root, ROOT_A);
+});
+
+test("retirarProyectoLegacy informa restaurado=false si falla el renombre inverso", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A",
+  }, { ahora: () => T0 });
+  await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+  const tumba = "/proyecto.retirando." + ID_A;
+  let renombres = 0;
+  fs.setAntesDeRenombrar(() => {
+    if (++renombres === 1) fs.ponerDisco("/proyecto/cambio.txt", enc("x"));
+  });
+  fs.setFallarRenombrar((de) => (de === tumba ? "EIO-restaurar" : null));
+  await assert.rejects(retirarProyectoLegacy({ almacen, fs, identidad, autorizar: true }),
+    (e) => e.codigo === "RETIRO_CONFLICTO" && e.restaurado === false &&
+      e.message.includes(tumba) && /No se pudo restaurar/.test(e.message));
+  assert.equal(fs.existeDisco("/proyecto"), false);
+  assert.equal(dec(fs.leerDisco(tumba + "/cambio.txt")), "x");
+  assert.equal(fs.leerDisco(ROOT_A + "/AndroidManifest.xml") !== null, true);
+});
+
+test("retirarProyectoLegacy restaura si limpiar la tumba lanza", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A",
+  }, { ahora: () => T0 });
+  await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+  const tumba = "/proyecto.retirando." + ID_A;
+  fs.setFallarLimpieza((ruta) => (ruta === tumba ? "EIO-borrar" : null));
+  await assert.rejects(retirarProyectoLegacy({ almacen, fs, identidad, autorizar: true }),
+    (e) => e.codigo === "RETIRO_FALLIDO" && e.restaurado === true &&
+      /se restauró \/proyecto/.test(e.message));
+  assert.equal(fs.existeDisco("/proyecto/AndroidManifest.xml"), true);
+  assert.equal(fs.existeDisco(tumba), false);
+  assert.equal(fs.leerDisco(ROOT_A + "/AndroidManifest.xml") !== null, true);
 });
 
 function aminora(eventos, tipo, ruta) {
