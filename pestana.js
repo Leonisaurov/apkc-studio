@@ -3308,6 +3308,7 @@ function fijarPlataformaVerificada(evento, opciones = {}) {
   if (!evento) { try { elegida = localStorage.getItem(PREF_SDK) || elegida; } catch {} }
   plataformaSdk = Object.hasOwn(PLATAFORMAS_SDK, elegida) ? PLATAFORMAS_SDK[elegida] : PLATAFORMAS_SDK["34"];
   jarVerificadoActual = null;
+  serieEstadoSdk += 1;
   const { api, codename, ruta, paquete } = plataformaSdk;
   if (selector) selector.value = String(api);
   RUTA_JAR = ruta;
@@ -3425,8 +3426,9 @@ function textoManifiestoParaSeleccionSdk() {
   return typeof buffer === "string" ? buffer : null;
 }
 
-async function guardarSeleccionSdkEnOpfs(seleccion) {
+async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
   REGISTRO_SELECCIONES_SDK.guardar(seleccion);
+  let persistida = false;
   try {
     await conBloqueo(async () => {
       // Revalidar la selección dentro del candado: no se escribe una instantánea vieja o
@@ -3467,11 +3469,16 @@ async function guardarSeleccionSdkEnOpfs(seleccion) {
       if (r && r.tipo === "error") throw new Error(r.error);
       REGISTRO_SELECCIONES_SDK.guardar(validada);
     });
+    persistida = true;
   } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
-  return REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
+  const seleccionFinal = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
+  if (opciones && opciones.devolverEstado === true) {
+    return Object.freeze({ seleccion: seleccionFinal, persistida });
+  }
+  return seleccionFinal;
 }
 
-async function armarSeleccionSdkProyecto(descriptor, p) {
+async function armarSeleccionSdkProyecto(descriptor, p, opciones = {}) {
   if (!descriptor || descriptor.api !== Number(p.api) || p !== plataformaSdk) return null;
   let texto = textoManifiestoParaSeleccionSdk();
   if (texto === null) {
@@ -3489,7 +3496,8 @@ async function armarSeleccionSdkProyecto(descriptor, p) {
       minSdk, targetSdk, runtimeSdk: null, catalogo: CATALOGO_SDK,
     });
     const capturada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
-    await guardarSeleccionSdkEnOpfs(capturada);
+    const resultado = await guardarSeleccionSdkEnOpfs(capturada, opciones);
+    if (opciones && opciones.devolverEstado === true) return resultado;
     return capturada;
   } catch { return null; }
 }
@@ -3660,6 +3668,7 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
   }
   if (!encontrado) {
     jarVerificadoActual = null;
+    RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
     sdkAnteriorNoVerificado.add(descriptor.api);
     return Object.freeze({
       ok: false,
@@ -3667,15 +3676,27 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
         " en su ruta canónica ni en el alias legacy.",
     });
   }
-  jarVerificadoActual = { api: descriptor.api, ruta: encontrado.ruta, descriptor };
-  RUTA_JAR = encontrado.ruta;
-  sdkAnteriorNoVerificado.delete(descriptor.api);
-  const seleccion = await armarSeleccionSdkProyecto(descriptor, plataformaSdk);
-  if (!seleccion) {
+  const armado = await armarSeleccionSdkProyecto(descriptor, plataformaSdk,
+    { devolverEstado: true });
+  if (!armado) {
+    jarVerificadoActual = null;
+    RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
     return Object.freeze({
       ok: false, motivo: "No se pudo capturar la selección SDK del proyecto; revisa AndroidManifest.xml.",
     });
   }
+  if (!armado.persistida) {
+    jarVerificadoActual = null;
+    RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
+    return Object.freeze({
+      ok: false,
+      motivo: "No se pudo persistir la selección SDK en OPFS; no se anuncia como seleccionada.",
+    });
+  }
+  const seleccion = armado.seleccion;
+  jarVerificadoActual = { api: descriptor.api, ruta: encontrado.ruta, descriptor };
+  RUTA_JAR = encontrado.ruta;
+  sdkAnteriorNoVerificado.delete(descriptor.api);
   const aviso = document.getElementById("estado-jar");
   if (aviso && plataformaSdk && plataformaSdk.api === descriptor.api) {
     actualizarEstadoSdk(true, encontrado.bytes.length);
@@ -4365,6 +4386,7 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
         if (encontrado) return await marcarVerificado(encontrado);
         if (plataformaSdk === p && serie === serieEstadoSdk) {
           jarVerificadoActual = null;
+          RUTA_JAR = p.ruta;
           sdkAnteriorNoVerificado.add(p.api);
           pintar(false, "falta el JAR verificado de " + descriptor.id +
             " en su ruta canónica ni en el alias legacy; no se sustituye por otro proveedor.");
@@ -4381,7 +4403,10 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
         else sdkAnteriorNoVerificado.add(p.api);
       }
       if (!verificado) {
-        if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
+        if (plataformaSdk === p && serie === serieEstadoSdk) {
+          jarVerificadoActual = null;
+          RUTA_JAR = p.ruta;
+        }
         pintar(false, apiNoVerificada(p) + " El archivo anterior no se borró.");
         return false;
       }
@@ -4398,11 +4423,17 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
         " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);
       return true;
     }
-    if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
+    if (plataformaSdk === p && serie === serieEstadoSdk) {
+      jarVerificadoActual = null;
+      RUTA_JAR = p.ruta;
+    }
     if (serie === serieEstadoSdk) sdkAnteriorNoVerificado.delete(p.api);
     pintar(false, "sin android.jar de API " + p.api + " en esta pestaña todavía");
   } catch (e) {
-    if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
+    if (plataformaSdk === p && serie === serieEstadoSdk) {
+      jarVerificadoActual = null;
+      RUTA_JAR = p.ruta;
+    }
     pintar(false, "no se puede leer OPFS en este contexto: " + (e && e.message ? e.message : e));
     sdkAnteriorNoVerificado.add(p.api);
   }

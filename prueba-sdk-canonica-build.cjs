@@ -199,6 +199,34 @@ async function main() {
       await pagina.locator("#gestor-sdk-cerrar").click();
       await pagina.waitForFunction(() => !document.getElementById("gestor-sdk-dialogo").open);
 
+      // Cambiar el selector a otra API y recargar debe restaurar la API e identidad persistidas
+      // del proyecto (google-34 canónico), no adoptar otro JAR por la API del selector.
+      await pagina.evaluate(() => {
+        const selector = document.getElementById("api-version");
+        selector.value = "27";
+        selector.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await pagina.waitForFunction(() => document.getElementById("api-version")?.value === "27");
+      await pagina.reload({ waitUntil: "domcontentloaded" });
+      await pagina.waitForFunction(() =>
+        crossOriginIsolated && navigator.serviceWorker.controller &&
+        document.getElementById("api-version")?.value === "34" &&
+        /ruta canónica/.test(document.getElementById("estado-jar")?.textContent || ""),
+      null, { timeout: 60000 });
+      const trasRecarga = await pagina.evaluate(async () => {
+        const m = await import("./pestana.js");
+        const s = await m.leerSeleccionSdkProyecto("/proyecto");
+        return s && { descriptorId: s.descriptorId, proveedor: s.proveedor,
+          compileSdk: s.compileSdk, minSdk: s.minSdk, targetSdk: s.targetSdk };
+      });
+      assert.deepEqual(trasRecarga, seleccion && {
+        descriptorId: seleccion.descriptorId, proveedor: seleccion.proveedor,
+        compileSdk: seleccion.compileSdk, minSdk: seleccion.minSdk,
+        targetSdk: seleccion.targetSdk,
+      });
+      assert.deepEqual(atributosSdk(await manifiestoActual(pagina)), attrsAntes,
+        "recargar conserva el manifiesto y la identidad SDK del proyecto");
+
       // Compilar debug en la pestaña desde la entrada solo canónica.
       await pagina.evaluate(async () => {
         (await import("./pestana.js")).mostrarPanel("compilar");

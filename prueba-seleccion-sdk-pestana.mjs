@@ -422,6 +422,36 @@ test("selección canónica persistida compila desde su ruta sin alias legacy y r
   }
 });
 
+test("seleccionarDescriptorSdkProyecto no anuncia éxito si el mapa SDK no se persiste", async () => {
+  const env = montarEntorno();
+  const { h, descriptor, p34 } = env;
+  const canonica = CATALOGO_SDK.rutaCanonica(descriptor);
+  const leerBase = h.leer;
+  const escribirBase = h.escribir;
+  h.leer = async (ruta) => {
+    if (ruta === canonica) return { bytes: { length: descriptor.bytes, marca: "buena" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    return leerBase(ruta);
+  };
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json") return { tipo: "error", error: "cuota" };
+    return escribirBase(ruta, datos);
+  };
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const resultado = await pestana.seleccionarDescriptorSdkProyecto("google-34");
+    assert.equal(resultado.ok, false);
+    assert.match(resultado.motivo, /No se pudo persistir la selección SDK/);
+    assert.equal(await pestana.leerSeleccionSdkProyecto("/proyecto"), null);
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null);
+    assert.equal(pestana.RUTA_JAR, "/sdk/android.jar",
+      "un fallo de persistencia no deja la ruta canónica como JAR verificado");
+  } finally {
+    env.restaurar();
+  }
+});
+
 test("leerSeleccionSdkProyecto distingue ausencia, proyecto ajeno, corrupción y error de lectura", async () => {
   const env = montarEntorno();
   const { archivos } = env;
