@@ -20,7 +20,7 @@
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | DONE | Local → Dots | 9d2806d integrado; CI 50256555013 y 50256554937 verdes, APK firmada en Chromium, sin deploy |
 | A2.2-a | INTEGRADO | Local → Dots | d5e9c93: catálogo, gates y APK API35 comprobados |
-| A2.2-b | REVIEW (APROBAR adversarial ronda 4; políticas de migración y multirrevisión cerradas; pendiente Dots) | Local → Dots | `9659d37`: inventario/preparación/selección por proyecto y captura de build; base `da05915`; 9/9 + 8/8 y npm test verdes; sin UI/OPFS/Web/pins |
+| A2.2-b | REVIEW CI | Local → Dots | 49fd73c: inventario puro con revisiones y migración (`9659d37`); APROBAR adversarial; OPFS aún separado |
 | A2.2-c | REVIEW (APROBAR adversarial; pendiente Dots) | Local → Dots | `d763c67`: captura `seleccionSdk` validada en `crearSolicitudBuild`, congelada en la instantánea e identidad; `argv` sin cambios; base `9659d37`; 4/4 + npm test verdes; sin UI/OPFS/Web/pins |
 | A2.2-d | IN_PROGRESS | Local → Dots | Conectar selección SDK verificada a OPFS (`/sdk/seleccion-sdk.json`) y pasarla en `compilarCon` como `sdk.seleccionSdk`; sin cambiar rutas legacy ni UI visible |
 | A2.4-a | DONE | Local → Dots | b4e3a48 integrado tras CI 50256677214 y 50256677222; contrato sin hardware |
