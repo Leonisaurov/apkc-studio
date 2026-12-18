@@ -23,7 +23,8 @@ import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
-  crearEjecucionBuild, sellarArtefactoBuild, ultimaLineaDeSalida } from "./servicio-build.mjs";
+  crearEjecucionBuild, prepararPublicacionBuild, sellarArtefactoBuild,
+  ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -4404,17 +4405,11 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
     }
     if (r && r.codigo === 0) {
-      try {
-        await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
-        await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
-        if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("verificando");
-        await verificarLoCompilado();
-      } catch (e) {
-        if (ejecucion && ejecucion.puedeContinuar()) {
-          ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
-        }
-        throw e;
-      }
+      await prepararPublicacionBuild(ejecucion, {
+        descargar: () => descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada"),
+        ofrecerDescarga: () => ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada"),
+        verificar: verificarLoCompilado,
+      });
       if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("publicando");
       await sellarArtefactoBuild(ejecucion, solicitud, {
         ruta: PROYECTO + "/build/app.apk",

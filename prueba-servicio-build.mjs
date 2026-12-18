@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   TIPOS_BUILD, FASES_BUILD, crearSolicitudBuild, identidadSolicitud,
   argvDeSolicitud, redactarArgv, ultimaLineaDeSalida, crearEjecucionBuild, crearArtefactoBuild,
-  coincideArtefacto, verificarArtefactoBuild, sellarArtefactoBuild,
+  coincideArtefacto, verificarArtefactoBuild, prepararPublicacionBuild, sellarArtefactoBuild,
 } from "./servicio-build.mjs";
 
 const base = (extra = {}) => ({
@@ -249,9 +249,12 @@ test("sellarArtefactoBuild sella solo si sigue activo y deja la ejecución falli
 
   const e2 = hastaPublicar();
   e2.cancelar("durante verify");
+  let leidoTrasCancelar = false;
   assert.equal(await sellarArtefactoBuild(e2, s, {
-    ruta: "/proyecto/build/app.apk", leerBytes: async () => { throw new Error("no se debe leer"); },
+    ruta: "/proyecto/build/app.apk",
+    leerBytes: async () => { leidoTrasCancelar = true; throw new Error("no se debe leer"); },
   }), null);
+  assert.equal(leidoTrasCancelar, false, "si ya está cancelado no se leen los bytes");
   assert.equal(e2.estado().fase, "cancelado");
   assert.equal(e2.estado().artefacto, null);
 
@@ -280,6 +283,42 @@ test("sellarArtefactoBuild sella solo si sigue activo y deja la ejecución falli
   assert.equal(await sellarArtefactoBuild(null, s, { ruta: "/x", leerBytes: async () => bytes }), null);
 });
 
+test("prepararPublicacionBuild ordena descarga, idsig y verificación y relanza fallos", async () => {
+  const s = crearSolicitudBuild(base({ tipo: "debug" }));
+  const enVerificando = () => {
+    const e = crearEjecucionBuild(s);
+    e.avanzar("guardando");
+    e.avanzar("compilando");
+    return e;
+  };
+  const orden = [];
+  const e1 = enVerificando();
+  await prepararPublicacionBuild(e1, {
+    descargar: async () => { orden.push("descargar"); },
+    ofrecerDescarga: async () => { orden.push("idsig"); },
+    verificar: async () => { orden.push("verificar"); assert.equal(e1.estado().fase, "verificando"); },
+  });
+  assert.deepEqual(orden, ["descargar", "idsig", "verificar"]);
+  assert.equal(e1.estado().fase, "verificando");
+
+  for (const fallo of ["descargar", "idsig", "verificar"]) {
+    const e = enVerificando();
+    const error = new Error("fallo en " + fallo);
+    let relanzado = null;
+    try {
+      await prepararPublicacionBuild(e, {
+        descargar: async () => { if (fallo === "descargar") throw error; },
+        ofrecerDescarga: async () => { if (fallo === "idsig") throw error; },
+        verificar: async () => { if (fallo === "verificar") throw error; },
+      });
+    } catch (err) { relanzado = err; }
+    assert.equal(relanzado, error);
+    assert.equal(e.estado().fase, "fallido");
+    assert.equal(e.estado().codigo, 1);
+    assert.equal(e.estado().error, "fallo en " + fallo);
+  }
+});
+
 test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /revisionProyecto: opciones\.revisionProyecto \|\| revisionDeProyecto\(\)/);
@@ -296,6 +335,8 @@ test("pestana conecta fases, salida, cancelación y artefacto del build real", (
   assert.match(pestana, /EJECUCION_BUILD_ACTIVA = ejecucion/);
   assert.match(pestana, /EJECUCION_BUILD_ACTIVA\.cancelar\("detenido"\)/);
   assert.match(pestana, /if \(EJECUCION_BUILD_ACTIVA && opciones\.build\) EJECUCION_BUILD_ACTIVA\.registrarSalida\(texto\)/);
+  assert.match(pestana, /await prepararPublicacionBuild\(ejecucion, \{/);
+  assert.match(pestana, /verificar: verificarLoCompilado,/);
   assert.match(pestana, /await sellarArtefactoBuild\(ejecucion, solicitud, \{/);
   // La ejecución activa se fija y se suelta dentro de la tarea bloqueada del build.
   assert.match(pestana, /if \(ejecucion\) EJECUCION_BUILD_ACTIVA = ejecucion;/);

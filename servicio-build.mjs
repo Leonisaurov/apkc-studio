@@ -374,6 +374,23 @@ export function coincideArtefacto(artefacto, solicitud) {
   return pareceArtefactoValido(artefacto, s.id);
 }
 
+// Descarga, oferta de idsig y verificación interna tras un build correcto. Si cualquiera de
+// los pasos lanza, la ejecución queda en `fallido` (si seguía activa) y el error se relanza
+// igual que en el flujo original; no se traga el fallo ni se sella un artefacto posterior.
+export async function prepararPublicacionBuild(ejecucion, { descargar, ofrecerDescarga, verificar } = {}) {
+  try {
+    await descargar();
+    await ofrecerDescarga();
+    if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("verificando");
+    await verificar();
+  } catch (e) {
+    if (ejecucion && ejecucion.puedeContinuar()) {
+      ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
+    }
+    throw e;
+  }
+}
+
 // Sella el artefacto del build al final del flujo. La guarda de cancelación se comprueba
 // antes de leer bytes y otra vez antes de terminar, porque detener() puede llegar durante
 // la lectura o el cálculo del digest. Un fallo deja la ejecución en `fallido`, no colgada.
