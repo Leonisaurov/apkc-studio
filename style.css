@@ -384,47 +384,16 @@ kbd {
   min-height: 0;
   background: var(--fondo);
 }
-.pestanas {
+.cabecera-estado {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  justify-content: flex-end;
+  min-inline-size: 0;
   background: var(--fondo2);
   border-bottom: 1px solid var(--borde-fondo);
-  padding: 3px 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  padding: 3px 12px;
+  font-size: 11px;
 }
-.pestana-vista {
-  appearance: none;
-  border: 0;
-  border-right: 1px solid var(--borde-fondo);
-  background: var(--superficie3);
-  color: var(--texto-tenue);
-  font: inherit;
-  font-size: 12px;
-  padding: 0 14px;
-  cursor: pointer;
-  /* El texto completo sigue en el DOM y es el nombre accesible; solo se recorta visualmente
-     para que «Dependencias» no quede fuera de la tira cuando el ancho aprieta. */
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  max-inline-size: 15ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  position: relative;
-}
-.pestana-vista:hover { background: var(--hover); color: var(--texto-fuerte); }
-.pestana-vista.activa { background: var(--fondo); color: var(--blanco); }
-.pestana-vista.activa::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 1px;
-  background: var(--acento);
-}
-.pestanas-der { margin-left: auto; display: flex; align-items: center; min-width: 0; padding: 0 12px; font-size: 11px; }
 #estado-pestana-cab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
 
 .vistas { overflow: auto; min-height: 0; }
@@ -929,14 +898,14 @@ html.modo-telefono body {
   margin: 0;
 }
 
-/* Se pliega todo el cromo del editor: título, actividad, explorador, pestañas
-   de vista, barra de estado, cabecera y pestañas de la Pantalla, controles del
+/* Se pliega todo el cromo del editor: título, actividad, explorador, cabecera
+   de estado, barra de estado, cabecera y pestañas de la Pantalla, controles del
    emulador, notas, línea de estado y la columna de registro y consola. Sigue
    intacto fuera del modo: esto solo aplica con la clase puesta. */
 html.modo-telefono .barra-titulo,
 html.modo-telefono .actividad,
 html.modo-telefono .lateral,
-html.modo-telefono .pestanas,
+html.modo-telefono .cabecera-estado,
 html.modo-telefono .barra-estado,
 html.modo-telefono .previa-cab,
 html.modo-telefono .previa-modos,
@@ -3470,7 +3439,6 @@ pre {
 }
 :root[data-tema="terminal"] .editor-tab.activa { box-shadow: inset -6px 0 0 var(--acento); }
 /* Azul: subrayado de 1px bajo la pestaña activa y bajo el icono activo del riel. */
-:root[data-tema="azul-refinado"] .pestana-vista.activo,
 :root[data-tema="azul-refinado"] .editor-tab.activa,
 :root[data-tema="azul-refinado"] .actividad button.activo {
   text-decoration: underline; text-decoration-color: var(--acento);
@@ -3677,7 +3645,7 @@ pre {
      del emulador no vuelve a aparecer una cabecera sobre el contenido. */
   html.pantallas-movil .barra-titulo,
   html.pantallas-movil .barra-estado,
-  html.pantallas-movil .pestanas,
+  html.pantallas-movil .cabecera-estado,
   html.pantallas-movil .previa-cab,
   html.pantallas-movil .previa-controles,
   html.pantallas-movil .previa-estado,
@@ -4028,7 +3996,6 @@ pre {
   .modulo-asa,
   #botones-iconos,
   .menu-apariencia > summary,
-  .pestana-vista,
   .panel-tab,
   .previa-modo,
   .editor-tab,

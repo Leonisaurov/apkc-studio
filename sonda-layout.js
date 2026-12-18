@@ -689,7 +689,7 @@ async function casoVistas() {
     }
     for (const vista of CANONICAS) {
       await evaluar(`
-        const boton = document.querySelector('.pestana-vista[data-vista="${vista}"]');
+        const boton = document.querySelector('nav.actividad button[data-vista="${vista}"]');
         if (boton) boton.click();
         return document.body.dataset.vista;
       `);
@@ -739,7 +739,7 @@ async function casoVistas() {
       }
     }
     await evaluar(`
-      const boton = document.querySelector('.pestana-vista[data-vista="vista"]');
+      const boton = document.querySelector('nav.actividad button[data-vista="vista"]');
       if (boton) boton.click();
       return true;
     `);
@@ -775,7 +775,7 @@ async function casoApps() {
   // `#lado-apps` vive dentro de la vista Pantalla (index.html:1157), no dentro de la vista
   // Aplicaciones: hay que entrar en `vista` para que el `<details>` tenga caja y medirlo abierto.
   await evaluar(`
-    const boton = document.querySelector('.pestana-vista[data-vista="vista"]');
+    const boton = document.querySelector('nav.actividad button[data-vista="vista"]');
     if (boton) boton.click();
     return document.body.dataset.vista;
   `);

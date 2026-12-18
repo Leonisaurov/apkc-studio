@@ -765,7 +765,7 @@ async function comprobarFocoFlotantes() {
 // en escritorio, donde la capa se pinta y la barra de once controles está presente.
 async function comprobarRegistroAbierto() {
   await evaluar(`
-    document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+    document.querySelector('nav.actividad button[data-vista="pestana"]').click();
     document.getElementById("previa-modo-emulador").click();
     document.getElementById("previa-inspector-abrir").click();
     document.getElementById("previa-seccion-registro").click();
@@ -854,7 +854,7 @@ async function comprobarSolapeCanvasMovil(ancho, alto) {
   await evaluar(`
     if (document.getElementById("previa-flotante").hidden)
       document.getElementById("previa-flotante-alternar").click();
-    document.querySelector('.pestana-vista[data-vista="vista"]').click();
+    document.querySelector('nav.actividad button[data-vista="vista"]').click();
     return true;
   `);
   await esperar(280);
@@ -887,7 +887,7 @@ async function comprobarSolapeCanvasMovil(ancho, alto) {
     JSON.stringify({ ...geom, area }));
   // Vuelve a la superficie de partida: el arnés sigue midiendo el estado del editor en esta vista.
   await evaluar(`
-    document.querySelector('.pestana-vista[data-vista="crear"]').click();
+    document.querySelector('nav.actividad button[data-vista="crear"]').click();
     return true;
   `);
   await esperar(150);

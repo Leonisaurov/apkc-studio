@@ -241,12 +241,12 @@
   <div class="cuerpo">
 
     <nav class="actividad" aria-label="Vistas">
-      <button data-vista="crear" class="activo" type="button" title="Inicio" aria-label="Inicio"
+      <button data-vista="crear" class="activo" type="button" aria-current="page" title="Inicio" aria-label="Inicio"
               data-i18n-title="nav.inicio" data-i18n-aria="nav.inicio">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.inicio">Inicio</span>
       </button>
-      <button data-movil="archivos" type="button" title="Gestor de archivos" aria-label="Gestor de archivos"
+      <button data-movil="archivos" type="button" aria-pressed="false" title="Gestor de archivos" aria-label="Gestor de archivos"
               data-i18n-title="nav.archivos" data-i18n-aria="nav.archivos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/><path d="M3 10h18"/></svg>
         <span class="movil-etiqueta" aria-hidden="true" data-i18n="nav.archivos">Archivos</span>
@@ -323,13 +323,8 @@
     </aside>
 
     <main class="area" id="area-principal" tabindex="-1">
-      <div class="pestanas" id="pestanas">
-        <button class="pestana-vista activa" data-vista="crear" type="button">Inicio</button>
-        <button class="pestana-vista" data-vista="pestana" type="button">Editor</button>
-        <button class="pestana-vista" data-vista="vista" type="button">Pantalla</button>
-        <button class="pestana-vista" data-vista="apps" type="button">Aplicaciones</button>
-        <button class="pestana-vista" data-vista="deps" type="button">Dependencias</button>
-        <span class="pestanas-der"><span id="estado-pestana-cab" class="tenue"></span></span>
+      <div class="cabecera-estado">
+        <span id="estado-pestana-cab" class="tenue"></span>
       </div>
 
       <div class="vistas" id="vistas">

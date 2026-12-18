@@ -214,11 +214,11 @@ const conductor = `(async () => {
   const salto = document.querySelector(".skip-link");
   r.salto = salto ? salto.textContent.trim() : "";
   r.principal = document.getElementById("area-principal")?.tabIndex ?? null;
-  r.vistas = [...document.querySelectorAll(".pestana-vista")].map((b) => b.textContent.trim());
+  r.vistas = [...document.querySelectorAll("button[data-vista]")].map((b) => b.getAttribute("aria-label"));
   r.actividad = [...document.querySelectorAll(".actividad [data-vista]")].map((b) => b.dataset.vista);
   // Las cinco vistas son las secciones de #vistas: el botón de la flotante no tiene data-vista y el
   // gestor de archivos solo cambia de superficie en móvil, así que ninguno de los dos es una vista.
-  const botonesVista = [...document.querySelectorAll(".pestana-vista")];
+  const botonesVista = [...document.querySelectorAll("nav.actividad button[data-vista]")];
   r.idsSecciones = [...document.querySelectorAll("#vistas > .vista")].map((s) => s.id);
   r.cambioVista = botonesVista.map((boton) => {
     boton.click();
@@ -228,7 +228,7 @@ const conductor = `(async () => {
       activas: [...document.querySelectorAll("#vistas > .vista.activa")].map((s) => s.id),
     };
   });
-  document.querySelector('.pestana-vista[data-vista="crear"]').click();
+  document.querySelector('nav.actividad button[data-vista="crear"]').click();
   const flotante = document.getElementById("previa-flotante");
   const alternarFlotante = document.getElementById("previa-flotante-alternar");
   r.flotanteEscritorio = flotante && alternarFlotante ? {
@@ -248,12 +248,12 @@ const conductor = `(async () => {
   r.icono = !!document.getElementById("icono");
 
   // las pestañas cambian la vista sin recargar
-  document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+  document.querySelector('nav.actividad button[data-vista="pestana"]').click();
   r.editorVisible = document.getElementById("pestana").classList.contains("activa") &&
     !document.getElementById("crear").classList.contains("activa");
   r.estadoBarra = document.getElementById("estado-general").textContent;
   // la tercera vista: pestaña, botón de actividad y su sección, sin wasm (aquí solo es DOM)
-  document.querySelector('.pestana-vista[data-vista="vista"]').click();
+  document.querySelector('nav.actividad button[data-vista="vista"]').click();
   r.vistaPreviaVisible = document.getElementById("vista").classList.contains("activa") &&
     !document.getElementById("pestana").classList.contains("activa");
   r.estadoPrevia = document.getElementById("estado-general").textContent;
@@ -266,7 +266,7 @@ const conductor = `(async () => {
     log: !!document.getElementById("vista-log-lista"),
     canvas: !!document.getElementById("vista-previa"),
   };
-  document.querySelector('.pestana-vista[data-vista="crear"]').click();
+  document.querySelector('nav.actividad button[data-vista="crear"]').click();
   r.vueltaInicio = document.getElementById("crear").classList.contains("activa");
 
   // la vista dividida: editor a la izquierda y teléfono a la derecha, con un separador que se
@@ -526,7 +526,7 @@ const conductor = `(async () => {
   elegirApi("34");
   r.api.seleccion34 = seleccionApi();
   if (HAY_WASM) {
-    document.querySelector('.pestana-vista[data-vista="crear"]').click();
+    document.querySelector('nav.actividad button[data-vista="crear"]').click();
     const aviso = document.getElementById("estado-crear");
     aviso.textContent = "";
     document.getElementById("crear-proyecto").click();
@@ -537,7 +537,7 @@ const conductor = `(async () => {
   // que «Menu pulsado» se vea como capa sobre el emulador, no solo en la consola. Se hace en las dos
   // superficies porque las dos comparten el modelo y el resumen.
   if (HAY_WASM) {
-    document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+    document.querySelector('nav.actividad button[data-vista="pestana"]').click();
     document.getElementById("compilar-debug").click();
     for (let i = 0; i < 240; i++) {
       await new Promise((ok) => setTimeout(ok, 500));
@@ -549,7 +549,7 @@ const conductor = `(async () => {
     r.estadoPestana = (document.getElementById("estado-pestana").textContent || "").slice(-300);
     await new Promise((ok) => setTimeout(ok, 1500));
     // Pantalla → Emulador
-    document.querySelector('.pestana-vista[data-vista="vista"]').click();
+    document.querySelector('nav.actividad button[data-vista="vista"]').click();
     await new Promise((ok) => setTimeout(ok, 900));
     const canvasVista = document.getElementById("vista-previa");
     r.canvasToastAntes = canvasVista ? [canvasVista.width, canvasVista.height] : null;
@@ -572,7 +572,7 @@ const conductor = `(async () => {
     };
     r.canvasToastDespues = canvasVista ? [canvasVista.width, canvasVista.height] : null;
     // el emulador del panel dividido
-    document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+    document.querySelector('nav.actividad button[data-vista="pestana"]').click();
     document.getElementById("previa-modo-emulador").click();
     await new Promise((ok) => setTimeout(ok, 700));
     const canvasPanel = document.getElementById("previa-lateral-canvas");
@@ -824,7 +824,7 @@ const conductor = `(async () => {
         const casillaAuto = document.getElementById("hotswap-compilar");
         const campoAuto = document.getElementById("hotswap-firma");
         if (casillaAuto && campoAuto && typeof abrir === "function") {
-          document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+          document.querySelector('nav.actividad button[data-vista="pestana"]').click();
           // El conductor es un template literal: el punto hay que escaparlo dos veces o llega al
           // navegador como /./g y sustituye TODOS los caracteres del paquete, dejando una ruta
           // /proyecto/src//////////////MainActivity.java que no abre ningún documento.
@@ -999,7 +999,7 @@ const conductor = `(async () => {
     }
   }
   // --- el registro y la consola: lámina sobre el teléfono y Toast que se repite -----------------
-  document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+  document.querySelector('nav.actividad button[data-vista="pestana"]').click();
   // El registro y la consola cuelgan de la sección del emulador (#previa-render): en Vista previa
   // su caja mide cero y no hay nada que medir. Se enciende el emulador aquí, sin depender de haber
   // compilado: sin wasm no hay modelo, pero el panel y la lámina existen igual y son medibles.
@@ -1455,7 +1455,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     console.log("  FALLO: excepcion en la pagina:", JSON.stringify(r.result.exceptionDetails.exception || r.result.exceptionDetails).slice(0, 300));
   if (!v) { console.log("  FALLO: el conductor no devolvio nada", JSON.stringify(r).slice(0, 300)); fallos++; }
   else {
-    console.log("  ui:", v.titulo, "| pestañas:", JSON.stringify(v.vistas), "| actividad:", JSON.stringify(v.actividad));
+    console.log("  ui:", v.titulo, "| rutas únicas:", JSON.stringify(v.vistas), "| actividad:", JSON.stringify(v.actividad));
     console.log("  inicio:", v.tituloTrasNombre, "|", v.paqueteLateral, "| editor:", v.editorVisible,
       "| aviso:", String(v.avisoCrear).slice(0, 120));
     comprueba(/apkc studio/.test(v.titulo), "el título no nombra el studio: " + v.titulo);
@@ -1463,9 +1463,9 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       "falta el enlace de salto o el destino con foco programable: " +
         JSON.stringify({ lang: v.lang, salto: v.salto, principal: v.principal }));
     // Aplicaciones es la quinta sección desde que el Gestor entró en la barra; abajo se comprueba
-    // además que cada pestaña conmuta `body.dataset.vista` y deja una sola sección activa.
+    // además que cada botón de navegación conmuta `body.dataset.vista` y deja una sola sección activa.
     comprueba(v.vistas.join(",") === "Inicio,Editor,Pantalla,Aplicaciones,Dependencias",
-      "las pestañas no son las cinco medidas: " + v.vistas);
+      "la navegación global no tiene exactamente cinco rutas nombradas: " + v.vistas);
     comprueba(v.actividad.join(",") === "crear,pestana,vista,apps,deps",
       "la barra de actividad no tiene las cinco vistas: " + v.actividad);
     comprueba(v.tituloTrasNombre === "Prueba", "el nombre no llegó a la barra de título: " + v.tituloTrasNombre);
@@ -1793,7 +1793,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     } else {
       console.log("  toast: sin APKC_WASM, se omite la compilación de la plantilla Menú");
     }
-    // Cinco vistas: las secciones de #vistas siguen enteras y cada pestaña escribe su id en
+    // Cinco vistas: las secciones de #vistas siguen enteras y cada botón de navegación escribe su id en
     // document.body.dataset.vista. La flotante no es una vista (no tiene data-vista) y nace apagada
     // en escritorio, sin preferencia guardada.
     const cv = v.cambioVista || [];
@@ -1801,7 +1801,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       v.idsSecciones.join(",") === "crear,pestana,vista,apps,deps",
       "las cinco secciones de #vistas no están enteras: " + JSON.stringify(v.idsSecciones));
     comprueba(cv.length === 5 && cv.every((p) => p.cuerpo === p.destino && p.activas.join() === p.destino),
-      "cada pestaña no pone su id en body.dataset.vista y deja una sola sección activa: " +
+      "cada ruta debe poner su id en body.dataset.vista y dejar una sola sección activa: " +
       JSON.stringify(cv));
     const fl = v.flotanteEscritorio || {};
     comprueba(fl.movil === false && fl.oculto === true && fl.pulsado === "false" &&
