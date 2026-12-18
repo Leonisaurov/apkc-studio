@@ -28,7 +28,7 @@ import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK, crearSeleccionSdk,
-  capturarSdkParaBuild, crearRegistroSeleccionesSdk } from "./catalogo-sdk.mjs";
+  capturarSdkParaBuild, crearRegistroSeleccionesSdk, inventariarSdk } from "./catalogo-sdk.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -3487,6 +3487,78 @@ async function seleccionSdkParaCompilar(p) {
   return armarSeleccionSdkProyecto(descriptor, p);
 }
 
+async function huellaSha256Sdk(bytes) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Inventario de solo lectura de los JAR que viven bajo /sdk en OPFS. No escribe ni migra.
+async function inventariarSdkOpfs() {
+  const arbol = await hospedador.arbol();
+  const nodos = (arbol?.nodos || []).filter((n) => n && !n.dir &&
+    typeof n.ruta === "string" && n.ruta.startsWith("/sdk/") && n.ruta.endsWith(".jar"));
+  const archivos = [];
+  for (const nodo of nodos) {
+    try {
+      const r = await hospedador.leer(nodo.ruta);
+      if (!r?.bytes) {
+        archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
+        continue;
+      }
+      const bytes = r.bytes;
+      const sha256 = await huellaSha256Sdk(bytes);
+      archivos.push({ ruta: nodo.ruta, bytes: bytes.length, sha256 });
+    } catch {
+      archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
+    }
+  }
+  return inventariarSdk({ archivos, catalogo: CATALOGO_SDK });
+}
+
+// Preparación no destructiva de un JAR en su ruta canónica. Todo ocurre bajo el candado del
+// proyecto: se revalidan los bytes de origen contra la ficha, se comprueba el destino y solo se
+// reemplaza un destino presente si no coincide con la huella de la ficha. La ruta legacy se
+// conserva como alias; no se borra nada.
+async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
+  const id = typeof descriptorOrId === "string" ? descriptorOrId : descriptorOrId?.id;
+  const ficha = CATALOGO_SDK.porId(id);
+  if (!ficha) throw new Error("Descriptor SDK desconocido.");
+  let rutaLegacy = null;
+  try { rutaLegacy = CATALOGO_SDK.rutaLegacy(ficha); } catch { rutaLegacy = null; }
+  const rutaCanonica = CATALOGO_SDK.rutaCanonica(ficha);
+  const origen = origenRuta === undefined ? rutaLegacy : origenRuta;
+  if (!origen || (origen !== rutaLegacy && origen !== rutaCanonica)) {
+    throw new Error("La ruta de origen no pertenece a la ficha SDK.");
+  }
+  return conBloqueo(async () => {
+    const fuente = await hospedador.leer(origen);
+    if (!fuente?.bytes) throw new Error("No hay JAR de origen en " + origen + ".");
+    const bytesFuente = fuente.bytes;
+    const shaFuente = await huellaSha256Sdk(bytesFuente);
+    if (bytesFuente.length !== ficha.bytes || shaFuente !== ficha.sha256) {
+      throw new Error("El JAR de origen no coincide con la ficha SDK.");
+    }
+    const actual = await hospedador.leer(rutaCanonica);
+    if (actual?.bytes) {
+      const bytesActuales = actual.bytes;
+      const shaActual = await huellaSha256Sdk(bytesActuales);
+      if (bytesActuales.length === ficha.bytes && shaActual === ficha.sha256) {
+        return Object.freeze({ accion: "reutilizar", descriptor: ficha, ruta: rutaCanonica, origen });
+      }
+    }
+    const accion = actual?.bytes ? "reemplazar" : "escribir";
+    const r = await hospedador.escribir(rutaCanonica, bytesFuente);
+    if (r && r.tipo === "error") throw new Error(r.error);
+    const leido = await hospedador.leer(rutaCanonica);
+    if (!leido?.bytes) throw new Error("La escritura canónica no se pudo releer.");
+    const shaLeido = await huellaSha256Sdk(leido.bytes);
+    if (leido.bytes.length !== ficha.bytes || shaLeido !== ficha.sha256) {
+      throw new Error("La escritura canónica no coincide con la ficha SDK.");
+    }
+    return Object.freeze({ accion, descriptor: ficha, ruta: rutaCanonica, origen });
+  });
+}
+
 // Un keystore por flujo: el del build queda en OPFS (`/sdk/release.keystore`) y el de `sign` en
 // `/keystore`, las rutas que ya usaban los botones. Lo nuevo es la contraseña, el alias que se
 // elige entre los que el fichero declara, y el certificado que se enseña antes de firmar.
@@ -5079,6 +5151,7 @@ export {
   actualizarFirmaAutomatica, nuevoFichero,
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
   seleccionSdkParaCompilar, fijarPlataformaVerificada,
+  inventariarSdkOpfs, prepararJarSdkEnOpfs,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
   conBloqueo, publicar, recibirRemoto, decirEstadoClave,
   actualizarEstadoClave, abrirDialogoClave, generarClaveRelease, redactarArgv,
