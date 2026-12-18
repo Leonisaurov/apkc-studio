@@ -1,7 +1,7 @@
-// Paleta de comandos Ctrl+Mayús+P. Todas las acciones son las que ya tiene la página: se llama a
-// las funciones exportadas por pestana.js o se enfoca el control existente. Aquí solo hay filtro,
-// teclado y presentación; no se reescribe ninguna lógica de guardar, compilar, firmar ni temas.
-import { guardar, compilarDelTodo, firmar } from "./pestana.js";
+// Paleta Ctrl+Mayús+P: usa las mismas acciones existentes y consulta su
+// disponibilidad en el registro, sin duplicar guardado, build ni firma.
+import { PROYECTO, DOCUMENTOS, estadoPestana, documentoActivo, guardar, compilarDelTodo, firmar } from "./pestana.js";
+import { coincideAtajo, crearRegistroComandos } from "./workspace-comandos.mjs";
 
 (() => {
   const caja = document.getElementById("paleta");
@@ -16,27 +16,59 @@ import { guardar, compilarDelTodo, firmar } from "./pestana.js";
     if (control) { control.focus(); if (typeof control.click === "function") control.click(); }
   }
 
+  const generaciones = new WeakMap();
+  let siguienteGeneracion = 0;
+  function contexto() {
+    const activo = documentoActivo();
+    // Un búfer sin pestaña también se puede guardar: la acción existente pide
+    // nombre. La lista cambia de objeto al reemplazar el proyecto actual.
+    const identidad = activo || DOCUMENTOS.lista;
+    if (!generaciones.has(identidad)) generaciones.set(identidad, ++siguienteGeneracion);
+    return {
+      documento: {
+        proyecto: PROYECTO,
+        ruta: activo?.ruta || estadoPestana.ruta || "(sin nombre)",
+        generacion: generaciones.get(identidad),
+      },
+      soloLectura: activo?.soloLectura === true,
+    };
+  }
+
   const ACCIONES = [
-    { titulo: "Abrir fichero", pista: "Enfoca el filtro del árbol del proyecto",
+    { id: "editor.abrir", etiqueta: "Abrir fichero", pista: "Enfoca el filtro del árbol del proyecto",
       ejecutar: () => vista("pestana", "filtro-arbol") },
-    { titulo: "Guardar fichero", pista: "Ctrl+S", ejecutar: () => guardar() },
-    { titulo: "Compilar APK", pista: "Guarda la clave, compila y verifica",
+    { id: "editor.guardar", etiqueta: "Guardar fichero", pista: "Ctrl+S", documento: true,
+      razon: c => c.soloLectura ? "El documento es de solo lectura." : "",
+      ejecutar: ({ sigueActivo }) => sigueActivo() && guardar() },
+    { id: "proyecto.compilar", etiqueta: "Compilar APK", pista: "Guarda la clave, compila y verifica",
       ejecutar: () => compilarDelTodo() },
-    { titulo: "Firmar otra APK", pista: "Firma un paquete que ya existe", ejecutar: () => firmar() },
-    { titulo: "Cambiar tema", pista: "Selector de tema de la interfaz",
+    { id: "apk.firmar", etiqueta: "Firmar otra APK", pista: "Firma un paquete que ya existe",
+      ejecutar: () => firmar() },
+    { id: "ajustes.tema", etiqueta: "Cambiar tema", pista: "Selector de tema de la interfaz",
       ejecutar: () => vista("crear", "tema-ui") },
-    { titulo: "Cambiar idioma", pista: "Selector de idioma de la página",
+    { id: "ajustes.idioma", etiqueta: "Cambiar idioma", pista: "Selector de idioma de la página",
       ejecutar: () => vista("crear", "idioma-ui") },
   ];
+  const registro = crearRegistroComandos(ACCIONES, { leerContexto: contexto });
+  const pistas = new Map(ACCIONES.map(({ id, pista }) => [id, pista]));
+  const atajoPaleta = { tecla: "p", principal: true, mayus: true, enEditable: true };
 
   let visibles = [];
   let activa = 0;
+  let seleccion = null;
+
+  entrada.setAttribute("role", "combobox");
+  entrada.setAttribute("aria-controls", lista.id);
+  entrada.setAttribute("aria-autocomplete", "list");
+  entrada.setAttribute("aria-expanded", "false");
 
   function pintar() {
     const q = entrada.value.trim().toLocaleLowerCase();
-    visibles = ACCIONES.filter((a) => (a.titulo + " " + a.pista).toLocaleLowerCase().includes(q));
+    visibles = registro.listar().filter(a =>
+      (a.etiqueta + " " + pistas.get(a.id)).toLocaleLowerCase().includes(q));
     if (activa >= visibles.length) activa = 0;
     lista.textContent = "";
+    entrada.removeAttribute("aria-activedescendant");
     if (!visibles.length) {
       const vacia = document.createElement("li");
       vacia.className = "paleta-vacia";
@@ -44,46 +76,74 @@ import { guardar, compilarDelTodo, firmar } from "./pestana.js";
       lista.appendChild(vacia);
       return;
     }
+    const abrirSeleccion = seleccion;
     visibles.forEach((accion, i) => {
       const item = document.createElement("li");
+      item.setAttribute("role", "presentation");
       const boton = document.createElement("button");
       boton.type = "button";
+      boton.id = "comando-" + accion.id;
+      boton.tabIndex = -1;
       boton.className = "paleta-opcion" + (i === activa ? " activa" : "");
       boton.setAttribute("role", "option");
       boton.setAttribute("aria-selected", String(i === activa));
-      boton.appendChild(document.createTextNode(accion.titulo));
+      boton.setAttribute("aria-disabled", String(!accion.habilitado));
+      boton.appendChild(document.createTextNode(accion.etiqueta));
       const pista = document.createElement("small");
-      pista.textContent = accion.pista;
+      pista.textContent = accion.razon || pistas.get(accion.id);
       boton.appendChild(pista);
-      boton.addEventListener("click", () => elegir(accion));
+      boton.addEventListener("click", () => {
+        if (boton.isConnected && lista.contains(boton)) void elegir(accion, abrirSeleccion);
+      });
       item.appendChild(boton);
       lista.appendChild(item);
+      if (i === activa) entrada.setAttribute("aria-activedescendant", boton.id);
     });
   }
 
   function abrir() {
+    seleccion = { documento: contexto().documento, foco: document.activeElement };
     caja.hidden = false;
     entrada.value = "";
     activa = 0;
+    entrada.setAttribute("aria-expanded", "true");
     pintar();
     entrada.focus();
   }
 
   function cerrar() {
+    const foco = seleccion?.foco;
+    seleccion = null;
     caja.hidden = true;
     lista.textContent = "";
+    entrada.removeAttribute("aria-activedescendant");
+    entrada.setAttribute("aria-expanded", "false");
+    if (foco?.isConnected && typeof foco.focus === "function") foco.focus({ preventScroll: true });
   }
 
-  function elegir(accion) {
+  function aviso(mensaje) {
+    const estado = document.getElementById("estado-pestana");
+    if (estado) estado.textContent = "no se pudo ejecutar: " + mensaje;
+  }
+
+  async function elegir(accion, prevista) {
+    // Un nodo ya retirado (o de otra apertura) no puede ejecutar un comando.
+    if (!prevista || prevista !== seleccion || caja.hidden || !accion.habilitado) return;
     cerrar();
-    Promise.resolve(accion.ejecutar()).catch((e) => {
-      const aviso = document.getElementById("estado-pestana");
-      if (aviso) aviso.textContent = "no se pudo ejecutar: " + ((e && e.message) || e);
-    });
+    try {
+      const r = await registro.ejecutar(accion.id, { documento: prevista.documento });
+      if (!r.ok) aviso(r.razon);
+    } catch (e) {
+      aviso((e && e.message) || e);
+    }
   }
 
   entrada.addEventListener("input", () => { activa = 0; pintar(); });
-  entrada.addEventListener("keydown", (e) => {
+  caja.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") { e.preventDefault(); cerrar(); return; }
+    if (e.key === "Tab") { e.preventDefault(); entrada.focus(); return; }
+    if (e.target !== entrada) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!visibles.length) return;
@@ -93,18 +153,15 @@ import { guardar, compilarDelTodo, firmar } from "./pestana.js";
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      if (visibles[activa]) elegir(visibles[activa]);
-      return;
+      if (visibles[activa]) void elegir(visibles[activa], seleccion);
     }
-    if (e.key === "Escape") { e.preventDefault(); cerrar(); }
   });
   caja.addEventListener("click", (e) => { if (e.target === caja) cerrar(); });
 
-  // Captura: el atajo Ctrl+P del editor no distingue de Mayús y también enfocaría el filtro del
-  // árbol. Al interceptar en capture se evita que los dos atajos peleen por el foco.
+  // Conserva el atajo deliberado desde el editor; no toma Ctrl+P ni la
+  // composición del IME. En captura gana solo sobre ese atajo de la paleta.
   document.addEventListener("keydown", (e) => {
-    if (e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || !e.shiftKey) return;
-    if ((e.key || "").toLowerCase() !== "p") return;
+    if (!coincideAtajo(e, atajoPaleta)) return;
     e.preventDefault();
     e.stopPropagation();
     if (caja.hidden) abrir(); else cerrar();
