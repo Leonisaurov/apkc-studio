@@ -185,6 +185,119 @@ async function probarEscritorio(browser, url) {
     assert.deepEqual(atributosSdk(await manifiestoActual(pagina)), atributosSdk(antes),
       "importar un archivo inválido no reescribe minSdk/targetSdk");
 
+    // Importación por proveedor/revisión: coincidencia exacta de descriptor, ruta canónica
+    // bajo candado y alias legacy ajeno intacto. Requiere el JAR real de Google API 34.
+    const jarGoogle = process.env.GOOGLE_JAR_34 ||
+      "/home/leonisauro/opt/android-sdk/platforms/android-34/android.jar";
+    let hayJarGoogle = true;
+    try { await fs.access(jarGoogle); } catch { hayJarGoogle = false; }
+    if (!hayJarGoogle) {
+      console.log("GESTOR_SDK_UI_IMPORT_SKIP — sin JAR de Google API 34 (" + jarGoogle + ")");
+    } else {
+      const sello = [0x50, 0x4b, 3, 4, 9, 9, 9];
+      await pagina.evaluate(async (bytes) => {
+        const m = await import("./pestana.js");
+        const r = await m.hospedador.escribir("/sdk/android.jar", new Uint8Array(bytes));
+        if (r?.tipo === "error") throw new Error(r.error);
+      }, sello);
+      await pagina.locator("#gestor-sdk-refrescar").click();
+      await pagina.waitForFunction(() =>
+        /Inventario actualizado/.test(
+          document.getElementById("gestor-sdk-estado")?.textContent || ""));
+
+      assert.equal(await pagina.locator('#gestor-sdk-lista [data-descriptor="google-34"]')
+        .count(), 1, "la opción Google 34 sigue presente aun con alias legacy ajeno inválido");
+
+      // Elegir APKC API 34 e intentar importar el JAR verificado de Google API 34: rechazo
+      // antes de escribir nada.
+      const chooserMal = pagina.waitForEvent("filechooser");
+      await pagina.locator('#gestor-sdk-lista [data-descriptor="apkc-34"] button.gs-importar')
+        .click();
+      const selectorMal = await chooserMal;
+      await selectorMal.setFiles(jarGoogle);
+      await pagina.waitForFunction(() => {
+        const texto = document.getElementById("gestor-sdk-estado")?.textContent || "";
+        return /No se pudo importar el JAR/.test(texto) &&
+          /no coincide con el proveedor/.test(texto);
+      });
+      assert.match(await pagina.locator("#gestor-sdk-estado").textContent(),
+        /no coincide con el proveedor/);
+      const trasRechazo = await pagina.evaluate(async (bytesEsperados) => {
+        const m = await import("./pestana.js");
+        const arbol = await m.hospedador.arbol();
+        const canonicos = (arbol.nodos || []).filter((n) => n.ruta.startsWith("/sdk/catalogo/"));
+        const legado = await m.hospedador.leer("/sdk/android.jar");
+        return {
+          canonicos: canonicos.map((n) => n.ruta),
+          legado: legado?.bytes ? [...legado.bytes] : null,
+          coincideSello: !!legado?.bytes &&
+            legado.bytes.length === bytesEsperados.length &&
+            bytesEsperados.every((b, i) => legado.bytes[i] === b),
+        };
+      }, sello);
+      assert.deepEqual(trasRechazo.canonicos, [], "el proveedor equivocado no escribe canonical");
+      assert.equal(trasRechazo.coincideSello, true, "el alias legacy ajeno queda intacto");
+      assert.deepEqual(atributosSdk(await manifiestoActual(pagina)), atributosSdk(antes),
+        "el rechazo no cambia minSdk/targetSdk");
+      assert.equal(await pagina.locator("#api-version").inputValue(), "33");
+
+      // Importar el JAR correcto de Google API 34: escribe su ruta canónica verificada, sin
+      // tocar el alias legacy ajeno ni cambiar API/manifiesto.
+      const chooserBien = pagina.waitForEvent("filechooser");
+      await pagina.locator('#gestor-sdk-lista [data-descriptor="google-34"] button.gs-importar')
+        .click();
+      const selectorBien = await chooserBien;
+      await selectorBien.setFiles(jarGoogle);
+      await pagina.waitForFunction(() => {
+        const estado = document.getElementById("gestor-sdk-estado")?.textContent || "";
+        const opcion = document.querySelector('#gestor-sdk-lista [data-descriptor="google-34"]');
+        return /guardado en su ruta canónica/.test(estado) &&
+          opcion?.dataset.estado === "canonica";
+      }, null, { timeout: 60000 });
+      const trasImportar = await pagina.evaluate(async () => {
+        const m = await import("./pestana.js");
+        const ruta = "/sdk/catalogo/google/api-34/" +
+          "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad.jar";
+        const leido = await m.hospedador.leer(ruta);
+        if (!leido?.bytes) return { existe: false };
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", leido.bytes));
+        const sha = [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+        const legado = await m.hospedador.leer("/sdk/android.jar");
+        const arbol = await m.hospedador.arbol();
+        return {
+          existe: true,
+          bytes: leido.bytes.length,
+          sha,
+          legado: legado?.bytes ? [...legado.bytes] : null,
+          canonicos: (arbol.nodos || []).filter((n) =>
+            !n.dir && n.ruta.startsWith("/sdk/catalogo/")).map((n) => n.ruta),
+        };
+      });
+      assert.equal(trasImportar.existe, true, "el JAR correcto queda en su ruta canónica");
+      assert.equal(trasImportar.bytes, 26361808);
+      assert.equal(trasImportar.sha,
+        "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad");
+      assert.deepEqual(trasImportar.canonicos, [
+        "/sdk/catalogo/google/api-34/" +
+        "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad.jar",
+      ]);
+      assert.deepEqual(trasImportar.legado, sello, "el alias legacy ajeno sigue intacto");
+      assert.deepEqual(atributosSdk(await manifiestoActual(pagina)), atributosSdk(antes),
+        "importar el JAR correcto no reescribe minSdk/targetSdk");
+      assert.equal(await pagina.locator("#api-version").inputValue(), "33",
+        "importar no cambia la API elegida del proyecto");
+      const googleCanonico = pagina.locator(
+        '#gestor-sdk-lista [data-descriptor="google-34"]');
+      assert.equal(await googleCanonico.getAttribute("data-estado"), "canonica");
+      assert.equal(await googleCanonico.getAttribute("data-alias-legacy"), "ausente");
+      assert.match(await googleCanonico.locator(".gestor-sdk-badge").textContent(),
+        /el compilador aún no la usa/);
+      assert.match(await googleCanonico.textContent(), /no se promete compilación/);
+      assert.match(await googleCanonico.textContent(), /alias legacy de otro proveedor queda intacto/);
+      assert.equal(await googleCanonico.locator("button.gs-usar").count(), 0,
+        "una copia solo canónica no se ofrece como compilable por el selector actual");
+    }
+
     await pagina.locator("#gestor-sdk-cerrar").click();
     await pagina.waitForFunction(() => !document.getElementById("gestor-sdk-dialogo").open);
     assert.equal(await pagina.locator("#api-version").inputValue(), "33");

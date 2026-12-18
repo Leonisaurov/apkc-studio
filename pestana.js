@@ -4973,12 +4973,16 @@ function pintarGestorSdk() {
       } catch (e) {
         plan = { accion: "error", motivo: String((e && e.message) || e) };
       }
+      const aliasLegacy = (gestorSdkInventario?.legacy || [])
+        .some((entrada) => entrada.descriptor?.id === opcion.id);
+      const canonicaSinAlias = opcion.estado === "canonica" && !aliasLegacy;
       const articulo = document.createElement("article");
       articulo.className = "gestor-sdk-opcion";
       articulo.dataset.proveedor = opcion.proveedor;
       articulo.dataset.descriptor = opcion.id;
       articulo.dataset.estado = opcion.estado;
       articulo.dataset.accion = plan.accion;
+      articulo.dataset.aliasLegacy = aliasLegacy ? "coincide" : "ausente";
       const filaTitulo = document.createElement("div");
       filaTitulo.className = "gestor-sdk-fila";
       const proveedor = document.createElement("strong");
@@ -4988,7 +4992,9 @@ function pintarGestorSdk() {
       revision.textContent = "revisión " + opcion.revision;
       const badge = document.createElement("span");
       badge.className = "gestor-sdk-badge estado-" + opcion.estado;
-      badge.textContent = etiquetaEstadoSdk(opcion.estado);
+      badge.textContent = canonicaSinAlias
+        ? "Canónica · el compilador aún no la usa"
+        : etiquetaEstadoSdk(opcion.estado);
       filaTitulo.append(proveedor, revision, badge);
       articulo.append(filaTitulo);
 
@@ -5006,16 +5012,23 @@ function pintarGestorSdk() {
       meta.append(huella);
       articulo.append(meta);
 
-      if (plan.motivo) {
+      const motivoTexto = canonicaSinAlias && plan.accion === "reutilizar"
+        ? "El JAR verificado está en su ruta canónica, pero el compilador de esta pestaña aún no " +
+          "consume esa copia ni se selecciona la API: no se promete compilación. El alias legacy " +
+          "de otro proveedor queda intacto."
+        : plan.motivo;
+      if (motivoTexto) {
         const motivo = document.createElement("p");
         motivo.className = "nota gestor-sdk-motivo";
-        motivo.textContent = plan.motivo;
+        motivo.textContent = motivoTexto;
         articulo.append(motivo);
       }
 
       const acciones = document.createElement("div");
       acciones.className = "gestor-sdk-acciones-opcion";
-      if (plan.accion === "reutilizar" || plan.accion === "migrar") {
+      const puedeUsarAlias = plan.accion === "migrar" ||
+        (plan.accion === "reutilizar" && !canonicaSinAlias);
+      if (puedeUsarAlias) {
         const boton = document.createElement("button");
         boton.type = "button";
         boton.className = "gs-usar";
@@ -5060,7 +5073,7 @@ function pintarGestorSdk() {
   }
 }
 
-async function actualizarGestorSdk({ anunciar = false } = {}) {
+async function actualizarGestorSdk({ anunciar = false, mensaje = null } = {}) {
   const serie = ++gestorSdkConsulta;
   gestorSdkCargando = true;
   mensajeGestorSdk("Leyendo inventario de /sdk…");
@@ -5074,8 +5087,8 @@ async function actualizarGestorSdk({ anunciar = false } = {}) {
     gestorSdkCargando = false;
     const total = gestorSdkModelo.listarApi().reduce((n, fila) => n + fila.opciones.length, 0);
     const validos = gestorSdkModelo.inventario.validas.length;
-    mensajeGestorSdk((anunciar ? "Inventario actualizado" : "Inventario leído") +
-      ": " + validos + " JAR válidos entre " + total + " opciones por API/proveedor.");
+    mensajeGestorSdk(mensaje || ((anunciar ? "Inventario actualizado" : "Inventario leído") +
+      ": " + validos + " JAR válidos entre " + total + " opciones por API/proveedor."));
     pintarGestorSdk();
   } catch (e) {
     if (serie !== gestorSdkConsulta) return;
@@ -5128,19 +5141,79 @@ function cerrarGestorSdk() {
   else if (dialogo.hidden === false) { dialogo.hidden = true; restaurarFocoGestorSdk(); }
 }
 
+// Verifica que el JAR elegido sea exactamente el descriptor pedido por el gestor y lo guarda
+// en su ruta canónica bajo el candado del proyecto, releyendo los bytes desde disco. No toca
+// los alias legacy (pueden ser de otro proveedor) ni la selección/manifiesto del proyecto.
+async function guardarJarEnCanonicaVerificado(jar, descriptor) {
+  const bytes = new Uint8Array(jar);
+  const ficha = await identificarJar(bytes);
+  if (!ficha || ficha.id !== descriptor.id || ficha.api !== descriptor.api ||
+      ficha.proveedor !== descriptor.proveedor || ficha.bytes !== bytes.length ||
+      ficha.sha256 !== descriptor.sha256) {
+    const visto = ficha
+      ? " (se eligió " + ficha.origen + " · " + ficha.id + ")"
+      : " (no se reconoció su huella)";
+    throw new Error("El JAR no coincide con el proveedor y la revisión seleccionados (" +
+      descriptor.proveedor + " · " + descriptor.id + ")" + visto + "; no se escribió nada.");
+  }
+  const rutaCanonica = CATALOGO_SDK.rutaCanonica(ficha);
+  let accion = "escribir";
+  await conBloqueo(async () => {
+    await refrescarRutaSdkDesdeDisco(rutaCanonica,
+      "No se pudo refrescar la ruta canónica desde OPFS");
+    const actual = await hospedador.leer(rutaCanonica);
+    if (actual?.tipo === "error") {
+      throw new Error("No se pudo leer la ruta canónica: " +
+        (actual.error || "error de lectura"));
+    }
+    if (actual?.bytes) {
+      const shaActual = await huellaSha256Sdk(actual.bytes);
+      if (actual.bytes.length === ficha.bytes && shaActual === ficha.sha256) {
+        accion = "reutilizar";
+        return;
+      }
+      accion = "reemplazar";
+    }
+    const r = await hospedador.escribir(rutaCanonica, bytes);
+    if (r && r.tipo === "error") {
+      throw new Error("No se pudo escribir la ruta canónica: " + (r.error || "error de escritura"));
+    }
+    await refrescarRutaSdkDesdeDisco(rutaCanonica,
+      "No se pudo refrescar la ruta canónica escrita");
+    const leido = await hospedador.leer(rutaCanonica);
+    if (leido?.tipo === "error") {
+      throw new Error("No se pudo releer la ruta canónica: " +
+        (leido.error || "error de lectura"));
+    }
+    if (!leido?.bytes) throw new Error("La ruta canónica no se pudo releer tras escribirla.");
+    const shaLecido = await huellaSha256Sdk(leido.bytes);
+    if (leido.bytes.length !== ficha.bytes || shaLecido !== ficha.sha256) {
+      throw new Error("Los bytes canónicos releídos no coinciden con la huella esperada.");
+    }
+  });
+  return Object.freeze({ accion, descriptor: ficha, ruta: rutaCanonica });
+}
+
 async function importarDesdeGestorSdk(archivo) {
   const pendiente = gestorSdkImportacion;
+  gestorSdkImportacion = null;
   if (!archivo || !pendiente) return;
-  const plataforma = PLATAFORMAS_SDK[String(pendiente.api)] || plataformaSdk;
+  const descriptor = CATALOGO_SDK.porId(pendiente.descriptorId);
+  if (!descriptor || descriptor.api !== pendiente.api ||
+      descriptor.proveedor !== pendiente.proveedor) {
+    mensajeGestorSdk("No se pudo importar el JAR: el proveedor o la revisión seleccionados ya no " +
+      "coinciden con el catálogo vigente; no se escribió nada.");
+    return;
+  }
   mensajeGestorSdk("Leyendo " + archivo.name + "…");
   try {
-    const ok = await usarJarDesdeArchivo(archivo, plataforma);
-    if (!ok) {
-      mensajeGestorSdk("No se importó el JAR.");
-      return;
-    }
-    mensajeGestorSdk("JAR importado y verificado por huella; el manifiesto no cambia.");
-    await actualizarGestorSdk();
+    const datos = new Uint8Array(await archivo.arrayBuffer());
+    const jar = await jarDeSeleccion(datos);
+    const resultado = await guardarJarEnCanonicaVerificado(jar, descriptor);
+    await actualizarGestorSdk({
+      mensaje: "JAR " + resultado.descriptor.id + " verificado por huella y guardado en su " +
+        "ruta canónica; el manifiesto, la API elegida y el alias legacy no cambian.",
+    });
   } catch (e) {
     mensajeGestorSdk("No se pudo importar el JAR: " + String((e && e.message) || e));
   }
