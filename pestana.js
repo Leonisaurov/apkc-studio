@@ -3440,7 +3440,14 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
     return actual;
   };
   if (!sigueVigente()) return resultadoVigente(true);
-  REGISTRO_SELECCIONES_SDK.guardar(seleccion);
+  const anteriorRegistro = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || null;
+  let registroActualizado = false;
+  const restaurarRegistro = () => {
+    if (!registroActualizado) return;
+    if (anteriorRegistro) REGISTRO_SELECCIONES_SDK.guardar(anteriorRegistro);
+    else REGISTRO_SELECCIONES_SDK.borrar(seleccion.proyectoId);
+    registroActualizado = false;
+  };
   try {
     await conBloqueo(async () => {
       if (!sigueVigente()) return;
@@ -3448,6 +3455,8 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
       // manipulada. El mapa destino se relee del disco sin caché local del worker antes de
       // fusionar, para no perder entradas escritas por otra pestaña.
       const validada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
+      REGISTRO_SELECCIONES_SDK.guardar(validada);
+      registroActualizado = true;
       let mapa = {};
       const refresco = await hospedador.refrescar(RUTA_SELECCION_SDK);
       if (refresco?.tipo === "error") {
@@ -3482,10 +3491,10 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
         new TextEncoder().encode(JSON.stringify(mapa)));
       if (r && r.tipo === "error") throw new Error(r.error);
       if (!sigueVigente()) return;
-      REGISTRO_SELECCIONES_SDK.guardar(validada);
       persistida = true;
     });
   } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
+  if (!sigueVigente()) restaurarRegistro();
   return resultadoVigente(!persistida && !sigueVigente());
 }
 
