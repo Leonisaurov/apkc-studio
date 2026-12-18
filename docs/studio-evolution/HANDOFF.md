@@ -4,4 +4,4 @@ Integrador: Dots. Base 38c8903a en Studio, ramas de coordinación e integración
 
 Local: usa el ZIP del propietario y este directorio sin depender del chat. Abre worktrees separados, confirma la versión del navegador/JDK/SDK y toma únicamente el alcance complementario A0.2 (perfil visual/SDK local no ejercido en CI). Después de A1.1, reclama A2.1 con rutas propias de caracterización/extracción y deja el enlace. No editar los mismos archivos del shell a la vez. No hay aceptación local registrada todavía.
 
-Siguiente en Dots: Claro y Sistema en candidato e2f7838, validado localmente, falta CI exacto. Luego hacer accesible el mismo menú desde Inicio en móvil sin duplicarlo. A2.1 sigue separado para Local.
+Siguiente en Dots: Claro y Sistema integrados en e2f7838 tras CI verde, sin desplegar. Claim A1.3-c añade acceso al mismo menú en Inicio móvil. A2.1 sigue separado para Local.
