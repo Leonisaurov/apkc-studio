@@ -55,10 +55,17 @@ test("cada descriptor declara procedencia, cobertura, licencia y capacidades med
     assert.match(d.licencia, /Google|Apache-2\.0/);
     assert.equal(d.capacidades.identificarPorHuella, "medida");
     assert.equal(d.capacidades.compilar, "no-medida");
-    assert.deepEqual(CATALOGO_SDK.porId(d.id), d);
-    assert.equal(CATALOGO_SDK.porId(d.id), CATALOGO_SDK.porId(d.id));
-    assert.equal(CATALOGO_SDK.porApi(d.api, d.proveedor), CATALOGO_SDK.porId(d.id));
+    assert.equal(CATALOGO_SDK.porId(d.id), d);
+    assert.equal(CATALOGO_SDK.porApi(d.api, d.proveedor), d);
   }
+  // Las revisiones no declaradas no se inventan; las documentadas en el repo se conservan.
+  for (const api of [27, 28, 29, 30]) {
+    assert.equal(CATALOGO_SDK.porId("apkc-" + api).revision, "no-declarada");
+  }
+  assert.equal(CATALOGO_SDK.porId("apkc-31").revision, "apkc-web@6942b856");
+  assert.equal(CATALOGO_SDK.porId("apkc-32").revision, "apkc-web@6942b856");
+  assert.equal(CATALOGO_SDK.porId("apkc-33").revision, "apkc-web@3e7bddd");
+  assert.equal(CATALOGO_SDK.porId("apkc-34").revision, "android-14.0.0_r75");
   // La fuente de Google es el ZIP oficial de esa revisión; la revisión coincide con la plataforma.
   for (const [clave, p] of Object.entries(PLATAFORMAS_SDK)) {
     const google = CATALOGO_SDK.porApi(Number(clave), "google");
@@ -81,7 +88,10 @@ test("las plataformas y sus guías conservan el contrato anterior", () => {
   assert.equal(PLATAFORMAS_SDK["33"].guia, undefined);
   assert.equal(CATALOGO_SDK.plataforma(34).ruta, "/sdk/android.jar");
   assert.equal(CATALOGO_SDK.plataforma(27).codename, "8.1");
+  assert.equal(CATALOGO_SDK.plataforma("34").ruta, "/sdk/android.jar");
   assert.equal(CATALOGO_SDK.plataforma(99), null);
+  assert.equal(CATALOGO_SDK.plataforma("34 "), null);
+  assert.equal(CATALOGO_SDK.plataforma("0x22"), null);
   assert.equal(CATALOGO_SDK.rutaLegacy(CATALOGO_SDK.porId("google-34")), "/sdk/android.jar");
   assert.equal(CATALOGO_SDK.rutaLegacy(CATALOGO_SDK.porId("apkc-34")), "/sdk/android.jar");
   assert.equal(CATALOGO_SDK.rutaLegacy(CATALOGO_SDK.porId("google-33")), "/sdk/android-33.jar");
@@ -116,6 +126,12 @@ test("el catálogo rechaza fichas duplicadas, inconsistentes o incompletas", () 
   assert.throws(() => crearCatalogoSdk({
     descriptores: [base, { ...base, id: "google-34-bis", sha256: "0".repeat(64) }],
   }), /duplicada para google/);
+  assert.throws(() => crearCatalogoSdk({
+    descriptores: [base, {
+      ...base, id: "apkc-34", proveedor: "apkc", tipo: "aosp",
+      cobertura: { ...base.cobertura, tipo: "stub-publico-aosp", estado: "parcial" },
+    }],
+  }), /Huella duplicada/, "dos proveedores no pueden compartir bytes y SHA-256");
   assert.throws(() => crearCatalogoSdk({
     descriptores: [{ ...base, id: "apkc-34", proveedor: "apkc", tipo: "google" }],
   }), /no puede marcarse/);
@@ -190,9 +206,12 @@ test("seleccionar filtra por API, proveedor y revisión sin devolver una ficha a
   assert.equal(CATALOGO_SDK.seleccionar({ api: 34 }), null, "dos proveedores no son una selección única");
   assert.equal(CATALOGO_SDK.seleccionar({ api: 34, proveedor: "apkc", revision: "otra" }), null);
   assert.equal(CATALOGO_SDK.seleccionar({ api: 99, proveedor: "google" }), null);
+  assert.equal(CATALOGO_SDK.seleccionar({ api: "34 ", proveedor: "google" }), null);
+  assert.equal(CATALOGO_SDK.seleccionar({ api: "0x22", proveedor: "google" }), null);
   assert.equal(CATALOGO_SDK.porApi(34).length, 2);
   assert.equal(CATALOGO_SDK.porApi(34)[0].proveedor, "google");
   assert.equal(CATALOGO_SDK.porApi(99).length, 0);
+  assert.equal(CATALOGO_SDK.porApi("0x22").length, 0);
 });
 
 test("las listas del catálogo son inmutables", () => {

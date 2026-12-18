@@ -49,9 +49,15 @@ const COBERTURA_APKC = (api, nota) => ({
   nota: nota || ("API " + api + ": JAR propio de APKC desde fuentes AOSP; solo API pública"),
 });
 const CAPACIDADES_BASE = { identificarPorHuella: "medida", compilar: "no-medida" };
-const LICENCIA_GOOGLE = "Términos de licencia del SDK de Android (Google); no redistribuible";
+const LICENCIA_GOOGLE = "Sujeto a los términos de licencia de la SDK de Android (Google); el JAR no se versiona";
 const LICENCIA_APKC = "Apache-2.0 y avisos AOSP; ver NOTICE del JAR";
 const FUENTE_APKC = "AOSP/APKC tools/androidjar";
+
+function normalizarApi(valor) {
+  if (Number.isInteger(valor) && valor >= 1) return valor;
+  if (typeof valor === "string" && /^[1-9]\d*$/.test(valor)) return Number(valor);
+  return null;
+}
 
 function google(api, bytes, sha256, revision) {
   return ficha({
@@ -90,19 +96,20 @@ function apkc(api, bytes, sha256, revision, origen, cobertura) {
 // El orden conserva el de la lista histórica de JARS_VERIFICADOS: el código existente busca la
 // primera ficha por tamaño, API y tipo, y no debe cambiar a qué entrada apunta.
 export const DESCRIPTORES_SDK = Object.freeze([
-  // Android 8.1: firma pública AOSP histórica, parcial y sin Google.
+  // Android 8.1: firma pública AOSP histórica, parcial y sin Google. La revisión exacta de
+  // estas cuatro fuentes históricas no está declarada en el repo; no se inventa.
   apkc(27, 2539054, "1e35fd411b9c4fee48e1da540b15e778ae496353988e1ad9d9f38b3f9145c01d",
-    "aosp-android-8.1-firma-publica", "JAR propio de APKC (parcial)",
+    "no-declarada", "JAR propio de APKC (parcial)",
     COBERTURA_APKC(27, "API 27 parcial: las plantillas compilan, pero aún faltan declaraciones")),
   // Android 9: perfiles opcionales NFC y texto. Cobertura parcial explícita.
   apkc(28, 2628617, "27fdb37bd664ed49be8227fb532045f1f3465fd97649eb703a6bae4eb9d41c31",
-    "aosp-android-9-nfc-texto", "JAR propio de APKC (parcial)",
+    "no-declarada", "JAR propio de APKC (parcial)",
     COBERTURA_APKC(28, "API 28 parcial: las plantillas compilan, pero aún faltan declaraciones")),
-  // Dos emisiones reproducibles de las fuentes fijadas Android 10 y 11.
+  // Dos emisiones reproducibles de las fuentes fijadas Android 10 y 11, sin revisión declarada.
   apkc(29, 2751414, "c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943",
-    "aosp-android-10", "JAR propio de APKC", COBERTURA_APKC(29)),
+    "no-declarada", "JAR propio de APKC", COBERTURA_APKC(29)),
   apkc(30, 2901002, "c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4",
-    "aosp-android-11", "JAR propio de APKC", COBERTURA_APKC(30)),
+    "no-declarada", "JAR propio de APKC", COBERTURA_APKC(30)),
   // Perfiles AOSP de Android 12 y 12L verificados en apkc-web 6942b856.
   apkc(31, 3192793, "7c920716e6e1531e4eba88d84d0fe7abf94e471662117c2e8387e9d9ed6c2722",
     "apkc-web@6942b856", "JAR propio de APKC",
@@ -219,7 +226,8 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     if (porHuella.has(claveHuella)) {
       throw new TypeError("Huella duplicada: " + entrada.sha256);
     }
-    const copia = ficha(entrada);
+    const copia = Object.isFrozen(entrada) && Object.isFrozen(entrada.cobertura) &&
+      Object.isFrozen(entrada.capacidades) ? entrada : ficha(entrada);
     porId.set(copia.id, copia);
     porApiProveedor.set(claveApi, copia);
     porHuella.set(claveHuella, copia);
@@ -228,13 +236,18 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
   const listaFija = Object.freeze(lista);
   const plataformasLista = [];
   const rutasLegacy = new Map();
+  const plataformasPorApi = new Map();
   for (const [clave, entrada] of Object.entries(plataformas)) {
     const valida = validarPlataforma(clave, entrada);
     if (rutasLegacy.has(valida.ruta)) {
       throw new TypeError("Ruta legacy duplicada: " + valida.ruta);
     }
+    if (plataformasPorApi.has(String(valida.api))) {
+      throw new TypeError("Plataforma duplicada para API " + valida.api + ".");
+    }
     const copia = Object.freeze({ ...valida });
     rutasLegacy.set(copia.ruta, copia);
+    plataformasPorApi.set(String(copia.api), copia);
     plataformasLista.push(copia);
   }
   plataformasLista.sort((a, b) => a.api - b.api);
@@ -256,14 +269,15 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     return porId.get(id) || null;
   }
   function porApiDeCatalogo(api, proveedor) {
-    const entradas = porApi.get(Number(api)) || Object.freeze([]);
+    const numero = normalizarApi(api);
+    const entradas = numero === null ? Object.freeze([]) : (porApi.get(numero) || Object.freeze([]));
     return proveedor === undefined
       ? entradas
       : (entradas.find((d) => d.proveedor === proveedor) || null);
   }
   function plataforma(api) {
-    return rutasLegacy.get("/sdk/android-" + api + ".jar") ||
-      (Number(api) === 34 ? rutasLegacy.get("/sdk/android.jar") : null) || null;
+    const numero = normalizarApi(api);
+    return numero === null ? null : (plataformasPorApi.get(String(numero)) || null);
   }
   function candidatosPorTamano(bytes) {
     if (!Number.isInteger(bytes) || bytes < 0) throw new TypeError("bytes debe ser un entero no negativo.");
@@ -316,7 +330,8 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     });
   }
   function seleccionar({ api, proveedor, revision } = {}) {
-    const entradas = porApi.get(Number(api)) || Object.freeze([]);
+    const numero = normalizarApi(api);
+    const entradas = numero === null ? Object.freeze([]) : (porApi.get(numero) || Object.freeze([]));
     const coinciden = entradas.filter((d) =>
       (proveedor === undefined || d.proveedor === proveedor) &&
       (revision === undefined || d.revision === revision));
