@@ -10,6 +10,7 @@ import {
   ejecutarAccionSobreArtefacto, ejecutarVerificacionTemporal,
 } from "./servicio-build.mjs";
 import { guardarUltimaApk } from "./ultima-apk.js";
+import * as pestana from "./pestana.js";
 
 const base = (extra = {}) => ({
   proyecto: "/proyecto",
@@ -326,6 +327,9 @@ test("prepararPublicacionBuild exige verificación 0, v2 y v4 si corresponde, an
   assert.equal(veredictoVerificacionValido({ tipo: "terminado", codigo: 0,
     consola: "v2 (APK Signature Scheme v2): ok\n" +
       "certificado v4 (APK Signature Scheme v4): ok, CN=malo" }, { esperaIdsig: true }), false);
+  assert.equal(veredictoVerificacionValido({ tipo: "terminado", codigo: 0,
+    consola: v2 + "\ncertificado Android Debug, CN=malo\nv4 (APK Signature Scheme v4): ok " },
+  { esperaIdsig: true }), false, "un CN con salto de línea tras certificado no fabrica v4");
   const orden = [];
   const artefactoFalso = Object.freeze({ ok: true });
   const e1 = enVerificando();
@@ -438,9 +442,6 @@ test("cancelación antes/durante verificación o hash no publica enlaces ni sell
   assert.equal(res2.motivo, "cancelado");
   assert.equal(e2.estado().fase, "cancelado");
   assert.equal(llamadas, 0);
-  const eEnCola = crear();
-  assert.equal(eEnCola.estado().fase, "compilando");
-  assert.equal(eEnCola.puedeContinuar(), true, "cancelar la ejecución en verify no toca otra en cola");
 
   const e3 = crear();
   const res3 = await prepararPublicacionBuild(e3, {
@@ -528,16 +529,16 @@ test("dos builds con barrera conservan bytes, digest y última APK de su instant
 });
 
 test("verificar par temporal escribe apk e idsig, verifica y limpia ambos siempre", async () => {
-  const bytes = new TextEncoder().encode("apk");
-  const idsig = new TextEncoder().encode("sig");
+  const bytes = new TextEncoder().encode("APK");
+  const idsig = new TextEncoder().encode("IDSIG");
   const eventos = [];
   const vistos = [];
-  const ok = { tipo: "terminado", codigo: 0, consola: "v2 ok" };
+  const ok = { tipo: "terminado", codigo: 0, consola: "[verify] v2 (APK Signature Scheme v2): ok" };
   const res = await ejecutarVerificacionTemporal(
     { bytes, idsig },
     {
       token: "tok-1",
-      escribir: async (ruta, datos) => { eventos.push(["escribir", ruta, datos.length]); return { tipo: "ok" }; },
+      escribir: async (ruta, datos) => { eventos.push(["escribir", ruta, new TextDecoder().decode(datos)]); return { tipo: "ok" }; },
       limpiar: async (ruta) => { eventos.push(["limpiar", ruta]); },
       ejecutar: async (ruta) => { vistos.push(ruta); return ok; },
     },
@@ -548,8 +549,8 @@ test("verificar par temporal escribe apk e idsig, verifica y limpia ambos siempr
   assert.equal(res.rutaIdsig, "/sdk/.apkc-verificar-tok-1.apk.idsig");
   assert.deepEqual(vistos, ["/sdk/.apkc-verificar-tok-1.apk"]);
   assert.deepEqual(eventos, [
-    ["escribir", "/sdk/.apkc-verificar-tok-1.apk", 3],
-    ["escribir", "/sdk/.apkc-verificar-tok-1.apk.idsig", 3],
+    ["escribir", "/sdk/.apkc-verificar-tok-1.apk", "APK"],
+    ["escribir", "/sdk/.apkc-verificar-tok-1.apk.idsig", "IDSIG"],
     ["limpiar", "/sdk/.apkc-verificar-tok-1.apk.idsig"],
     ["limpiar", "/sdk/.apkc-verificar-tok-1.apk"],
   ]);
@@ -579,6 +580,25 @@ test("verificar par temporal escribe apk e idsig, verifica y limpia ambos siempr
   assert.deepEqual(eventos, [
     ["limpiar", "/sdk/.apkc-verificar-tok-3.apk.idsig"],
     ["limpiar", "/sdk/.apkc-verificar-tok-3.apk"],
+  ]);
+
+  // Error al escribir el .idsig: se relanza y se limpia la apk ya escrita.
+  eventos.length = 0;
+  await assert.rejects(ejecutarVerificacionTemporal({ bytes, idsig }, {
+    token: "tok-3b",
+    escribir: async (ruta) => {
+      eventos.push(["escribir", ruta]);
+      return ruta.endsWith(".idsig") ? { tipo: "error", error: "sin cuota" } : { tipo: "ok" };
+    },
+    limpiar: async (ruta) => { eventos.push(["limpiar", ruta]); },
+    ejecutar: async () => { eventos.push(["ejecutar"]); return ok; },
+  }), /sin cuota/);
+  assert.equal(eventos.some((e) => e[0] === "ejecutar"), false, "no verifica si el par no se pudo escribir");
+  assert.deepEqual(eventos, [
+    ["escribir", "/sdk/.apkc-verificar-tok-3b.apk"],
+    ["escribir", "/sdk/.apkc-verificar-tok-3b.apk.idsig"],
+    ["limpiar", "/sdk/.apkc-verificar-tok-3b.apk.idsig"],
+    ["limpiar", "/sdk/.apkc-verificar-tok-3b.apk"],
   ]);
 
   // Par inválido: la verificación devuelve código no cero y no habilita publicar.
@@ -648,6 +668,113 @@ test("preview/swap solo procesa la huella verificada bajo candado o se omite", a
   assert.equal(resAusente, null);
   assert.equal(acciones, 1);
   assert.deepEqual(omitidos, ["cambiado", "ausente"]);
+});
+
+test("Detener durante verify cancela el build dueño y no al que espera en cola", async () => {
+  const descriptorDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const descriptorNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const elems = new Map([
+    ["v4-compilar", { checked: true }],
+    ["inc-compilar", { checked: true }],
+    ["hotswap-compilar", { checked: false }],
+    ["ultimo-codigo", { textContent: "" }],
+    ["estado-pestana", { textContent: "" }],
+    ["estado-verificacion", { textContent: "" }],
+    ["descargar-apk-compilada", { hidden: true }],
+    ["descargar-idsig-compilada", { hidden: true }],
+  ]);
+  const fakeDoc = {
+    getElementById: (id) => elems.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => ({ style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, appendChild() {}, append() {}, addEventListener() {} }),
+    body: { dataset: { vista: "pestana" } },
+    documentElement: { dataset: {} },
+    addEventListener() {}, removeEventListener() {},
+  };
+  let cola = Promise.resolve();
+  const fakeNav = { locks: { request(_nombre, _opciones, tarea) {
+    const turno = cola.then(() => tarea());
+    cola = turno.catch(() => {});
+    return turno;
+  } } };
+  Object.defineProperty(globalThis, "document", { value: fakeDoc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "navigator", { value: fakeNav, configurable: true, writable: true });
+
+  const h = pestana.hospedador;
+  const metodos = ["cwd", "ejecutar", "bytes", "escribir", "limpiar", "escucharSalida", "cancelar", "leer", "arbol"];
+  const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
+  const eventos = [];
+  const verifies = [];
+  let verifyA = null, verifyB = null;
+  let lecturasDescarga = 0, escriturasUltima = 0;
+  h.cwd = async () => {};
+  h.escucharSalida = () => {};
+  h.arbol = async () => ({ nodos: [] });
+  h.ejecutar = (argv) => {
+    eventos.push(argv[0]);
+    if (argv[0] === "build") return Promise.resolve({ tipo: "terminado", codigo: 0, consola: "" });
+    if (argv[0] === "verify") {
+      return new Promise((resolve) => {
+        const v = { resolve, ruta: argv[1] };
+        verifies.push(v);
+        if (verifies.length === 1) verifyA = v; else verifyB = v;
+      });
+    }
+    return Promise.resolve({ tipo: "terminado", codigo: 0, consola: "" });
+  };
+  h.cancelar = () => {
+    if (verifyA) {
+      const v = verifyA;
+      verifyA = null;
+      v.resolve({ tipo: "error", error: "comando detenido por el usuario", consola: "" });
+    }
+    return true;
+  };
+  h.bytes = async (ruta) => ruta.endsWith(".idsig")
+    ? new TextEncoder().encode("sig") : new TextEncoder().encode("apk");
+  h.escribir = async (ruta) => {
+    if (ruta === "/sdk/ultimo.apk" || ruta === "/sdk/ultimo.json") escriturasUltima += 1;
+    return { tipo: "ok" };
+  };
+  h.limpiar = async () => {};
+  h.leer = async () => { lecturasDescarga += 1; return { bytes: new Uint8Array(0) }; };
+  const esperar = async (cond, ms = 1000) => {
+    const limite = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > limite) throw new Error("tiempo de espera agotado");
+      await new Promise((ok) => setTimeout(ok, 5));
+    }
+  };
+  try {
+    const k = { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" };
+    const sdk = { api: 34, codename: "14", ruta: "/sdk/android.jar" };
+    const promesaA = pestana.compilarCon(k, "debug", { revisionProyecto: "A" }, sdk);
+    await esperar(() => !!verifyA);
+    assert.equal(eventos.filter((e) => e === "build").length, 1);
+    const promesaB = pestana.compilarCon(k, "debug", { revisionProyecto: "B" }, sdk);
+    await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(eventos.filter((e) => e === "build").length, 1,
+      "el segundo build espera en el candado del primero");
+    pestana.detener();
+    await promesaA;
+    await esperar(() => !!verifyB);
+    assert.equal(eventos.filter((e) => e === "build").length, 2);
+    assert.match(verifyB.ruta, /\.apkc-verificar-.*\.apk$/);
+    verifyB.resolve({ tipo: "error", error: "fin de prueba", consola: "" });
+    await promesaB;
+    assert.equal(lecturasDescarga, 0, "ningún build cancelado o fallido publica descargas");
+    assert.equal(escriturasUltima, 0, "ninguno guarda última APK");
+    assert.equal(elems.get("descargar-apk-compilada").hidden, true);
+    assert.equal(elems.get("descargar-idsig-compilada").hidden, true);
+  } finally {
+    for (const [m, fn] of Object.entries(originales)) h[m] = fn;
+    if (descriptorDoc) Object.defineProperty(globalThis, "document", descriptorDoc);
+    else delete globalThis.document;
+    if (descriptorNav) Object.defineProperty(globalThis, "navigator", descriptorNav);
+    else delete globalThis.navigator;
+  }
 });
 
 test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI", () => {

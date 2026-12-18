@@ -392,10 +392,14 @@ function lineasDeVerificacion(consola) {
 export function veredictoVerificacionValido(resultado, { esperaIdsig = false } = {}) {
   if (!resultadoTerminadoOk(resultado)) return false;
   const lineas = lineasDeVerificacion(resultado.consola);
-  const v2 = lineas.some((l) => /^v2 \(APK Signature Scheme v2\): ok(?:\s|—|$)/.test(l));
+  // Los veredictos reales se imprimen antes de la línea del certificado; un CN con saltos de
+  // línea puede añadir texto «v4 ... ok» después de `certificado`, y se descarta.
+  const corte = lineas.findIndex((l) => /^certificado\b/.test(l));
+  const veredictos = corte < 0 ? lineas : lineas.slice(0, corte);
+  const v2 = veredictos.some((l) => /^v2 \(APK Signature Scheme v2\): ok(?:\s|—|$)/.test(l));
   if (!v2) return false;
   if (esperaIdsig) {
-    const v4 = lineas.some((l) => /^v4 \(APK Signature Scheme v4\): ok(?:\s|—|$)/.test(l));
+    const v4 = veredictos.some((l) => /^v4 \(APK Signature Scheme v4\): ok(?:\s|—|$)/.test(l));
     if (!v4) return false;
   }
   return true;
