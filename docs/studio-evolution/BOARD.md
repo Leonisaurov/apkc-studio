@@ -17,7 +17,8 @@
 | A1.4-a | DONE | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
-| A2.1 | CAMBIOS SOLICITADOS | Local → Dots | Entrega e0a8654 recibida. Bloquea la integración: verificación fallida admite éxito y hay ventana de publicación concurrente. |
+| A2.1 | CAMBIOS SOLICITADOS | Local → Dots | 727fc5d corrige publicación cuando falla verify y congela descarga/última APK; quedan preview, swap y cancelación del comando verify. |
+| A2.4-a | REVIEW, depende de A2.1 | Local → Dots | c8eb486: contratos de destinos, adaptador simulador; sin hardware ni WebADB |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
 Cualquier actualización del tablero hace fast-forward sobre coordinación. No tomar una tarea ajena sin reconciliar su claim y ramas.
