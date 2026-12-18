@@ -1,3 +1,4 @@
+import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-compartido.mjs";
 // El worker que hace correr apkc.wasm en la pestaña: da el fs con forma de Node que exige
 // Go (fs-fragmento.js, respaldado en OPFS), carga el binario y ejecuta un comando cada vez.
 //
@@ -36,6 +37,20 @@ let instanciasWasm = 0;
 let instanciasSesion = 0;
 let cerradaAProposito = null; // id de la sesión cerrada por la falsación, no por cambio de build
 let sesion = null;            // { id, go, corriendo, codigo }
+const puenteArchivos = crearPuenteArchivosInvitado({
+  sesionActiva: () => sesion,
+  ejecutarInterno: async (viva, args) => {
+    if (viva !== sesion) throw new Error("La sesión del archivo terminó.");
+    const silencioso = silenciarSalida;
+    silenciarSalida = true; // los bloques base64 nunca se vuelcan en el DOM
+    sistema.consola.volcar();
+    try {
+      return await usarSesion(viva.id, ["preview", "--sesion", viva.id, ...args]);
+    } finally {
+      silenciarSalida = silencioso;
+    }
+  },
+});
 let ordenes = [];             // órdenes nuevas para el bucle Go, una por invocación
 const finOrdenes = new Map(); // id de orden → { resuelve }; lo llena `ejecutar`, lo vacía `fin-orden`
 let siguienteOrden = 0;
@@ -290,6 +305,7 @@ async function usarSesion(id, argv) {
 // Cierre explícito: es el ÚNICO sitio que resuelve `_exitPromise` de la sesión. Devuelve si había
 // una sesión viva; `forzarNuevaInstancia` se apoya en él para falsar el contador.
 async function cerrarSesion({ forzar = false } = {}) {
+  puenteArchivos.retirar();
   const viva = sesion;
   if (!viva) return false;
   // La falsación cierra la sesión sin cambiar de build: se recuerda el id para NO reiniciar el
@@ -788,15 +804,33 @@ self.onmessage = async (evento) => {
         const bytes = new Uint8Array(m.datos), trozos = [];
         for (let i = 0; i < bytes.length; i += 8192)
           trozos.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+        puenteArchivos.retirar();
         sistema.consola.volcar();
         return usarSesion(sesion.id, ["preview", "--sesion", sesion.id,
           "--intercambiar-metodo-v1", m.paquete + ":" + m.firma, btoa(trozos.join(""))]);
       });
       return void postMessage({ id:m.id, tipo:"terminado", ...r });
     }
+    if (m.tipo === "share-leer" || m.tipo === "share-retirar") {
+      const tarea = m.tipo === "share-retirar" ? puenteArchivos.prepararRetiro(m)
+        : () => puenteArchivos.operar(m);
+      const r = await enCola(tarea);
+      const transferencia = r?.datos instanceof ArrayBuffer ? [r.datos] : [];
+      return void postMessage({ id:m.id, ...r }, transferencia);
+    }
     if (m.tipo === "ejecutar") {
+      if (ordenDeArchivoReservada(m.argv))
+        return void postMessage({ id:m.id, tipo:"error", error:"Usa la oferta de archivo del anfitrión." });
       const idSesion = argumentoDe(m.argv, "--sesion");
-      const r = await enCola(() => ejecutar(m.argv, m.env, idSesion, m.iconos));
+      const r = await enCola(async () => {
+        if (m.argv?.[0] === "preview" && (!idSesion ||
+            m.argv.some(v => typeof v === "string" &&
+              /^--?(?:recrear|recarga(?:-[a-z-]+)?|intercambiar(?:-[a-z0-9-]+)?)(?:=|$)/.test(v))))
+          puenteArchivos.retirar();
+        const respuesta = await ejecutar(m.argv, m.env, idSesion, m.iconos);
+        return idSesion && sesion?.id === idSesion
+          ? puenteArchivos.registrar(respuesta, sesion) : respuesta;
+      });
       // el resultado de la cola puede ser {ok:false,error}: eso es terminación con fallo, no
       // un fallo del hospedador; codigo=-1 lo deja claro para quien lea la consola
       const conCodigo = r && r.ok === false ? { ...r, codigo: -1 } : r;

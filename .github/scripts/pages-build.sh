@@ -73,6 +73,13 @@ if [ -n "$shared" ]; then
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"
   cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs} "$scratch/dist/"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
+  printf '%s  %s\n' \
+    ec7bff216229b33e1afccfc840abaf6f6f3661ace610dc0d2b93d79cd05941cf "$shared_dir/archivo-compartido.mjs" \
+    d88faf9c4319e5e723af2e9efc9dd08a24aabcbccb706bef2f17673d87f8d426 "$shared_dir/panel-archivo-compartido.mjs" | sha256sum -c -
+  for artefacto in archivo-compartido.mjs panel-archivo-compartido.mjs; do
+    cmp "$shared_dir/$artefacto" "$studio/$artefacto"
+    cmp "$shared_dir/$artefacto" "$scratch/dist/$artefacto"
+  done
   for componente in index vista-xml layout-editor xml-editor autocompletado-datos geometria; do
     ruta="android-diseno/$componente.mjs"
     cmp "$shared_dir/$ruta" "$studio/$ruta"

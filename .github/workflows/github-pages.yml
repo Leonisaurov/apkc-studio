@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 699835c95e23463b70aa4d6cb3674b475ee1d42f
+          ref: 8d9dd50537d9d67f4dc8f61b91ee46bd0334ccdd
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -112,6 +112,31 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROME="$(command -v google-chrome)" \
             node studio/.github/scripts/pages-frame-size.cjs "$RUNNER_TEMP/apkc-studio" \
             "$RUNNER_TEMP/studio-menu-fixtures/reload/original.apk"
+      - name: Verify Android file handoff needs consent on desktop and touch
+        run: |
+          set -euo pipefail
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          platform="$ANDROID_HOME/platforms/android-35"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$build_tools/aapt2" || ! -s "$platform/android.jar" || ! -s "$build_tools/lib/d8.jar" ]]; then
+            "$sdkmanager" "build-tools;35.0.0" "platforms;android-35"
+          fi
+          work="$(mktemp -d "$RUNNER_TEMP/studio-share-fixture.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            https://dl.google.com/dl/android/maven2/com/android/support/support-compat/28.0.0/support-compat-28.0.0.aar \
+            --output "$work/support.aar"
+          printf '%s  %s\n' e17e3b01dbea3f9ea1c86943292f903ca93d2231c6242e456e0b6a9c5817118a \
+            "$work/support.aar" | sha256sum -c -
+          unzip -p "$work/support.aar" classes.jar >"$work/file-provider.jar"
+          AAPT2="$build_tools/aapt2" ANDROID_JAR="$platform/android.jar" \
+            FILE_PROVIDER_JAR="$work/file-provider.jar" R8_JAR="$build_tools/lib/d8.jar" \
+            bash emulator-ui/laboratorio/pages/crea-fixture-share.sh "$work/fixture"
+          python3 -m venv "$work/browser"
+          "$work/browser/bin/python" -m pip install --disable-pip-version-check playwright==1.62.0
+          "$work/browser/bin/python" emulator-ui/laboratorio/pages/smoke-share-bridge.py \
+            "$RUNNER_TEMP/apkc-studio" "$work/fixture/share-fixture.apk" "$work/fixture/expected.txt" \
+            --chromium "$(command -v google-chrome)"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "${{ runner.temp }}/apkc-studio"

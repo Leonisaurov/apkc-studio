@@ -47,6 +47,16 @@ const hospedador = (() => {
   // el worker se crea al primer uso, no al cargar el fichero: la prueba de node exige estas
   // funciones puras (el resaltador) y no tiene Worker ni document
   let worker = null, próximo = 1, alSalir = null;
+  const observadoresBaja = new Set();
+  const bajaWorker = () => {
+    const anterior = worker;
+    worker = null;
+    if (!anterior) return;
+    try { anterior.terminate(); } catch { /* ya estaba muerto */ }
+    for (const fn of observadoresBaja) {
+      try { fn(); } catch (e) { falloSilencioso("baja del hospedador", e); }
+    }
+  };
   // id → { resuelve, temporizador, tipo }. El temporizador es el vigilante de ESA petición: un
   // worker mudo no puede dejar la página esperando para siempre (el velo de `conCarga` se retira
   // cuando la promesa se resuelve, aunque sea con error).
@@ -76,8 +86,7 @@ const hospedador = (() => {
         "guardado en el navegador.";
       roto = texto;
       for (const otro of [...pendientes.keys()]) resolverPendiente(otro, fallo(texto));
-      try { if (worker) worker.terminate(); } catch (e) { /* ya estaba muerto */ }
-      worker = null;
+      bajaWorker();
       puenteWisp.desactivar();
       raizPedida = null;
       // El vigilante ya terminó el worker: el siguiente comando debe crear otra instancia en vez
@@ -94,13 +103,14 @@ const hospedador = (() => {
     // El módulo del worker puede no cargar (un 404, un import roto, COOP/COEP ausente). El
     // navegador lo avisa aquí y sin esto la promesa de `pedir` no se resolvería: el velo se queda
     // encima y el comando parece colgado.
+    const titular = worker;
     const morir = (detalle) => {
+      if (worker !== titular) return;
       const texto = "el hospedador no arrancó (" + (detalle || "el worker no cargó") +
         "): recarga la página y vuelve a intentarlo.";
       roto = texto;
       for (const id of [...pendientes.keys()]) resolverPendiente(id, fallo(texto));
-      try { worker.terminate(); } catch (e) { /* ya estaba muerto */ }
-      worker = null;
+      bajaWorker();
       puenteWisp.desactivar();
       raizPedida = null;
     };
@@ -111,6 +121,7 @@ const hospedador = (() => {
     // un mensaje que no se puede deserializar también deja el worker inservible para esa petición
     worker.addEventListener("messageerror", () => morir("mensaje ilegible del worker"));
     worker.onmessage = (e) => {
+      if (worker !== titular) return;
       senalDeVida();
       if (e.data && e.data.tipo === "salida") {
         if (alSalir) {
@@ -194,8 +205,7 @@ const hospedador = (() => {
   // un error con nombre en vez de una promesa que nunca llega
   const detener = () => {
     if (!worker) { roto = null; return false; }
-    try { worker.terminate(); } catch (e) { /* ya estaba muerto */ }
-    worker = null;
+    bajaWorker();
     puenteWisp.desactivar();
     raizPedida = null;
     roto = null;
@@ -212,6 +222,23 @@ const hospedador = (() => {
     escribir: async (ruta, datos) => { await bajarRaiz(); return pedir({ tipo: "montar", ruta, datos }); },
     ejecutar: async (argv, env, iconos) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env, iconos }); },
     identidadWorker,
+    observarBajaWorker(fn) {
+      observadoresBaja.add(fn);
+      return () => observadoresBaja.delete(fn);
+    },
+    async ejecutarParaArchivoCompartido(argv, env, iconos) {
+      await bajarRaiz();
+      const titular = worker;
+      const respuesta = await pedir({tipo:"ejecutar", argv, env, iconos});
+      // No es un campo que pueda anunciar el guest o venir del mensaje.
+      return {respuesta, worker:worker === titular ? titular : null};
+    },
+    async pedirArchivoCompartido(titular, mensaje) {
+      if (!titular || titular !== worker) return fallo("La sesión Android terminó.");
+      if (!["share-leer", "share-retirar"].includes(mensaje?.tipo)) return fallo("Acción de archivo no disponible.");
+      const r = await pedir(mensaje);
+      return titular === worker ? r : fallo("La sesión Android cambió.");
+    },
     previewBuildPropio: (sha, token) => pedir({ tipo:"preview-build-propio", sha, token }),
     metodoExactoProyecto: (ficha, firma, datos) => pedir({ tipo:"metodo-exacto-proyecto",
       sesion:ficha.sesion, instancia:ficha.instancia, paquete:ficha.paquete,

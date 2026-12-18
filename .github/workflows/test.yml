@@ -19,6 +19,8 @@ jobs:
         run: node prueba.js
       - name: Ejecutar los temporizadores pendientes de Android sin alterar el foco
         run: node prueba-cronometro-bombeo.js
+      - name: Aislar ofertas de archivo por sesión y Worker
+        run: node prueba-archivo-compartido-studio.mjs
       - name: limpieza acotada de la prueba en navegador
         run: node --test prueba-limpieza-navegador.mjs
 

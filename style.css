@@ -4235,3 +4235,42 @@ html.modo-telefono #previa-flotante { display: none !important; }
   max-inline-size: min(30rem, 78vw);
 }
 .previa-busqueda-dex :is(input, select) { max-inline-size: 100%; min-inline-size: 0; }
+
+/* Oferta del anfitrión (no un diálogo de Android dentro del lienzo). */
+#studio-archivo-compartido [data-apkc-archivo-compartido] {
+  position: fixed;
+  inset-inline-end: max(.75rem, env(safe-area-inset-right));
+  inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+  z-index: 120;
+  inline-size: min(27rem, calc(100vw - 1.5rem));
+  max-block-size: 70vh;
+  overflow: auto;
+  padding: .75rem 1rem;
+  border: 1px solid var(--borde);
+  border-radius: .5rem;
+  background: var(--superficie);
+  color: var(--texto);
+  box-shadow: 0 .25rem 1.25rem #0007;
+  overflow-wrap: anywhere;
+}
+#studio-archivo-compartido [data-apkc-archivo-compartido][hidden] { display: none; }
+#studio-archivo-compartido p { margin: .25rem 0 .5rem; }
+
+/* El panel del navegador no forma parte de la barra Android que se oculta en móvil. */
+#studio-archivo-compartido [data-apkc-archivo-compartido] .previa-controles {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: .5rem;
+  overflow: visible;
+  position: static;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+#studio-archivo-compartido [data-apkc-archivo-compartido] .previa-control:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding: .35rem .65rem;
+}

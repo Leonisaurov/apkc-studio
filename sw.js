@@ -129,6 +129,7 @@ const SHELL = [
   "./android-diseno/index.mjs", "./android-diseno/vista-xml.mjs", "./android-diseno/layout-editor.mjs",
   "./android-diseno/xml-editor.mjs", "./android-diseno/autocompletado-datos.mjs", "./android-diseno/geometria.mjs",
   "./android-session.mjs", "./android-superficie.mjs", "./android-reproductor.mjs", "./campo-editable.js", "./android-transporte-studio.mjs", "./previa-compartida.mjs",
+  "./archivo-compartido.mjs", "./panel-archivo-compartido.mjs", "./archivo-compartido-studio.mjs",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",

@@ -33,6 +33,7 @@
 // `cajaRedimensionada`, `esRutaDeLayout`, `candidatosDeLayout`, `resumenEjecucion`,
 // `oyentesDeModelo` y `nodoEnPunto`. El modelo en vivo se prueba en `vista-xml.js`. La carpeta de
 // OPFS y el documento activo llegan por el objeto de dependencias: no importa `pestana.js`.
+import { crearPuenteArchivoStudio } from "./archivo-compartido-studio.mjs";
 import {
   pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados, medirEtiquetaDelLayout,
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
@@ -798,6 +799,9 @@ export function crearPreviaPanel({
   // negro y evita ejecutar; encender vuelve a pedir `apkc preview` sobre la copia estable.
   let apagado = leerClave(CLAVE_ENERGIA, "encendido") === "apagado";
   let pantalla = leerPantalla();
+  const puenteArchivo = crearPuenteArchivoStudio({
+    hospedador, sesion: () => idSesion, activo: () => !apagado,
+  });
   // El reloj lógico no avanza solo: esta pestaña lo bombea con `--avanzar` mientras el
   // intérprete reporte un Runnable pendiente (incluye TextWatcher con Handler.postDelayed). Es un temporizador SOLO de esta ruta viva: el comando `apkc preview`
   // y las pruebas de node siguen siendo deterministas porque nadie más lo enciende. La sesión, el
@@ -817,7 +821,7 @@ export function crearPreviaPanel({
       const turno = idSesion;
       await hospedador.cwd(carpeta);
       if (turno !== idSesion || apagado) return false;
-      const r = await hospedador.ejecutar(argv);
+      const r = await puenteArchivo.ejecutar(argv);
       if (turno !== idSesion || apagado) return false;
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
@@ -826,6 +830,7 @@ export function crearPreviaPanel({
         return false;
       }
       // es el MISMO modelo de la MISMA sesión: no reinicia `pulsos` ni el id al repintar
+      puenteArchivo.actualizar(modelo, r);
       modeloDeClics = modelo;
       pintarVistaPrevia(modelo);
       return true;
@@ -2008,7 +2013,7 @@ export function crearPreviaPanel({
     const { ruta, catalogo } = await rutaRomDePrevia(true);
     const argv = armar(ruta);
     if (catalogo) argv.splice(1, 0, "--iconos-locales", catalogo.nonce);
-    return hospedador.ejecutar(argv, undefined, catalogo);
+    return puenteArchivo.ejecutar(argv, undefined, catalogo);
   }
 
   function argvDelGuion(rom = "") {
@@ -2034,7 +2039,7 @@ export function crearPreviaPanel({
       // Solo el arranque lleva `--rom`: en una sesión viva el intérprete ya nació con ella.
       const r = (!sesionViva() || !guion.length)
         ? await ejecutarConInventario(argvDelGuion)
-        : await hospedador.ejecutar(argvDelGuion());
+        : await puenteArchivo.ejecutar(argvDelGuion());
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo || (validarModelo && !validarModelo(modelo, r))) {
@@ -2049,6 +2054,7 @@ export function crearPreviaPanel({
       // `pintarVistaPrevia` avisa por el evento; el panel se repinta con el modelo nuevo. La
       // identidad se guarda ANTES de avisar: el listener del evento ya puede reconocerlo como
       // «modelo de un clic» y no reiniciar `pulsos`, ni siquiera si el repintado llega más tarde.
+      puenteArchivo.actualizar(modelo, r);
       modeloDeClics = modelo;
       const pintado = pintarVistaPrevia(modelo);
       // el clic que arranca un Runnable pendiente enciende el pulso de pared; si la app no tiene
@@ -2108,6 +2114,7 @@ export function crearPreviaPanel({
         "espera a que termine.");
     }
     pulsando = true;
+    puenteArchivo.limpiar();
     // `ejecutaGuion` gestiona su propio `pulsando`; este `finally` solo suelta la reserva si el
     // swap se rechazó antes de llegar a ejecutar el guion.
     let ejecutando = false;
@@ -2204,6 +2211,7 @@ export function crearPreviaPanel({
     const esPropia = () => vigente() && sesionViva() && sesion === idSesion &&
       apkActual === "build/app.apk" && origenPrevia === "build";
     if (!esPropia() || pulsando || !apk || !apk.length) return null;
+    puenteArchivo.limpiar();
     const paquete = modeloActual().paquete;
     const recursosRuta = "build/.previa-recursos-" + crypto.randomUUID() + ".apk";
     const absoluta = carpeta + "/" + recursosRuta;
@@ -2246,6 +2254,7 @@ export function crearPreviaPanel({
   }
 
   async function aplicarMetodoExacto(ficha, firma, datos, vigente) {
+    puenteArchivo.limpiar();
     if (pulsando || !vigente() || !fichaMetodoExacto(ficha)) return { error:"La sesión propia ya no está disponible." };
     pulsando = true;
     try {
@@ -2842,10 +2851,11 @@ export function crearPreviaPanel({
     mensajeVistaPreviaRender("Avanzando el reloj " + delta + " ms…");
     try {
       await hospedador.cwd(carpeta);
-      const r = await hospedador.ejecutar(argvDeAvance(idSesion, delta));
+      const r = await puenteArchivo.ejecutar(argvDeAvance(idSesion, delta));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) return null;
+      puenteArchivo.actualizar(modelo, r);
       modeloDeClics = modelo;
       const pintado = pintarVistaPrevia(modelo);
       bombeoReloj.arrancar();
@@ -2925,6 +2935,7 @@ export function crearPreviaPanel({
   // Un modelo nuevo (compilación, apk soltada, reinicio) empieza otra ejecución: los clics y las
   // órdenes del menú anteriores dejan de valer y el desplegable se cierra.
   function reiniciarGuion(sesionNueva = false, motivo = "") {
+    puenteArchivo.limpiar();
     // una apk o un build nuevo cierra la máquina anterior: ningún golpe pendiente puede avanzar
     // el reloj de la sesión que se acaba de descartar
     bombeoReloj.detener();
@@ -3152,6 +3163,7 @@ export function crearPreviaPanel({
   // canvas y escriba el motivo en las dos líneas de estado. Sin esto, el fallo parecía una ejecución
   // correcta de otra apk.
   function fallarPreview(motivo) {
+    puenteArchivo.limpiar();
     mensajeVistaPrevia(motivo);
     mensajeEmulador(motivo);
   }
@@ -3266,6 +3278,7 @@ export function crearPreviaPanel({
   // La barra de carga y el cierre de una apertura, compartidos por el arrastre y por el launcher.
   // El resultado se apunta siempre después de pintar, porque `pintarLog` repinta la lista.
   function prepararApertura(nombre) {
+    puenteArchivo.limpiar();
     const token = empezarProgresoApk("Abriendo " + nombre + "…");
     mensajeEmulador("Abriendo " + nombre + "…");
     registrarSoltada("Abriendo " + nombre + "…", "aviso");
@@ -3483,6 +3496,7 @@ export function crearPreviaPanel({
 
   async function aplicarEnergia(encendido, persistir = true) {
     apagado = !encendido;
+    if (apagado) puenteArchivo.limpiar();
     if (persistir) guardarClave(CLAVE_ENERGIA, apagado ? "apagado" : "encendido");
     actualizarEnergiaBotones();
     if (apagado) {

@@ -11,6 +11,8 @@ BUILD = STUDIO / ".github/scripts/pages-build.sh"
 RUTAS = {
     "shared-emulator.mjs": "shared-emulator.mjs",
     "campo-editable.js": "campo-editable.js",
+    "archivo-compartido.mjs": "archivo-compartido.mjs",
+    "panel-archivo-compartido.mjs": "panel-archivo-compartido.mjs",
     "android-reproductor.mjs": "android-reproductor.mjs",
     "android-session.mjs": "android-session.mjs",
     "android-superficie.mjs": "android-superficie.mjs",
