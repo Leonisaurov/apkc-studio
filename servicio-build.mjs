@@ -2,6 +2,7 @@
 // Caracteriza el build actual (debug/release, --inc, v4) y prepara la extracción de
 // `compilarCon` sin cambiar el flujo visible. La contraseña del keystore no forma parte
 // de la instantánea ni de su identidad; solo llega a `argvDeSolicitud` en memoria.
+import { capturarSdkParaBuild, CATALOGO_SDK } from "./catalogo-sdk.mjs";
 export const TIPOS_BUILD = Object.freeze(["debug", "release"]);
 export const FASES_BUILD = Object.freeze([
   "preparando", "guardando", "compilando", "verificando", "publicando",
@@ -28,13 +29,35 @@ function textoOpcional(valor, campo) {
   return valor;
 }
 
-function normalizarSdk(valor) {
+function normalizarSdk(valor, proyecto) {
   if (!valor || typeof valor !== "object") throw new TypeError("sdk es obligatorio.");
   const api = String(valor.api ?? "").trim();
   if (!/^\d+$/.test(api)) throw new TypeError("sdk.api debe ser un número de API.");
   if (typeof valor.codename !== "string") throw new TypeError("sdk.codename debe ser texto.");
   const ruta = normalizarRutaAbsoluta(valor.ruta, "sdk.ruta");
-  return Object.freeze({ api, codename: valor.codename, ruta });
+  if (valor.seleccionSdk === undefined) {
+    return Object.freeze({ api, codename: valor.codename, ruta });
+  }
+  let seleccion;
+  try {
+    seleccion = capturarSdkParaBuild(valor.seleccionSdk, { catalogo: CATALOGO_SDK });
+  } catch (e) {
+    throw new TypeError("sdk.seleccionSdk inválida: " + (e && e.message ? e.message : e));
+  }
+  if (seleccion.compileSdk !== Number(api)) {
+    throw new TypeError("sdk.seleccionSdk.compileSdk debe coincidir con sdk.api.");
+  }
+  if (seleccion.proyectoId !== proyecto) {
+    throw new TypeError("sdk.seleccionSdk no pertenece a este proyecto.");
+  }
+  const descriptor = CATALOGO_SDK.porId(seleccion.descriptorId);
+  if (!descriptor) throw new TypeError("sdk.seleccionSdk.descriptor desconocido.");
+  let rutaLegacy = null;
+  try { rutaLegacy = CATALOGO_SDK.rutaLegacy(descriptor); } catch { rutaLegacy = null; }
+  if (ruta !== rutaLegacy && ruta !== seleccion.rutaCanonica) {
+    throw new TypeError("sdk.ruta no corresponde a la selección SDK.");
+  }
+  return Object.freeze({ api, codename: valor.codename, ruta, seleccionSdk: seleccion });
 }
 
 function normalizarKeystore(valor) {
@@ -158,12 +181,13 @@ function congelarSolicitud(entrada) {
   if (!TIPOS_BUILD.includes(entrada.tipo)) {
     throw new TypeError("tipo de build inválido: " + entrada.tipo);
   }
+  const proyecto = normalizarRutaAbsoluta(entrada.proyecto, "proyecto");
   const datos = {
     version: VERSION_SOLICITUD,
-    proyecto: normalizarRutaAbsoluta(entrada.proyecto, "proyecto"),
+    proyecto,
     revisionProyecto: textoOpcional(entrada.revisionProyecto, "revisionProyecto"),
     tipo: entrada.tipo,
-    sdk: normalizarSdk(entrada.sdk),
+    sdk: normalizarSdk(entrada.sdk, proyecto),
     keystore: normalizarKeystore(entrada.keystore),
     incremental: normalizarBooleano(entrada.incremental, "incremental", true),
     v4: normalizarBooleano(entrada.v4, "v4", true),
