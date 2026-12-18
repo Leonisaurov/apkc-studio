@@ -108,6 +108,20 @@ function validarRevisiones(revisiones) {
   }
 }
 
+// Serializa en el mismo ámbito cuando Web Locks no está disponible. Sin Web Locks no hay
+// exclusión entre pestañas distintas, pero al menos dos adaptadores del mismo ámbito no se pisan.
+const colasSinLocks = new Map();
+function conMutexEnProceso(nombre, tarea) {
+  const previa = colasSinLocks.get(nombre) || Promise.resolve();
+  const ejecucion = previa.then(() => tarea());
+  const cola = ejecucion.catch(() => {});
+  colasSinLocks.set(nombre, cola);
+  cola.finally(() => {
+    if (colasSinLocks.get(nombre) === cola) colasSinLocks.delete(nombre);
+  });
+  return ejecucion;
+}
+
 function crearBloqueosNavegador() {
   return Object.freeze({
     pedir(nombre, tarea) {
@@ -115,7 +129,7 @@ function crearBloqueosNavegador() {
       if (locks && typeof locks.request === "function") {
         return locks.request(nombre, { mode: "exclusive" }, tarea);
       }
-      return Promise.resolve().then(tarea);
+      return conMutexEnProceso(nombre, tarea);
     },
   });
 }
@@ -185,8 +199,9 @@ function bytesDeLectura(lectura, ruta) {
   if (lectura.tipo === "error") {
     throw new Error("No se pudo leer " + ruta + ": " + (lectura.error || "error de lectura"));
   }
-  if (!Object.prototype.hasOwnProperty.call(lectura, "bytes")) {
-    throw new Error("Respuesta de lectura inválida para " + ruta + ": sin bytes.");
+  if (lectura.tipo !== "contenido" ||
+      !Object.prototype.hasOwnProperty.call(lectura, "bytes")) {
+    throw new Error("Respuesta de lectura inválida para " + ruta + ": sin bytes de contenido.");
   }
   return lectura.bytes;
 }
@@ -203,8 +218,29 @@ function textoDeBytes(bytes, ruta) {
   } else {
     throw new Error("Los bytes leídos de " + ruta + " no son binarios.");
   }
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(vista); }
-  catch (e) { throw new Error("Los bytes leídos de " + ruta + " no son UTF-8 válido."); }
+  try {
+    // `ignoreBOM: true` conserva el U+FEFF inicial como carácter: el texto debe poder volver
+    // a codificarse byte a byte sin perderlo al guardar.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(vista);
+  } catch (e) {
+    throw new Error("Los bytes leídos de " + ruta + " no son UTF-8 válido.");
+  }
+}
+
+// Codifica el texto y exige que el viaje de ida y vuelta no cambie nada (sin pérdida de BOM ni
+// sustitución de surrogados sueltos). Si no se puede guardar sin pérdida, lanza antes de escribir.
+function bytesUtf8Exactos(texto) {
+  const bytes = new TextEncoder().encode(texto);
+  let textoDeVuelta;
+  try {
+    textoDeVuelta = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (e) {
+    throw new Error("El texto no se puede codificar como UTF-8 sin pérdida.");
+  }
+  if (textoDeVuelta !== texto) {
+    throw new Error("El texto contiene un surrogado suelto y no se puede guardar sin pérdida.");
+  }
+  return bytes;
 }
 
 function comprobarRespuestaEscritura(respuesta, ruta) {
@@ -217,6 +253,9 @@ function comprobarRespuestaEscritura(respuesta, ruta) {
   if (respuesta.ok === false) {
     throw new Error("No se pudo escribir " + ruta + ": " +
       (respuesta.motivo || respuesta.error || "escritura rechazada"));
+  }
+  if (respuesta.tipo !== "montado" && respuesta.ok !== true) {
+    throw new Error("Respuesta de escritura inválida para " + ruta + ".");
   }
 }
 
@@ -324,6 +363,9 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     if (!meta || typeof meta.revision !== "string" || typeof meta.revisionEsperada !== "string") {
       throw new Error("Metadatos de escritura inválidos para " + ruta + ".");
     }
+    // Se valida el viaje UTF-8 antes de tocar el disco: nada de escribir bytes ya sustituidos
+    // para descubrirlo en la verificación posterior.
+    const bytesNuevos = bytesUtf8Exactos(texto);
     let aviso = null;
     const resultado = await conBloqueoDocumento(ruta, async () => {
       await refrescarRuta(fs, ruta);
@@ -340,7 +382,7 @@ export function crearAdaptadorDocumentos(entrada = {}) {
           });
         }
       }
-      const respuesta = await fs.escribir(ruta, new TextEncoder().encode(texto));
+      const respuesta = await fs.escribir(ruta, bytesNuevos);
       comprobarRespuestaEscritura(respuesta, ruta);
       // La copia en memoria del worker no es prueba: se relee del disco lo recién escrito.
       await refrescarRuta(fs, ruta);

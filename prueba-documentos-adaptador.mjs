@@ -354,6 +354,10 @@ test("leerDocumento refresca, valida bytes/UTF-8, deriva revisión y falla cerra
       tipo: "contenido", ruta: RUTA, bytes: new Uint8Array([0xff, 0xfe]),
     });
     await assert.rejects(() => adaptador.leerDocumento(RUTA), /UTF-8/);
+    mundo.fs.alLeer = async () => ({
+      tipo: "otra-forma", ruta: RUTA, bytes: new Uint8Array([0x61]),
+    });
+    await assert.rejects(() => adaptador.leerDocumento(RUTA), /Respuesta de lectura inválida/);
     mundo.fs.alLeer = null;
 
     await assert.rejects(() => adaptador.leerDocumento("relativa"), TypeError);
@@ -714,6 +718,7 @@ test("verificación posterior falla cerrada y no actualiza revisión ni avisa", 
     ["respuesta error", (m) => { m.fs.respuestaEscritura = { tipo: "error", error: "cuota" }; }, /cuota/],
     ["respuesta ok false", (m) => { m.fs.respuestaEscritura = { ok: false, motivo: "lleno" }; }, /lleno/],
     ["respuesta inválida", (m) => { m.fs.respuestaEscritura = () => undefined; }, /Respuesta de escritura inválida/],
+    ["respuesta vacía", (m) => { m.fs.respuestaEscritura = {}; }, /Respuesta de escritura inválida/],
     ["refresco posterior falla", (m) => {
       m.fs.alEscribir = () => { m.fs.respuestaRefrescar = { tipo: "error", error: "disco" }; };
     }, /No se pudo refrescar/],
@@ -1003,6 +1008,124 @@ test("dos ventanas con ediciones concurrentes fusionan o marcan conflicto sin pe
   } finally {
     A.adaptador.desconectar();
     B.adaptador.desconectar();
+  }
+});
+
+test("BOM inicial y surrogados sueltos: viaje UTF-8 exacto y fallo sin escribir", async () => {
+  const mundo = crearMundo();
+  const A = crearVentana(mundo, "A");
+  try {
+    const conBom = "\uFEFFhola ñ 😀\n";
+    mundo.fs.ponerArchivo(RUTA, conBom);
+    const leido = await A.adaptador.leerDocumento(RUTA);
+    assert.equal(leido.texto, conBom, "el BOM inicial no se pierde al leer");
+    assert.equal(leido.texto.charCodeAt(0), 0xfeff);
+    A.adaptador.abrir({ ruta: RUTA, texto: leido.texto, revision: leido.revision });
+    A.adaptador.cambiarTexto(RUTA, conBom + "más\n");
+    const guardado = await A.adaptador.guardar(RUTA);
+    assert.equal(guardado.ok, true);
+    const bytes = mundo.archivos.get(RUTA);
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    const releido = await A.adaptador.leerDocumento(RUTA);
+    assert.equal(releido.texto, conBom + "más\n");
+    assert.equal(releido.revision, guardado.revision);
+
+    // Un surrogado suelto no se puede representar en UTF-8 sin sustituirlo: falla antes de
+    // escribir y no avisa ni registra revisión.
+    const escriturasAntes = mundo.escrituras.length;
+    const revisionesAntes = mundo.revisiones.guardados.length;
+    const avisosAntes = mundo.canalBus.mensajes.length;
+    A.adaptador.cambiarTexto(RUTA, "roto\uD800\n");
+    const roto = await A.adaptador.guardar(RUTA);
+    assert.equal(roto.ok, false);
+    assert.equal(roto.estado, "error");
+    assert.match(roto.motivo, /surrogado suelto/);
+    assert.equal(mundo.escrituras.length, escriturasAntes);
+    assert.equal(mundo.revisiones.guardados.length, revisionesAntes);
+    assert.equal(mundo.canalBus.mensajes.length, avisosAntes);
+    assert.equal(A.adaptador.estado(RUTA).sucio, true);
+    assert.equal(A.adaptador.estadoAutoguardado().estado, "error");
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo.archivos.get(RUTA)),
+      conBom + "más\n");
+  } finally {
+    A.adaptador.desconectar();
+  }
+});
+
+test("sin Web Locks, el fallback serializa en el mismo ámbito por ruta", async () => {
+  const descriptorNavegador = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      value: {}, configurable: true, writable: true,
+    });
+    const mundo = crearMundo();
+    mundo.fs.ponerArchivo(RUTA, "base\n");
+    let baseA = 0, baseB = 0;
+    const timersA = crearTemporizadores();
+    const timersB = crearTemporizadores();
+    const opciones = (ventanaId, timers, generar) => ({
+      proyectoId: PROYECTO, ventanaId,
+      fs: mundo.fs, revisiones: mundo.revisiones,
+      crearCanal: () => null,
+      programar: timers.programar, cancelar: timers.cancelar, debounceMs: 0,
+      generarRevision: generar,
+    });
+    const A = crearAdaptadorDocumentos(opciones("A", timersA, () => "a" + (++baseA)));
+    const B = crearAdaptadorDocumentos(opciones("B", timersB, () => "b" + (++baseB)));
+    try {
+      let soltar;
+      const bloqueo = new Promise((resuelve) => { soltar = resuelve; });
+      let avisarPrimera;
+      const primeraActiva = new Promise((resuelve) => { avisarPrimera = resuelve; });
+      let activas = 0, maxActivas = 0;
+      mundo.fs.alLeer = async (ruta) => {
+        if (ruta !== RUTA) return undefined;
+        activas += 1;
+        maxActivas = Math.max(maxActivas, activas);
+        if (activas === 1) {
+          avisarPrimera();
+          await bloqueo;
+        }
+        activas -= 1;
+        return undefined;
+      };
+      const leidoA = A.leerDocumento(RUTA);
+      await primeraActiva;
+      const leidoB = B.leerDocumento(RUTA);
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(maxActivas, 1,
+        "sin navigator.locks, dos adaptadores del mismo ámbito no leen a la vez la misma ruta");
+      soltar();
+      const [deA, deB] = await Promise.all([leidoA, leidoB]);
+      assert.equal(deA.texto, "base\n");
+      assert.equal(deB.texto, "base\n");
+      assert.equal(maxActivas, 1);
+      mundo.fs.alLeer = null;
+
+      // También se serializan las escrituras concurrentes de ambos adaptadores: una gana y la
+      // otra detecta el conflicto sin pisar la ganadora.
+      A.abrir({ ruta: RUTA, texto: deA.texto, revision: deA.revision });
+      B.abrir({ ruta: RUTA, texto: deB.texto, revision: deB.revision });
+      A.cambiarTexto(RUTA, "A\nbase\n");
+      B.cambiarTexto(RUTA, "base\nB\n");
+      const resultados = await Promise.all([A.guardar(RUTA), B.guardar(RUTA)]);
+      assert.equal(resultados.filter((r) => r.ok).length, 1);
+      const perdedor = resultados.find((r) => !r.ok);
+      assert.equal(perdedor.estado, "conflicto");
+      const textoFinal = new TextDecoder().decode(mundo.archivos.get(RUTA));
+      assert.ok(textoFinal === "A\nbase\n" || textoFinal === "base\nB\n");
+      assert.equal(mundo.escrituras.length, 1, "solo escribió la ventana ganadora");
+    } finally {
+      A.desconectar();
+      B.desconectar();
+    }
+  } finally {
+    if (descriptorNavegador) {
+      Object.defineProperty(globalThis, "navigator", descriptorNavegador);
+    } else {
+      delete globalThis.navigator;
+    }
   }
 });
 
