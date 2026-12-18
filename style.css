@@ -3484,6 +3484,10 @@ pre {
 
 /* ---- menú de apariencia en la barra de estado ----------------------------- */
 .menu-apariencia {
+  --apariencia-foco: var(--foco);
+  --apariencia-superficie: var(--superficie2);
+  --apariencia-borde: var(--borde2);
+  --apariencia-texto-secundario: var(--texto-medio);
   position: relative;
   margin: 0;
   border: 0;
@@ -3503,6 +3507,7 @@ pre {
 .menu-apariencia > summary::-webkit-details-marker { display: none; }
 .menu-apariencia > summary::before { display: none; }
 .menu-apariencia > summary:hover { color: var(--blanco); }
+.menu-apariencia > summary:focus-visible { outline: 2px solid var(--apariencia-foco); }
 .menu-apariencia-lista {
   position: absolute;
   right: 0;
@@ -3512,15 +3517,15 @@ pre {
   gap: 8px;
   min-width: 230px;
   padding: 10px;
-  border: 1px solid var(--borde2);
+  border: 1px solid var(--apariencia-borde);
   border-radius: 4px;
-  background: var(--superficie2);
+  background: var(--apariencia-superficie);
   box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
 }
 .menu-apariencia-lista label {
   display: grid;
   gap: 4px;
-  color: var(--texto-medio);
+  color: var(--apariencia-texto-secundario);
   font-size: 11px;
 }
 .menu-apariencia-lista select { width: 100%; }

@@ -93,15 +93,20 @@
       });
     }
 
-    // el menú de tema se cierra al elegir o al hacer clic fuera
+    // Mantener abierto al ajustar preferencias permite recorrer las opciones con el teclado.
     const menu = document.getElementById("menu-apariencia");
     if (menu) {
-      menu.addEventListener("change", () => { menu.open = false; });
+      const resumen = menu.querySelector(":scope > summary");
       document.addEventListener("pointerdown", (e) => {
         if (menu.open && !menu.contains(e.target)) menu.open = false;
       });
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") menu.open = false;
+      menu.addEventListener("keydown", (e) => {
+        if (!menu.open || e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+        // Solo maneja las teclas de este menú; otros diálogos conservan su Escape.
+        e.preventDefault();
+        e.stopPropagation();
+        menu.open = false;
+        resumen?.focus();
       });
     }
   });
