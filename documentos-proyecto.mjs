@@ -487,11 +487,12 @@ export function crearAlmacenDocumentos(entrada = {}) {
     if (doc.guardando) {
       if (doc.texto === doc.guardandoTexto) return doc.guardando;
       const previo = doc.guardando;
-      return previo.then(() => {
+      return previo.then((resultadoPrevio) => {
         if (doc.cerrado || docs.get(doc.ruta) !== doc) {
           return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
         }
         if (doc.texto === doc.guardado) {
+          if (resultadoPrevio && resultadoPrevio.ok === false) return resultadoPrevio;
           return Object.freeze({ ok: true, estado: "sin-cambios", revision: doc.revision });
         }
         return guardar(doc.ruta);
@@ -606,6 +607,12 @@ export function crearAlmacenDocumentos(entrada = {}) {
       return Object.freeze({
         ok: false, estado: "guardando", guardando: Object.freeze(guardando),
         motivo: "hay un guardado en curso",
+      });
+    }
+    if (estadoAuto.estado === "conflicto") {
+      return Object.freeze({
+        ok: false, estado: "conflicto", ruta: estadoAuto.ruta,
+        motivo: estadoAuto.motivo || "hay un conflicto pendiente",
       });
     }
     const sucios = rutas.filter((r) => {

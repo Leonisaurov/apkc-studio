@@ -645,6 +645,40 @@ test("cerrar se niega mientras hay un guardado en curso aunque el buffer esté l
   assert.equal(store.cerrar(ruta).ok, true);
 });
 
+test("la cadena de guardado y exportación no ocultan un conflicto previo", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  const base = "uno\ndos\ntres\n";
+  const local = "uno\nMIO\ntres\n";
+  const suyo = "uno\nSUYO\ntres\n";
+  remoto.setArchivo(ruta, "r1", base);
+  store.abrir({ ruta, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta, local);
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  remoto.setArchivo(ruta, "r2", suyo);
+  store.cambiarTexto(ruta, base);
+  assert.equal(store.estado(ruta).sucio, false);
+  const p2 = store.guardar(ruta);
+  soltar();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.ok, false);
+  assert.equal(r1.estado, "conflicto");
+  assert.equal(r2.ok, false);
+  assert.equal(r2.estado, "conflicto");
+  assert.equal(store.estadoAutoguardado().estado, "conflicto");
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, false);
+  assert.equal(exportado.estado, "conflicto");
+  assert.equal(remoto.archivos.get(ruta).texto, suyo);
+});
+
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
   const { store } = crearEntorno({ proyectoId: "proyecto:A" });
   assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);
