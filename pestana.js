@@ -29,6 +29,7 @@ import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK, crearSeleccionSdk,
   capturarSdkParaBuild, crearRegistroSeleccionesSdk, inventariarSdk } from "./catalogo-sdk.mjs";
+import { crearGestorSdk } from "./gestor-sdk.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -4133,6 +4134,20 @@ function sdkServidorCoincide(p) {
   return JAR_SDK.consultado && JAR_SDK.disponible && JAR_SDK.version === p.api && !!JAR_SDK.sha256;
 }
 
+async function usarJarDesdeArchivo(archivo, p = plataformaSdk) {
+  if (!archivo) {
+    nota(p.paquete ? "elige el android.jar o el .zip oficial primero" : "elige el JAR propio de APKC para API " + p.api);
+    return false;
+  }
+  return conCarga("Leyendo " + archivo.name + "…", async () => {
+    const datos = new Uint8Array(await archivo.arrayBuffer());
+    const jar = await jarDeSeleccion(datos);
+    const ficha = await guardarJarVerificado(jar, p);
+    nota("JAR de API " + ficha.api + " verificado · " + ficha.origen + " guardado en esta pestaña; no se subió");
+    return true;
+  });
+}
+
 async function usarJarElegido(p = plataformaSdk) {
   const entrada = document.getElementById("android-jar");
   if (!entrada.files.length) {
@@ -4852,6 +4867,285 @@ const { leerAjustes, guardarAjustes } = crearAjustes({
 
 // --- arranque ----------------------------------------------------------------------------
 let listo = false;
+// --- gestor SDK por API (A2.3-b) ---------------------------------------------------------
+// Consume el contrato puro `gestor-sdk.mjs` y el inventario real de OPFS. No escribe el
+// manifiesto ni la selección del build: mostrar estados, marcar consentimiento Google o importar
+// un JAR solo actualiza el inventario/selector de plataforma, nunca minSdk/targetSdk.
+let gestorSdkModelo = null;
+let gestorSdkInventario = null;
+let gestorSdkConsulta = 0;
+let gestorSdkFocoPrevio = null;
+let gestorSdkImportacion = null;
+let gestorSdkCargando = false;
+
+function etiquetaEstadoSdk(estado) {
+  return {
+    canonica: "Instalado (canónica)",
+    legacy: "Instalado (legacy)",
+    invalida: "Archivo inválido",
+    conflicto: "Conflicto de archivo",
+    ausente: "No instalado",
+  }[estado] || estado;
+}
+
+function mensajeGestorSdk(texto) {
+  const salida = document.getElementById("gestor-sdk-estado");
+  if (salida) salida.textContent = String(texto ?? "");
+}
+
+function archivosGestorSdkDesdeInventario(inventario) {
+  return (inventario?.entradas || []).map((entrada) => ({
+    ruta: entrada.ruta,
+    bytes: entrada.bytes,
+    sha256: entrada.sha256,
+  }));
+}
+
+function seleccionarApiDesdeGestor(api) {
+  const selector = document.getElementById("api-version");
+  if (!selector) return false;
+  const opcion = [...selector.options].find((o) => o.value === String(api) && !o.disabled);
+  if (!opcion) return false;
+  selector.value = String(api);
+  selector.dispatchEvent(new Event("change", { bubbles: true }));
+  return true;
+}
+
+function crearBotonImportarSdk(api, opcion, texto) {
+  const boton = document.createElement("button");
+  boton.type = "button";
+  boton.className = "gs-importar";
+  boton.dataset.api = String(api);
+  boton.dataset.proveedor = opcion.proveedor;
+  boton.textContent = texto;
+  boton.setAttribute("aria-label", texto + " para API " + api + " (" +
+    (opcion.proveedor === "google" ? "Google oficial" : "APKC propio") + ")");
+  boton.addEventListener("click", () => {
+    gestorSdkImportacion = {
+      api: Number(api), proveedor: opcion.proveedor, descriptorId: opcion.id,
+    };
+    const entrada = document.getElementById("gestor-sdk-archivo");
+    if (!entrada) return;
+    entrada.value = "";
+    entrada.click();
+  });
+  return boton;
+}
+
+function pintarGestorSdk() {
+  const lista = document.getElementById("gestor-sdk-lista");
+  if (!lista) return;
+  lista.replaceChildren();
+  if (gestorSdkCargando && !gestorSdkModelo) {
+    const cargando = document.createElement("p");
+    cargando.className = "nota";
+    cargando.textContent = "Leyendo los JAR reconocidos de esta pestaña…";
+    lista.append(cargando);
+    return;
+  }
+  if (!gestorSdkModelo) {
+    const vacio = document.createElement("p");
+    vacio.className = "nota";
+    vacio.textContent = "Sin inventario disponible todavía. Pulsa «Actualizar estados» para reintentar.";
+    lista.append(vacio);
+    return;
+  }
+  const consentimiento = !!document.getElementById("gestor-sdk-consentimiento-google")?.checked;
+  for (const fila of gestorSdkModelo.listarApi()) {
+    const seccion = document.createElement("section");
+    seccion.className = "gestor-sdk-api";
+    seccion.dataset.api = String(fila.api);
+    seccion.setAttribute("role", "group");
+    const tituloId = "gs-api-" + fila.api;
+    seccion.setAttribute("aria-labelledby", tituloId);
+    const titulo = document.createElement("h3");
+    titulo.id = tituloId;
+    titulo.textContent = "API " + fila.api + (fila.codename ? " · Android " + fila.codename : "") +
+      (fila.api === plataformaSdk.api ? " · elegida en el proyecto" : "");
+    seccion.append(titulo);
+    for (const opcion of fila.opciones) {
+      let plan;
+      try {
+        plan = gestorSdkModelo.planificarAccion({
+          api: fila.api, proveedor: opcion.proveedor, revision: opcion.revision,
+          consentimientoGoogle: consentimiento,
+        });
+      } catch (e) {
+        plan = { accion: "error", motivo: String((e && e.message) || e) };
+      }
+      const articulo = document.createElement("article");
+      articulo.className = "gestor-sdk-opcion";
+      articulo.dataset.proveedor = opcion.proveedor;
+      articulo.dataset.descriptor = opcion.id;
+      articulo.dataset.estado = opcion.estado;
+      articulo.dataset.accion = plan.accion;
+      const filaTitulo = document.createElement("div");
+      filaTitulo.className = "gestor-sdk-fila";
+      const proveedor = document.createElement("strong");
+      proveedor.textContent = opcion.proveedor === "google" ? "Google oficial" : "APKC propio";
+      const revision = document.createElement("span");
+      revision.className = "nota";
+      revision.textContent = "revisión " + opcion.revision;
+      const badge = document.createElement("span");
+      badge.className = "gestor-sdk-badge estado-" + opcion.estado;
+      badge.textContent = etiquetaEstadoSdk(opcion.estado);
+      filaTitulo.append(proveedor, revision, badge);
+      articulo.append(filaTitulo);
+
+      const cobertura = document.createElement("p");
+      cobertura.className = "nota gestor-sdk-cobertura";
+      cobertura.textContent = "Cobertura " + opcion.cobertura.estado + ": " + opcion.cobertura.nota;
+      articulo.append(cobertura);
+
+      const meta = document.createElement("p");
+      meta.className = "nota gestor-sdk-meta";
+      meta.textContent = "Licencia: " + opcion.licencia + " · Origen: " + opcion.origen +
+        " · Tamaño: " + opcion.bytes + " bytes · Fuente: " + opcion.fuente + " · SHA-256: ";
+      const huella = document.createElement("code");
+      huella.textContent = opcion.sha256;
+      meta.append(huella);
+      articulo.append(meta);
+
+      if (plan.motivo) {
+        const motivo = document.createElement("p");
+        motivo.className = "nota gestor-sdk-motivo";
+        motivo.textContent = plan.motivo;
+        articulo.append(motivo);
+      }
+
+      const acciones = document.createElement("div");
+      acciones.className = "gestor-sdk-acciones-opcion";
+      if (plan.accion === "reutilizar" || plan.accion === "migrar") {
+        const boton = document.createElement("button");
+        boton.type = "button";
+        boton.className = "gs-usar";
+        boton.dataset.api = String(fila.api);
+        boton.dataset.proveedor = opcion.proveedor;
+        boton.textContent = "Usar API " + fila.api + " en este proyecto";
+        boton.setAttribute("aria-label", boton.textContent + " (" + proveedor.textContent + ")");
+        boton.addEventListener("click", () => {
+          if (!seleccionarApiDesdeGestor(fila.api)) {
+            mensajeGestorSdk("La API " + fila.api + " no está disponible en el selector del proyecto.");
+            return;
+          }
+          mensajeGestorSdk("API " + fila.api + " seleccionada; minSdk y targetSdk del manifiesto no se modifican.");
+          pintarGestorSdk();
+        });
+        acciones.append(boton);
+      } else if (plan.accion === "descargar-oficial-e-importar") {
+        const enlace = document.createElement("a");
+        enlace.className = "boton-enlace gs-descargar";
+        enlace.href = plan.url;
+        enlace.target = "_blank";
+        enlace.rel = "noopener";
+        enlace.textContent = "Abrir paquete oficial de Google (ZIP)";
+        acciones.append(enlace);
+        acciones.append(crearBotonImportarSdk(fila.api, opcion, "Importar .jar o .zip de Google…"));
+      } else if (plan.accion === "importar-jar-propio") {
+        if (plan.guia) {
+          const guia = document.createElement("a");
+          guia.className = "boton-enlace gs-guia";
+          guia.href = plan.guia;
+          guia.target = "_blank";
+          guia.rel = "noopener";
+          guia.textContent = "Cómo generar el JAR propio";
+          acciones.append(guia);
+        }
+        acciones.append(crearBotonImportarSdk(fila.api, opcion, "Importar JAR propio…"));
+      }
+      if (acciones.childElementCount) articulo.append(acciones);
+      seccion.append(articulo);
+    }
+    lista.append(seccion);
+  }
+}
+
+async function actualizarGestorSdk({ anunciar = false } = {}) {
+  const serie = ++gestorSdkConsulta;
+  gestorSdkCargando = true;
+  mensajeGestorSdk("Leyendo inventario de /sdk…");
+  try {
+    const inventario = await inventariarSdkOpfs();
+    if (serie !== gestorSdkConsulta) return;
+    gestorSdkInventario = inventario;
+    gestorSdkModelo = crearGestorSdk({
+      archivos: archivosGestorSdkDesdeInventario(inventario),
+    });
+    gestorSdkCargando = false;
+    const total = gestorSdkModelo.listarApi().reduce((n, fila) => n + fila.opciones.length, 0);
+    const validos = gestorSdkModelo.inventario.validas.length;
+    mensajeGestorSdk((anunciar ? "Inventario actualizado" : "Inventario leído") +
+      ": " + validos + " JAR válidos entre " + total + " opciones por API/proveedor.");
+    pintarGestorSdk();
+  } catch (e) {
+    if (serie !== gestorSdkConsulta) return;
+    gestorSdkCargando = false;
+    gestorSdkModelo = null;
+    gestorSdkInventario = null;
+    mensajeGestorSdk("No se pudo leer el inventario SDK: " + String((e && e.message) || e));
+    pintarGestorSdk();
+  }
+}
+
+function restaurarFocoGestorSdk() {
+  let destino = gestorSdkFocoPrevio;
+  if (!destino || !destino.isConnected || destino.offsetParent === null) {
+    destino = document.getElementById("abrir-gestor-sdk") ||
+      document.getElementById("abrir-dialogo-sdk");
+  }
+  if (destino && typeof destino.focus === "function") destino.focus();
+}
+
+async function abrirGestorSdk() {
+  const dialogo = document.getElementById("gestor-sdk-dialogo");
+  if (!dialogo) return;
+  const anterior = document.getElementById("dialogo-sdk");
+  if (anterior?.open) {
+    if (typeof anterior.close === "function") anterior.close();
+    else anterior.hidden = true;
+  }
+  const activo = document.activeElement;
+  gestorSdkFocoPrevio = activo && activo.id && !activo.closest?.("#gestor-sdk-dialogo")
+    ? activo : null;
+  const acuse = document.getElementById("gestor-sdk-consentimiento-google");
+  if (acuse) acuse.checked = false;
+  gestorSdkModelo = null;
+  gestorSdkInventario = null;
+  gestorSdkCargando = true;
+  pintarGestorSdk();
+  mensajeGestorSdk("Leyendo inventario de /sdk…");
+  if (typeof dialogo.showModal === "function") dialogo.showModal();
+  else dialogo.hidden = false;
+  const titulo = document.getElementById("gestor-sdk-titulo");
+  if (titulo) titulo.focus();
+  await actualizarGestorSdk();
+}
+
+function cerrarGestorSdk() {
+  const dialogo = document.getElementById("gestor-sdk-dialogo");
+  if (!dialogo) return;
+  if (typeof dialogo.close === "function") dialogo.close();
+  else if (dialogo.hidden === false) { dialogo.hidden = true; restaurarFocoGestorSdk(); }
+}
+
+async function importarDesdeGestorSdk(archivo) {
+  const pendiente = gestorSdkImportacion;
+  if (!archivo || !pendiente) return;
+  const plataforma = PLATAFORMAS_SDK[String(pendiente.api)] || plataformaSdk;
+  mensajeGestorSdk("Leyendo " + archivo.name + "…");
+  try {
+    const ok = await usarJarDesdeArchivo(archivo, plataforma);
+    if (!ok) {
+      mensajeGestorSdk("No se importó el JAR.");
+      return;
+    }
+    mensajeGestorSdk("JAR importado y verificado por huella; el manifiesto no cambia.");
+    await actualizarGestorSdk();
+  } catch (e) {
+    mensajeGestorSdk("No se pudo importar el JAR: " + String((e && e.message) || e));
+  }
+}
+
 async function iniciarPestana() {
   try {
     montarModulosBasicos();
@@ -5049,6 +5343,23 @@ if (typeof document !== "undefined") {
       }
       reflejarAcuse();
     }
+
+    const gestorDialogo = document.getElementById("gestor-sdk-dialogo");
+    if (gestorDialogo) {
+      gestorDialogo.addEventListener("close", restaurarFocoGestorSdk);
+      const acuseGestor = document.getElementById("gestor-sdk-consentimiento-google");
+      if (acuseGestor) acuseGestor.addEventListener("change", () => pintarGestorSdk());
+      en("gestor-sdk-refrescar", () => actualizarGestorSdk({ anunciar: true }));
+      en("gestor-sdk-cerrar", cerrarGestorSdk);
+      const archivoGestor = document.getElementById("gestor-sdk-archivo");
+      if (archivoGestor) archivoGestor.addEventListener("change", () => {
+        const archivo = archivoGestor.files && archivoGestor.files[0];
+        archivoGestor.value = "";
+        Promise.resolve(importarDesdeGestorSdk(archivo)).catch(mostrarFallo);
+      });
+    }
+    en("abrir-gestor-sdk", abrirGestorSdk);
+    en("sdk-abrir-gestor", abrirGestorSdk);
 
     en("crear-clave-release", abrirDialogoClave);
     en("clave-cancelar", cerrarDialogoClave);

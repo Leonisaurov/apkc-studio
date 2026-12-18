@@ -1053,6 +1053,7 @@
                   <div class="panel-form">
                     <div class="acciones">
                       <button id="abrir-dialogo-sdk" class="primario" type="button">Obtener el android.jar</button>
+                      <button id="abrir-gestor-sdk" type="button">Gestor SDK por API</button>
                       <button id="traer-android-jar" type="button" hidden>Traer el del SDK local</button>
                     </div>
                     <p class="nota" id="estado-jar-sdk">mirando si el servidor tiene un SDK local…</p>
@@ -1616,10 +1617,31 @@
     href="https://github.com/Leonisaurov/apkc-web/blob/3e7bddd652a33191cdbca6ef12b3b8497116deec/tools/androidjar/README.md#api-27-a-33-compilación-local">Cómo generar el JAR propio</a></p>
   <div class="acciones">
     <button id="sdk-elegir-archivo" type="button">Ya tengo el .jar o el .zip</button>
+    <button id="sdk-abrir-gestor" type="button">Gestor SDK por API</button>
     <button id="sdk-usar-servidor" type="button" hidden>Usar el SDK local</button>
     <button id="sdk-cerrar" type="button">Cerrar</button>
   </div>
   <p class="nota">No se descarga nada automáticamente al abrir este diálogo.</p>
+</dialog>
+
+<dialog id="gestor-sdk-dialogo" class="dialogo-sdk gestor-sdk-dialogo" aria-labelledby="gestor-sdk-titulo">
+  <h2 id="gestor-sdk-titulo" tabindex="-1">Gestor SDK</h2>
+  <p class="nota">Estado de los JAR reconocidos por API, proveedor y revisión en esta pestaña.
+    El inventario se lee de OPFS al abrir; nada se descarga automáticamente y nada sale del navegador.</p>
+  <label class="dialogo-check gestor-sdk-acuse">
+    <input type="checkbox" id="gestor-sdk-consentimiento-google">
+    Entiendo que el SDK oficial es de Google y que sus términos se aceptan en su sitio; este acuse
+    solo habilita mostrar el enlace oficial y la importación validada.
+  </label>
+  <p class="nota" id="gestor-sdk-estado" role="status" aria-live="polite">Preparando el inventario…</p>
+  <div id="gestor-sdk-lista" class="gestor-sdk-lista"></div>
+  <input type="file" id="gestor-sdk-archivo" accept=".jar,.zip,application/java-archive,application/zip" hidden>
+  <div class="acciones gestor-sdk-acciones">
+    <button id="gestor-sdk-refrescar" type="button">Actualizar estados</button>
+    <button id="gestor-sdk-cerrar" type="button">Cerrar</button>
+  </div>
+  <p class="nota">No se promete descarga para el JAR propio de APKC: se importa un archivo con la
+    huella esperada o se sigue la guía real cuando existe.</p>
 </dialog>
 
 <dialog id="wisp-aviso" class="dialogo-sdk" aria-labelledby="wisp-aviso-titulo"
