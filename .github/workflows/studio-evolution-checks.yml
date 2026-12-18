@@ -66,6 +66,10 @@ jobs:
         run: node --test studio/prueba-migracion-proyectos.mjs
       - name: Check the SDK catalog contract
         run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs studio/prueba-seleccion-sdk-pestana.mjs studio/prueba-gestor-sdk.mjs studio/prueba-migracion-sdk-opfs.mjs
+      - name: Check the DocumentStore contract
+        run: node --test studio/prueba-documentos-proyecto.mjs
+      - name: Check the DocumentStore persistence adapter
+        run: node --test studio/prueba-documentos-adaptador.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
