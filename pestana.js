@@ -3562,8 +3562,11 @@ async function refrescarRutaSdkDesdeDisco(ruta, contexto) {
   catch (e) {
     throw new Error(contexto + ": " + String((e && e.message) || e));
   }
-  if (refresco?.tipo === "error") {
-    throw new Error(contexto + ": " + (refresco.error || "error de lectura"));
+  if (!refresco || refresco.tipo !== "refrescado") {
+    throw new Error(contexto + ": " +
+      ((refresco && refresco.error) ||
+        (refresco ? "respuesta de refresco inválida (" + String(refresco.tipo) + ")" :
+          "sin respuesta de refresco")));
   }
 }
 
@@ -3661,6 +3664,9 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
 
 async function verificarJarSdkParaCompilar(ruta, seleccion) {
   try {
+    // Invalidar el espejo del worker: otra pestaña pudo reemplazar el JAR en OPFS y una copia
+    // cacheada con los bytes viejos haría pasar la verificación.
+    await refrescarRutaSdkDesdeDisco(ruta, "No se pudo refrescar el android.jar antes de compilar");
     const lectura = await hospedador.leer(ruta);
     if (lectura?.tipo === "error") {
       return "no se pudo leer el android.jar para verificar: " + (lectura.error || "error de lectura");
