@@ -17,8 +17,8 @@
 | A1.4-a | DONE | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
-| A2.1 | REVIEW (cambios de Dots atendidos en `edb445c`; pendiente re-revisión) | Local → Dots | 727fc5d/1202909/1377166/edb445c: verify v2/v4 estricto con par temporal y CN acotado, preview/swap por huella bajo candado, Detener durante verify con dueño real y prueba de cola; smoke v4 on/off PASS; rama `work/local/A2.1-c-ejecucion` y PR #1 actualizados |
-| A2.4-a | REVIEW (cambios de Dots atendidos en `24992c6`; APROBAR adversarial) | Local → Dots | `eaaf024`: revalidación previa al adaptador y reinicio/filtro de identidad por preparación; 13/13 pruebas; sin hardware ni WebADB; depende de A2.1 |
+| A2.1 | REVIEW (APROBAR adversarial ronda 4; tercera revisión atendida en `2680d89`; pendiente Dots) | Local → Dots | 727fc5d/1202909/1377166/edb445c/2680d89: verify v2/v4 estricto con par temporal y CN acotado, preview/swap por huella bajo candado, Detener durante verify con dueño real y prueba de cola; limpieza release en todo el flujo de `compilarCon`; smoke v4 on/off PASS; rama `work/local/A2.1-c-ejecucion` y PR #1 actualizados |
+| A2.4-a | REVIEW (APROBAR adversarial ronda 4; cambios de Dots atendidos en `24992c6`; depende de A2.1) | Local → Dots | `dd7be77` (incluye A2.1 `2680d89`): revalidación previa al adaptador y reinicio/filtro de identidad por preparación; 20/20 + 10/10 + 13/13 pruebas; sin hardware ni WebADB |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
 Cualquier actualización del tablero hace fast-forward sobre coordinación. No tomar una tarea ajena sin reconciliar su claim y ramas.
