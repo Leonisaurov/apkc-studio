@@ -3,7 +3,7 @@
 // contadores del flujo original; el editor sigue siendo la única entrada del documento activo.
 export async function guardarDocumentosParaCompilar(adaptador) {
   const {
-    documentos, activa, estadoSucio, hayDocumentoActivo,
+    documentos, esActivo, estadoSucio, hayDocumentoActivo,
     guardarActivo, rutaDeManifiesto, pareceManifiesto, avisarManifiestoInvalido,
     nuevaRevision, conBloqueo, escribir, guardarRevision, publicar, nota, relativa,
     despuesDeGuardar = () => {},
@@ -16,7 +16,8 @@ export async function guardarDocumentosParaCompilar(adaptador) {
   }
   let guardados = 0;
   for (const doc of sucios) {
-    if (activa === doc.ruta) {
+    // Se relee en cada vuelta: la pestaña activa puede cambiar mientras `guardarActivo` espera.
+    if (esActivo(doc.ruta)) {
       // el documento activo vive en el textarea y `guardar` es su entrada única
       if (!await guardarActivo()) return -1;
       guardados += 1;

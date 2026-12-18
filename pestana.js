@@ -2527,7 +2527,7 @@ async function guardar() {
 async function guardarParaCompilar() {
   return guardarDocumentosParaCompilar({
     documentos: DOCUMENTOS.lista,
-    activa: DOCUMENTOS.activa,
+    esActivo: (ruta) => DOCUMENTOS.activa === ruta,
     estadoSucio: estadoPestana.sucio,
     hayDocumentoActivo: () => !!documentoActivo(),
     guardarActivo: guardar,

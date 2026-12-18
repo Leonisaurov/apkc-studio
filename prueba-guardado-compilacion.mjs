@@ -9,12 +9,18 @@ function crearAdaptador(opciones = {}) {
     notas: [], manifiestosInvalidos: [], despues: 0, manifiestosConsultados: [], revisionesLeidas: 0,
   };
   let enBloqueo = false;
+  let activa = opciones.activa ?? null;
+  const control = { setActiva: (ruta) => { activa = ruta; }, getActiva: () => activa };
   const adaptador = {
     documentos: opciones.documentos || [],
-    activa: opciones.activa ?? null,
+    esActivo: opciones.esActivo ?? ((ruta) => ruta === activa),
     estadoSucio: opciones.estadoSucio ?? false,
     hayDocumentoActivo: opciones.hayDocumentoActivo ?? (() => false),
-    guardarActivo: async () => { llamadas.guardarActivo += 1; return opciones.guardarActivo ?? true; },
+    guardarActivo: async () => {
+      llamadas.guardarActivo += 1;
+      if (typeof opciones.alGuardarActivo === "function") return opciones.alGuardarActivo(control);
+      return opciones.guardarActivo ?? true;
+    },
     rutaDeManifiesto: (ruta) => {
       llamadas.manifiestosConsultados.push(ruta);
       return /(^|\/)AndroidManifest\.xml$/.test(ruta);
@@ -43,7 +49,7 @@ function crearAdaptador(opciones = {}) {
     relativa: (ruta) => String(ruta).replace(/^\/proyecto\//, ""),
     despuesDeGuardar: () => { llamadas.despues += 1; },
   };
-  return { adaptador, llamadas, hayBloqueoActivo: () => enBloqueo };
+  return { adaptador, llamadas, control, hayBloqueoActivo: () => enBloqueo };
 }
 
 test("sin documentos sucios devuelve 0 sin efecto y solo guarda el buffer sin pestaña", async () => {
@@ -114,17 +120,51 @@ test("si el documento activo no se guarda devuelve -1 sin continuar", async () =
   assert.equal(llamadas.despues, 0);
 });
 
-test("un documento inactivo sin texto no se guarda como vacío", async () => {
-  const doc = { ruta: "/proyecto/sub/otro.xml", sucio: true, texto: null, base: "v", revision: "r0" };
-  const { adaptador, llamadas } = crearAdaptador({ documentos: [doc] });
-  assert.equal(await guardarDocumentosParaCompilar(adaptador), -1);
-  assert.deepEqual(llamadas.notas,
-    ["no se pudo guardar sub/otro.xml antes de compilar: el editor no tiene su texto"]);
+test("la pestaña activa se relee en cada vuelta si cambia durante guardarActivo", async () => {
+  const a = { ruta: "/proyecto/a.txt", sucio: true, texto: null };
+  const b = { ruta: "/proyecto/b.txt", sucio: true, texto: "viejo", base: "base", revision: "r0" };
+  let primera = true;
+  const { adaptador, llamadas } = crearAdaptador({
+    documentos: [a, b], activa: a.ruta,
+    alGuardarActivo: (control) => {
+      if (primera) { primera = false; control.setActiva(b.ruta); }
+      return true;
+    },
+  });
+  assert.equal(await guardarDocumentosParaCompilar(adaptador), 2);
+  assert.equal(llamadas.guardarActivo, 2, "b pasa a ser activo y se guarda por la entrada única");
   assert.equal(llamadas.escrituras.length, 0);
-  assert.equal(llamadas.revisionesLeidas, 0);
-  assert.equal(doc.sucio, true);
-  assert.equal(doc.texto, null);
-  assert.equal(llamadas.despues, 0);
+  assert.equal(llamadas.bloqueos, 0);
+  assert.equal(llamadas.publicados.length, 0);
+  assert.equal(b.sucio, true);
+  assert.equal(b.texto, "viejo");
+});
+
+test("los inactivos se guardan en el orden de la lista y el texto vacío es válido", async () => {
+  const primero = { ruta: "/proyecto/b.txt", sucio: true, texto: "B" };
+  const segundo = { ruta: "/proyecto/a.txt", sucio: true, texto: "" };
+  const { adaptador, llamadas } = crearAdaptador({ documentos: [primero, segundo] });
+  assert.equal(await guardarDocumentosParaCompilar(adaptador), 2);
+  assert.deepEqual(llamadas.escrituras.map((e) => e.texto), ["B", ""]);
+  assert.deepEqual(llamadas.publicados.map((m) => m.ruta), [primero.ruta, segundo.ruta]);
+  assert.equal(segundo.base, "");
+  assert.equal(segundo.sucio, false);
+  assert.equal(segundo.texto, null);
+});
+
+test("un documento inactivo sin texto no se guarda como vacío", async () => {
+  for (const texto of [null, undefined]) {
+    const doc = { ruta: "/proyecto/sub/otro.xml", sucio: true, texto, base: "v", revision: "r0" };
+    const { adaptador, llamadas } = crearAdaptador({ documentos: [doc] });
+    assert.equal(await guardarDocumentosParaCompilar(adaptador), -1);
+    assert.deepEqual(llamadas.notas,
+      ["no se pudo guardar sub/otro.xml antes de compilar: el editor no tiene su texto"]);
+    assert.equal(llamadas.escrituras.length, 0);
+    assert.equal(llamadas.revisionesLeidas, 0);
+    assert.equal(doc.sucio, true);
+    assert.equal(doc.texto, texto);
+    assert.equal(llamadas.despues, 0);
+  }
 });
 
 test("el veto de manifiesto se aplica antes de escribir", async () => {
@@ -175,6 +215,7 @@ test("pestana delega el guardado y el módulo está en shell, npm y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /import \{ guardarDocumentosParaCompilar \} from "\.\/guardado-compilacion\.mjs"/);
   assert.match(pestana, /return guardarDocumentosParaCompilar\(\{/);
+  assert.match(pestana, /esActivo: \(ruta\) => DOCUMENTOS\.activa === ruta,/);
   assert.match(pestana, /guardarActivo: guardar,/);
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
   const servidor = readFileSync(new URL("./servidor.js", import.meta.url), "utf8");
