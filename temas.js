@@ -16,6 +16,8 @@
     taller: "Taller artesanal",
     terminal: "Terminal moderno",
     "azul-refinado": "Azul refinado",
+    claro: "Claro",
+    sistema: "Sistema",
   };
   const TERM = {
     catppuccin: "Catppuccin Mocha",
@@ -40,10 +42,23 @@
     document.documentElement.style.setProperty("--ed-fuente", px + "px/1.5 var(--mono)");
   }
 
+  const esquemaSistema = window.matchMedia?.("(prefers-color-scheme: light)");
+  let preferenciaUI = leer(CLAVE_UI, UI, "apkc");
+
+  function aplicarUI(preferencia) {
+    document.documentElement.dataset.tema = preferencia === "sistema"
+      ? (esquemaSistema?.matches ? "claro" : "apkc") : preferencia;
+  }
+
+  const cambioSistema = () => {
+    if (preferenciaUI === "sistema") aplicarUI(preferenciaUI);
+  };
+  if (esquemaSistema?.addEventListener) esquemaSistema.addEventListener("change", cambioSistema);
+  else esquemaSistema?.addListener?.(cambioSistema);
+
   function aplicar() {
-    const ui = leer(CLAVE_UI, UI, "apkc");
     const term = leer(CLAVE_TERM, TERM, "catppuccin");
-    document.documentElement.dataset.tema = ui;
+    aplicarUI(preferenciaUI);
     document.documentElement.dataset.temaConsola = term;
     let iconos = false;
     try { iconos = localStorage.getItem(CLAVE_BOTONES) === "1"; } catch (e) { /* sin preferencia */ }
@@ -60,12 +75,13 @@
     if (!selUI || !selTerm) return;
     for (const [id, nombre] of Object.entries(UI)) selUI.add(new Option(nombre, id));
     for (const [id, nombre] of Object.entries(TERM)) selTerm.add(new Option(nombre, id));
-    selUI.value = document.documentElement.dataset.tema;
+    selUI.value = preferenciaUI;
     selTerm.value = document.documentElement.dataset.temaConsola;
 
     selUI.addEventListener("change", () => {
-      document.documentElement.dataset.tema = selUI.value;
-      try { localStorage.setItem(CLAVE_UI, selUI.value); } catch (e) { /* sin persistencia */ }
+      preferenciaUI = selUI.value;
+      aplicarUI(preferenciaUI);
+      try { localStorage.setItem(CLAVE_UI, preferenciaUI); } catch (e) { /* sin persistencia */ }
     });
     selTerm.addEventListener("change", () => {
       document.documentElement.dataset.temaConsola = selTerm.value;

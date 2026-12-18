@@ -48,6 +48,14 @@ html.apkc-aislando::after {
   --texto-tenue: #9d9d9d;
   --texto-fuerte: #e7e7e7;
   --blanco: #fff;
+  --texto-destacado: var(--blanco);
+  --sobre-acento: var(--blanco);
+  --titulo-fondo: #323233;
+  --riel-texto: #8a8a8a;
+  --arbol-texto: #c8c8c8;
+  --arbol-directorio: #d0d0d0;
+  --consola-texto: var(--texto-editor, var(--texto));
+  --consola-enlace: var(--acento, #89b4fa);
   --texto-boton: #fff;
   --borde-fondo: #1b1b1b;
   --superficie: #202020;
@@ -126,7 +134,7 @@ kbd {
   align-items: center;
   gap: 10px;
   padding: 0 10px;
-  background: #323233;
+  background: var(--titulo-fondo);
   border-bottom: 1px solid var(--superficie2);
   font-size: 12px;
   color: var(--tenue);
@@ -138,7 +146,7 @@ kbd {
 .barra-titulo .puntos i:nth-child(2) { background: #d7ba7d; }
 .barra-titulo .puntos i:last-child { background: #4ec26f; }
 .barra-titulo .titulo { flex: 1; text-align: center; color: var(--texto); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.barra-titulo .titulo b { font-weight: 600; color: var(--blanco); }
+.barra-titulo .titulo b { font-weight: 600; color: var(--texto-destacado); }
 .barra-titulo .titulo-derecha { flex: none; }
 .tenue { color: var(--tenue); font-weight: 400; }
 .espacio { flex: 1 1 auto; }
@@ -163,7 +171,7 @@ kbd {
   appearance: none;
   border: 0;
   background: transparent;
-  color: #8a8a8a;
+  color: var(--riel-texto);
   height: 48px;
   display: grid;
   place-items: center;
@@ -175,8 +183,8 @@ kbd {
 /* La etiqueta solo se muestra en la barra inferior del móvil; en el rail de escritorio
    los botones siguen siendo de solo icono y conservan su título y aria-label. */
 .movil-etiqueta { display: none; }
-.actividad button:hover { color: var(--blanco); }
-.actividad button.activo { color: var(--blanco); border-left-color: var(--blanco); }
+.actividad button:hover { color: var(--texto-destacado); }
+.actividad button.activo { color: var(--texto-destacado); border-left-color: var(--texto-destacado); }
 
 /* ---- explorador ----------------------------------------------------------- */
 
@@ -244,16 +252,16 @@ kbd {
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
-  color: #c8c8c8;
+  color: var(--arbol-texto);
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
 }
 .arbol-pestana a:hover { background: var(--hover); text-decoration: none; }
-.arbol-pestana a.dir { color: #d0d0d0; }
+.arbol-pestana a.dir { color: var(--arbol-directorio); }
 .arbol-pestana a.activo {
   background: var(--activo);
-  color: var(--blanco);
+  color: var(--texto-destacado);
   box-shadow: inset 2px 0 0 var(--acento);
 }
 .arbol-pestana a .nombre { overflow: hidden; text-overflow: ellipsis; }
@@ -274,7 +282,7 @@ kbd {
   opacity: .35;
   cursor: pointer;
 }
-.arbol-pestana a:hover .arbol-descargar { opacity: 1; color: var(--blanco); }
+.arbol-pestana a:hover .arbol-descargar { opacity: 1; color: var(--texto-destacado); }
 .arbol-pestana .vacio {
   padding: 12px;
   color: var(--texto-medio);
@@ -372,7 +380,7 @@ kbd {
   cursor: pointer;
   border-radius: 3px;
 }
-.icono-boton:hover { background: var(--boton); color: var(--blanco); }
+.icono-boton:hover { background: var(--boton); color: var(--texto-destacado); }
 .icono-boton svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---- pestañas y vistas ---------------------------------------------------- */
@@ -676,7 +684,7 @@ body[data-vista="vista"] #previa-flotante-alternar { display: none; }
   cursor: pointer;
   white-space: nowrap;
 }
-.previa-control:hover { background: var(--boton-hover); color: var(--blanco); }
+.previa-control:hover { background: var(--boton-hover); color: var(--texto-destacado); }
 .previa-control:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
 .previa-control svg {
   width: 14px;
@@ -687,7 +695,7 @@ body[data-vista="vista"] #previa-flotante-alternar { display: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.previa-control[aria-pressed="true"] { background: var(--acento); color: var(--blanco); }
+.previa-control[aria-pressed="true"] { background: var(--acento); color: var(--sobre-acento); }
 /* El selector de .dex pasa a «avanzado»: el modo cómodo se marca al compilar, no aquí. */
 .previa-controles details { display: inline-block; max-width: 100%; font-size: 11px; }
 .previa-controles details > summary { color: var(--texto-medio); cursor: pointer; }
@@ -853,7 +861,7 @@ body[data-vista="vista"] #previa-flotante-alternar { display: none; }
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .3);
 }
-.previa-inspector-abrir:hover { background: var(--boton-hover); color: var(--blanco); }
+.previa-inspector-abrir:hover { background: var(--boton-hover); color: var(--texto-destacado); }
 .previa-inspector-abrir[hidden] { display: none; }
 /* Pantalla completa: la superficie sale del reparto y cubre la ventana; el canvas se ajusta y las
    capas flotantes siguen donde estaban. No hay recarga ni otro comando. El selector lleva el id
@@ -1079,7 +1087,7 @@ html.modo-telefono #previa-render.pantalla-completa .previa-marco-lateral {
   stroke-width: 2;
 }
 .telefono-control:hover,
-.telefono-entrar:hover { background: var(--boton-hover); color: var(--blanco); }
+.telefono-entrar:hover { background: var(--boton-hover); color: var(--texto-destacado); }
 .telefono-control:focus-visible,
 .telefono-entrar:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
 
@@ -1179,7 +1187,7 @@ html:-webkit-full-screen {
 .tirador-oeste:hover,
 .tirador-oeste.arrastrando { background: var(--acento); }
 .tirador-oeste:hover::after,
-.tirador-oeste.arrastrando::after { background: var(--blanco); }
+.tirador-oeste.arrastrando::after { background: var(--texto-destacado); }
 .tirador-previa:focus-visible {
   outline: 2px solid var(--foco);
   outline-offset: -2px;
@@ -1222,10 +1230,10 @@ body.separando-previa[data-eje="suroeste"] { cursor: nesw-resize; }
   white-space: nowrap;
   cursor: pointer;
 }
-.previa-modo:hover { background: var(--boton-hover); color: var(--blanco); }
+.previa-modo:hover { background: var(--boton-hover); color: var(--texto-destacado); }
 .previa-modo.activo {
   background: var(--fondo);
-  color: var(--blanco);
+  color: var(--texto-destacado);
   box-shadow: inset 0 -2px 0 var(--acento);
 }
 .previa-modo:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
@@ -1243,7 +1251,7 @@ body.separando-previa[data-eje="suroeste"] { cursor: nesw-resize; }
 }
 .previa-modo-editar.activo {
   background: var(--acento);
-  color: var(--blanco);
+  color: var(--sobre-acento);
   box-shadow: none;
 }
 /* ---- modo editar: paleta y ficha ENCIMA del dibujo -------------------------
@@ -1321,7 +1329,7 @@ body.separando-previa[data-eje="suroeste"] { cursor: nesw-resize; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.previa-paleta-boton:hover:not(:disabled) { background: var(--boton-hover); color: var(--blanco); }
+.previa-paleta-boton:hover:not(:disabled) { background: var(--boton-hover); color: var(--texto-destacado); }
 .previa-paleta-boton:disabled { opacity: .5; cursor: not-allowed; }
 .previa-paleta-boton:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
 /* el elemento de la paleta se arrastra al dibujo: sin selección de texto y con cursor de agarre */
@@ -1336,7 +1344,7 @@ body.separando-previa[data-eje="suroeste"] { cursor: nesw-resize; }
 }
 .previa-accion { flex: 1 1 0; width: auto; }
 .previa-accion:disabled { opacity: .45; cursor: not-allowed; }
-.previa-accion.activa { background: var(--acento); color: var(--blanco); }
+.previa-accion.activa { background: var(--acento); color: var(--sobre-acento); }
 /* ↑ Padre: sube la selección al contenedor, como la barra de Android Studio */
 .previa-propiedades-padre {
   flex: 0 0 auto;
@@ -1397,7 +1405,7 @@ body.separando-previa[data-eje="suroeste"] { cursor: nesw-resize; }
   line-height: 1;
   cursor: pointer;
 }
-.previa-jerarquia-flecha:hover { background: var(--boton); color: var(--blanco); }
+.previa-jerarquia-flecha:hover { background: var(--boton); color: var(--texto-destacado); }
 .previa-jerarquia-hueco { flex: 0 0 16px; }
 .previa-jerarquia-nodo {
   flex: 1 1 auto;
@@ -1415,8 +1423,8 @@ body.separando-previa[data-eje="suroeste"] { cursor: nesw-resize; }
   padding: 2px 4px;
   cursor: pointer;
 }
-.previa-jerarquia-nodo:hover { background: var(--boton); color: var(--blanco); }
-.previa-jerarquia-nodo.activa { background: var(--acento); color: var(--blanco); }
+.previa-jerarquia-nodo:hover { background: var(--boton); color: var(--texto-destacado); }
+.previa-jerarquia-nodo.activa { background: var(--acento); color: var(--sobre-acento); }
 .previa-jerarquia-flecha:focus-visible,
 .previa-jerarquia-nodo:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
 /* el destino del arrastre: una línea del ancho del hermano o el hueco exacto del tipo en un marco.
@@ -1839,7 +1847,7 @@ body.arrastrando-paleta { cursor: grabbing; }
    marco del teléfono. Solo lee el modelo de `apkc preview`; no escribe OPFS ni el documento. */
 .previa-menu-opciones[aria-expanded="true"] {
   background: var(--acento);
-  color: var(--blanco);
+  color: var(--sobre-acento);
 }
 .previa-menu-lista {
   position: absolute;
@@ -1886,7 +1894,7 @@ body.arrastrando-paleta { cursor: grabbing; }
    decide, y el diálogo nunca se dibuja dentro del canvas. */
 .previa-permisos[aria-expanded="true"] {
   background: var(--acento);
-  color: var(--blanco);
+  color: var(--sobre-acento);
 }
 .previa-permisos-dialogo {
   position: fixed;
@@ -2024,7 +2032,7 @@ body.arrastrando-paleta { cursor: grabbing; }
 /* ---- contenido de Inicio -------------------------------------------------- */
 
 h1, h2, h3 { margin: 0; font-weight: 600; }
-h1 { font-size: 20px; color: var(--blanco); letter-spacing: -.01em; }
+h1 { font-size: 20px; color: var(--texto-destacado); letter-spacing: -.01em; }
 h2 { font-size: 15px; color: var(--texto-fuerte); display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; }
 h3 { font-size: 12px; letter-spacing: .07em; text-transform: uppercase; color: var(--texto-tenue); margin: 16px 0 6px; }
 p { margin: 8px 0; }
@@ -2249,7 +2257,7 @@ details > summary::before {
   transition: transform .12s;
 }
 details[open] > summary::before { transform: rotate(90deg); }
-details > summary:hover { color: var(--blanco); }
+details > summary:hover { color: var(--texto-destacado); }
 details > :not(summary) { margin-left: 12px; margin-right: 12px; }
 details details { margin-left: 0; margin-right: 0; }
 .badge-sdk {
@@ -2322,7 +2330,7 @@ pre {
 .editor-tab.activa {
   background: var(--fondo);
   border-top-color: var(--acento);
-  color: var(--blanco);
+  color: var(--texto-destacado);
 }
 .editor-tab.activa:hover { background: var(--fondo); }
 .editor-tab-nombre { overflow: hidden; text-overflow: ellipsis; }
@@ -2341,7 +2349,7 @@ pre {
 }
 .editor-tab:hover .editor-tab-cerrar,
 .editor-tab.activa .editor-tab-cerrar { opacity: 1; }
-.editor-tab-cerrar:hover { background: var(--boton-hover); color: var(--blanco); }
+.editor-tab-cerrar:hover { background: var(--boton-hover); color: var(--texto-destacado); }
 .editor-tab-icono {
   flex: none;
   width: 10px;
@@ -2478,7 +2486,7 @@ pre {
   text-decoration: none;
 }
 .menu-editor-lista button:hover,
-.menu-editor-lista a:hover { background: var(--activo); color: var(--blanco); }
+.menu-editor-lista a:hover { background: var(--activo); color: var(--texto-destacado); }
 .menu-editor-lista hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--borde2); }
 .menu-editor-lista .peligro { color: var(--peligro); }
 
@@ -2570,7 +2578,7 @@ pre {
   background: transparent;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  caret-color: var(--blanco);
+  caret-color: var(--texto-destacado);
   resize: none;
   min-height: 0;
   width: 100%;
@@ -2840,8 +2848,8 @@ pre {
   text-transform: uppercase;
   cursor: pointer;
 }
-.panel-tab:hover { color: var(--blanco); }
-.panel-tab.activo { color: var(--blanco); border-bottom-color: var(--acento); }
+.panel-tab:hover { color: var(--texto-destacado); }
+.panel-tab.activo { color: var(--texto-destacado); border-bottom-color: var(--acento); }
 .panel-tabs .nota { margin: 0 8px; }
 .panel-descargas {
   flex: none;
@@ -2942,7 +2950,7 @@ pre {
   border: 0;
   border-radius: 0;
   background: var(--consola);
-  color: var(--texto-editor, var(--texto));
+  color: var(--consola-texto);
   white-space: pre-wrap;
   height: 100%;
   max-height: none;
@@ -2961,7 +2969,7 @@ pre {
 }
 .consola a.salto:hover,
 .consola a.salto:focus-visible {
-  color: var(--acento, #89b4fa);
+  color: var(--consola-enlace);
   border-bottom-style: solid;
 }
 /* colores ANSI de la consola, con la paleta del terminal de VS Code */
@@ -3026,9 +3034,9 @@ pre {
   text-align: left;
   font-size: 12px;
 }
-.menu-archivo button:hover { background: var(--activo); color: var(--blanco); }
+.menu-archivo button:hover { background: var(--activo); color: var(--texto-destacado); }
 .menu-archivo button.peligro { color: var(--peligro); }
-.menu-archivo button.peligro:hover { background: var(--peligro-fondo); color: var(--blanco); }
+.menu-archivo button.peligro:hover { background: var(--peligro-fondo); color: var(--texto-destacado); }
 
 /* ---- pantalla de carga ---------------------------------------------------- */
 
@@ -3445,6 +3453,35 @@ pre {
   text-decoration-thickness: 1px; text-underline-offset: 5px;
 }
 
+/* Piel clara del host. Se mantienen el esquema nativo del huésped y el fondo
+   oscuro independiente de la terminal. */
+:root[data-tema="claro"] {
+  --fondo: #fbfaf7; --fondo2: #edf0eb; --actividad: #e2eae5;
+  --borde: #a8b2ab; --borde2: #7c8b81; --borde-fondo: #a0aca4;
+  --texto: #24342d; --tenue: #4b5f54; --brillo: #142c20;
+  --hover: #e0eae3; --activo: #d7e7dd; --acento: #08654e; --acento2: #075240;
+  --entrada: #fff; --ok: #186139; --aviso: #735600;
+  --texto-medio: #40584d; --texto-tenue: #4b6054; --texto-fuerte: #172e22;
+  --texto-destacado: var(--texto-fuerte); --sobre-acento: #fff; --texto-boton: var(--sobre-acento);
+  --foco-sobre-acento: #fff; --texto-sobre-acento-hover: #fff;
+  --titulo-fondo: #dfe8e2; --riel-texto: #425e50;
+  --arbol-texto: #263e32; --arbol-directorio: #345346;
+  --superficie: #fdfcf9; --superficie2: #eef3ef; --superficie3: #e5ede8;
+  --boton: #e2ebe5; --boton-hover: #d2e4d8; --acento-claro: #075a46;
+  --texto-editor: #1c3025; --peligro: #9e2b32; --peligro-fondo: #f5dce0;
+  --seleccion: #c8e6d5; --foco: #07694f; --numero-linea: #52695b;
+  --scroll-track: #ecefeb; --scroll-thumb: #81968a; --scroll-hover: #5c7869;
+  --sintaxis-palabra: #145d88; --sintaxis-anotacion: #785201; --sintaxis-numero: #51498e;
+  --sintaxis-cadena: #864320; --sintaxis-comentario: #41684d;
+  --sintaxis-etiqueta: #0a6752; --sintaxis-atributo: #61508b;
+  --consola-texto: #d4d4d4; --consola-enlace: #89b4fa;
+}
+/* El selector nativo del host sigue su piel sin propagar color-scheme a las
+   capas Android ni al campo de texto compartido con Emulator. */
+:root[data-tema="claro"] :is(.menu-apariencia, #crear, #deps, .dialogo-sdk:not(#dialogo-peticion-permisos)) {
+  color-scheme: light;
+}
+
 /* ---- temas de terminal (paleta ANSI de la consola) ------------------------ */
 :root[data-tema-consola="catppuccin"] {
   --consola: #1e1e2e;
@@ -3484,10 +3521,11 @@ pre {
 
 /* ---- menú de apariencia en la barra de estado ----------------------------- */
 .menu-apariencia {
-  --apariencia-foco: var(--foco);
+  --apariencia-foco: var(--foco-sobre-acento, var(--foco));
   --apariencia-superficie: var(--superficie2);
   --apariencia-borde: var(--borde2);
   --apariencia-texto-secundario: var(--texto-medio);
+  --apariencia-hover: var(--texto-sobre-acento-hover, var(--texto-destacado));
   position: relative;
   margin: 0;
   border: 0;
@@ -3506,7 +3544,7 @@ pre {
 }
 .menu-apariencia > summary::-webkit-details-marker { display: none; }
 .menu-apariencia > summary::before { display: none; }
-.menu-apariencia > summary:hover { color: var(--blanco); }
+.menu-apariencia > summary:hover { color: var(--apariencia-hover); }
 .menu-apariencia > summary:focus-visible { outline: 2px solid var(--apariencia-foco); }
 .menu-apariencia-lista {
   position: absolute;
@@ -3717,7 +3755,7 @@ pre {
   }
   html.pantallas-movil .actividad button.activo {
     border-left-color: transparent;
-    border-top-color: var(--blanco);
+    border-top-color: var(--texto-destacado);
   }
   html.pantallas-movil .movil-etiqueta {
     display: block;
@@ -4141,7 +4179,7 @@ pre {
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
   cursor: nwse-resize;
 }
-#previa-flotante-esquina:focus-visible { outline: 2px solid var(--blanco); outline-offset: -2px; }
+#previa-flotante-esquina:focus-visible { outline: 2px solid var(--texto-destacado); outline-offset: -2px; }
 #previa-flotante.minimizada {
   inline-size: auto;
   min-inline-size: 44px;

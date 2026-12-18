@@ -84,7 +84,9 @@ async function probar(browser, url) {
     assert.equal(await abierto(), false);
     assert.equal(await enfocado(externo), true, "clic fuera no devuelve el foco al summary");
     await pagina.reload();
-    await pagina.waitForFunction(() => document.querySelector("#tema-ui")?.options.length === 8);
+    await pagina.waitForFunction(() => document.querySelector("#tema-ui")?.options.length === 10);
+    assert.deepEqual(await ui.locator("option").evaluateAll(opciones => opciones.map(o => o.value)),
+      [...paletas, "claro", "sistema"]);
     assert.deepEqual(await temas(), ["azul-refinado", "dracula"]);
     assert.deepEqual([await ui.inputValue(), await terminal.inputValue()], ["azul-refinado", "dracula"]);
     assert.deepEqual(errores, []);
