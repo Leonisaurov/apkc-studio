@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as pestana from "./pestana.js";
-import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
+import {
+  CATALOGO_SDK, PLATAFORMAS_SDK, crearSeleccionSdk, capturarSdkParaBuild,
+} from "./catalogo-sdk.mjs";
 
 const manifiesto = (min, target, comentario = "") =>
   '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.x">' +
@@ -53,6 +55,8 @@ function montarEntorno() {
   let jarPresente = true;
   let jarMarca = "buena";
   let manifiestoActual = manifiesto(21, 34);
+  let refrescos = 0;
+  let errorRefresco = null;
   Object.defineProperty(globalThis, "crypto", {
     configurable: true, writable: true,
     value: { subtle: { digest: async (_algoritmo, bytes) => bytes?.marca === "otro"
@@ -81,13 +85,18 @@ function montarEntorno() {
   h.escucharSalida = () => {};
   h.cancelar = async () => true;
   h.arbol = async () => ({ nodos: [] });
-  h.refrescar = async () => ({ tipo: "refrescado" });
+  h.refrescar = async () => {
+    refrescos += 1;
+    return errorRefresco ? { tipo: "error", error: errorRefresco } : { tipo: "refrescado" };
+  };
   return {
-    descriptor, h, archivos, escrituras, p34: PLATAFORMAS_SDK["34"],
+    descriptor, h, archivos, escrituras, elements: elems, p34: PLATAFORMAS_SDK["34"],
     apiVersion: elems.get("api-version"),
     setManifiesto: (texto) => { manifiestoActual = texto; },
     setJarPresente: (v) => { jarPresente = v; },
     setJarMarca: (m) => { jarMarca = m; },
+    getRefrescos: () => refrescos,
+    setErrorRefresco: (mensaje) => { errorRefresco = mensaje; },
     setErrorMapa: (mensaje) => {
       if (mensaje === null) erroresMapa.delete("/sdk/seleccion-sdk.json");
       else erroresMapa.set("/sdk/seleccion-sdk.json", mensaje);
@@ -301,6 +310,48 @@ test("compilarCon no compila si el JAR cambió después de verificar dentro del 
     assert.equal(ejecuciones, 0, "no se invocó apkc con un JAR distinto al verificado");
     assert.equal(r?.tipo, "error");
     assert.match(String(r?.error), /cambió después de verificar/);
+    assert.equal(env.elements.get("ultimo-codigo").textContent, "no compilé");
+    assert.match(env.elements.get("estado-pestana").textContent, /la compilación falló/);
+  } finally {
+    env.restaurar();
+  }
+});
+
+test("leerSeleccionSdkProyecto distingue ausencia, proyecto ajeno, corrupción y error de lectura", async () => {
+  const env = montarEntorno();
+  const { archivos } = env;
+  try {
+    const seleccion = capturarSdkParaBuild(crearSeleccionSdk({
+      proyectoId: "/proyecto", descriptorId: "google-34", compileSdk: 34,
+      minSdk: 21, targetSdk: 34,
+    }));
+    assert.equal((await pestana.guardarSeleccionSdkProyecto(seleccion)).descriptorId, "google-34");
+    assert.ok(env.getRefrescos() > 0, "guardar refresca el espejo del worker antes de fusionar");
+    const leida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(leida.descriptorId, "google-34");
+    assert.equal(leida.minSdk, 21);
+    assert.equal(await pestana.leerSeleccionSdkProyecto("/otro-proyecto"), null);
+
+    env.setErrorMapa("EIO");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /No se pudo leer el mapa/);
+    env.setErrorMapa(null);
+
+    const escriturasAntes = env.escrituras.length;
+    env.setErrorRefresco("EIO-refresco");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"),
+      /No se pudo refrescar el mapa/);
+    await pestana.guardarSeleccionSdkProyecto(seleccion);
+    assert.equal(env.escrituras.length, escriturasAntes,
+      "si falla el refresco no se escribe el mapa");
+    env.setErrorRefresco(null);
+
+    archivos.set("/sdk/seleccion-sdk.json", "{corrupto");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /mapa de selecciones SDK inválido/);
+
+    archivos.set("/sdk/seleccion-sdk.json", JSON.stringify({
+      "/proyecto": { ...seleccion, proyectoId: "/otro-proyecto" },
+    }));
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /no pertenece al proyecto/);
   } finally {
     env.restaurar();
   }
