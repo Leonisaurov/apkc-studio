@@ -9,3 +9,9 @@ El propietario reabrió el desarrollo. La falta de un dispositivo de pruebas sol
 - Gates antes de conectar hardware: permisos denegados, dispositivo cambiado, dos sesiones, desconexión antes/durante, recibo tardío, memoria/limpieza, mismo digest desde Studio hasta el adaptador. Verificar procedencia, versión y licencia de la biblioteca y no usar CDN en runtime. Probar sin USB físico primero.
 - Gate físico posterior, consentido: APK de contador con marca visible, Chrome/Edge escritorio (Linux/Windows/macOS donde disponibles), conflicto de firma y desconexión; OTG Android con otro teléfono aparte. No afirmar esos resultados sin la prueba.
 - Wi-Fi tras USB: explorar el emparejamiento oficial de Android mediante ayudante local limitado al dispositivo/instalación autorizados, no un proxy ADB genérico. Sin dependencia para la primera entrega.
+
+## Pin y primer corte
+
+- Tango v2.6.4, commit cdc74fa6b14313ae38c3136f32cf5b0a153a20f0, licencia MIT. Versiones verificadas: @yume-chan/adb 2.6.4, adb-daemon-webusb 2.3.2 y android-bin 2.1.0. Evitar el almacén persistente adb-credential-web 2.1.0; conservar lock y avisos al materializar el bundle. Referencias: https://github.com/yume-chan/ya-webadb/releases/tag/v2.6.4 y https://tangoadb.dev/tango/daemon/credential-store/.
+- La instalación USB no equivale a lanzar una aplicación. Primera integración: acción separada y resultado «instalada», sin fingir estado de ejecución. El contrato actual de Local pide despliegue y lanzamiento; no cambiarlo a la fuerza. Exponer solo la sesión tipada de instalación; ninguna interfaz de shell o transporte genérico.
+- Las referencias remotas revisadas no muestran rama WebADB por nombre. Esto no descarta un checkout externo. Integrar mediante una fachada reemplazable y no iniciar un cliente alterno. A2.4-a necesita validar consentimiento justo antes de entrar al adaptador.
