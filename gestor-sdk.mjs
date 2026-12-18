@@ -29,15 +29,24 @@ function normalizarApi(valor, campo = "api") {
   throw new TypeError(campo + " debe ser un entero positivo.");
 }
 
-function enteroNoNegativo(valor, campo) {
-  if (!Number.isInteger(valor) || valor < 0) {
-    throw new TypeError(campo + " debe ser un entero no negativo.");
-  }
-  return valor;
-}
 
 function esObjetoPlano(valor) {
   return !!valor && typeof valor === "object" && !Array.isArray(valor);
+}
+
+// Copia los campos que `inventariarSdk` lee en el momento de crear el gestor: mutar después el
+// arreglo o sus objetos no puede hacer que el inventario y las acciones de una misma instancia
+// se contradigan.
+function instantaneaArchivos(archivos) {
+  return Object.freeze(archivos.map((entrada) => {
+    if (!entrada || typeof entrada !== "object") return entrada;
+    if (Array.isArray(entrada)) return Object.freeze([]);
+    return Object.freeze({
+      ruta: entrada.ruta,
+      bytes: entrada.bytes,
+      sha256: entrada.sha256,
+    });
+  }));
 }
 
 function congelarOpcion(descriptor, estado, preparacion) {
@@ -76,7 +85,8 @@ function planificarParaDescripcion({ catalogo, archivos, descriptor }) {
 export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) {
   exigirCatalogo(catalogo);
   if (!Array.isArray(archivos)) throw new TypeError("archivos debe ser una lista.");
-  const inventor = inventariarSdk({ archivos, catalogo });
+  const archivosFijos = instantaneaArchivos(archivos);
+  const inventor = inventariarSdk({ archivos: archivosFijos, catalogo });
 
   function estadoDescriptor(descriptorOrId) {
     const id = typeof descriptorOrId === "string" ? descriptorOrId : descriptorOrId?.id;
@@ -91,7 +101,7 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
       e.ruta === rutaCanonica || (rutaLegacy !== null && e.ruta === rutaLegacy));
     const canonica = inventor.canonicas.find((e) => e.descriptor.id === descriptor.id) || null;
     const legacy = inventor.legacy.find((e) => e.descriptor.id === descriptor.id) || null;
-    const preparacion = planificarParaDescripcion({ catalogo, archivos, descriptor });
+    const preparacion = planificarParaDescripcion({ catalogo, archivos: archivosFijos, descriptor });
     let estado = "ausente";
     let rutaInstalada = null;
     if (conflictos.length) {
@@ -220,8 +230,11 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
           : "El JAR verificado ya está en su ruta canónica.",
       });
     }
+    const reemplazarInvalido = estado.preparacion?.reemplazar === true;
     const sufijoInvalido = estado.estado === "invalida"
-      ? " Hay un archivo inválido en la ruta del JAR que no se usará; se reemplazará solo tras verificar una copia válida."
+      ? (reemplazarInvalido
+        ? " Hay un archivo inválido en la ruta canónica que no se usará; se reemplazará solo tras verificar una copia válida."
+        : " Hay un archivo inválido en la ruta legacy que no se usará; la copia válida se escribirá en la ruta canónica sin borrarlo.")
       : "";
     if (descriptor.proveedor === "google") {
       if (!consentimientoGoogle) {
@@ -232,7 +245,7 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
           requiereConsentimiento: true,
           consentimientoGoogle: false,
           importarCon: null,
-          reemplazarInvalido: estado.estado === "invalida",
+          reemplazarInvalido,
           enlaceTerminos: TERMINOS_GOOGLE,
           motivo: "Para usar el SDK oficial de Google debes aceptar sus términos en su sitio; " +
             "este acuse no sustituye esa aceptación." + sufijoInvalido,
@@ -247,7 +260,7 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
         importarCon: "android-jar",
         metodo: "enlace-externo-e-importacion",
         url: descriptor.fuente,
-        reemplazarInvalido: estado.estado === "invalida",
+        reemplazarInvalido,
         motivo: "Aceptados los términos en el sitio de Google: descarga el paquete oficial y " +
           "selecciona el .jar o .zip en Studio para verificar su huella." + sufijoInvalido,
       });
@@ -259,7 +272,7 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
       requiereConsentimiento: false,
       importarCon: "android-jar",
       guia: catalogo.plataforma(descriptor.api)?.guia || null,
-      reemplazarInvalido: estado.estado === "invalida",
+      reemplazarInvalido,
       motivo: "No hay descarga automática de este JAR propio; usa la guía real o importa un " +
         "archivo que coincida con el tamaño y SHA-256 esperados. Cobertura: " +
         descriptor.cobertura.estado + " — " + descriptor.cobertura.nota + "." + sufijoInvalido,
@@ -307,6 +320,15 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
           accion: Object.freeze({ tipo: "reseleccionar-sdk", mutaProyecto: false, cambiaTargetSdk: false }),
           motivo: "La selección SDK es de API " + capturada.compileSdk +
             " y no corresponde a compileSdk " + api + "; no se cambia automáticamente.",
+        });
+      }
+      if (capturada.minSdk !== minSdk || capturada.targetSdk !== targetSdk) {
+        return Object.freeze({
+          ...base, ok: false, listo: false, seleccion: capturada,
+          accion: Object.freeze({ tipo: "reseleccionar-sdk", mutaProyecto: false, cambiaTargetSdk: false }),
+          motivo: "La selección SDK se capturó con minSdk " + capturada.minSdk + " y targetSdk " +
+            capturada.targetSdk + ", y el proyecto pide minSdk " + minSdk + " y targetSdk " +
+            targetSdk + "; no se cambian automáticamente.",
         });
       }
       const descriptor = catalogo.porId(capturada.descriptorId);

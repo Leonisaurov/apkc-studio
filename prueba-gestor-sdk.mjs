@@ -178,6 +178,25 @@ test("APKC propio no inventa descargas: guía real e importación por archivo", 
   assert.equal(reparar.archivoInvalido, true);
   assert.equal(reparar.reemplazarInvalido, true);
   assert.match(reparar.motivo, /archivo inválido/);
+
+  // Un inválido solo en el alias legacy no se reemplaza: la copia válida va a la canónica.
+  const invalidoLegacy = crearGestorSdk({
+    archivos: [{
+      ruta: CATALOGO_SDK.rutaLegacy(g27),
+      bytes: g27.bytes,
+      sha256: "5".repeat(64),
+    }],
+  });
+  const estadoLegacy = invalidoLegacy.estadoDescriptor("google-27");
+  assert.equal(estadoLegacy.estado, "invalida");
+  assert.equal(estadoLegacy.preparacion.accion, "escribir");
+  assert.equal(estadoLegacy.preparacion.reemplazar, false);
+  const planLegacy = invalidoLegacy.planificarAccion({ api: 27, proveedor: "google" });
+  assert.equal(planLegacy.accion, "pedir-consentimiento-google");
+  assert.equal(planLegacy.reemplazarInvalido, false);
+  assert.equal(planLegacy.invalidas[0].ruta, CATALOGO_SDK.rutaLegacy(g27));
+  assert.match(planLegacy.motivo, /ruta legacy/);
+  assert.match(planLegacy.motivo, /sin borrarlo/);
 });
 
 test("con varias revisiones exige revisión explícita y no elige por azar", () => {
@@ -279,6 +298,19 @@ test("evaluarPreflight no muta ajustes y pide selección o acción honesta", () 
   assert.equal(apiDistinta.accion.tipo, "reseleccionar-sdk");
   assert.match(apiDistinta.motivo, /no corresponde a compileSdk 33/);
 
+  const selObsoleta = crearSeleccionSdk({
+    proyectoId: "/proyecto", descriptorId: "google-34",
+    compileSdk: 34, minSdk: 21, targetSdk: 30,
+  });
+  const conJarObsoleta = conJar.evaluarPreflight({
+    api: 34, minSdk: 21, targetSdk: 34, seleccion: selObsoleta,
+  });
+  assert.equal(conJarObsoleta.ok, false);
+  assert.equal(conJarObsoleta.listo, false);
+  assert.equal(conJarObsoleta.accion.tipo, "reseleccionar-sdk");
+  assert.match(conJarObsoleta.motivo, /targetSdk 30.*targetSdk 34/);
+  assert.equal(conJarObsoleta.cambiaTargetSdk, false);
+
   const manipulada = Object.freeze({ ...seleccion, sha256: "0".repeat(64) });
   const rota = gestor.evaluarPreflight({ api: 34, minSdk: 21, targetSdk: 34, seleccion: manipulada });
   assert.equal(rota.ok, false);
@@ -305,4 +337,24 @@ test("el gestor no muta entradas congeladas y devuelve resultados inmutables", (
   assert.equal(seleccion.compileSdk, 34);
   assert.throws(() => crearGestorSdk({ archivos: "no-lista" }), /archivos debe ser una lista/);
   assert.throws(() => crearGestorSdk({ catalogo: {} }), /catálogo SDK inválido/);
+});
+
+test("el gestor usa una instantánea de archivos y no cambia si el arreglo se muta después", () => {
+  const archivos = [archivo(g34, "canonica")];
+  const gestor = crearGestorSdk({ archivos });
+  archivos[0].sha256 = "0".repeat(64);
+  archivos.push(archivo(a33, "canonica"));
+  assert.equal(gestor.estadoDescriptor("google-34").estado, "canonica");
+  assert.equal(gestor.estadoDescriptor("google-34").preparacion.accion, "reutilizar");
+  assert.equal(gestor.planificarAccion({ api: 34, proveedor: "google" }).accion, "reutilizar");
+  assert.equal(gestor.estadoDescriptor("apkc-33").estado, "ausente");
+  assert.equal(gestor.inventario.canonicas.length, 1);
+
+  const vacio = [];
+  const gestorVacio = crearGestorSdk({ archivos: vacio });
+  vacio.push(archivo(g34, "canonica"));
+  assert.equal(gestorVacio.estadoDescriptor("google-34").estado, "ausente");
+  assert.equal(gestorVacio.planificarAccion({ api: 34, proveedor: "google" }).accion,
+    "pedir-consentimiento-google");
+  assert.equal(gestorVacio.inventario.canonicas.length, 0);
 });
