@@ -255,6 +255,76 @@ test("capturarSdkParaBuild congela la huella y rechaza selecciones manipuladas",
   assert.throws(() => capturarSdkParaBuild({ ...s, compileSdk: 33 }), /compileSdk/);
 });
 
+test("varias revisiones de una API conviven por huella y la legacy no migra a la revisión equivocada", () => {
+  const base = CATALOGO_SDK.porId("google-34");
+  const revB = {
+    ...base,
+    id: "google-34-r2",
+    revision: "platform-34-ext8_r01.zip",
+    bytes: base.bytes + 7,
+    sha256: "b".repeat(64),
+    fuente: "https://dl.google.com/android/repository/platform-34-ext8_r01.zip",
+    cobertura: { ...base.cobertura },
+    capacidades: { ...base.capacidades },
+  };
+  const multi = crearCatalogoSdk({ descriptores: [base, revB] });
+  const canonicaB = multi.rutaCanonica(multi.porId("google-34-r2"));
+  const archivosMulti = [
+    archivo(base, "/sdk/android.jar"),
+    archivo(revB, canonicaB),
+  ];
+  const inventario = inventariarSdk({ catalogo: multi, archivos: archivosMulti });
+  assert.equal(inventario.legacy.length, 1);
+  assert.equal(inventario.legacy[0].descriptor.id, "google-34");
+  assert.equal(inventario.canonicas.length, 1);
+  assert.equal(inventario.canonicas[0].descriptor.id, "google-34-r2");
+  assert.equal(inventario.validas.length, 2);
+
+  const planBase = planificarPreparacionSdk({
+    archivos: archivosMulti, descriptor: base, catalogo: multi,
+  });
+  assert.equal(planBase.accion, "migrar");
+  assert.equal(planBase.rutaOrigen, "/sdk/android.jar");
+  assert.equal(planBase.rutaCanonica, multi.rutaCanonica(multi.porId(base.id)));
+
+  const planRevB = planificarPreparacionSdk({
+    archivos: archivosMulti, descriptor: revB, catalogo: multi,
+  });
+  assert.equal(planRevB.accion, "reutilizar");
+  assert.equal(planRevB.rutaCanonica, canonicaB);
+
+  // Si sólo existe la legacy de la revisión base, la revisión B se escribe aparte; no se migra
+  // ni se reutiliza el archivo de otra revisión.
+  const soloLegacyBase = planificarPreparacionSdk({
+    archivos: [archivo(base, "/sdk/android.jar")], descriptor: revB, catalogo: multi,
+  });
+  assert.equal(soloLegacyBase.accion, "escribir");
+  assert.equal(soloLegacyBase.rutaOrigen, null);
+  assert.equal(soloLegacyBase.rutaCanonica, canonicaB);
+  assert.equal(soloLegacyBase.reemplazar, false);
+
+  // Una canónica B corrupta se marca para reemplazo, sin confundirla con la base.
+  const canonicaCorrupta = planificarPreparacionSdk({
+    archivos: [{ ruta: canonicaB, bytes: base.bytes, sha256: base.sha256 }],
+    descriptor: revB, catalogo: multi,
+  });
+  assert.equal(canonicaCorrupta.accion, "escribir");
+  assert.equal(canonicaCorrupta.reemplazar, true);
+  assert.equal(planificarPreparacionSdk({
+    archivos: [{ ruta: canonicaB, bytes: base.bytes, sha256: base.sha256 }],
+    descriptor: base, catalogo: multi,
+  }).accion, "escribir");
+
+  const seleccionB = crearSeleccionSdk({
+    proyectoId: "A", descriptorId: "google-34-r2", compileSdk: 34,
+    minSdk: 21, targetSdk: 34, catalogo: multi,
+  });
+  assert.equal(seleccionB.sha256, "b".repeat(64));
+  assert.equal(seleccionB.revision, "platform-34-ext8_r01.zip");
+  const capturadaB = capturarSdkParaBuild(seleccionB, { catalogo: multi });
+  assert.equal(capturadaB.rutaCanonica, canonicaB);
+});
+
 test("el registro guarda selecciones por proyecto, las aisla y captura la del build", () => {
   const registro = crearRegistroSeleccionesSdk();
   const a1 = crearSeleccionSdk({

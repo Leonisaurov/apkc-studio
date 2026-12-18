@@ -212,15 +212,18 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
   if (!Array.isArray(descriptoresEntrada)) throw new TypeError("descriptores debe ser una lista.");
   if (!plataformas || typeof plataformas !== "object") throw new TypeError("plataformas inválidas.");
   const porId = new Map();
-  const porApiProveedor = new Map();
+  const porRevision = new Map();
   const porHuella = new Map();
   const lista = [];
   for (const entrada of descriptoresEntrada) {
     validarDescriptor(entrada);
     if (porId.has(entrada.id)) throw new TypeError("Descriptor duplicado: " + entrada.id);
-    const claveApi = entrada.api + ":" + entrada.proveedor;
-    if (porApiProveedor.has(claveApi)) {
-      throw new TypeError("API " + entrada.api + " duplicada para " + entrada.proveedor + ".");
+    // Varias revisiones del mismo proveedor y API pueden coexistir si tienen revisión, id y
+    // huella distintas; la ruta canónica las separa por SHA-256. La ruta legacy sigue siendo
+    // un alias por API que se resuelve por huella en la migración.
+    const claveRevision = entrada.api + ":" + entrada.proveedor + ":" + entrada.revision;
+    if (porRevision.has(claveRevision)) {
+      throw new TypeError("Revisión duplicada para " + entrada.proveedor + " API " + entrada.api + ": " + entrada.revision + ".");
     }
     const claveHuella = entrada.bytes + ":" + entrada.sha256;
     if (porHuella.has(claveHuella)) {
@@ -229,7 +232,7 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     const copia = Object.isFrozen(entrada) && Object.isFrozen(entrada.cobertura) &&
       Object.isFrozen(entrada.capacidades) ? entrada : ficha(entrada);
     porId.set(copia.id, copia);
-    porApiProveedor.set(claveApi, copia);
+    porRevision.set(claveRevision, copia);
     porHuella.set(claveHuella, copia);
     lista.push(copia);
   }
@@ -271,9 +274,11 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
   function porApiDeCatalogo(api, proveedor) {
     const numero = normalizarApi(api);
     const entradas = numero === null ? Object.freeze([]) : (porApi.get(numero) || Object.freeze([]));
-    return proveedor === undefined
-      ? entradas
-      : (entradas.find((d) => d.proveedor === proveedor) || null);
+    if (proveedor === undefined) return entradas;
+    const delProveedor = entradas.filter((d) => d.proveedor === proveedor);
+    // Con una sola revisión del proveedor devuelve la ficha; si hay varias, el llamador debe
+    // elegir con `seleccionar({ api, proveedor, revision })` en vez de recibir una arbitraria.
+    return delProveedor.length === 1 ? delProveedor[0] : null;
   }
   function plataforma(api) {
     const numero = normalizarApi(api);

@@ -125,7 +125,7 @@ test("el catálogo rechaza fichas duplicadas, inconsistentes o incompletas", () 
   assert.throws(() => crearCatalogoSdk({ descriptores: [base, { ...base }] }), /duplicado/);
   assert.throws(() => crearCatalogoSdk({
     descriptores: [base, { ...base, id: "google-34-bis", sha256: "0".repeat(64) }],
-  }), /duplicada para google/);
+  }), /Revisión duplicada/);
   assert.throws(() => crearCatalogoSdk({
     descriptores: [base, {
       ...base, id: "apkc-34", proveedor: "apkc", tipo: "aosp",
@@ -212,6 +212,38 @@ test("seleccionar filtra por API, proveedor y revisión sin devolver una ficha a
   assert.equal(CATALOGO_SDK.porApi(34)[0].proveedor, "google");
   assert.equal(CATALOGO_SDK.porApi(99).length, 0);
   assert.equal(CATALOGO_SDK.porApi("0x22").length, 0);
+});
+
+test("admite varias revisiones del mismo proveedor y API con id, revisión y huella distintas", () => {
+  const base = CATALOGO_SDK.porId("google-34");
+  const revisionB = {
+    ...base,
+    id: "google-34-r2",
+    revision: "platform-34-ext8_r01.zip",
+    bytes: base.bytes + 7,
+    sha256: "b".repeat(64),
+    fuente: "https://dl.google.com/android/repository/platform-34-ext8_r01.zip",
+    cobertura: { ...base.cobertura },
+    capacidades: { ...base.capacidades },
+  };
+  const multi = crearCatalogoSdk({ descriptores: [base, revisionB] });
+  assert.equal(multi.porApi(34).length, 2);
+  assert.equal(multi.porApi(34, "google"), null,
+    "con dos revisiones del mismo proveedor no se elige una arbitrariamente");
+  assert.equal(multi.seleccionar({ api: 34, proveedor: "google", revision: base.revision }),
+    multi.porId(base.id));
+  assert.equal(multi.seleccionar({ api: 34, proveedor: "google", revision: revisionB.revision }),
+    multi.porId("google-34-r2"));
+  assert.notEqual(multi.rutaCanonica(multi.porId(base.id)),
+    multi.rutaCanonica(multi.porId("google-34-r2")));
+  assert.equal(multi.rutaLegacy(multi.porId(base.id)), "/sdk/android.jar");
+  assert.equal(multi.rutaLegacy(multi.porId("google-34-r2")), "/sdk/android.jar");
+  assert.throws(() => crearCatalogoSdk({
+    descriptores: [revisionB, { ...revisionB, id: "google-34-otra" }],
+  }), /Revisión duplicada/);
+  assert.throws(() => crearCatalogoSdk({
+    descriptores: [revisionB, { ...revisionB, id: "google-34-otra", revision: "otra-revision" }],
+  }), /Huella duplicada/);
 });
 
 test("las listas del catálogo son inmutables", () => {
