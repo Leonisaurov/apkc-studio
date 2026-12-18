@@ -3432,8 +3432,21 @@ async function guardarSeleccionSdkEnOpfs(seleccion) {
       // manipulada, y se relee el mapa destino antes de reemplazar solo la entrada del proyecto.
       const validada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
       let mapa = {};
+      let lectura;
+      try { lectura = await hospedador.leer(RUTA_SELECCION_SDK); }
+      catch (e) {
+        throw new Error("No se pudo leer el mapa de selecciones SDK: " + String((e && e.message) || e));
+      }
+      if (lectura?.tipo === "error") {
+        throw new Error("No se pudo leer el mapa de selecciones SDK: " +
+          (lectura.error || "error de lectura"));
+      }
       let texto = "";
-      try { texto = await hospedador.texto(RUTA_SELECCION_SDK); } catch { texto = ""; }
+      if (lectura?.bytes) {
+        const bytes = lectura.bytes instanceof Uint8Array ? lectura.bytes
+          : new TextEncoder().encode(String(lectura.bytes));
+        texto = new TextDecoder().decode(bytes);
+      }
       if (texto) {
         const datos = JSON.parse(texto);
         if (!datos || typeof datos !== "object" || Array.isArray(datos)) {
@@ -3485,6 +3498,39 @@ async function seleccionSdkParaCompilar(p) {
   try { rutaCanonica = CATALOGO_SDK.rutaCanonica(descriptor); } catch { rutaCanonica = null; }
   if (p.ruta !== rutaLegacy && p.ruta !== rutaCanonica) return null;
   return armarSeleccionSdkProyecto(descriptor, p);
+}
+
+// Verificación de los bytes efectivos del JAR justo antes de compilar, dentro del candado del
+// build: otra pestaña no puede sustituir el archivo entre la verificación y la compilación.
+async function guardarSeleccionSdkProyecto(seleccion) {
+  const capturada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
+  return guardarSeleccionSdkEnOpfs(capturada);
+}
+
+async function leerSeleccionSdkProyecto(proyectoId = PROYECTO) {
+  if (typeof proyectoId !== "string" || !proyectoId.trim()) {
+    throw new TypeError("proyectoId debe ser texto no vacío.");
+  }
+  const lectura = await hospedador.leer(RUTA_SELECCION_SDK);
+  if (lectura?.tipo === "error") {
+    throw new Error("No se pudo leer el mapa de selecciones SDK: " + (lectura.error || "error de lectura"));
+  }
+  if (!lectura?.bytes) return null;
+  const bytes = lectura.bytes instanceof Uint8Array ? lectura.bytes
+    : new TextEncoder().encode(String(lectura.bytes));
+  let datos;
+  try { datos = JSON.parse(new TextDecoder().decode(bytes)); }
+  catch (e) { throw new Error("mapa de selecciones SDK inválido"); }
+  if (!datos || typeof datos !== "object" || Array.isArray(datos)) {
+    throw new Error("mapa de selecciones SDK inválido");
+  }
+  const bruto = datos[proyectoId];
+  if (!bruto) return null;
+  const capturada = capturarSdkParaBuild(bruto, { catalogo: CATALOGO_SDK });
+  if (capturada.proyectoId !== proyectoId) {
+    throw new Error("La selección SDK guardada no pertenece al proyecto.");
+  }
+  return capturada;
 }
 
 async function huellaSha256Sdk(bytes) {
@@ -3583,6 +3629,23 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
     }
     return Object.freeze({ accion, descriptor: ficha, ruta: rutaCanonica, origen });
   });
+}
+
+async function verificarJarSdkParaCompilar(ruta, seleccion) {
+  try {
+    const lectura = await hospedador.leer(ruta);
+    if (lectura?.tipo === "error") {
+      return "no se pudo leer el android.jar para verificar: " + (lectura.error || "error de lectura");
+    }
+    if (!lectura?.bytes) return "el android.jar ya no está en " + ruta;
+    const sha = await huellaSha256Sdk(lectura.bytes);
+    if (lectura.bytes.length !== seleccion.bytes || sha !== seleccion.sha256) {
+      return "el android.jar cambió después de verificar; vuelve a seleccionarlo";
+    }
+    return null;
+  } catch (e) {
+    return "no se pudo verificar el android.jar: " + String((e && e.message) || e);
+  }
 }
 
 // Un keystore por flujo: el del build queda en OPFS (`/sdk/release.keystore`) y el de `sign` en
@@ -4531,6 +4594,19 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
           EJECUCION_BUILD_ACTIVA = ejecucion;
         }
         if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
+        if (seleccionSdk) {
+          const problema = await verificarJarSdkParaCompilar(p.ruta, seleccionSdk);
+          if (problema) {
+            if (ejecucion && ejecucion.puedeContinuar()) {
+              ejecucion.terminar({ codigo: 1, error: problema });
+            }
+            if (!opciones.metodoExacto) {
+              noCompile(problema);
+              nota("la compilación falló; el motivo está en la consola");
+            }
+            return { tipo: "error", error: problema, consola: "" };
+          }
+        }
         await hospedador.cwd(PROYECTO);
         if (opciones.metodoExacto) {
           const respuesta = await correr(argv, { build: tipo, recordar:false });
@@ -5176,7 +5252,8 @@ export {
   firmar, asegurarDebugKeystore, compilarCon, firmaPorDefectoDe, firmaDeHotswap,
   actualizarFirmaAutomatica, nuevoFichero,
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
-  seleccionSdkParaCompilar, fijarPlataformaVerificada,
+  seleccionSdkParaCompilar, fijarPlataformaVerificada, verificarJarSdkParaCompilar,
+  guardarSeleccionSdkProyecto, leerSeleccionSdkProyecto,
   inventariarSdkOpfs, prepararJarSdkEnOpfs,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
   conBloqueo, publicar, recibirRemoto, decirEstadoClave,

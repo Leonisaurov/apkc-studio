@@ -13,6 +13,10 @@ function montarEntorno() {
   const shaBytes = Uint8Array.from(descriptor.sha256.match(/../g).map((h) => parseInt(h, 16)));
   const elems = new Map([
     ["api-version", { value: "34" }],
+    ["v4-compilar", { checked: true }],
+    ["inc-compilar", { checked: true }],
+    ["ultimo-codigo", { textContent: "" }],
+    ["estado-pestana", { textContent: "" }],
     ["estado-jar", { textContent: "" }],
     ["detalle-sdk", { classList: { toggle() {} } }],
     ["sdk-badge", { hidden: true, textContent: "" }],
@@ -40,19 +44,28 @@ function montarEntorno() {
       return turno;
     } } },
   });
-  Object.defineProperty(globalThis, "crypto", {
-    configurable: true, writable: true,
-    value: { subtle: { digest: async () => shaBytes } },
-  });
   const h = pestana.hospedador;
   const metodos = ["cwd", "ejecutar", "bytes", "escribir", "limpiar", "escucharSalida", "cancelar", "leer", "texto", "arbol"];
   const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
   const archivos = new Map();
+  const erroresMapa = new Map();
   const escrituras = [];
   let jarPresente = true;
+  let jarMarca = "buena";
   let manifiestoActual = manifiesto(21, 34);
-  h.leer = async (ruta) => ruta === "/sdk/android.jar" && jarPresente
-    ? { bytes: { length: descriptor.bytes, marca: "buena" } } : {};
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true, writable: true,
+    value: { subtle: { digest: async (_algoritmo, bytes) => bytes?.marca === "otro"
+      ? new Uint8Array(32).fill(0) : shaBytes } },
+  });
+  h.leer = async (ruta) => {
+    if (ruta === "/sdk/android.jar") {
+      return jarPresente ? { bytes: { length: descriptor.bytes, marca: jarMarca } } : {};
+    }
+    if (erroresMapa.has(ruta)) return { tipo: "error", error: erroresMapa.get(ruta) };
+    if (archivos.has(ruta)) return { bytes: new TextEncoder().encode(archivos.get(ruta)) };
+    return { tipo: "contenido", bytes: null };
+  };
   h.texto = async (ruta) => ruta === "/proyecto/AndroidManifest.xml"
     ? manifiestoActual : (archivos.get(ruta) || "");
   h.escribir = async (ruta, datos) => {
@@ -73,6 +86,11 @@ function montarEntorno() {
     apiVersion: elems.get("api-version"),
     setManifiesto: (texto) => { manifiestoActual = texto; },
     setJarPresente: (v) => { jarPresente = v; },
+    setJarMarca: (m) => { jarMarca = m; },
+    setErrorMapa: (mensaje) => {
+      if (mensaje === null) erroresMapa.delete("/sdk/seleccion-sdk.json");
+      else erroresMapa.set("/sdk/seleccion-sdk.json", mensaje);
+    },
     restaurar() {
       for (const [m, fn] of Object.entries(originales)) h[m] = fn;
       if (descriptorDoc) Object.defineProperty(globalThis, "document", descriptorDoc);
@@ -222,5 +240,64 @@ test("una consulta vieja de decirEstadoJar no borra la marca verificada de otra 
     env.restaurar();
     if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
     else delete globalThis.crypto;
+  }
+});
+
+test("un error de lectura del mapa SDK no destruye la entrada de otro proyecto", async () => {
+  const env = montarEntorno();
+  const { archivos, escrituras, p34 } = env;
+  env.setManifiesto(manifiesto(25, 34));
+  try {
+    assert.equal(await pestana.decirEstadoJar(), true);
+    const escriturasAntes = escrituras.length;
+    const mapaPrevio = JSON.parse(archivos.get("/sdk/seleccion-sdk.json"));
+    mapaPrevio["/otro"] = { proyectoId: "/otro", descriptorId: "apkc-34" };
+    const textoPrevio = JSON.stringify(mapaPrevio);
+    archivos.set("/sdk/seleccion-sdk.json", textoPrevio);
+
+    env.setErrorMapa("EIO");
+    env.setManifiesto(manifiesto(26, 34));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(escrituras.length, escriturasAntes, "un error de lectura no escribe el mapa");
+    assert.equal(archivos.get("/sdk/seleccion-sdk.json"), textoPrevio,
+      "el error de lectura no pisa las entradas existentes");
+    const enMemoria = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(enMemoria.minSdk, 26);
+
+    env.setErrorMapa(null);
+    env.setManifiesto(manifiesto(27, 34));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    const despues = JSON.parse(archivos.get("/sdk/seleccion-sdk.json"));
+    assert.equal(despues["/otro"].descriptorId, "apkc-34",
+      "al reintentar se conserva la entrada de otro proyecto");
+    assert.equal(despues["/proyecto"].minSdk, 27);
+  } finally {
+    env.restaurar();
+  }
+});
+
+test("compilarCon no compila si el JAR cambió después de verificar dentro del candado", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  let ejecuciones = 0;
+  h.ejecutar = async () => { ejecuciones += 1; return { tipo: "terminado", codigo: 0, consola: "" }; };
+  h.cwd = async () => {};
+  try {
+    assert.equal(await pestana.decirEstadoJar(), true);
+    const seleccion = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion), null);
+    env.setJarMarca("otro");
+    assert.match(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion),
+      /cambió después de verificar/);
+
+    const r = await pestana.compilarCon(
+      { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" },
+      "debug", {}, p34,
+    );
+    assert.equal(ejecuciones, 0, "no se invocó apkc con un JAR distinto al verificado");
+    assert.equal(r?.tipo, "error");
+    assert.match(String(r?.error), /cambió después de verificar/);
+  } finally {
+    env.restaurar();
   }
 });
