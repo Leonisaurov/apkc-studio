@@ -14,4 +14,6 @@ Local atendió la segunda revisión de Dots en `1202909`/`1377166`/`edb445c` (ra
 
 WebUSB/WebADB reabierto por Martín. Alcance y pruebas del adaptador en [TANGO-USB.md](TANGO-USB.md). Dots trabaja fuera de los archivos de A2.4-a de Local. Reusar integración externa si aparece, sin cliente duplicado.
 
-Local reclama A2.2-a (catálogo SDK puro y migración legacy) en [claims/A2.2-a.md](claims/A2.2-a.md), rama `work/local/A2.2-a-catalogo-sdk` sobre `2680d89`. No toca Web, pins, UI ni `servidor.js`.
+A2.1 ya integrado en 9d2806d: se mantuvo la historia de Local y el panel de Studio, gates del paquete y APK firmada en Chromium. A2.4-a b4e3a48 integrado después de sus dos gates propios. En Tango, independiente, f56937c solo prueba el ciclo simulado.
+
+Local reclama A2.2-a (catálogo SDK puro y migración legacy) en [claims/A2.2-a.md](claims/A2.2-a.md), rama `work/local/A2.2-a-catalogo-sdk` sobre `b4e3a48` (integración con A2.1 y A2.4-a). No toca Web, pins, UI ni cambios funcionales de `servidor.js`/`sw.js`.
