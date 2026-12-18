@@ -817,6 +817,45 @@ test("un documento existente que desaparece de disco no se recrea sin crear:true
   }
 });
 
+test("creación explícita no pisa un archivo vacío aparecido antes de la primera lectura", async () => {
+  const mundo = crearMundo();
+  const A = crearVentana(mundo, "A");
+  try {
+    A.adaptador.abrir({ ruta: RUTA, texto: "", revision: "inicial", crear: true });
+    A.adaptador.cambiarTexto(RUTA, "MIO\n");
+    // Otra ventana crea un archivo vacío antes de que A lea el remoto al guardar: el almacén
+    // adopta esa revisión al coincidir con la base vacía, pero el adaptador no debe sobrescribir.
+    mundo.fs.ponerArchivo(RUTA, "");
+    const resultado = await A.adaptador.guardar(RUTA);
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.estado, "conflicto");
+    assert.equal(resultado.remoto.texto, "");
+    assert.match(resultado.remoto.revision, /^contenido#/);
+    assert.equal(mundo.escrituras.length, 0, "no escribe sobre el archivo de la otra ventana");
+    assert.equal(new TextDecoder().decode(mundo.archivos.get(RUTA)), "");
+    assert.equal(mundo.canalBus.mensajes.length, 0);
+    assert.equal(mundo.revisiones.guardados.length, 0);
+    assert.equal(A.adaptador.estadoAutoguardado(RUTA).estado, "conflicto");
+    assert.equal(A.adaptador.exportar().estado, "conflicto");
+
+    // Descartar adopta el archivo vacío ajeno y consume la autorización de creación: si luego
+    // desaparece, un guardado posterior no lo recrea.
+    const descartado = await A.adaptador.descartarConflicto(RUTA);
+    assert.equal(descartado.ok, true);
+    assert.equal(descartado.texto, "");
+    mundo.archivos.delete(RUTA);
+    A.adaptador.cambiarTexto(RUTA, "OTRA VEZ\n");
+    const trasDescartar = await A.adaptador.guardar(RUTA);
+    assert.equal(trasDescartar.ok, false);
+    assert.equal(trasDescartar.estado, "error");
+    assert.match(trasDescartar.motivo, /no existe y la creación no está autorizada/);
+    assert.equal(mundo.archivos.has(RUTA), false);
+    assert.equal(mundo.escrituras.length, 0);
+  } finally {
+    A.adaptador.desconectar();
+  }
+});
+
 test("creación explícita no pisa si otro archivo aparece entre lectura y escritura", async () => {
   const mundo = crearMundo();
   let base = 0;

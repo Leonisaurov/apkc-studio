@@ -386,8 +386,18 @@ export function crearAdaptadorDocumentos(entrada = {}) {
       } else {
         const textoActual = textoDeBytes(bytesActuales, ruta);
         const revisionActual = await revisionGuardada(ruta, textoActual);
-        if (revisionActual !== meta.revisionEsperada) {
+        if (creacionesAutorizadas.has(ruta)) {
+          // La autorización de creación exige ausencia bajo candado: si otra ventana creó el
+          // archivo (aunque sea vacío) antes de esta escritura, no se sobrescribe ni se adopta
+          // su revisión adelantada.
           creacionesAutorizadas.delete(ruta);
+          return Object.freeze({
+            ok: false, conflicto: true,
+            motivo: "la ruta remota apareció antes de crear el documento",
+            remoto: Object.freeze({ revision: revisionActual, texto: textoActual }),
+          });
+        }
+        if (revisionActual !== meta.revisionEsperada) {
           return Object.freeze({
             ok: false, conflicto: true,
             motivo: "la revisión remota cambió antes de escribir",
