@@ -55,6 +55,8 @@ function montarEntorno() {
   let jarPresente = true;
   let jarMarca = "buena";
   let manifiestoActual = manifiesto(21, 34);
+  let refrescos = 0;
+  let errorRefresco = null;
   Object.defineProperty(globalThis, "crypto", {
     configurable: true, writable: true,
     value: { subtle: { digest: async (_algoritmo, bytes) => bytes?.marca === "otro"
@@ -83,13 +85,18 @@ function montarEntorno() {
   h.escucharSalida = () => {};
   h.cancelar = async () => true;
   h.arbol = async () => ({ nodos: [] });
-  h.refrescar = async () => ({ tipo: "refrescado" });
+  h.refrescar = async () => {
+    refrescos += 1;
+    return errorRefresco ? { tipo: "error", error: errorRefresco } : { tipo: "refrescado" };
+  };
   return {
     descriptor, h, archivos, escrituras, elements: elems, p34: PLATAFORMAS_SDK["34"],
     apiVersion: elems.get("api-version"),
     setManifiesto: (texto) => { manifiestoActual = texto; },
     setJarPresente: (v) => { jarPresente = v; },
     setJarMarca: (m) => { jarMarca = m; },
+    getRefrescos: () => refrescos,
+    setErrorRefresco: (mensaje) => { errorRefresco = mensaje; },
     setErrorMapa: (mensaje) => {
       if (mensaje === null) erroresMapa.delete("/sdk/seleccion-sdk.json");
       else erroresMapa.set("/sdk/seleccion-sdk.json", mensaje);
@@ -319,6 +326,7 @@ test("leerSeleccionSdkProyecto distingue ausencia, proyecto ajeno, corrupción y
       minSdk: 21, targetSdk: 34,
     }));
     assert.equal((await pestana.guardarSeleccionSdkProyecto(seleccion)).descriptorId, "google-34");
+    assert.ok(env.getRefrescos() > 0, "guardar refresca el espejo del worker antes de fusionar");
     const leida = await pestana.leerSeleccionSdkProyecto("/proyecto");
     assert.equal(leida.descriptorId, "google-34");
     assert.equal(leida.minSdk, 21);
@@ -327,6 +335,15 @@ test("leerSeleccionSdkProyecto distingue ausencia, proyecto ajeno, corrupción y
     env.setErrorMapa("EIO");
     await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /No se pudo leer el mapa/);
     env.setErrorMapa(null);
+
+    const escriturasAntes = env.escrituras.length;
+    env.setErrorRefresco("EIO-refresco");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"),
+      /No se pudo refrescar el mapa/);
+    await pestana.guardarSeleccionSdkProyecto(seleccion);
+    assert.equal(env.escrituras.length, escriturasAntes,
+      "si falla el refresco no se escribe el mapa");
+    env.setErrorRefresco(null);
 
     archivos.set("/sdk/seleccion-sdk.json", "{corrupto");
     await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /mapa de selecciones SDK inválido/);
