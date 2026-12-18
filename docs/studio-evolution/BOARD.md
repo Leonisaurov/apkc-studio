@@ -22,7 +22,7 @@
 | A2.2-a | INTEGRADO | Local → Dots | d5e9c93: catálogo, gates y APK API35 comprobados |
 | A2.2-b | REVIEW CI | Local → Dots | 49fd73c: inventario puro con revisiones y migración (`9659d37`); APROBAR adversarial; OPFS aún separado |
 | A2.2-c | REVIEW (APROBAR adversarial; pendiente Dots) | Local → Dots | `d763c67`: captura `seleccionSdk` validada en `crearSolicitudBuild`, congelada en la instantánea e identidad; `argv` sin cambios; base `9659d37`; 4/4 + npm test verdes; sin UI/OPFS/Web/pins |
-| A2.2-d | IN_PROGRESS | Local → Dots | Conectar selección SDK verificada a OPFS (`/sdk/seleccion-sdk.json`) y pasarla en `compilarCon` como `sdk.seleccionSdk`; sin cambiar rutas legacy ni UI visible |
+| A2.2-d | REVIEW (APROBAR adversarial ronda 2 sin CONFIRMADO; pendiente Dots) | Local → Dots | `6c7d9d5`: selección SDK verificada persistida en `/sdk/seleccion-sdk.json` con reintento y fail-closed, rearmado en `compilarCon` con manifiesto efectivo y marca concurrente segura; base `0da70e7`; 2/2 + npm test y prueba-navegador verdes; sin UI visible/rutas legacy/Web/pins |
 | A2.4-a | DONE | Local → Dots | b4e3a48 integrado tras CI 50256677214 y 50256677222; contrato sin hardware |
 | A2.4-b-USB | IN_PROGRESS | Dots | a2510c8: adaptador tipado, 17 pruebas simuladas; falta cableado del transporte real y UI |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
