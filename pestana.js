@@ -4354,7 +4354,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // La rama `debug` no toca el campo, igual que antes.
   let ejecucion = null;
   let capturaBuild = null;
-  {
+  try {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename, ruta } = p;
     const casillaInc = document.getElementById("inc-compilar");
@@ -4501,12 +4501,12 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
         ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
       }
       throw e;
-    } finally {
-      if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
-      if (tipo !== "debug") {
-        const campoPass = document.getElementById(KEYSTORES.compilar.pass);
-        if (campoPass) campoPass.value = "";
-      }
+    }
+  } finally {
+    if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
+    if (tipo !== "debug") {
+      const campoPass = document.getElementById(KEYSTORES.compilar.pass);
+      if (campoPass) campoPass.value = "";
     }
   }
 }
