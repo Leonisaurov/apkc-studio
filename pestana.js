@@ -3391,6 +3391,7 @@ function apiNoVerificada(p) {
 const sdkAnteriorNoVerificado = new Set();
 let serieEstadoSdk = 0;
 let generacionSeleccionSdk = 0;
+let versionSeleccionConfirmada = 0;
 async function guardarJarVerificado(jar, p = plataformaSdk) {
   const ficha = await identificarJar(jar);
   if (ficha?.api !== p.api) {
@@ -3432,6 +3433,7 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
   const validar = typeof opciones.validar === "function" ? opciones.validar : null;
   const sigueVigente = () => !validar || validar();
   let persistida = false;
+  let escrituraCompletada = false;
   const resultadoVigente = (superada = false) => {
     const actual = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
     if (opciones && opciones.devolverEstado === true) {
@@ -3490,11 +3492,20 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
       const r = await hospedador.escribir(RUTA_SELECCION_SDK,
         new TextEncoder().encode(JSON.stringify(mapa)));
       if (r && r.tipo === "error") throw new Error(r.error);
-      if (!sigueVigente()) return;
+      // Punto de confirmación: la escritura ya se completó; aunque otra selección haya
+      // avanzado su generación mientras estaba en vuelo, no se informa como no guardada ni se
+      // revierte el registro. La confirmación de estado se hace bajo el mismo candado.
+      escrituraCompletada = true;
       persistida = true;
+      if (typeof opciones.alConfirmar === "function") {
+        try { opciones.alConfirmar(validada); }
+        catch (e) { falloSilencioso("confirmar la selección SDK", e); }
+      }
     });
   } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
-  if (!sigueVigente()) restaurarRegistro();
+  if (!persistida && (!escrituraCompletada || opciones.restaurarRegistroAlFallar === true)) {
+    if (!sigueVigente() || opciones.restaurarRegistroAlFallar === true) restaurarRegistro();
+  }
   return resultadoVigente(!persistida && !sigueVigente());
 }
 
@@ -3708,10 +3719,24 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
         motivo: "La API " + descriptor.api + " no está disponible en el selector del proyecto.",
       });
     }
-    selector.value = String(descriptor.api);
   }
+  const estadoPrevio = Object.freeze({
+    plataforma: plataformaSdk,
+    jar: jarVerificadoActual,
+    rutaJar: RUTA_JAR,
+    versionConfirmada: versionSeleccionConfirmada,
+    selector: selector ? selector.value : null,
+  });
+  if (selector) selector.value = String(descriptor.api);
   fijarPlataformaVerificada({}, { silencioso: true });
   if (!plataformaSdk || plataformaSdk.api !== descriptor.api) {
+    if (selector && estadoPrevio.selector !== null) selector.value = estadoPrevio.selector;
+    if (estadoPrevio.plataforma) {
+      fijarPlataformaVerificada({}, { silencioso: true });
+      plataformaSdk = estadoPrevio.plataforma;
+    }
+    jarVerificadoActual = estadoPrevio.jar;
+    RUTA_JAR = estadoPrevio.rutaJar;
     return Object.freeze({ ok: false, motivo: "La plataforma elegida no es la del descriptor." });
   }
   const generacion = ++generacionSeleccionSdk;
@@ -3721,50 +3746,61 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
   const superada = () => Object.freeze({
     ok: false, motivo: "Otra selección de SDK más reciente reemplazó a esta solicitud.",
   });
+  const restaurarPrevio = () => {
+    // Si otra selección válida se confirmó mientras esta intentaba, no se revierte su estado.
+    if (versionSeleccionConfirmada !== estadoPrevio.versionConfirmada) return;
+    if (selector && estadoPrevio.selector !== null) selector.value = estadoPrevio.selector;
+    if (estadoPrevio.plataforma && plataformaSdk !== estadoPrevio.plataforma) {
+      fijarPlataformaVerificada({}, { silencioso: true });
+      if (plataformaSdk !== estadoPrevio.plataforma) plataformaSdk = estadoPrevio.plataforma;
+    }
+    jarVerificadoActual = estadoPrevio.jar;
+    RUTA_JAR = estadoPrevio.rutaJar;
+  };
+  const fallar = (motivo) => {
+    if (!sigueVigente()) return superada();
+    restaurarPrevio();
+    return Object.freeze({ ok: false, motivo });
+  };
   const encontrado = await resolverJarInstaladoDeDescriptor(descriptor);
   if (!sigueVigente()) return superada();
   if (!encontrado) {
-    jarVerificadoActual = null;
-    RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
-    sdkAnteriorNoVerificado.add(descriptor.api);
-    return Object.freeze({
-      ok: false,
-      motivo: "No hay un JAR verificado de " + descriptor.id +
-        " en su ruta canónica ni en el alias legacy.",
-    });
+    return fallar("No hay un JAR verificado de " + descriptor.id +
+      " en su ruta canónica ni en el alias legacy.");
   }
-  const armado = await armarSeleccionSdkProyecto(descriptor, plataformaSdk,
-    { devolverEstado: true, validar: sigueVigente });
+  const confirmar = () => {
+    if (plataformaSdk !== plataformaElegida) {
+      if (selector) selector.value = String(descriptor.api);
+      fijarPlataformaVerificada({}, { silencioso: true });
+    }
+    plataformaSdk = plataformaElegida;
+    jarVerificadoActual = { api: descriptor.api, ruta: encontrado.ruta, descriptor };
+    RUTA_JAR = encontrado.ruta;
+    sdkAnteriorNoVerificado.delete(descriptor.api);
+    versionSeleccionConfirmada += 1;
+    const aviso = document.getElementById("estado-jar");
+    if (aviso) {
+      actualizarEstadoSdk(true, encontrado.bytes.length);
+      const via = encontrado.ruta === CATALOGO_SDK.rutaCanonica(descriptor)
+        ? "ruta canónica" : "alias legacy";
+      aviso.textContent = "API " + descriptor.api + " verificada por huella · " + descriptor.origen +
+        " (" + encontrado.bytes.length + " bytes · " + via + ")";
+    }
+  };
+  const armado = await armarSeleccionSdkProyecto(descriptor, plataformaElegida, {
+    devolverEstado: true,
+    validar: sigueVigente,
+    alConfirmar: confirmar,
+    restaurarRegistroAlFallar: true,
+  });
+  if (armado && armado.persistida) {
+    return Object.freeze({ ok: true, descriptor, ruta: encontrado.ruta, seleccion: armado.seleccion });
+  }
   if (!sigueVigente()) return superada();
   if (!armado) {
-    jarVerificadoActual = null;
-    RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
-    return Object.freeze({
-      ok: false, motivo: "No se pudo capturar la selección SDK del proyecto; revisa AndroidManifest.xml.",
-    });
+    return fallar("No se pudo capturar la selección SDK del proyecto; revisa AndroidManifest.xml.");
   }
-  if (armado.superada || !armado.persistida) {
-    jarVerificadoActual = null;
-    RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
-    return Object.freeze({
-      ok: false,
-      motivo: "No se pudo persistir la selección SDK en OPFS; no se anuncia como seleccionada.",
-    });
-  }
-  if (!sigueVigente()) return superada();
-  const seleccion = armado.seleccion;
-  jarVerificadoActual = { api: descriptor.api, ruta: encontrado.ruta, descriptor };
-  RUTA_JAR = encontrado.ruta;
-  sdkAnteriorNoVerificado.delete(descriptor.api);
-  const aviso = document.getElementById("estado-jar");
-  if (aviso && sigueVigente()) {
-    actualizarEstadoSdk(true, encontrado.bytes.length);
-    const via = encontrado.ruta === CATALOGO_SDK.rutaCanonica(descriptor)
-      ? "ruta canónica" : "alias legacy";
-    aviso.textContent = "API " + descriptor.api + " verificada por huella · " + descriptor.origen +
-      " (" + encontrado.bytes.length + " bytes · " + via + ")";
-  }
-  return Object.freeze({ ok: true, descriptor, ruta: encontrado.ruta, seleccion });
+  return fallar("No se pudo persistir la selección SDK en OPFS; no se anuncia como seleccionada.");
 }
 
 async function huellaSha256Sdk(bytes) {
@@ -4430,6 +4466,7 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
       // Otra consulta o selección más nueva puede reemplazar la marca; solo se limpia si esta
       // sigue siendo la marca de esta llamada.
       if (!vigente() && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
+      if (vigente()) versionSeleccionConfirmada += 1;
     }
     let via = "alias legacy";
     try {
@@ -4480,6 +4517,7 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
         // Otra consulta o selección más nueva puede reemplazar la marca; solo se limpia si esta
         // sigue siendo la marca de esta llamada.
         if (!vigente() && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
+        if (vigente()) versionSeleccionConfirmada += 1;
       }
       pintar(true, "API " + ficha.api + " verificada por huella · " + ficha.origen +
         " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);

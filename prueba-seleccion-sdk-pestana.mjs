@@ -477,6 +477,54 @@ test("selecciones concurrentes de la misma API no dejan ganar a la respuesta vie
   }
 });
 
+test("una escritura de selección completada no se informa como fallida si otra falla al superarla", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  const google = CATALOGO_SDK.porId("google-34");
+  const rutaGoogle = CATALOGO_SDK.rutaCanonica(google);
+  const leerBase = h.leer;
+  const escribirBase = h.escribir;
+  h.leer = async (ruta) => {
+    if (ruta === rutaGoogle) return { bytes: { length: google.bytes, marca: "buena" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    if (ruta.startsWith("/sdk/catalogo/")) return { bytes: null };
+    return leerBase(ruta);
+  };
+  let avisarEscritura;
+  const escrituraIniciada = new Promise((r) => { avisarEscritura = r; });
+  let soltarEscritura;
+  const escrituraPausada = new Promise((r) => { soltarEscritura = r; });
+  let pausada = false;
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json" && !pausada) {
+      pausada = true;
+      avisarEscritura();
+      await escrituraPausada;
+    }
+    return escribirBase(ruta, datos);
+  };
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const pGoogle = pestana.seleccionarDescriptorSdkProyecto("google-34");
+    await escrituraIniciada;
+    // Mientras Google está en `hospedador.escribir`, entra APKC 34 sin JAR y falla.
+    const apkc = await pestana.seleccionarDescriptorSdkProyecto("apkc-34");
+    assert.equal(apkc.ok, false);
+    soltarEscritura();
+    const googleFinal = await pGoogle;
+    assert.equal(googleFinal.ok, true,
+      "la escritura ya completada de Google no se informa como no guardada");
+    const persistida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(persistida?.descriptorId, "google-34");
+    assert.equal(pestana.RUTA_JAR, rutaGoogle);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "google-34");
+  } finally {
+    soltarEscritura?.();
+    env.restaurar();
+  }
+});
+
 test("compilarCon falla cerrado si el SDK cambia al guardar o falta captura explícita", async () => {
   const env = montarEntorno();
   const { h, descriptor, p34 } = env;
