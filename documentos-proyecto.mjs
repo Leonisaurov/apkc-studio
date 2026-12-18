@@ -1,0 +1,550 @@
+// Contrato puro del almacén de documentos de un proyecto/ventana (A3.3-a): buffers, revisiones
+// opacas, pestañas, cursores/selección, historial de ediciones, guardado sin sobrescribir cambios
+// remotos, autoguardado con debounce/estado, recepción de cambios remotos, exportación consistente
+// y nombres namespaced por proyecto para BroadcastChannel y Web Locks.
+//
+// No toca DOM, OPFS, IndexedDB ni red: el adaptador de persistencia entra por `leerRemoto` y
+// `escribir`, y los temporizadores por `programar`/`cancelar`. Usa la fusión de tres vías de
+// `fusion.js` y el historial de `historial.js`. El llamador debe serializar la escritura bajo el
+// bloqueo namespaced del documento; este contrato nunca escribe si la revisión remota cambió de
+// forma conflictiva.
+import { Historial } from "./historial.js";
+import { fusionar } from "./fusion.js";
+
+export const ESTADOS_AUTOGUARDADO = Object.freeze([
+  "inactivo", "pendiente", "guardando", "guardado", "error", "conflicto",
+]);
+
+const RE_CONTROL = /[\u0000-\u001f\u007f]/;
+const OPCIONES = new Set([
+  "proyectoId", "ventanaId", "leerRemoto", "escribir", "generarRevision",
+  "programar", "cancelar", "debounceMs",
+]);
+
+function esObjetoPlano(valor) {
+  return !!valor && typeof valor === "object" && !Array.isArray(valor);
+}
+
+function textoNoVacio(valor, campo, max = 1024) {
+  if (typeof valor !== "string" || !valor.trim()) {
+    throw new TypeError(campo + " debe ser texto no vacío.");
+  }
+  if (RE_CONTROL.test(valor)) throw new TypeError(campo + " contiene caracteres de control.");
+  if (valor.length > max) throw new TypeError(campo + " es demasiado largo.");
+  return valor;
+}
+
+function validarProyectoId(proyectoId) {
+  return textoNoVacio(proyectoId, "proyectoId", 300);
+}
+
+function validarVentanaId(ventanaId) {
+  return textoNoVacio(ventanaId, "ventanaId", 120);
+}
+
+function normalizarRuta(ruta) {
+  if (typeof ruta !== "string" || ruta.length > 1024 || ruta.includes("\\") ||
+      ruta.includes("\0") || !ruta.startsWith("/") || ruta === "/" || ruta.endsWith("/")) {
+    throw new TypeError("ruta debe ser una ruta absoluta de fichero.");
+  }
+  if (ruta.includes("//") || ruta.split("/").some((parte) => parte === "." || parte === "..")) {
+    throw new TypeError("ruta debe estar normalizada y sin segmentos relativos.");
+  }
+  return ruta;
+}
+
+function normalizarRevision(valor) {
+  if (typeof valor === "number") {
+    if (!Number.isInteger(valor) || valor < 0) throw new TypeError("revision numérica inválida.");
+    return String(valor);
+  }
+  if (typeof valor !== "string" || !valor.trim() || RE_CONTROL.test(valor) || valor.length > 256) {
+    throw new TypeError("revision debe ser texto no vacío.");
+  }
+  return valor;
+}
+
+function normalizarTexto(valor) {
+  if (typeof valor !== "string") throw new TypeError("texto debe ser una cadena.");
+  return valor;
+}
+
+function normalizarPar(valor, campo) {
+  if (!Array.isArray(valor) || valor.length !== 2 ||
+      !valor.every((n) => Number.isInteger(n) && n >= 0)) {
+    throw new TypeError(campo + " debe ser [inicio, fin] con enteros no negativos.");
+  }
+  return Object.freeze([valor[0], valor[1]]);
+}
+
+function congelarEstado(doc) {
+  return Object.freeze({
+    ruta: doc.ruta,
+    tipo: doc.tipo,
+    texto: doc.texto,
+    guardado: doc.guardado,
+    revision: doc.revision,
+    sucio: doc.texto !== doc.guardado,
+    seleccion: Object.freeze([...doc.seleccion]),
+    scroll: Object.freeze([...doc.scroll]),
+  });
+}
+
+export function nombreCanalProyecto(proyectoId) {
+  return "apkc-studio:documentos:" + encodeURIComponent(validarProyectoId(proyectoId));
+}
+
+export function nombreBloqueoProyecto(proyectoId) {
+  return "apkc-studio:proyecto:" + encodeURIComponent(validarProyectoId(proyectoId));
+}
+
+export function nombreBloqueoDocumento(proyectoId, ruta) {
+  return nombreBloqueoProyecto(proyectoId) + ":documento:" +
+    encodeURIComponent(normalizarRuta(ruta));
+}
+
+export function crearAlmacenDocumentos(entrada = {}) {
+  if (!esObjetoPlano(entrada)) throw new TypeError("Las opciones del almacén deben ser un objeto.");
+  for (const clave of Object.keys(entrada)) {
+    if (!OPCIONES.has(clave)) throw new TypeError("Opción desconocida: " + clave + ".");
+  }
+  const proyectoId = validarProyectoId(entrada.proyectoId);
+  const ventanaId = entrada.ventanaId === undefined ? "v1" : validarVentanaId(entrada.ventanaId);
+  if (typeof entrada.leerRemoto !== "function") {
+    throw new TypeError("leerRemoto debe ser una función.");
+  }
+  if (typeof entrada.escribir !== "function") throw new TypeError("escribir debe ser una función.");
+  const leerRemoto = entrada.leerRemoto;
+  const escribir = entrada.escribir;
+  const debounceMs = entrada.debounceMs === undefined ? 800 : entrada.debounceMs;
+  if (!Number.isFinite(debounceMs) || debounceMs < 0) {
+    throw new TypeError("debounceMs debe ser un número no negativo.");
+  }
+  if (entrada.programar !== undefined && typeof entrada.programar !== "function") {
+    throw new TypeError("programar debe ser una función.");
+  }
+  if (entrada.cancelar !== undefined && typeof entrada.cancelar !== "function") {
+    throw new TypeError("cancelar debe ser una función.");
+  }
+  const programar = entrada.programar || ((fn, ms) => setTimeout(fn, ms));
+  const cancelar = entrada.cancelar || ((id) => clearTimeout(id));
+  let secuenciaRevision = 0;
+  const generarRevision = entrada.generarRevision === undefined
+    ? () => (globalThis.crypto?.randomUUID
+      ? globalThis.crypto.randomUUID()
+      : "rev-" + ventanaId + "-" + (++secuenciaRevision))
+    : entrada.generarRevision;
+  if (typeof generarRevision !== "function") {
+    throw new TypeError("generarRevision debe ser una función.");
+  }
+
+  const docs = new Map();
+  let pestanas = [];
+  let activa = null;
+  const temporizadores = new Map();
+  const guardadosEnCurso = new Map();
+  let estadoAuto = Object.freeze({ estado: "inactivo", ruta: null, motivo: "" });
+
+  function exigirDoc(ruta) {
+    const r = normalizarRuta(ruta);
+    const doc = docs.get(r);
+    if (!doc) throw new Error("Documento no abierto: " + r + ".");
+    return doc;
+  }
+
+  function cancelarTemporizador(ruta) {
+    if (!temporizadores.has(ruta)) return;
+    cancelar(temporizadores.get(ruta));
+    temporizadores.delete(ruta);
+  }
+
+  function ponerEstado(estado, ruta, motivo = "") {
+    estadoAuto = Object.freeze({ estado, ruta: ruta ?? null, motivo });
+    return estadoAuto;
+  }
+
+  function programarAutoguardado(ruta) {
+    cancelarTemporizador(ruta);
+    ponerEstado("pendiente", ruta);
+    const disparar = () => {
+      temporizadores.delete(ruta);
+      if (!docs.has(ruta)) return Promise.resolve();
+      return guardar(ruta).catch((e) => {
+        ponerEstado("error", ruta, String((e && e.message) || e));
+      });
+    };
+    const id = programar(disparar, debounceMs);
+    temporizadores.set(ruta, id);
+  }
+
+  function sincronizarTrasEdicion(doc) {
+    if (doc.texto === doc.guardado) {
+      cancelarTemporizador(doc.ruta);
+      if (estadoAuto.ruta === doc.ruta && estadoAuto.estado !== "guardando") {
+        ponerEstado("inactivo", null);
+      }
+      return;
+    }
+    programarAutoguardado(doc.ruta);
+  }
+
+  function abrir({ ruta, texto = "", revision, tipo = "texto", activar: debeActivar = true } = {}) {
+    const r = normalizarRuta(ruta);
+    const t = normalizarTexto(texto);
+    const rev = normalizarRevision(revision);
+    if (tipo !== "texto") throw new TypeError("tipo debe ser \"texto\".");
+    if (docs.has(r)) {
+      if (debeActivar) activa = r;
+      return congelarEstado(docs.get(r));
+    }
+    const doc = {
+      ruta: r,
+      tipo: "texto",
+      texto: t,
+      guardado: t,
+      revision: rev,
+      seleccion: Object.freeze([0, 0]),
+      scroll: Object.freeze([0, 0]),
+      historial: Historial.crear(r, t),
+    };
+    docs.set(r, doc);
+    pestanas = [...pestanas, r];
+    if (debeActivar) activa = r;
+    return congelarEstado(doc);
+  }
+
+  function cerrar(ruta, { forzar = false } = {}) {
+    const r = normalizarRuta(ruta);
+    const doc = docs.get(r);
+    if (!doc) return Object.freeze({ ok: false, motivo: "no abierto", ruta: r });
+    if (doc.texto !== doc.guardado && forzar !== true) {
+      return Object.freeze({ ok: false, motivo: "cambios sin guardar", ruta: r });
+    }
+    cancelarTemporizador(r);
+    docs.delete(r);
+    const indice = pestanas.indexOf(r);
+    pestanas = pestanas.filter((p) => p !== r);
+    if (activa === r) {
+      activa = pestanas.length ? pestanas[Math.min(Math.max(indice, 0), pestanas.length - 1)] : null;
+    }
+    if (estadoAuto.ruta === r) ponerEstado("inactivo", null);
+    return Object.freeze({
+      ok: true, ruta: r, activa, pestanas: Object.freeze([...pestanas]),
+    });
+  }
+
+  function activar(ruta) {
+    const doc = exigirDoc(ruta);
+    activa = doc.ruta;
+    return congelarEstado(doc);
+  }
+
+  function estado(ruta) {
+    const r = normalizarRuta(ruta);
+    const doc = docs.get(r);
+    return doc ? congelarEstado(doc) : null;
+  }
+
+  function listar() {
+    return Object.freeze([...docs.keys()].sort().map((r) => congelarEstado(docs.get(r))));
+  }
+
+  function pestanasAbiertas() {
+    return Object.freeze([...pestanas]);
+  }
+
+  function activaActual() {
+    return activa;
+  }
+
+  function moverCursor(ruta, { seleccion, scroll } = {}) {
+    const doc = exigirDoc(ruta);
+    if (seleccion !== undefined) doc.seleccion = normalizarPar(seleccion, "seleccion");
+    if (scroll !== undefined) doc.scroll = normalizarPar(scroll, "scroll");
+    return congelarEstado(doc);
+  }
+
+  function cambiarTexto(ruta, texto, opciones = {}) {
+    const doc = exigirDoc(ruta);
+    const nuevo = normalizarTexto(texto);
+    const seleccion = opciones.seleccion === undefined
+      ? doc.seleccion : normalizarPar(opciones.seleccion, "seleccion");
+    const scroll = opciones.scroll === undefined
+      ? doc.scroll : normalizarPar(opciones.scroll, "scroll");
+    if (nuevo === doc.texto) {
+      doc.seleccion = seleccion;
+      doc.scroll = scroll;
+      return congelarEstado(doc);
+    }
+    Historial.agregar(doc.historial, nuevo, {
+      autor: opciones.autor === undefined ? ventanaId : validarVentanaId(opciones.autor),
+      seleccion: [...seleccion], scroll: [...scroll],
+    });
+    doc.texto = nuevo;
+    doc.seleccion = seleccion;
+    doc.scroll = scroll;
+    sincronizarTrasEdicion(doc);
+    return congelarEstado(doc);
+  }
+
+  function aplicarNodoHistorial(doc, nodo) {
+    doc.texto = Historial.textoDe(doc.historial, doc.historial.actual);
+    if (Array.isArray(nodo?.a)) doc.seleccion = normalizarPar(nodo.a, "seleccion");
+    if (Array.isArray(nodo?.s)) doc.scroll = normalizarPar(nodo.s, "scroll");
+    sincronizarTrasEdicion(doc);
+    return Object.freeze({ cambiado: true, ruta: doc.ruta, texto: doc.texto });
+  }
+
+  function deshacer(ruta) {
+    const doc = exigirDoc(ruta);
+    const nodo = Historial.deshacer(doc.historial);
+    if (!nodo) return Object.freeze({ cambiado: false, ruta: doc.ruta, texto: doc.texto });
+    return aplicarNodoHistorial(doc, nodo);
+  }
+
+  function rehacer(ruta) {
+    const doc = exigirDoc(ruta);
+    const nodo = Historial.rehacer(doc.historial);
+    if (!nodo) return Object.freeze({ cambiado: false, ruta: doc.ruta, texto: doc.texto });
+    return aplicarNodoHistorial(doc, nodo);
+  }
+
+  function guardar(ruta) {
+    const doc = exigirDoc(ruta);
+    if (doc.texto === doc.guardado) {
+      cancelarTemporizador(doc.ruta);
+      if (estadoAuto.estado === "pendiente" && estadoAuto.ruta === doc.ruta) {
+        ponerEstado("inactivo", null);
+      }
+      return Promise.resolve(Object.freeze({
+        ok: true, estado: "sin-cambios", revision: doc.revision,
+      }));
+    }
+    if (guardadosEnCurso.has(doc.ruta)) return guardadosEnCurso.get(doc.ruta);
+    const r = doc.ruta;
+    ponerEstado("guardando", r);
+    const ejecutar = async () => {
+      const textoAntes = doc.texto;
+      try {
+        let remoto;
+        try { remoto = await leerRemoto(r); }
+        catch (e) {
+          ponerEstado("error", r, "no se pudo leer el remoto: " + String((e && e.message) || e));
+          return Object.freeze({ ok: false, estado: "error",
+            motivo: "no se pudo leer el remoto: " + String((e && e.message) || e) });
+        }
+        if (remoto !== null && remoto !== undefined) {
+          if (!esObjetoPlano(remoto)) {
+            ponerEstado("error", r, "respuesta remota inválida");
+            return Object.freeze({ ok: false, estado: "error", motivo: "respuesta remota inválida" });
+          }
+          remoto = Object.freeze({
+            revision: normalizarRevision(remoto.revision),
+            texto: normalizarTexto(remoto.texto),
+          });
+        } else {
+          remoto = null;
+        }
+        let candidato = doc.texto;
+        let revisionEsperada = doc.revision;
+        if (remoto && (remoto.revision !== doc.revision || remoto.texto !== doc.guardado)) {
+          if (remoto.texto !== doc.guardado) {
+            const fusion = fusionar(doc.guardado, doc.texto, remoto.texto);
+            if (fusion.estado === "conflicto") {
+              cancelarTemporizador(r);
+              ponerEstado("conflicto", r, "conflicto con el remoto");
+              return Object.freeze({
+                ok: false, estado: "conflicto", motivo: "conflicto con el remoto",
+                conflictos: Object.freeze([...(fusion.conflictos || [])]),
+                base: doc.guardado, local: doc.texto, remoto: remoto.texto,
+                revisionRemota: remoto.revision,
+              });
+            }
+            candidato = fusion.texto;
+          }
+          revisionEsperada = remoto.revision;
+        }
+        const nuevaRevision = normalizarRevision(await generarRevision({
+          proyectoId, ventanaId, ruta: r, anterior: doc.revision,
+          revisionRemota: remoto ? remoto.revision : null, texto: candidato,
+        }));
+        let resultado;
+        try {
+          resultado = await escribir(r, candidato, Object.freeze({
+            proyectoId, ventanaId, revision: nuevaRevision, revisionEsperada,
+          }));
+        } catch (e) {
+          resultado = { ok: false, error: String((e && e.message) || e) };
+        }
+        if (!resultado || resultado.ok !== true) {
+          const motivo = (resultado && (resultado.motivo || resultado.error)) || "escritura rechazada";
+          if (resultado && resultado.conflicto) {
+            cancelarTemporizador(r);
+            ponerEstado("conflicto", r, motivo);
+            return Object.freeze({ ok: false, estado: "conflicto", motivo,
+              remoto: resultado.remoto || null });
+          }
+          ponerEstado("error", r, motivo);
+          return Object.freeze({ ok: false, estado: "error", motivo });
+        }
+        if (doc.texto === textoAntes && candidato !== doc.texto) {
+          Historial.agregar(doc.historial, candidato, {
+            autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+          });
+          doc.texto = candidato;
+        }
+        doc.guardado = candidato;
+        doc.revision = nuevaRevision;
+        if (doc.texto === doc.guardado) {
+          cancelarTemporizador(r);
+          ponerEstado("guardado", r);
+        } else {
+          programarAutoguardado(r);
+        }
+        return Object.freeze({
+          ok: true, estado: "guardado", revision: nuevaRevision,
+          texto: candidato, fusionada: candidato !== textoAntes,
+        });
+      } catch (e) {
+        const motivo = String((e && e.message) || e);
+        ponerEstado("error", r, motivo);
+        return Object.freeze({ ok: false, estado: "error", motivo });
+      }
+    };
+    const promesa = Promise.resolve().then(ejecutar);
+    guardadosEnCurso.set(r, promesa);
+    promesa.finally(() => {
+      if (guardadosEnCurso.get(r) === promesa) guardadosEnCurso.delete(r);
+    }).catch(() => {});
+    return promesa;
+  }
+
+  function recibirRemoto(entrada = {}) {
+    if (!esObjetoPlano(entrada)) throw new TypeError("La entrada remota debe ser un objeto.");
+    for (const clave of Object.keys(entrada)) {
+      if (!["ruta", "revision", "texto"].includes(clave)) {
+        throw new TypeError("Campo remoto desconocido: " + clave + ".");
+      }
+    }
+    const r = normalizarRuta(entrada.ruta);
+    const revision = normalizarRevision(entrada.revision);
+    const texto = normalizarTexto(entrada.texto);
+    const doc = docs.get(r);
+    if (!doc) return Object.freeze({ aplicado: false, motivo: "no abierto", ruta: r });
+    if (revision === doc.revision) {
+      if (texto === doc.guardado) {
+        return Object.freeze({ aplicado: false, motivo: "sin cambios", ruta: r });
+      }
+      cancelarTemporizador(r);
+      ponerEstado("conflicto", r, "misma revisión con contenido distinto");
+      return Object.freeze({
+        aplicado: false, conflicto: true, motivo: "misma revisión con contenido distinto", ruta: r,
+      });
+    }
+    if (doc.texto === doc.guardado) {
+      if (texto !== doc.texto) {
+        Historial.agregar(doc.historial, texto, {
+          autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+        });
+      }
+      doc.texto = texto;
+      doc.guardado = texto;
+      doc.revision = revision;
+      cancelarTemporizador(r);
+      ponerEstado("inactivo", null);
+      return Object.freeze({
+        aplicado: true, fusion: false, ruta: r, texto, revision, sucio: false,
+      });
+    }
+    const fusion = fusionar(doc.guardado, doc.texto, texto);
+    if (fusion.estado === "conflicto") {
+      cancelarTemporizador(r);
+      ponerEstado("conflicto", r, "conflicto con el remoto");
+      return Object.freeze({
+        aplicado: false, conflicto: true, ruta: r, motivo: "conflicto con el remoto",
+        conflictos: Object.freeze([...(fusion.conflictos || [])]), texto: doc.texto,
+      });
+    }
+    const fusionado = fusion.texto;
+    if (fusionado !== doc.texto) {
+      Historial.agregar(doc.historial, fusionado, {
+        autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+      });
+      doc.texto = fusionado;
+    }
+    doc.guardado = texto;
+    doc.revision = revision;
+    if (doc.texto === doc.guardado) {
+      cancelarTemporizador(r);
+      ponerEstado("guardado", r);
+    } else {
+      programarAutoguardado(r);
+    }
+    return Object.freeze({
+      aplicado: true, fusion: true, ruta: r, texto: doc.texto,
+      revision: doc.revision, sucio: doc.texto !== doc.guardado,
+    });
+  }
+
+  async function vaciarAutoguardado() {
+    const pendientes = [...docs.values()].filter((d) => d.texto !== d.guardado);
+    for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
+    const resultados = [];
+    for (const doc of pendientes) resultados.push(await guardar(doc.ruta));
+    return Object.freeze(resultados);
+  }
+
+  function exportar() {
+    const rutas = [...docs.keys()].sort();
+    const sucios = rutas.filter((r) => {
+      const doc = docs.get(r);
+      return doc.texto !== doc.guardado;
+    });
+    if (sucios.length) {
+      return Object.freeze({
+        ok: false, estado: "sucio", sucios: Object.freeze(sucios),
+        motivo: "hay documentos sin guardar",
+      });
+    }
+    return Object.freeze({
+      ok: true,
+      proyectoId,
+      ventanaId,
+      pestanas: Object.freeze([...pestanas]),
+      activa,
+      documentos: Object.freeze(rutas.map((r) => {
+        const doc = docs.get(r);
+        return Object.freeze({
+          ruta: r, revision: doc.revision, texto: doc.texto, tipo: doc.tipo,
+          seleccion: Object.freeze([...doc.seleccion]),
+          scroll: Object.freeze([...doc.scroll]),
+        });
+      })),
+    });
+  }
+
+  function estadoAutoguardado() {
+    return estadoAuto;
+  }
+
+  return Object.freeze({
+    proyectoId,
+    ventanaId,
+    abrir,
+    cerrar,
+    activar,
+    estado,
+    listar,
+    pestanas: pestanasAbiertas,
+    activa: activaActual,
+    moverCursor,
+    cambiarTexto,
+    deshacer,
+    rehacer,
+    guardar,
+    recibirRemoto,
+    vaciarAutoguardado,
+    exportar,
+    estadoAutoguardado,
+  });
+}

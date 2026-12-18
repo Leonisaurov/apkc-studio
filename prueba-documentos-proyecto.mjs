@@ -1,0 +1,477 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  crearAlmacenDocumentos, ESTADOS_AUTOGUARDADO,
+  nombreCanalProyecto, nombreBloqueoProyecto, nombreBloqueoDocumento,
+} from "./documentos-proyecto.mjs";
+import { fusionar } from "./fusion.js";
+
+function crearTemporizadores() {
+  let siguiente = 0;
+  const tareas = new Map();
+  const programaciones = [];
+  return {
+    programar(fn, ms) {
+      const id = ++siguiente;
+      tareas.set(id, { fn, ms });
+      programaciones.push({ id, ms });
+      return id;
+    },
+    cancelar(id) { tareas.delete(id); },
+    pendientes() { return tareas.size; },
+    programaciones,
+    async avanzar() {
+      const actuales = [...tareas.values()];
+      tareas.clear();
+      for (const tarea of actuales) await tarea.fn();
+    },
+  };
+}
+
+function crearRemoto() {
+  const archivos = new Map();
+  const escrituras = [];
+  let errorLectura = null;
+  let errorEscritura = null;
+  let conflictoEscritura = null;
+  let antesDeEscribir = null;
+  const remoto = {
+    archivos, escrituras,
+    setArchivo(ruta, revision, texto) { archivos.set(ruta, { revision, texto }); },
+    setErrorLectura(v) { errorLectura = v; },
+    setErrorEscritura(v) { errorEscritura = v; },
+    setConflictoEscritura(v) { conflictoEscritura = v; },
+    setAntesDeEscribir(fn) { antesDeEscribir = fn; },
+    leerRemoto: async (ruta) => {
+      if (errorLectura) throw new Error(errorLectura);
+      const actual = archivos.get(ruta);
+      return actual ? { revision: actual.revision, texto: actual.texto } : null;
+    },
+    escribir: async (ruta, texto, opciones) => {
+      escrituras.push({ ruta, texto, opciones });
+      if (antesDeEscribir) await antesDeEscribir(ruta, texto, opciones);
+      if (errorEscritura) return { ok: false, error: errorEscritura };
+      if (conflictoEscritura) {
+        return { ok: false, conflicto: true, motivo: "conflicto devuelto por el adaptador",
+          remoto: conflictoEscritura };
+      }
+      const actual = archivos.get(ruta);
+      if (actual && actual.revision !== opciones.revisionEsperada) {
+        return { ok: false, conflicto: true, motivo: "la revisión remota cambió",
+          remoto: { revision: actual.revision, texto: actual.texto } };
+      }
+      archivos.set(ruta, { revision: opciones.revision, texto });
+      return { ok: true };
+    },
+  };
+  return remoto;
+}
+
+function crearEntorno(extra = {}) {
+  const remoto = crearRemoto();
+  const timers = crearTemporizadores();
+  let secuencia = 1;
+  const generarRevision = extra.generarRevision || (() => "r" + (++secuencia));
+  const store = crearAlmacenDocumentos({
+    proyectoId: extra.proyectoId || "proyecto-uuid-1",
+    ventanaId: extra.ventanaId || "ventana-1",
+    leerRemoto: remoto.leerRemoto,
+    escribir: remoto.escribir,
+    generarRevision,
+    programar: timers.programar,
+    cancelar: timers.cancelar,
+    debounceMs: extra.debounceMs === undefined ? 500 : extra.debounceMs,
+  });
+  return { store, remoto, timers };
+}
+
+test("abrir, activar, pestanas y cerrar con validación de documento sucio", () => {
+  const { store, timers } = crearEntorno();
+  const a = store.abrir({ ruta: "/proyecto/A.java", texto: "hola", revision: "r1" });
+  assert.equal(a.sucio, false);
+  assert.deepEqual(a.seleccion, [0, 0]);
+  assert.deepEqual(a.scroll, [0, 0]);
+  assert.equal(Object.isFrozen(a), true);
+  const b = store.abrir({ ruta: "/proyecto/B.xml", texto: "<x/>", revision: "r2" });
+  assert.equal(b.ruta, "/proyecto/B.xml");
+  assert.deepEqual(store.pestanas(), ["/proyecto/A.java", "/proyecto/B.xml"]);
+  assert.equal(store.activa(), "/proyecto/B.xml");
+  assert.equal(Object.isFrozen(store.pestanas()), true);
+
+  // Reabrir no pisa el buffer vigente y solo activa.
+  const reabierto = store.abrir({ ruta: "/proyecto/A.java", texto: "otro", revision: "r9" });
+  assert.equal(reabierto.texto, "hola");
+  assert.equal(reabierto.revision, "r1");
+  assert.equal(store.activa(), "/proyecto/A.java");
+  assert.equal(store.activar("/proyecto/B.xml").ruta, "/proyecto/B.xml");
+  assert.equal(store.estado("/proyecto/A.java").texto, "hola");
+  assert.equal(store.estado("/proyecto/noexiste"), null);
+  assert.equal(store.listar().length, 2);
+
+  store.cambiarTexto("/proyecto/B.xml", "<y/>");
+  const rechazado = store.cerrar("/proyecto/B.xml");
+  assert.equal(rechazado.ok, false);
+  assert.equal(rechazado.motivo, "cambios sin guardar");
+  assert.equal(store.estado("/proyecto/B.xml").texto, "<y/>");
+  assert.equal(timers.pendientes(), 1);
+
+  const forzado = store.cerrar("/proyecto/B.xml", { forzar: true });
+  assert.equal(forzado.ok, true);
+  assert.equal(forzado.activa, "/proyecto/A.java");
+  assert.deepEqual(store.pestanas(), ["/proyecto/A.java"]);
+  assert.equal(timers.pendientes(), 0);
+  assert.equal(store.cerrar("/proyecto/B.xml").ok, false);
+  const cerrado = store.cerrar("/proyecto/A.java");
+  assert.equal(cerrado.ok, true);
+  assert.equal(cerrado.activa, null);
+});
+
+test("cambiarTexto registra historial, deshacer/rehacer y cursores sin ensuciar", () => {
+  const { store, timers } = crearEntorno();
+  store.abrir({ ruta: "/proyecto/Main.java", texto: "uno\ndos\n", revision: "r1" });
+  const movido = store.moverCursor("/proyecto/Main.java", {
+    seleccion: [1, 3], scroll: [0, 4],
+  });
+  assert.deepEqual(movido.seleccion, [1, 3]);
+  assert.deepEqual(movido.scroll, [0, 4]);
+  assert.equal(movido.sucio, false);
+  assert.equal(timers.pendientes(), 0);
+  assert.throws(() => store.moverCursor("/proyecto/Main.java", { seleccion: [-1, 2] }), TypeError);
+  assert.throws(() => store.moverCursor("/proyecto/Main.java", { scroll: [1] }), TypeError);
+
+  const editado = store.cambiarTexto("/proyecto/Main.java", "uno\nDOS\ntres\n", {
+    seleccion: [4, 7], scroll: [1, 2],
+  });
+  assert.equal(editado.sucio, true);
+  assert.equal(editado.texto, "uno\nDOS\ntres\n");
+  assert.deepEqual(editado.seleccion, [4, 7]);
+  assert.equal(store.estadoAutoguardado().estado, "pendiente");
+  assert.equal(timers.pendientes(), 1);
+  assert.equal(timers.programaciones.at(-1).ms, 500);
+
+  const deshecho = store.deshacer("/proyecto/Main.java");
+  assert.equal(deshecho.cambiado, true);
+  assert.equal(deshecho.texto, "uno\ndos\n");
+  assert.equal(store.estado("/proyecto/Main.java").sucio, false);
+  assert.equal(timers.pendientes(), 0);
+  assert.equal(store.estado("/proyecto/Main.java").revision, "r1");
+  assert.equal(store.estadoAutoguardado().estado, "inactivo");
+
+  const rehecho = store.rehacer("/proyecto/Main.java");
+  assert.equal(rehecho.cambiado, true);
+  assert.equal(rehecho.texto, "uno\nDOS\ntres\n");
+  assert.equal(store.estado("/proyecto/Main.java").sucio, true);
+  assert.equal(timers.pendientes(), 1);
+  assert.equal(store.rehacer("/proyecto/Main.java").cambiado, false);
+
+  const igual = store.cambiarTexto("/proyecto/Main.java", "uno\nDOS\ntres\n");
+  assert.equal(igual.sucio, true);
+  assert.equal(store.estado("/proyecto/Main.java").texto, "uno\nDOS\ntres\n");
+});
+
+test("guardar limpio no escribe; guardar con cambios actualiza base, revisión y export", async () => {
+  const { store, remoto } = crearEntorno();
+  remoto.setArchivo("/proyecto/A.java", "r1", "base");
+  store.abrir({ ruta: "/proyecto/A.java", texto: "base", revision: "r1" });
+  const limpio = await store.guardar("/proyecto/A.java");
+  assert.equal(limpio.ok, true);
+  assert.equal(limpio.estado, "sin-cambios");
+  assert.equal(remoto.escrituras.length, 0);
+
+  store.cambiarTexto("/proyecto/A.java", "base2");
+  const sucio = store.exportar();
+  assert.equal(sucio.ok, false);
+  assert.equal(sucio.estado, "sucio");
+  assert.deepEqual(sucio.sucios, ["/proyecto/A.java"]);
+
+  const guardado = await store.guardar("/proyecto/A.java");
+  assert.equal(guardado.ok, true);
+  assert.equal(guardado.estado, "guardado");
+  assert.equal(guardado.revision, "r2");
+  assert.equal(remoto.escrituras.length, 1);
+  assert.equal(remoto.escrituras[0].texto, "base2");
+  assert.deepEqual(remoto.escrituras[0].opciones, {
+    proyectoId: "proyecto-uuid-1", ventanaId: "ventana-1",
+    revision: "r2", revisionEsperada: "r1",
+  });
+  const estado = store.estado("/proyecto/A.java");
+  assert.equal(estado.sucio, false);
+  assert.equal(estado.guardado, "base2");
+  assert.equal(estado.revision, "r2");
+  assert.equal(store.estadoAutoguardado().estado, "guardado");
+  assert.deepEqual(remoto.archivos.get("/proyecto/A.java"),
+    { revision: "r2", texto: "base2" });
+
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, true);
+  assert.equal(exportado.proyectoId, "proyecto-uuid-1");
+  assert.equal(exportado.ventanaId, "ventana-1");
+  assert.equal(Object.isFrozen(exportado), true);
+  assert.equal(exportado.documentos[0].texto, "base2");
+  assert.equal(exportado.documentos[0].revision, "r2");
+});
+
+test("guardar fusiona cambios remotos disjuntos y no escribe si hay conflicto", async () => {
+  let secuencia = 10;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  const base = "uno\ndos\ntres\n";
+  const local = "uno\ndos\ntres\nlocal\n";
+  const suyo = "remoto\nuno\ndos\ntres\n";
+  remoto.setArchivo(ruta, "r1", base);
+  store.abrir({ ruta, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta, local);
+  remoto.setArchivo(ruta, "r2", suyo);
+  const fusion = fusionar(base, local, suyo);
+  assert.equal(fusion.estado, "auto");
+  const resultado = await store.guardar(ruta);
+  assert.equal(resultado.ok, true);
+  assert.equal(resultado.fusionada, true);
+  assert.equal(resultado.texto, fusion.texto);
+  assert.equal(remoto.escrituras.length, 1);
+  assert.equal(remoto.escrituras[0].texto, fusion.texto);
+  assert.equal(remoto.escrituras[0].opciones.revisionEsperada, "r2");
+  assert.equal(remoto.escrituras[0].opciones.revision, "g11");
+  assert.equal(resultado.revision, "g11");
+  assert.equal(store.estado(ruta).guardado, fusion.texto);
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(remoto.archivos.get(ruta).texto, fusion.texto);
+
+  // Conflicto real: no se llama a escribir y el buffer local sigue sucio e intacto.
+  const ruta2 = "/proyecto/B.java";
+  const base2 = "uno\ndos\ntres\n";
+  const local2 = "uno\nMIO\ntres\n";
+  const suyo2 = "uno\nSUYO\ntres\n";
+  remoto.setArchivo(ruta2, "r1", base2);
+  store.abrir({ ruta: ruta2, texto: base2, revision: "r1" });
+  store.cambiarTexto(ruta2, local2);
+  remoto.setArchivo(ruta2, "r2", suyo2);
+  const antes = remoto.escrituras.length;
+  const conflicto = await store.guardar(ruta2);
+  assert.equal(conflicto.ok, false);
+  assert.equal(conflicto.estado, "conflicto");
+  assert.equal(conflicto.conflictos.length > 0, true);
+  assert.equal(remoto.escrituras.length, antes, "no se escribe sobre el remoto en conflicto");
+  assert.equal(remoto.archivos.get(ruta2).texto, suyo2);
+  const est2 = store.estado(ruta2);
+  assert.equal(est2.texto, local2);
+  assert.equal(est2.guardado, base2);
+  assert.equal(est2.revision, "r1");
+  assert.equal(est2.sucio, true);
+  assert.equal(store.estadoAutoguardado().estado, "conflicto");
+});
+
+test("guardar propaga errores de lectura/escritura y conflicto del adaptador sin perder buffer", async () => {
+  const { store, remoto } = crearEntorno();
+  const ruta = "/proyecto/C.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+
+  remoto.setErrorLectura("EIO-lectura");
+  const errLectura = await store.guardar(ruta);
+  assert.equal(errLectura.ok, false);
+  assert.equal(errLectura.estado, "error");
+  assert.match(errLectura.motivo, /EIO-lectura/);
+  assert.equal(remoto.escrituras.length, 0);
+  assert.equal(store.estado(ruta).texto, "b");
+  assert.equal(store.estado(ruta).sucio, true);
+  remoto.setErrorLectura(null);
+
+  remoto.setErrorEscritura("cuota");
+  const errEscritura = await store.guardar(ruta);
+  assert.equal(errEscritura.ok, false);
+  assert.equal(errEscritura.estado, "error");
+  assert.match(errEscritura.motivo, /cuota/);
+  assert.equal(store.estado(ruta).revision, "r1");
+  assert.equal(store.estado(ruta).guardado, "a");
+  assert.equal(store.estadoAutoguardado().estado, "error");
+  remoto.setErrorEscritura(null);
+
+  remoto.setConflictoEscritura({ revision: "r9", texto: "otro" });
+  const carrera = await store.guardar(ruta);
+  assert.equal(carrera.ok, false);
+  assert.equal(carrera.estado, "conflicto");
+  assert.deepEqual(carrera.remoto, { revision: "r9", texto: "otro" });
+  assert.equal(store.estado(ruta).guardado, "a");
+  assert.equal(store.estado(ruta).sucio, true);
+  remoto.setConflictoEscritura(null);
+
+  const ok = await store.guardar(ruta);
+  assert.equal(ok.ok, true);
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(remoto.archivos.get(ruta).texto, "b");
+});
+
+test("autoguardado con debounce, cancelación al volver al texto guardado, error y vaciado", async () => {
+  const { store, remoto, timers } = crearEntorno({ debounceMs: 300 });
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "v0");
+  store.abrir({ ruta, texto: "v0", revision: "r1" });
+
+  store.cambiarTexto(ruta, "v1");
+  assert.equal(timers.pendientes(), 1);
+  assert.equal(timers.programaciones.at(-1).ms, 300);
+  assert.equal(store.estadoAutoguardado().estado, "pendiente");
+  store.cambiarTexto(ruta, "v2");
+  assert.equal(timers.pendientes(), 1, "la edición cancela el temporizador anterior");
+  assert.equal(timers.programaciones.length, 2);
+  assert.equal(store.estadoAutoguardado().estado, "pendiente");
+  await timers.avanzar();
+  assert.equal(store.estado(ruta).guardado, "v2");
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(store.estadoAutoguardado().estado, "guardado");
+  assert.equal(remoto.archivos.get(ruta).texto, "v2");
+  assert.equal(remoto.escrituras.length, 1);
+
+  store.cambiarTexto(ruta, "v3");
+  assert.equal(timers.pendientes(), 1);
+  store.cambiarTexto(ruta, "v2");
+  assert.equal(timers.pendientes(), 0, "volver al guardado cancela el autoguardado");
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(store.estadoAutoguardado().estado, "inactivo");
+  await timers.avanzar();
+  assert.equal(remoto.escrituras.length, 1);
+
+  store.cambiarTexto(ruta, "v4");
+  remoto.setErrorEscritura("cuota");
+  await timers.avanzar();
+  assert.equal(store.estadoAutoguardado().estado, "error");
+  assert.match(store.estadoAutoguardado().motivo, /cuota/);
+  assert.equal(store.estado(ruta).sucio, true);
+  assert.equal(remoto.escrituras.length, 2);
+  remoto.setErrorEscritura(null);
+
+  store.cambiarTexto(ruta, "v5");
+  assert.equal(timers.pendientes(), 1);
+  const vaciado = await store.vaciarAutoguardado();
+  assert.equal(vaciado.length, 1);
+  assert.equal(vaciado[0].ok, true);
+  assert.equal(timers.pendientes(), 0);
+  assert.equal(remoto.archivos.get(ruta).texto, "v5");
+  assert.equal(store.estado(ruta).sucio, false);
+});
+
+test("recibirRemoto adopta limpio, fusiona sucio sin pisar y se niega en conflicto", async () => {
+  const { store, remoto, timers } = crearEntorno();
+  const ruta = "/proyecto/A.java";
+  const base = "uno\ndos\ntres\n";
+  remoto.setArchivo(ruta, "r1", base);
+  store.abrir({ ruta, texto: base, revision: "r1" });
+
+  remoto.setArchivo(ruta, "r2", "nuevo\n");
+  const limpio = store.recibirRemoto({ ruta, revision: "r2", texto: "nuevo\n" });
+  assert.equal(limpio.aplicado, true);
+  assert.equal(limpio.fusion, false);
+  assert.equal(limpio.sucio, false);
+  assert.equal(store.estado(ruta).texto, "nuevo\n");
+  assert.equal(store.estado(ruta).guardado, "nuevo\n");
+  assert.equal(store.estado(ruta).revision, "r2");
+  assert.equal(store.recibirRemoto({ ruta, revision: "r2", texto: "nuevo\n" }).aplicado, false);
+
+  const mismaRev = store.recibirRemoto({ ruta, revision: "r2", texto: "distinto\n" });
+  assert.equal(mismaRev.aplicado, false);
+  assert.equal(mismaRev.conflicto, true);
+  assert.equal(store.estado(ruta).texto, "nuevo\n");
+
+  const ruta2 = "/proyecto/B.java";
+  const suyo = "remoto\nuno\ndos\ntres\n";
+  const local = "uno\ndos\ntres\nlocal\n";
+  remoto.setArchivo(ruta2, "r1", base);
+  store.abrir({ ruta: ruta2, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta2, local);
+  remoto.setArchivo(ruta2, "r2", suyo);
+  const fusion = fusionar(base, local, suyo);
+  const fusionado = store.recibirRemoto({ ruta: ruta2, revision: "r2", texto: suyo });
+  assert.equal(fusionado.aplicado, true);
+  assert.equal(fusionado.fusion, true);
+  assert.equal(fusionado.texto, fusion.texto);
+  assert.equal(fusionado.sucio, true);
+  assert.equal(store.estado(ruta2).guardado, suyo);
+  assert.equal(store.estado(ruta2).revision, "r2");
+  assert.equal(store.estado(ruta2).texto, fusion.texto);
+  assert.equal(timers.pendientes(), 1);
+  await timers.avanzar();
+  assert.equal(remoto.archivos.get(ruta2).texto, fusion.texto);
+  assert.equal(store.estado(ruta2).sucio, false);
+
+  const ruta3 = "/proyecto/C.java";
+  remoto.setArchivo(ruta3, "r1", base);
+  store.abrir({ ruta: ruta3, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta3, "uno\nMIO\ntres\n");
+  remoto.setArchivo(ruta3, "r2", "uno\nSUYO\ntres\n");
+  const choque = store.recibirRemoto({
+    ruta: ruta3, revision: "r2", texto: "uno\nSUYO\ntres\n",
+  });
+  assert.equal(choque.aplicado, false);
+  assert.equal(choque.conflicto, true);
+  assert.equal(choque.conflictos.length > 0, true);
+  assert.equal(store.estado(ruta3).texto, "uno\nMIO\ntres\n");
+  assert.equal(store.estado(ruta3).guardado, base);
+  assert.equal(store.estadoAutoguardado().estado, "conflicto");
+
+  assert.equal(store.recibirRemoto({ ruta: "/proyecto/N.java", revision: "r1", texto: "x" }).aplicado,
+    false);
+  assert.throws(() => store.recibirRemoto({ ruta, revision: "r2", texto: "x", extra: true }),
+    /Campo remoto desconocido/);
+});
+
+test("un guardado en curso se comparte y no duplica escrituras", async () => {
+  const { store, remoto } = crearEntorno();
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  remoto.setAntesDeEscribir(() => bloqueo);
+  const p1 = store.guardar(ruta);
+  assert.equal(store.estadoAutoguardado().estado, "guardando");
+  const p2 = store.guardar(ruta);
+  assert.equal(p2, p1);
+  soltar();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, true);
+  assert.equal(remoto.escrituras.length, 1);
+  assert.equal(store.estado(ruta).sucio, false);
+});
+
+test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
+  const { store } = crearEntorno({ proyectoId: "proyecto:A" });
+  assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a/../b", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a//b", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a", texto: 1, revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a", texto: "x", revision: "" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a", texto: "x", revision: "r1", tipo: "binario" }),
+    TypeError);
+  assert.equal(store.abrir({ ruta: "/a/B.java", texto: "x", revision: "r1" }).ruta, "/a/B.java");
+
+  assert.equal(ESTADOS_AUTOGUARDADO.includes(store.estadoAutoguardado().estado), true);
+  assert.throws(() => crearAlmacenDocumentos({ proyectoId: "", leerRemoto() {}, escribir() {} }),
+    TypeError);
+  assert.throws(() => crearAlmacenDocumentos({
+    proyectoId: "p", leerRemoto() {}, escribir() {}, extra: 1,
+  }), /Opción desconocida/);
+  assert.throws(() => crearAlmacenDocumentos({ proyectoId: "p", escribir() {} }),
+    /leerRemoto debe ser una función/);
+  assert.throws(() => crearAlmacenDocumentos({
+    proyectoId: "p", leerRemoto() {}, escribir() {}, debounceMs: -1,
+  }), /debounceMs/);
+
+  const canalA = nombreCanalProyecto("proyecto:A");
+  const canalB = nombreCanalProyecto("proyecto:B");
+  assert.notEqual(canalA, canalB);
+  assert.equal(canalA, "apkc-studio:documentos:proyecto%3AA");
+  assert.notEqual(nombreBloqueoProyecto("A"), nombreBloqueoProyecto("B"));
+  const bloqueoA = nombreBloqueoDocumento("A", "/proyecto/Main.java");
+  const bloqueoB = nombreBloqueoDocumento("A", "/proyecto/Otro.java");
+  assert.notEqual(bloqueoA, bloqueoB);
+  assert.notEqual(bloqueoA, nombreBloqueoDocumento("B", "/proyecto/Main.java"));
+  assert.equal(nombreBloqueoDocumento("A", "/proyecto/Main.java"),
+    "apkc-studio:proyecto:A:documento:%2Fproyecto%2FMain.java");
+  assert.throws(() => nombreCanalProyecto(""), TypeError);
+  assert.throws(() => nombreBloqueoDocumento("A", "sin-barra"), TypeError);
+});
