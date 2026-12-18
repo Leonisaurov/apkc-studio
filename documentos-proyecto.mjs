@@ -44,7 +44,8 @@ function validarVentanaId(ventanaId) {
 
 function normalizarRuta(ruta) {
   if (typeof ruta !== "string" || ruta.length > 1024 || ruta.includes("\\") ||
-      ruta.includes("\0") || !ruta.startsWith("/") || ruta === "/" || ruta.endsWith("/")) {
+      ruta.includes("\0") || RE_CONTROL.test(ruta) || !ruta.startsWith("/") ||
+      ruta === "/" || ruta.endsWith("/")) {
     throw new TypeError("ruta debe ser una ruta absoluta de fichero.");
   }
   if (ruta.includes("//") || ruta.split("/").some((parte) => parte === "." || parte === "..")) {
@@ -71,10 +72,26 @@ function normalizarTexto(valor) {
 
 function normalizarPar(valor, campo) {
   if (!Array.isArray(valor) || valor.length !== 2 ||
-      !valor.every((n) => Number.isInteger(n) && n >= 0)) {
+      !valor.every((n) => Number.isSafeInteger(n) && n >= 0)) {
     throw new TypeError(campo + " debe ser [inicio, fin] con enteros no negativos.");
   }
   return Object.freeze([valor[0], valor[1]]);
+}
+
+function normalizarSeleccion(valor, texto, campo = "seleccion") {
+  const par = normalizarPar(valor, campo);
+  if (par[0] > par[1]) throw new TypeError(campo + " no puede estar invertida.");
+  if (par[1] > texto.length) {
+    throw new TypeError(campo + " no puede superar la longitud del texto (" + texto.length + ").");
+  }
+  return par;
+}
+
+function ajustarSeleccion(seleccion, texto) {
+  const max = texto.length;
+  const inicio = Math.min(seleccion[0], max);
+  const fin = Math.min(Math.max(seleccion[1], inicio), max);
+  return Object.freeze([inicio, fin]);
 }
 
 function congelarEstado(doc) {
@@ -142,7 +159,6 @@ export function crearAlmacenDocumentos(entrada = {}) {
   let pestanas = [];
   let activa = null;
   const temporizadores = new Map();
-  const guardadosEnCurso = new Map();
   let estadoAuto = Object.freeze({ estado: "inactivo", ruta: null, motivo: "" });
 
   function exigirDoc(ruta) {
@@ -173,7 +189,14 @@ export function crearAlmacenDocumentos(entrada = {}) {
         ponerEstado("error", ruta, String((e && e.message) || e));
       });
     };
-    const id = programar(disparar, debounceMs);
+    let id;
+    try {
+      id = programar(disparar, debounceMs);
+    } catch (e) {
+      ponerEstado("error", ruta, "no se pudo programar el autoguardado: " +
+        String((e && e.message) || e));
+      return;
+    }
     temporizadores.set(ruta, id);
   }
 
@@ -206,6 +229,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
       seleccion: Object.freeze([0, 0]),
       scroll: Object.freeze([0, 0]),
       historial: Historial.crear(r, t),
+      guardando: null,
+      guardandoTexto: null,
+      cerrado: false,
     };
     docs.set(r, doc);
     pestanas = [...pestanas, r];
@@ -221,6 +247,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
       return Object.freeze({ ok: false, motivo: "cambios sin guardar", ruta: r });
     }
     cancelarTemporizador(r);
+    doc.cerrado = true;
     docs.delete(r);
     const indice = pestanas.indexOf(r);
     pestanas = pestanas.filter((p) => p !== r);
@@ -259,7 +286,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
 
   function moverCursor(ruta, { seleccion, scroll } = {}) {
     const doc = exigirDoc(ruta);
-    if (seleccion !== undefined) doc.seleccion = normalizarPar(seleccion, "seleccion");
+    if (seleccion !== undefined) {
+      doc.seleccion = normalizarSeleccion(seleccion, doc.texto);
+    }
     if (scroll !== undefined) doc.scroll = normalizarPar(scroll, "scroll");
     return congelarEstado(doc);
   }
@@ -268,7 +297,8 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const doc = exigirDoc(ruta);
     const nuevo = normalizarTexto(texto);
     const seleccion = opciones.seleccion === undefined
-      ? doc.seleccion : normalizarPar(opciones.seleccion, "seleccion");
+      ? ajustarSeleccion(doc.seleccion, nuevo)
+      : normalizarSeleccion(opciones.seleccion, nuevo);
     const scroll = opciones.scroll === undefined
       ? doc.scroll : normalizarPar(opciones.scroll, "scroll");
     if (nuevo === doc.texto) {
@@ -289,7 +319,11 @@ export function crearAlmacenDocumentos(entrada = {}) {
 
   function aplicarNodoHistorial(doc, nodo) {
     doc.texto = Historial.textoDe(doc.historial, doc.historial.actual);
-    if (Array.isArray(nodo?.a)) doc.seleccion = normalizarPar(nodo.a, "seleccion");
+    if (Array.isArray(nodo?.a)) {
+      doc.seleccion = ajustarSeleccion(normalizarPar(nodo.a, "seleccion"), doc.texto);
+    } else {
+      doc.seleccion = ajustarSeleccion(doc.seleccion, doc.texto);
+    }
     if (Array.isArray(nodo?.s)) doc.scroll = normalizarPar(nodo.s, "scroll");
     sincronizarTrasEdicion(doc);
     return Object.freeze({ cambiado: true, ruta: doc.ruta, texto: doc.texto });
@@ -309,34 +343,39 @@ export function crearAlmacenDocumentos(entrada = {}) {
     return aplicarNodoHistorial(doc, nodo);
   }
 
-  function guardar(ruta) {
-    const doc = exigirDoc(ruta);
-    if (doc.texto === doc.guardado) {
-      cancelarTemporizador(doc.ruta);
-      if (estadoAuto.estado === "pendiente" && estadoAuto.ruta === doc.ruta) {
-        ponerEstado("inactivo", null);
-      }
-      return Promise.resolve(Object.freeze({
-        ok: true, estado: "sin-cambios", revision: doc.revision,
-      }));
-    }
-    if (guardadosEnCurso.has(doc.ruta)) return guardadosEnCurso.get(doc.ruta);
+  function iniciarGuardado(doc) {
     const r = doc.ruta;
+    const textoAlIniciar = doc.texto;
+    const revisionAlIniciar = doc.revision;
+    const guardadoAlIniciar = doc.guardado;
+    const vivo = () => docs.get(r) === doc && !doc.cerrado;
+    const conflictoDuranteGuardado = (motivo) => {
+      if (vivo()) {
+        cancelarTemporizador(r);
+        ponerEstado("conflicto", r, motivo);
+      }
+      return Object.freeze({ ok: false, estado: "conflicto", motivo });
+    };
     ponerEstado("guardando", r);
     const ejecutar = async () => {
-      const textoAntes = doc.texto;
       try {
+        if (!vivo()) return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
         let remoto;
         try { remoto = await leerRemoto(r); }
         catch (e) {
-          ponerEstado("error", r, "no se pudo leer el remoto: " + String((e && e.message) || e));
-          return Object.freeze({ ok: false, estado: "error",
-            motivo: "no se pudo leer el remoto: " + String((e && e.message) || e) });
+          const motivo = "no se pudo leer el remoto: " + String((e && e.message) || e);
+          if (vivo()) ponerEstado("error", r, motivo);
+          return Object.freeze({ ok: false, estado: "error", motivo });
+        }
+        if (!vivo()) return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
+        if (doc.revision !== revisionAlIniciar || doc.guardado !== guardadoAlIniciar) {
+          return conflictoDuranteGuardado("el documento cambió mientras se leía el remoto");
         }
         if (remoto !== null && remoto !== undefined) {
           if (!esObjetoPlano(remoto)) {
-            ponerEstado("error", r, "respuesta remota inválida");
-            return Object.freeze({ ok: false, estado: "error", motivo: "respuesta remota inválida" });
+            const motivo = "respuesta remota inválida";
+            if (vivo()) ponerEstado("error", r, motivo);
+            return Object.freeze({ ok: false, estado: "error", motivo });
           }
           remoto = Object.freeze({
             revision: normalizarRevision(remoto.revision),
@@ -345,18 +384,20 @@ export function crearAlmacenDocumentos(entrada = {}) {
         } else {
           remoto = null;
         }
-        let candidato = doc.texto;
-        let revisionEsperada = doc.revision;
-        if (remoto && (remoto.revision !== doc.revision || remoto.texto !== doc.guardado)) {
-          if (remoto.texto !== doc.guardado) {
-            const fusion = fusionar(doc.guardado, doc.texto, remoto.texto);
+        let candidato = textoAlIniciar;
+        let revisionEsperada = revisionAlIniciar;
+        if (remoto && (remoto.revision !== revisionAlIniciar || remoto.texto !== guardadoAlIniciar)) {
+          if (remoto.texto !== guardadoAlIniciar) {
+            const fusion = fusionar(guardadoAlIniciar, textoAlIniciar, remoto.texto);
             if (fusion.estado === "conflicto") {
-              cancelarTemporizador(r);
-              ponerEstado("conflicto", r, "conflicto con el remoto");
+              if (vivo()) {
+                cancelarTemporizador(r);
+                ponerEstado("conflicto", r, "conflicto con el remoto");
+              }
               return Object.freeze({
                 ok: false, estado: "conflicto", motivo: "conflicto con el remoto",
                 conflictos: Object.freeze([...(fusion.conflictos || [])]),
-                base: doc.guardado, local: doc.texto, remoto: remoto.texto,
+                base: guardadoAlIniciar, local: textoAlIniciar, remoto: remoto.texto,
                 revisionRemota: remoto.revision,
               });
             }
@@ -364,10 +405,18 @@ export function crearAlmacenDocumentos(entrada = {}) {
           }
           revisionEsperada = remoto.revision;
         }
+        if (!vivo()) return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
+        if (doc.revision !== revisionAlIniciar || doc.guardado !== guardadoAlIniciar) {
+          return conflictoDuranteGuardado("el documento cambió antes de escribir");
+        }
         const nuevaRevision = normalizarRevision(await generarRevision({
-          proyectoId, ventanaId, ruta: r, anterior: doc.revision,
+          proyectoId, ventanaId, ruta: r, anterior: revisionAlIniciar,
           revisionRemota: remoto ? remoto.revision : null, texto: candidato,
         }));
+        if (!vivo()) return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
+        if (doc.revision !== revisionAlIniciar || doc.guardado !== guardadoAlIniciar) {
+          return conflictoDuranteGuardado("el documento cambió antes de escribir");
+        }
         let resultado;
         try {
           resultado = await escribir(r, candidato, Object.freeze({
@@ -379,19 +428,26 @@ export function crearAlmacenDocumentos(entrada = {}) {
         if (!resultado || resultado.ok !== true) {
           const motivo = (resultado && (resultado.motivo || resultado.error)) || "escritura rechazada";
           if (resultado && resultado.conflicto) {
-            cancelarTemporizador(r);
-            ponerEstado("conflicto", r, motivo);
+            if (vivo()) {
+              cancelarTemporizador(r);
+              ponerEstado("conflicto", r, motivo);
+            }
             return Object.freeze({ ok: false, estado: "conflicto", motivo,
               remoto: resultado.remoto || null });
           }
-          ponerEstado("error", r, motivo);
+          if (vivo()) ponerEstado("error", r, motivo);
           return Object.freeze({ ok: false, estado: "error", motivo });
         }
-        if (doc.texto === textoAntes && candidato !== doc.texto) {
+        if (!vivo()) return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
+        if (doc.revision !== revisionAlIniciar || doc.guardado !== guardadoAlIniciar) {
+          return conflictoDuranteGuardado("el documento cambió durante la escritura");
+        }
+        if (doc.texto === textoAlIniciar && candidato !== doc.texto) {
           Historial.agregar(doc.historial, candidato, {
             autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll],
           });
           doc.texto = candidato;
+          doc.seleccion = ajustarSeleccion(doc.seleccion, candidato);
         }
         doc.guardado = candidato;
         doc.revision = nuevaRevision;
@@ -403,20 +459,51 @@ export function crearAlmacenDocumentos(entrada = {}) {
         }
         return Object.freeze({
           ok: true, estado: "guardado", revision: nuevaRevision,
-          texto: candidato, fusionada: candidato !== textoAntes,
+          texto: candidato, fusionada: candidato !== textoAlIniciar,
         });
       } catch (e) {
         const motivo = String((e && e.message) || e);
-        ponerEstado("error", r, motivo);
+        if (vivo()) ponerEstado("error", r, motivo);
         return Object.freeze({ ok: false, estado: "error", motivo });
       }
     };
     const promesa = Promise.resolve().then(ejecutar);
-    guardadosEnCurso.set(r, promesa);
+    doc.guardando = promesa;
+    doc.guardandoTexto = textoAlIniciar;
     promesa.finally(() => {
-      if (guardadosEnCurso.get(r) === promesa) guardadosEnCurso.delete(r);
+      if (doc.guardando === promesa) {
+        doc.guardando = null;
+        doc.guardandoTexto = null;
+      }
     }).catch(() => {});
     return promesa;
+  }
+
+  function guardar(ruta) {
+    const doc = exigirDoc(ruta);
+    if (doc.texto === doc.guardado) {
+      cancelarTemporizador(doc.ruta);
+      if (estadoAuto.estado === "pendiente" && estadoAuto.ruta === doc.ruta) {
+        ponerEstado("inactivo", null);
+      }
+      return Promise.resolve(Object.freeze({
+        ok: true, estado: "sin-cambios", revision: doc.revision,
+      }));
+    }
+    if (doc.guardando) {
+      if (doc.texto === doc.guardandoTexto) return doc.guardando;
+      const previo = doc.guardando;
+      return previo.then(() => {
+        if (doc.cerrado || docs.get(doc.ruta) !== doc) {
+          return Object.freeze({ ok: false, estado: "cerrado", motivo: "documento cerrado" });
+        }
+        if (doc.texto === doc.guardado) {
+          return Object.freeze({ ok: true, estado: "sin-cambios", revision: doc.revision });
+        }
+        return guardar(doc.ruta);
+      });
+    }
+    return iniciarGuardado(doc);
   }
 
   function recibirRemoto(entrada = {}) {
@@ -450,6 +537,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
       doc.texto = texto;
       doc.guardado = texto;
       doc.revision = revision;
+      doc.seleccion = ajustarSeleccion(doc.seleccion, texto);
       cancelarTemporizador(r);
       ponerEstado("inactivo", null);
       return Object.freeze({
@@ -471,6 +559,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
         autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
       });
       doc.texto = fusionado;
+      doc.seleccion = ajustarSeleccion(doc.seleccion, fusionado);
     }
     doc.guardado = texto;
     doc.revision = revision;
@@ -490,12 +579,30 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const pendientes = [...docs.values()].filter((d) => d.texto !== d.guardado);
     for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
     const resultados = [];
-    for (const doc of pendientes) resultados.push(await guardar(doc.ruta));
+    for (const inicial of pendientes) {
+      const r = inicial.ruta;
+      for (;;) {
+        const actual = docs.get(r);
+        if (!actual || actual.cerrado || actual.texto === actual.guardado) break;
+        const resultado = await guardar(r);
+        resultados.push(resultado);
+        if (!resultado.ok) break;
+        const tras = docs.get(r);
+        if (!tras || tras.cerrado || tras.texto === tras.guardado) break;
+      }
+    }
     return Object.freeze(resultados);
   }
 
   function exportar() {
     const rutas = [...docs.keys()].sort();
+    const guardando = rutas.filter((r) => !!docs.get(r).guardando);
+    if (guardando.length) {
+      return Object.freeze({
+        ok: false, estado: "guardando", guardando: Object.freeze(guardando),
+        motivo: "hay un guardado en curso",
+      });
+    }
     const sucios = rutas.filter((r) => {
       const doc = docs.get(r);
       return doc.texto !== doc.guardado;

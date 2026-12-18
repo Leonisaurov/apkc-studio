@@ -35,6 +35,7 @@ function crearRemoto() {
   let errorEscritura = null;
   let conflictoEscritura = null;
   let antesDeEscribir = null;
+  let antesDeLeer = null;
   const remoto = {
     archivos, escrituras,
     setArchivo(ruta, revision, texto) { archivos.set(ruta, { revision, texto }); },
@@ -42,7 +43,9 @@ function crearRemoto() {
     setErrorEscritura(v) { errorEscritura = v; },
     setConflictoEscritura(v) { conflictoEscritura = v; },
     setAntesDeEscribir(fn) { antesDeEscribir = fn; },
+    setAntesDeLeer(fn) { antesDeLeer = fn; },
     leerRemoto: async (ruta) => {
+      if (antesDeLeer) await antesDeLeer(ruta);
       if (errorLectura) throw new Error(errorLectura);
       const actual = archivos.get(ruta);
       return actual ? { revision: actual.revision, texto: actual.texto } : null;
@@ -138,6 +141,14 @@ test("cambiarTexto registra historial, deshacer/rehacer y cursores sin ensuciar"
   assert.equal(timers.pendientes(), 0);
   assert.throws(() => store.moverCursor("/proyecto/Main.java", { seleccion: [-1, 2] }), TypeError);
   assert.throws(() => store.moverCursor("/proyecto/Main.java", { scroll: [1] }), TypeError);
+  assert.throws(() => store.moverCursor("/proyecto/Main.java", { seleccion: [5, 1] }), TypeError);
+  assert.throws(() => store.moverCursor("/proyecto/Main.java", { seleccion: [100, 200] }),
+    /superar la longitud/);
+  const cursor = store.moverCursor("/proyecto/Main.java", {
+    seleccion: [0, 8], scroll: [100, 200],
+  });
+  assert.deepEqual(cursor.seleccion, [0, 8]);
+  assert.deepEqual(cursor.scroll, [100, 200]);
 
   const editado = store.cambiarTexto("/proyecto/Main.java", "uno\nDOS\ntres\n", {
     seleccion: [4, 7], scroll: [1, 2],
@@ -427,6 +438,8 @@ test("un guardado en curso se comparte y no duplica escrituras", async () => {
   remoto.setAntesDeEscribir(() => bloqueo);
   const p1 = store.guardar(ruta);
   assert.equal(store.estadoAutoguardado().estado, "guardando");
+  assert.equal(store.exportar().ok, false);
+  assert.equal(store.exportar().estado, "guardando");
   const p2 = store.guardar(ruta);
   assert.equal(p2, p1);
   soltar();
@@ -435,6 +448,139 @@ test("un guardado en curso se comparte y no duplica escrituras", async () => {
   assert.equal(r2.ok, true);
   assert.equal(remoto.escrituras.length, 1);
   assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(store.exportar().ok, true);
+});
+
+test("editar durante un guardado encola otro y no devuelve ok viejo", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  store.cambiarTexto(ruta, "c");
+  const p2 = store.guardar(ruta);
+  assert.notEqual(p2, p1);
+  soltar();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.texto, "b");
+  assert.equal(r2.ok, true);
+  assert.equal(r2.texto, "c");
+  assert.equal(remoto.escrituras.length, 2);
+  assert.equal(remoto.escrituras[0].texto, "b");
+  assert.equal(remoto.escrituras[1].texto, "c");
+  assert.equal(remoto.archivos.get(ruta).texto, "c");
+  assert.equal(store.estado(ruta).texto, "c");
+  assert.equal(store.estado(ruta).guardado, "c");
+  assert.equal(store.estado(ruta).sucio, false);
+});
+
+test("cierre y reapertura durante un guardado no corrompen el documento nuevo", async () => {
+  let secuencia = 0;
+  const { store, remoto, timers } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  await Promise.resolve();
+  assert.equal(store.cerrar(ruta, { forzar: true }).ok, true);
+  remoto.setArchivo(ruta, "r1", "c");
+  store.abrir({ ruta, texto: "c", revision: "r1" });
+  store.cambiarTexto(ruta, "d");
+  const p2 = store.guardar(ruta);
+  assert.notEqual(p2, p1);
+  const r2 = await p2;
+  assert.equal(r2.ok, true);
+  assert.equal(r2.texto, "d");
+  assert.equal(remoto.archivos.get(ruta).texto, "d");
+  assert.equal(store.estado(ruta).texto, "d");
+  assert.equal(store.estado(ruta).guardado, "d");
+  assert.equal(store.estado(ruta).sucio, false);
+  soltar();
+  const r1 = await p1;
+  assert.equal(r1.ok, false);
+  assert.equal(r1.estado, "cerrado");
+  assert.equal(remoto.archivos.get(ruta).texto, "d", "el guardado viejo no pisa el nuevo");
+  assert.equal(store.estado(ruta).texto, "d");
+  assert.equal(store.estado(ruta).guardado, "d");
+  assert.equal(store.estadoAutoguardado().estado, "guardado");
+  assert.equal(timers.pendientes(), 0);
+});
+
+test("vaciarAutoguardado guarda también lo editado durante un guardado en curso", async () => {
+  let secuencia = 0;
+  const { store, remoto, timers } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  store.cambiarTexto(ruta, "c");
+  const vaciado = store.vaciarAutoguardado();
+  soltar();
+  const [r1, resultados] = await Promise.all([p1, vaciado]);
+  assert.equal(r1.ok, true);
+  assert.equal(resultados.length >= 1, true);
+  assert.equal(resultados.at(-1).ok, true);
+  assert.equal(resultados.at(-1).texto, "c");
+  assert.equal(remoto.archivos.get(ruta).texto, "c");
+  assert.equal(store.estado(ruta).texto, "c");
+  assert.equal(store.estado(ruta).guardado, "c");
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(timers.pendientes(), 0);
+  assert.equal(store.exportar().ok, true);
+});
+
+test("recibirRemoto durante un guardado no deja pisar la revisión recibida", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  const base = "uno\ndos\ntres\n";
+  const local = "uno\ndos\ntres\nlocal\n";
+  const remotoTexto = "remoto\nuno\ndos\ntres\n";
+  remoto.setArchivo(ruta, "r1", base);
+  store.abrir({ ruta, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta, local);
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  remoto.setArchivo(ruta, "r2", remotoTexto);
+  const recibido = store.recibirRemoto({ ruta, revision: "r2", texto: remotoTexto });
+  assert.equal(recibido.aplicado, true);
+  assert.equal(recibido.fusion, true);
+  assert.equal(store.estado(ruta).revision, "r2");
+  soltar();
+  const resultado = await p1;
+  assert.equal(resultado.ok, false);
+  assert.equal(resultado.estado, "conflicto");
+  assert.equal(store.estado(ruta).revision, "r2", "no se pisa la revisión recibida");
+  assert.equal(remoto.archivos.get(ruta).revision, "r2");
+  assert.equal(remoto.archivos.get(ruta).texto, remotoTexto);
 });
 
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
@@ -443,6 +589,9 @@ test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqu
   assert.throws(() => store.abrir({ ruta: "/a/../b", texto: "x", revision: "r1" }), TypeError);
   assert.throws(() => store.abrir({ ruta: "/a//b", texto: "x", revision: "r1" }), TypeError);
   assert.throws(() => store.abrir({ ruta: "/", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a\nb", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a\tb", texto: "x", revision: "r1" }), TypeError);
+  assert.throws(() => store.abrir({ ruta: "/a\u0001b", texto: "x", revision: "r1" }), TypeError);
   assert.throws(() => store.abrir({ ruta: "/a", texto: 1, revision: "r1" }), TypeError);
   assert.throws(() => store.abrir({ ruta: "/a", texto: "x", revision: "" }), TypeError);
   assert.throws(() => store.abrir({ ruta: "/a", texto: "x", revision: "r1", tipo: "binario" }),
