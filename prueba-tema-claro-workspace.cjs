@@ -171,7 +171,7 @@ async function probarSinPersistencia(browser, url) {
     });
     const pagina = await context.newPage();
     await pagina.goto(url);
-    await pagina.locator("#menu-apariencia summary").click();
+    await pagina.locator("#menu-apariencia > summary").click();
     const ui = pagina.locator("#tema-ui");
     await ui.selectOption("sistema");
     assert.equal(await pagina.evaluate(() => localStorage.getItem("apkc-studio/tema")), null);
