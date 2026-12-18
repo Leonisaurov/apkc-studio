@@ -20,6 +20,8 @@
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | CAMBIOS SOLICITADOS | Local → Dots | 727fc5d corrige publicación cuando falla verify y congela descarga/última APK; quedan preview, swap y cancelación del comando verify. |
 | A2.4-a | CAMBIOS SOLICITADOS | Local → Dots | c8eb486: dos casos reproducidos con mocks; depende de A2.1; sin hardware ni WebADB |
-| A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
+| A2.4-b-USB | IN_PROGRESS | Dots | Adaptador Studio sobre Tango, USB primero; contrato de A2.4-a, sin cambiar código de Local |
+| A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
+| A2.4-c-WiFi | TODO posterior a USB | Por asignar | Emparejamiento ADB oficial mediante ayudante local acotado, sin exponer consola |
 
 Cualquier actualización del tablero hace fast-forward sobre coordinación. No tomar una tarea ajena sin reconciliar su claim y ramas.
