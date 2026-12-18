@@ -1,0 +1,12 @@
+{
+  "name": "apkc-studio-tango-usb",
+  "private": true,
+  "type": "module",
+  "scripts": {"build":"node bundle.mjs","test":"node --test prueba-paquete.mjs"},
+  "dependencies": {
+    "@yume-chan/adb": "2.6.4",
+    "@yume-chan/adb-daemon-webusb": "2.3.2",
+    "@yume-chan/android-bin": "2.1.0"
+  },
+  "devDependencies": {"esbuild": "0.25.12"}
+}
