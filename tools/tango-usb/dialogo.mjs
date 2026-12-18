@@ -28,13 +28,14 @@ export function montarDialogoUsb({ contenedor, control }) {
 
   let revision = {};
   let artefacto, propuesta, estadoActual, origen;
+  const incertidumbre = "No se pudo confirmar la instalación. Revisa el dispositivo antes de volver a intentarlo.";
   function mostrarEstado(fase, mensaje) {
     estadoActual = fase;
     estado.textContent = mensaje;
     elegir.hidden = fase !== "elegir";
     instalar.hidden = fase !== "confirmar";
     detalle.hidden = fase !== "confirmar";
-    salir.textContent = fase === "resultado" ? "Cerrar" : "Cancelar";
+    salir.textContent = fase === "resultado" ? "Cerrar" : fase === "instalando" ? "Dejar de esperar" : "Cancelar";
   }
   function cerrar() {
     revision = {};
@@ -44,8 +45,19 @@ export function montarDialogoUsb({ contenedor, control }) {
     origen?.focus();
     origen = null;
   }
-  salir.addEventListener("click",cerrar);
-  dialogo.addEventListener("cancel",evento=>{evento.preventDefault();cerrar();});
+  function salirDelFlujo() {
+    if (estadoActual !== "instalando") { cerrar(); return; }
+    // Tras aprobar, la operación puede haber llegado ya a Android. No prometer que
+    // cerrar la sesión revierte el commit ni permitir que una respuesta tardía
+    // sustituya el aviso.
+    revision = {};
+    artefacto = propuesta = null;
+    control.cerrar();
+    mostrarEstado("resultado",incertidumbre);
+    salir.focus();
+  }
+  salir.addEventListener("click",salirDelFlujo);
+  dialogo.addEventListener("cancel",evento=>{evento.preventDefault();salirDelFlujo();});
 
   elegir.addEventListener("click",async evento=>{
     if (estadoActual !== "elegir") return;
@@ -81,7 +93,7 @@ export function montarDialogoUsb({ contenedor, control }) {
     if (estadoActual !== "confirmar" || !propuesta) return;
     const actual = revision, pin = propuesta;
     propuesta = null;
-    mostrarEstado("esperar","Esperando el resultado de Android…");
+    mostrarEstado("instalando","Esperando el resultado de Android…");
     salir.focus();
     let r;
     try { r = await control.confirmar(evento,pin); }

@@ -10,7 +10,7 @@ const assert=require("node:assert/strict");
   const control={
     async seleccionar(e){if(!e.isTrusted)throw Error();stats.elegir++;if(window.esperar)await window.esperar.promise;return {estado:"seleccionado"};},
     async preparar(){return pin;},
-    async confirmar(e,p){if(e.isTrusted&&p===pin)stats.confirmar++;return {estado:"no-confirmado"};},
+    async confirmar(e,p){if(e.isTrusted&&p===pin)stats.confirmar++;if(window.commitPendiente)await window.commitPendiente.promise;return {estado:window.resultadoCommit||"no-confirmado"};},
     cerrar(){stats.cerrar++;},
   };
   const dialogo=montarDialogoUsb({contenedor:document.querySelector("main"),control});
@@ -52,6 +52,21 @@ const assert=require("node:assert/strict");
     assert.equal(await boton("Instalar APK").isVisible(),false);
     await boton("Cerrar").click();
     assert.equal(await page.evaluate(()=>document.activeElement.id),"abrir");
+    for (const salir of [()=>page.keyboard.press("Escape"),()=>boton("Dejar de esperar").click()]) {
+      await page.evaluate(()=>{window.commitPendiente=Promise.withResolvers();window.resultadoCommit="instalado";});
+      await abrir();await boton("Elegir dispositivo").click();
+      await boton("Instalar APK").click();
+      await boton("Dejar de esperar").waitFor();
+      const intentos=await page.evaluate(()=>stats.confirmar);
+      await salir();
+      await dialog.getByText(/Revisa el dispositivo antes de volver a intentarlo/).waitFor();
+      await page.evaluate(()=>window.commitPendiente.resolve());
+      await dialog.getByText(/Revisa el dispositivo antes de volver a intentarlo/).waitFor();
+      assert.equal(await dialog.getByText("APK instalada.",{exact:true}).count(),0);
+      assert.equal(await page.evaluate(()=>stats.confirmar),intentos);
+      await boton("Cerrar").click();
+      assert.equal(await page.evaluate(()=>document.activeElement.id),"abrir");
+    }
     console.log("PASS: teclado, foco, cancelación tardía y segundo clic en diálogo USB inerte");
   } finally {await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
