@@ -3411,7 +3411,6 @@ const JAR_SDK = {
 // solicitud de build. Se persiste en OPFS por proyecto, fuera del árbol exportable del proyecto.
 const REGISTRO_SELECCIONES_SDK = crearRegistroSeleccionesSdk();
 const RUTA_SELECCION_SDK = "/sdk/seleccion-sdk.json";
-let seleccionSdkPersistida = null;
 
 function textoManifiestoParaSeleccionSdk() {
   const ruta = PROYECTO + "/AndroidManifest.xml";
@@ -3423,15 +3422,19 @@ function textoManifiestoParaSeleccionSdk() {
 }
 
 async function guardarSeleccionSdkEnOpfs(seleccion) {
-  const serializada = JSON.stringify(seleccion);
   REGISTRO_SELECCIONES_SDK.guardar(seleccion);
-  if (seleccionSdkPersistida === serializada) return seleccion;
   try {
     await conBloqueo(async () => {
       // Revalidar la selección dentro del candado: no se escribe una instantánea vieja o
-      // manipulada, y se relee el mapa destino antes de reemplazar solo la entrada del proyecto.
+      // manipulada. El mapa destino se relee del disco sin caché local del worker antes de
+      // fusionar, para no perder entradas escritas por otra pestaña.
       const validada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
       let mapa = {};
+      const refresco = await hospedador.refrescar(RUTA_SELECCION_SDK);
+      if (refresco?.tipo === "error") {
+        throw new Error("No se pudo refrescar el mapa de selecciones SDK: " +
+          (refresco.error || "error de lectura"));
+      }
       let lectura;
       try { lectura = await hospedador.leer(RUTA_SELECCION_SDK); }
       catch (e) {
@@ -3459,7 +3462,6 @@ async function guardarSeleccionSdkEnOpfs(seleccion) {
         new TextEncoder().encode(JSON.stringify(mapa)));
       if (r && r.tipo === "error") throw new Error(r.error);
       REGISTRO_SELECCIONES_SDK.guardar(validada);
-      seleccionSdkPersistida = JSON.stringify(validada);
     });
   } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
   return REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
@@ -3510,6 +3512,11 @@ async function guardarSeleccionSdkProyecto(seleccion) {
 async function leerSeleccionSdkProyecto(proyectoId = PROYECTO) {
   if (typeof proyectoId !== "string" || !proyectoId.trim()) {
     throw new TypeError("proyectoId debe ser texto no vacío.");
+  }
+  const refresco = await hospedador.refrescar(RUTA_SELECCION_SDK);
+  if (refresco?.tipo === "error") {
+    throw new Error("No se pudo refrescar el mapa de selecciones SDK: " +
+      (refresco.error || "error de lectura"));
   }
   const lectura = await hospedador.leer(RUTA_SELECCION_SDK);
   if (lectura?.tipo === "error") {

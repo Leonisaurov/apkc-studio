@@ -45,7 +45,7 @@ function montarEntorno() {
     } } },
   });
   const h = pestana.hospedador;
-  const metodos = ["cwd", "ejecutar", "bytes", "escribir", "limpiar", "escucharSalida", "cancelar", "leer", "texto", "arbol"];
+  const metodos = ["cwd", "ejecutar", "bytes", "escribir", "limpiar", "escucharSalida", "cancelar", "leer", "texto", "arbol", "refrescar"];
   const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
   const archivos = new Map();
   const erroresMapa = new Map();
@@ -81,6 +81,7 @@ function montarEntorno() {
   h.escucharSalida = () => {};
   h.cancelar = async () => true;
   h.arbol = async () => ({ nodos: [] });
+  h.refrescar = async () => ({ tipo: "refrescado" });
   return {
     descriptor, h, archivos, escrituras, p34: PLATAFORMAS_SDK["34"],
     apiVersion: elems.get("api-version"),
@@ -147,23 +148,26 @@ test("decirEstadoJar persiste la selección con reintento, rearmado, comentarios
 
     const antes = escrituras.length;
     assert.equal(await pestana.decirEstadoJar(), true);
-    assert.equal(escrituras.length, antes, "no reescribe la selección si ya está persistida");
+    assert.equal(escrituras.length, antes + 1,
+      "cada verificación refresca el mapa de OPFS y lo reescribe sin saltar por marca local");
 
     // Rearmar en la captura de build: cambia el manifiesto sin volver a llamar decirEstadoJar.
+    const antesRearme = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json").length;
     env.setManifiesto(manifiesto(24, 34));
     const rearmada = await pestana.seleccionSdkParaCompilar(p34);
     assert.equal(rearmada.minSdk, 24);
     assert.equal(rearmada.targetSdk, 34);
     guardadas = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json");
-    assert.equal(guardadas.length, 2);
+    assert.equal(guardadas.length, antesRearme + 1);
 
     // Un comentario XML con minSdk/targetSdk falsos no cambia los ajustes efectivos.
+    const antesComentario = guardadas.length;
     env.setManifiesto(manifiesto(23, 33,
       '<!-- <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19"/> -->'));
     assert.equal(await pestana.decirEstadoJar(), true);
     guardadas = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json");
-    assert.equal(guardadas.length, 3);
-    const conComentario = JSON.parse(guardadas[2].texto)["/proyecto"];
+    assert.equal(guardadas.length, antesComentario + 1);
+    const conComentario = JSON.parse(guardadas[guardadas.length - 1].texto)["/proyecto"];
     assert.equal(conComentario.minSdk, 23);
     assert.equal(conComentario.targetSdk, 33);
 
