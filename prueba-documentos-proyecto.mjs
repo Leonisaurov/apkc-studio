@@ -1079,7 +1079,8 @@ test("vaciar acota escrituras bajo edición continua y no monopoliza otros docum
   const exportado = store.exportar();
   assert.equal(exportado.ok, false);
   assert.equal(exportado.estado, "sucio");
-  assert.equal(timers.pendientes(), 0);
+  assert.equal(timers.pendientes(), 1,
+    "el autosave del documento que quedó pendiente no se cancela al salir por la cota");
 
   // La cota es por llamada: sin más ediciones, un segundo vaciado termina el pendiente.
   remoto.setAntesDeEscribir(null);
@@ -1090,6 +1091,7 @@ test("vaciar acota escrituras bajo edición continua y no monopoliza otros docum
   assert.equal(store.estado(a).sucio, false);
   assert.equal(remoto.archivos.get(a).texto, "a-edit-2");
   assert.equal(store.exportar().ok, true);
+  assert.equal(timers.pendientes(), 0);
 });
 
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {

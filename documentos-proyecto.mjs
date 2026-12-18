@@ -754,7 +754,6 @@ export function crearAlmacenDocumentos(entrada = {}) {
     };
     let detenidoPorError = false;
     for (;;) {
-      for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
       reportarConflictos();
       if (detenidoPorError) break;
       const pendientes = docsOrdenados().filter((d) =>
@@ -763,6 +762,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
       const doc = pendientes.find((d) =>
         (intentos.get(d.ruta) || 0) < MAX_INTENTOS_VACIADO_POR_DOCUMENTO);
       if (!doc) break;
+      // Solo se cancela el temporizador del documento que se va a intentar: si la cota deja
+      // pendiente a otro, su autosave programado sigue vivo para reintentarlo más tarde.
+      cancelarTemporizador(doc.ruta);
       intentos.set(doc.ruta, (intentos.get(doc.ruta) || 0) + 1);
       const resultado = conRuta(await guardar(doc.ruta), doc.ruta);
       if (resultado.ok) {
