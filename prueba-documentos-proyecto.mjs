@@ -790,6 +790,50 @@ test("resolverConflicto explícito con texto final reabre export tras guardar", 
   assert.equal(store.resolverConflicto(ruta, "otra").ok, false);
 });
 
+test("descartar y resolver se niegan mientras hay un guardado en curso", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  const base = "uno\ndos\ntres\n";
+  const suyo = "uno\nSUYO\ntres\n";
+  remoto.setArchivo(ruta, "r1", base);
+  store.abrir({ ruta, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta, "uno\nMIO\ntres\n");
+  remoto.setArchivo(ruta, "r2", suyo);
+  const conflicto = await store.guardar(ruta);
+  assert.equal(conflicto.estado, "conflicto");
+  assert.equal(store.exportar().estado, "conflicto");
+
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const reintento = store.guardar(ruta);
+  assert.equal(store.exportar().estado, "guardando");
+  const descarte = store.descartarConflicto(ruta);
+  assert.equal(descarte.ok, false);
+  assert.equal(descarte.motivo, "guardado en curso");
+  const resolucion = store.resolverConflicto(ruta, "texto resuelto\n");
+  assert.equal(resolucion.ok, false);
+  assert.equal(resolucion.motivo, "guardado en curso");
+  assert.equal(store.estado(ruta).guardado, base);
+  assert.equal(store.estado(ruta).revision, "r1");
+  soltar();
+  const finalRetry = await reintento;
+  assert.equal(finalRetry.estado, "conflicto");
+  assert.equal(remoto.archivos.get(ruta).texto, suyo);
+  assert.equal(store.exportar().estado, "conflicto");
+
+  // Ya sin guardado en vuelo, el descarte explícito sí se aplica.
+  const descarteOk = store.descartarConflicto(ruta);
+  assert.equal(descarteOk.ok, true);
+  assert.equal(store.estado(ruta).revision, "r2");
+  assert.equal(store.estado(ruta).texto, suyo);
+  assert.equal(store.exportar().ok, true);
+});
+
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
   const { store } = crearEntorno({ proyectoId: "proyecto:A" });
   assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);

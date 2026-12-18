@@ -644,6 +644,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
 
   function descartarConflicto(ruta) {
     const doc = exigirDoc(ruta);
+    if (doc.guardando) {
+      return Object.freeze({ ok: false, motivo: "guardado en curso", ruta: doc.ruta });
+    }
     if (!doc.conflicto) {
       return Object.freeze({ ok: false, motivo: "sin conflicto", ruta: doc.ruta });
     }
@@ -674,6 +677,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
 
   function resolverConflicto(ruta, textoFinal) {
     const doc = exigirDoc(ruta);
+    if (doc.guardando) {
+      return Object.freeze({ ok: false, motivo: "guardado en curso", ruta: doc.ruta });
+    }
     if (!doc.conflicto) {
       return Object.freeze({ ok: false, motivo: "sin conflicto", ruta: doc.ruta });
     }
