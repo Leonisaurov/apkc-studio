@@ -23,6 +23,7 @@ import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 import { crearSolicitudBuild, argvDeSolicitud, redactarArgv } from "./servicio-build.mjs";
+import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -2524,56 +2525,28 @@ async function guardar() {
 // Antes de compilar se guardan todos los documentos sucios —lo que hace un IDE al construir— y si
 // uno no se puede guardar no se compila a medias: se devuelve -1 y el motivo ya está en la barra.
 async function guardarParaCompilar() {
-  const sucios = DOCUMENTOS.lista.filter((doc) => doc.sucio && !doc.soloLectura);
-  if (!sucios.length) {
-    // buffer sin pestaña: la compatibilidad con `estadoPestana.ruta` puesto a mano
-    if (!(estadoPestana.sucio && !documentoActivo())) return 0;
-    return (await guardar()) ? 1 : -1;
-  }
-  let guardados = 0;
-  for (const doc of sucios) {
-    if (DOCUMENTOS.activa === doc.ruta) {
-      // el documento activo vive en el textarea, y `guardar` es la entrada única (revisiones,
-      // historial y aviso a las otras ventanas)
-      if (!await guardar()) return -1;
-      guardados += 1;
-      continue;
-    }
-    // el documento no activo conserva su texto en `doc.texto` mientras está sucio; si no lo
-    // tuviera, guardarlo como vacío borraría el fichero: mejor no compilar y decirlo
-    if (typeof doc.texto !== "string") {
-      nota("no se pudo guardar " + relativa(doc.ruta) + " antes de compilar: el editor no tiene su texto");
-      return -1;
-    }
-    const texto = doc.texto;
-    // mismo veto que `guardar`: compilar con un manifiesto que no es manifiesto falla lejos
-    // de la causa, y dejar el fichero a medias es peor que no compilar
-    if (rutaDeManifiesto(doc.ruta) && !pareceManifiesto(texto)) {
-      avisarManifiestoInvalido(doc.ruta);
-      return -1;
-    }
-    const revision = nuevaRevision();
-    try {
-      await conBloqueo(async () => {
-        const escrito = await hospedador.escribir(doc.ruta, new TextEncoder().encode(texto));
-        if (escrito && escrito.tipo === "error") throw new Error(escrito.error);
-        try { localStorage.setItem(claveRevision(doc.ruta), revision); } catch (e) { /* sin revisión */ }
-      });
-    } catch (e) {
-      nota("no se pudo guardar " + relativa(doc.ruta) + " antes de compilar: " + (e && e.message ? e.message : e));
-      return -1;
-    }
-    doc.revision = revision;
-    doc.base = texto;
-    doc.sucio = false;
-    doc.texto = null;
-    publicar({ tipo: "guardado", ruta: doc.ruta, revision });
-    guardados += 1;
-  }
-  renderPestanas();
-  renderHistorial();
-  actualizarAccionesFichero();
-  return guardados;
+  return guardarDocumentosParaCompilar({
+    documentos: DOCUMENTOS.lista,
+    activa: DOCUMENTOS.activa,
+    estadoSucio: estadoPestana.sucio,
+    hayDocumentoActivo: () => !!documentoActivo(),
+    guardarActivo: guardar,
+    rutaDeManifiesto,
+    pareceManifiesto,
+    avisarManifiestoInvalido,
+    nuevaRevision,
+    conBloqueo,
+    escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
+    guardarRevision: (ruta, revision) => localStorage.setItem(claveRevision(ruta), revision),
+    publicar,
+    nota,
+    relativa,
+    despuesDeGuardar: () => {
+      renderPestanas();
+      renderHistorial();
+      actualizarAccionesFichero();
+    },
+  });
 }
 
 // El nombre por defecto sale del package que la persona escribió en Inicio, y cualquier ruta
