@@ -729,28 +729,18 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const conflictosReportados = new Set();
     for (;;) {
       for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
-      const pendientes = [...docs.values()].filter((d) =>
-        !d.cerrado && (!!d.conflicto || !!d.guardando || d.texto !== d.guardado));
-      if (!pendientes.length) break;
-      const conflicto = pendientes.find((d) => !!d.conflicto);
-      if (conflicto) {
-        if (!conflictosReportados.has(conflicto.ruta)) {
-          conflictosReportados.add(conflicto.ruta);
-          resultados.push(Object.freeze({
-            ok: false, estado: "conflicto", ruta: conflicto.ruta,
-            motivo: conflicto.conflicto.motivo || "conflicto pendiente",
-            remoto: conflicto.conflicto.remoto || null,
-          }));
-        }
-        if (!pendientes.some((d) => !d.conflicto)) break;
-        const siguiente = pendientes.find((d) => !d.conflicto);
-        const resultado = await guardar(siguiente.ruta);
-        if (!resultado.ok && resultado.estado !== "conflicto") {
-          resultados.push(resultado);
-          break;
-        }
-        continue;
+      for (const doc of [...docs.values()].sort((a, b) => a.ruta < b.ruta ? -1 : a.ruta > b.ruta ? 1 : 0)) {
+        if (doc.cerrado || !doc.conflicto || conflictosReportados.has(doc.ruta)) continue;
+        conflictosReportados.add(doc.ruta);
+        resultados.push(Object.freeze({
+          ok: false, estado: "conflicto", ruta: doc.ruta,
+          motivo: doc.conflicto.motivo || "conflicto pendiente",
+          remoto: doc.conflicto.remoto || null,
+        }));
       }
+      const pendientes = [...docs.values()].filter((d) =>
+        !d.cerrado && !d.conflicto && (!!d.guardando || d.texto !== d.guardado));
+      if (!pendientes.length) break;
       const doc = pendientes[0];
       const resultado = await guardar(doc.ruta);
       if (resultado.ok) {

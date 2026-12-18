@@ -971,6 +971,34 @@ test("vaciar detecta un documento que queda en conflicto o sucio durante otro gu
   assert.equal(export2.documentos.find((x) => x.ruta === d).texto, textoResuelto);
 });
 
+test("vaciar informa todos los conflictos pendientes y no los deja fuera", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const a = "/proyecto/A.java";
+  const b = "/proyecto/B.java";
+  const base = "uno\ndos\ntres\n";
+  const suyoA = "uno\nSUYO-A\ntres\n";
+  const suyoB = "uno\nSUYO-B\ntres\n";
+  remoto.setArchivo(a, "r1", base);
+  remoto.setArchivo(b, "r1", base);
+  store.abrir({ ruta: a, texto: base, revision: "r1" });
+  store.abrir({ ruta: b, texto: base, revision: "r1" });
+  store.cambiarTexto(a, "uno\nMIO-A\ntres\n");
+  store.cambiarTexto(b, "uno\nMIO-B\ntres\n");
+  remoto.setArchivo(a, "r2", suyoA);
+  remoto.setArchivo(b, "r3", suyoB);
+  assert.equal((await store.guardar(a)).estado, "conflicto");
+  assert.equal((await store.guardar(b)).estado, "conflicto");
+  const escriturasAntes = remoto.escrituras.length;
+  const resultados = await store.vaciarAutoguardado();
+  assert.deepEqual(resultados.map((r) => [r.ok, r.estado, r.ruta]),
+    [[false, "conflicto", a], [false, "conflicto", b]]);
+  assert.equal(remoto.escrituras.length, escriturasAntes);
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, false);
+  assert.deepEqual(exportado.rutas, [a, b]);
+});
+
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
   const { store } = crearEntorno({ proyectoId: "proyecto:A" });
   assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);
