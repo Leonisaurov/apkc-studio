@@ -3554,11 +3554,25 @@ function rutaSdkOpfsValida(ruta) {
   return !ruta.split("/").some((parte) => parte === "." || parte === "..");
 }
 
+// Refresca una ruta desde el disco antes de leerla o verificarla: el worker conserva un espejo
+// en memoria y otra pestaña puede haber escrito o reemplazado los bytes reales en OPFS.
+async function refrescarRutaSdkDesdeDisco(ruta, contexto) {
+  let refresco;
+  try { refresco = await hospedador.refrescar(ruta); }
+  catch (e) {
+    throw new Error(contexto + ": " + String((e && e.message) || e));
+  }
+  if (refresco?.tipo === "error") {
+    throw new Error(contexto + ": " + (refresco.error || "error de lectura"));
+  }
+}
+
 // Inventario de solo lectura de los JAR que viven bajo /sdk en OPFS. No escribe ni migra.
 async function inventariarSdkOpfs() {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Web Crypto no está disponible para verificar los JAR SDK.");
   }
+  await refrescarRutaSdkDesdeDisco("/sdk", "No se pudo refrescar /sdk desde OPFS");
   const arbol = await hospedador.arbol();
   const nodos = (arbol?.nodos || []).filter((n) => n && !n.dir &&
     typeof n.ruta === "string" && n.ruta.startsWith("/sdk/") && n.ruta.endsWith(".jar"));
@@ -3601,6 +3615,11 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
   }
   // Debe llamarse fuera de otro conBloqueo: el candado no es reentrante.
   return conBloqueo(async () => {
+    // Invalidar el espejo del worker para leer del disco los bytes reales de origen y destino.
+    await refrescarRutaSdkDesdeDisco(origen, "No se pudo refrescar el JAR de origen desde OPFS");
+    if (rutaCanonica !== origen) {
+      await refrescarRutaSdkDesdeDisco(rutaCanonica, "No se pudo refrescar el destino canónico desde OPFS");
+    }
     const fuente = await hospedador.leer(origen);
     if (fuente?.tipo === "error") {
       throw new Error("No se pudo leer el JAR de origen: " + (fuente.error || "error de lectura"));
@@ -3625,6 +3644,8 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
     const accion = actual?.bytes ? "reemplazar" : "escribir";
     const r = await hospedador.escribir(rutaCanonica, bytesFuente);
     if (r && r.tipo === "error") throw new Error(r.error);
+    // Verificar los bytes persistidos desde el disco, no la copia en memoria de este worker.
+    await refrescarRutaSdkDesdeDisco(rutaCanonica, "No se pudo refrescar el destino canónico escrito");
     const leido = await hospedador.leer(rutaCanonica);
     if (leido?.tipo === "error") {
       throw new Error("No se pudo releer el destino canónico: " + (leido.error || "error de lectura"));

@@ -41,33 +41,53 @@ function prepararEntorno() {
     } } },
   });
   const h = pestana.hospedador;
-  const metodos = ["leer", "escribir", "arbol", "bytes"];
+  const metodos = ["leer", "escribir", "arbol", "bytes", "refrescar"];
   const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
   const archivos = new Map();
+  const cache = new Map();
   const erroresLectura = new Map();
-  let nodos = [];
+  const erroresRefresco = new Map();
+  let nodosDisco = [];
+  let nodosCache = [];
   let fallarEscritura = false;
   let alterarEscritura = null;
-  h.arbol = async () => ({ nodos });
+  const mismaRuta = (ruta, base) => ruta === base || ruta.startsWith(base + "/");
+  h.refrescar = async (ruta) => {
+    eventos.push(["refrescar", ruta]);
+    if (erroresRefresco.has(ruta)) return { tipo: "error", error: erroresRefresco.get(ruta) };
+    for (const k of [...cache.keys()]) if (mismaRuta(k, ruta)) cache.delete(k);
+    nodosCache = nodosCache.filter((n) => !mismaRuta(n.ruta, ruta));
+    for (const n of nodosDisco) if (!nodosCache.some((x) => x.ruta === n.ruta)) nodosCache.push(n);
+    return { tipo: "refrescado", ruta };
+  };
+  h.arbol = async () => { eventos.push(["arbol"]); return { nodos: nodosCache }; };
   h.leer = async (ruta) => {
     eventos.push(["leer", ruta]);
     if (erroresLectura.has(ruta)) return { tipo: "error", error: erroresLectura.get(ruta) };
+    if (cache.has(ruta)) return { bytes: cache.get(ruta) };
     return archivos.has(ruta) ? { bytes: archivos.get(ruta) } : {};
   };
   h.escribir = async (ruta, bytes) => {
     eventos.push(["escribir", ruta]);
     if (fallarEscritura) return { tipo: "error", error: "cuota" };
     archivos.set(ruta, alterarEscritura ? alterarEscritura(bytes) : bytes);
+    cache.set(ruta, bytes);
     return { tipo: "ok" };
   };
   h.bytes = async () => null;
   return {
-    h, archivos, eventos, canonicaG, canonicaA,
+    h, archivos, cache, eventos, canonicaG, canonicaA,
     get maxActivo() { return maxActivo; },
-    setNodos: (lista) => { nodos = lista; },
+    setNodos: (lista) => { nodosDisco = lista; nodosCache = lista.slice(); },
+    setNodosCache: (lista) => { nodosCache = lista; },
+    setCache: (ruta, bytes) => { cache.set(ruta, bytes); },
     setErrorLectura: (ruta, mensaje) => {
       if (mensaje === null) erroresLectura.delete(ruta);
       else erroresLectura.set(ruta, mensaje);
+    },
+    setErrorRefresco: (ruta, mensaje) => {
+      if (mensaje === null) erroresRefresco.delete(ruta);
+      else erroresRefresco.set(ruta, mensaje);
     },
     setFallarEscritura: (v) => { fallarEscritura = v; },
     setAlterarEscritura: (fn) => { alterarEscritura = fn; },
@@ -103,8 +123,17 @@ test("inventariarSdkOpfs clasifica los JAR de /sdk sin escribir", async () => {
     { ruta: "/proyecto/otro.jar", dir: false },
     { ruta: "/sdk/sub", dir: true },
   ]);
+  // El espejo del worker está viejo: árbol y bytes cacheados no coinciden con el disco.
+  env.setNodosCache([{ ruta: "/sdk/viejo.jar", dir: false }]);
+  env.setCache("/sdk/android.jar", { length: g34.bytes, marca: "otro" });
   try {
     const inv = await pestana.inventariarSdkOpfs();
+    assert.deepEqual(env.eventos[0], ["refrescar", "/sdk"],
+      "el inventario refresca /sdk desde el disco antes de leer el árbol");
+    assert.equal(env.eventos.findIndex((e) => e[0] === "arbol") >
+      env.eventos.findIndex((e) => e[0] === "refrescar" && e[1] === "/sdk"), true);
+    assert.equal(env.eventos.some((e) => e[1] === "/sdk/viejo.jar"), false,
+      "no conserva nodos viejos del espejo del worker");
     assert.equal(inv.canonicas.length, 1);
     assert.equal(inv.canonicas[0].descriptor.id, "apkc-34");
     assert.equal(inv.canonicas[0].ruta, canonicaA);
@@ -122,6 +151,16 @@ test("inventariarSdkOpfs clasifica los JAR de /sdk sin escribir", async () => {
     assert.deepEqual(env.eventos.filter((e) => e[0] === "leer").map((e) => e[1]).sort(), [
       "/sdk/ajeno.jar", "/sdk/android-27.jar", "/sdk/android-35.jar", "/sdk/android.jar", canonicaA,
     ].sort());
+    assert.equal(env.archivos.get("/sdk/android.jar"), bytesG,
+      "la lectura usó los bytes del disco, no la caché vieja");
+
+    env.eventos.length = 0;
+    env.setErrorRefresco("/sdk", "EIO");
+    await assert.rejects(pestana.inventariarSdkOpfs(),
+      /No se pudo refrescar \/sdk desde OPFS: EIO/);
+    assert.equal(env.eventos.some((e) => e[0] === "arbol" || e[0] === "leer" || e[0] === "escribir"),
+      false, "sin refresco válido no lee ni escribe");
+    env.setErrorRefresco("/sdk", null);
   } finally { env.restaurar(); }
 });
 
@@ -173,6 +212,53 @@ test("prepararJarSdkEnOpfs escribe, reutiliza y reemplaza bajo lock revalidando 
     const desdeCanonica = await pestana.prepararJarSdkEnOpfs("google-34", canonicaG);
     assert.equal(desdeCanonica.accion, "reutilizar");
     assert.equal(env.eventos.some((e) => e[0] === "escribir"), false);
+  } finally { env.restaurar(); }
+});
+
+test("prepararJarSdkEnOpfs lee origen y destino del disco y no de la caché del worker", async () => {
+  const env = prepararEntorno();
+  const bytesG = { length: g34.bytes, marca: "google-34" };
+  const otro = { length: g34.bytes, marca: "otro" };
+  env.archivos.set("/sdk/android.jar", bytesG);
+  env.setCache("/sdk/android.jar", otro);
+  env.setCache(canonicaG, bytesG);
+  env.setNodosCache([{ ruta: canonicaG, dir: false }]);
+  try {
+    env.eventos.length = 0;
+    const r = await pestana.prepararJarSdkEnOpfs("google-34");
+    assert.equal(r.accion, "escribir",
+      "el destino real está ausente aunque el espejo del worker diga que existe");
+    assert.equal(env.archivos.get(canonicaG), bytesG);
+    const idxLock = env.eventos.findIndex((e) => e[0] === "lock-entrar");
+    const idxRefO = env.eventos.findIndex((e) => e[0] === "refrescar" && e[1] === "/sdk/android.jar");
+    const idxRefC = env.eventos.findIndex((e) => e[0] === "refrescar" && e[1] === canonicaG);
+    const idxEscribir = env.eventos.findIndex((e) => e[0] === "escribir" && e[1] === canonicaG);
+    assert.ok(idxRefO > idxLock && idxRefC > idxLock, "refresca origen y destino dentro del candado");
+    assert.ok(idxEscribir > idxRefO && idxEscribir > idxRefC, "refresca antes de leer y escribir");
+    const idxRefC2 = env.eventos
+      .map((e, i) => (e[0] === "refrescar" && e[1] === canonicaG ? i : -1)).filter((i) => i >= 0);
+    assert.equal(idxRefC2.length, 2, "refresca el destino antes de decidir y después de escribir");
+    const idxLeerTras = env.eventos
+      .map((e, i) => (e[0] === "leer" && e[1] === canonicaG ? i : -1)).filter((i) => i >= 0);
+    assert.ok(idxLeerTras[idxLeerTras.length - 1] > idxRefC2[1],
+      "la verificación posterior a la escritura lee el disco tras refrescar");
+    assert.equal(env.maxActivo, 1);
+    assert.equal(env.eventos[env.eventos.length - 1][0], "lock-salir");
+
+    env.eventos.length = 0;
+    env.setErrorRefresco("/sdk/android.jar", "EIO-origen");
+    await assert.rejects(pestana.prepararJarSdkEnOpfs("google-34"),
+      /No se pudo refrescar el JAR de origen desde OPFS: EIO-origen/);
+    assert.equal(env.eventos.some((e) => e[0] === "leer" || e[0] === "escribir"), false);
+    assert.equal(env.eventos[env.eventos.length - 1][0], "lock-salir");
+    env.setErrorRefresco("/sdk/android.jar", null);
+
+    env.eventos.length = 0;
+    env.setErrorRefresco(canonicaG, "EIO-destino");
+    await assert.rejects(pestana.prepararJarSdkEnOpfs("google-34"),
+      /No se pudo refrescar el destino canónico desde OPFS: EIO-destino/);
+    assert.equal(env.eventos.some((e) => e[0] === "leer" || e[0] === "escribir"), false);
+    assert.equal(env.eventos[env.eventos.length - 1][0], "lock-salir");
   } finally { env.restaurar(); }
 });
 
