@@ -9,6 +9,7 @@
 | A1.1-a | DONE | Dots | Modelo puro y registro en dc273ab4f4a485f73feb85a3033499a7852202a7; Node 6/6 |
 | A1.1-b | DONE | Dots | Router y Atrás/Adelante verificados; integrado como candidato 0477266 |
 | A1.1-c | DONE | Dots | Paleta y Guardar probados; CI 50231253785 verde, candidato f40dff26 |
+| A1.2 | CLAIMED | Dots | Navegación única, preservando pestañas y controles móvil; ver claim |
 | A2.1 | TODO (reservado para Local, aún sin claim) | Local | A1.1 listo; caracterización/extracción aislada del build, no solapar pestana.js sin acordar |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
