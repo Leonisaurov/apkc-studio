@@ -10,7 +10,9 @@
 | A1.1-b | DONE | Dots | Router y Atrás/Adelante verificados; integrado como candidato 0477266 |
 | A1.1-c | DONE | Dots | Paleta y Guardar probados; CI 50231253785 verde, candidato f40dff26 |
 | A1.2 | DONE | Dots | Candidato f183a710 probado en paquete oficial; CI 50233517653 aprobado, integración actual |
-| A1.3-a | REVIEW | Dots | Paleta modal y modo teléfono probados; candidato 2b87c2e8, CI 50233937109 pendiente |
+| A1.3-a | DONE | Dots | Paleta modal y modo teléfono probados; candidato 2b87c2e8, CI 50233937109 verde; integrado |
+| A1.3-b | TODO | Dots / Local según entorno | Teclado de dispositivo y perfiles responsive restantes, no probados aquí |
+| A1.4-a | CLAIMED | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A2.1 | TODO (reservado para Local, aún sin claim) | Local | A1.1 listo; caracterización/extracción aislada del build, no solapar pestana.js sin acordar |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
