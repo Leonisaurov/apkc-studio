@@ -466,6 +466,38 @@ test("migrarProyectoLegacy valida entradas, manifiesto, refresco y nodos duplica
     (e) => e.codigo === "LEGACY_AUSENTE" && /nodo duplicado/.test(e.message));
   assert.equal(fsDup.eventos.some((e) => e[0] === "escribir"), false);
   assert.equal(almacenDup.listar().length, 0);
+  assert.equal(fsDup.existeDisco(ROOT_A), false);
+
+  // Raíz duplicada: no se acepta aunque ambos nodos sean directorios.
+  const fsRaizDup = crearFsFalso();
+  const almacenRaizDup = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fsRaizDup);
+  const arbolRaizDup = fsRaizDup.arbol;
+  fsRaizDup.arbol = async () => {
+    const arbol = await arbolRaizDup();
+    return { nodos: [...arbol.nodos, { ruta: "/proyecto", dir: true }] };
+  };
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fsRaizDup, almacenRaizDup, identidad)),
+    (e) => e.codigo === "LEGACY_AUSENTE" && /nodo duplicado/.test(e.message));
+  assert.equal(fsRaizDup.eventos.some((e) => e[0] === "escribir"), false);
+  assert.equal(fsRaizDup.existeDisco(ROOT_A), false);
+  assert.equal(almacenRaizDup.listar().length, 0);
+
+  // Raíz mal tipada seguida de otra válida: falla antes de escribir nada.
+  const fsRaizMala = crearFsFalso();
+  const almacenRaizMala = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fsRaizMala);
+  const arbolRaizMala = fsRaizMala.arbol;
+  fsRaizMala.arbol = async () => {
+    const arbol = await arbolRaizMala();
+    return { nodos: [{ ruta: "/proyecto", dir: "si" }, ...arbol.nodos] };
+  };
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fsRaizMala, almacenRaizMala, identidad)),
+    (e) => e.codigo === "LEGACY_AUSENTE" &&
+      /nodo raíz \/proyecto no declara si es directorio/.test(e.message));
+  assert.equal(fsRaizMala.eventos.some((e) => e[0] === "escribir"), false);
+  assert.equal(fsRaizMala.existeDisco(ROOT_A), false);
+  assert.equal(almacenRaizMala.listar().length, 0);
 });
 
 test("retirarProyectoLegacy exige autorización, titularidad y bytes idénticos", async () => {

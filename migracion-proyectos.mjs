@@ -140,14 +140,23 @@ async function tomarSnapshot(fs, prefijo, contexto) {
   }
   let existeRaiz = false;
   let raizEsDirectorio = false;
+  let raizVista = false;
   const vistos = new Map();
   for (const nodo of arbol.nodos) {
     if (!nodo || typeof nodo.ruta !== "string") {
       throw new Error(contexto + ": nodo de árbol inválido.");
     }
     if (nodo.ruta === prefijo) {
+      if (typeof nodo.dir !== "boolean") {
+        throw new Error(contexto + ": el nodo raíz " + prefijo +
+          " no declara si es directorio.");
+      }
+      if (raizVista) {
+        throw new Error(contexto + ": nodo duplicado en el árbol: " + prefijo);
+      }
+      raizVista = true;
       existeRaiz = true;
-      raizEsDirectorio = nodo.dir === true;
+      raizEsDirectorio = nodo.dir;
       continue;
     }
     if (!nodo.ruta.startsWith(prefijo + "/")) continue;
