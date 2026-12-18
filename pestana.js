@@ -3411,6 +3411,7 @@ const JAR_SDK = {
 // solicitud de build. Se persiste en OPFS por proyecto, fuera del árbol exportable del proyecto.
 const REGISTRO_SELECCIONES_SDK = crearRegistroSeleccionesSdk();
 const RUTA_SELECCION_SDK = "/sdk/seleccion-sdk.json";
+let seleccionSdkPersistida = null;
 
 function textoManifiestoParaSeleccionSdk() {
   const ruta = PROYECTO + "/AndroidManifest.xml";
@@ -3422,24 +3423,33 @@ function textoManifiestoParaSeleccionSdk() {
 }
 
 async function guardarSeleccionSdkEnOpfs(seleccion) {
-  const previa = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId);
+  const serializada = JSON.stringify(seleccion);
   REGISTRO_SELECCIONES_SDK.guardar(seleccion);
-  if (previa && JSON.stringify(previa) === JSON.stringify(seleccion)) return seleccion;
+  if (seleccionSdkPersistida === serializada) return seleccion;
   try {
     await conBloqueo(async () => {
+      // Revalidar la selección dentro del candado: no se escribe una instantánea vieja o
+      // manipulada, y se relee el mapa destino antes de reemplazar solo la entrada del proyecto.
+      const validada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
       let mapa = {};
-      try {
-        const texto = await hospedador.texto(RUTA_SELECCION_SDK);
-        const datos = texto ? JSON.parse(texto) : {};
-        if (datos && typeof datos === "object" && !Array.isArray(datos)) mapa = datos;
-      } catch { /* archivo ausente o ilegible: se crea de cero */ }
-      mapa[seleccion.proyectoId] = seleccion;
+      let texto = "";
+      try { texto = await hospedador.texto(RUTA_SELECCION_SDK); } catch { texto = ""; }
+      if (texto) {
+        const datos = JSON.parse(texto);
+        if (!datos || typeof datos !== "object" || Array.isArray(datos)) {
+          throw new Error("mapa de selecciones SDK inválido");
+        }
+        mapa = datos;
+      }
+      mapa[validada.proyectoId] = validada;
       const r = await hospedador.escribir(RUTA_SELECCION_SDK,
         new TextEncoder().encode(JSON.stringify(mapa)));
       if (r && r.tipo === "error") throw new Error(r.error);
+      REGISTRO_SELECCIONES_SDK.guardar(validada);
+      seleccionSdkPersistida = JSON.stringify(validada);
     });
   } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
-  return seleccion;
+  return REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
 }
 
 async function armarSeleccionSdkProyecto(descriptor, p) {
@@ -3980,7 +3990,7 @@ async function decirEstadoJar(p = plataformaSdk) {
         else sdkAnteriorNoVerificado.add(p.api);
       }
       if (!verificado) {
-        if (plataformaSdk === p) jarVerificadoActual = null;
+        if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
         pintar(false, apiNoVerificada(p) + " El archivo anterior no se borró.");
         return false;
       }
@@ -3996,11 +4006,11 @@ async function decirEstadoJar(p = plataformaSdk) {
         " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);
       return true;
     }
-    if (plataformaSdk === p) jarVerificadoActual = null;
+    if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
     if (serie === serieEstadoSdk) sdkAnteriorNoVerificado.delete(p.api);
     pintar(false, "sin android.jar de API " + p.api + " en esta pestaña todavía");
   } catch (e) {
-    if (plataformaSdk === p) jarVerificadoActual = null;
+    if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
     pintar(false, "no se puede leer OPFS en este contexto: " + (e && e.message ? e.message : e));
     sdkAnteriorNoVerificado.add(p.api);
   }
