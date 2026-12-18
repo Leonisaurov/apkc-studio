@@ -225,6 +225,17 @@ export function redactarArgv(argv) {
   });
 }
 
+// Última línea no vacía de un trozo de salida, sin códigos ANSI y acotada, para el estado
+// de fase del panel. No sustituye el buffer de CONSOLA ni modifica el texto recibido.
+export function ultimaLineaDeSalida(texto, maximo = 70) {
+  const limpio = String(texto ?? "").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+  const lineas = limpio.split("\n").filter((l) => l.trim());
+  const ultima = lineas[lineas.length - 1];
+  if (!ultima) return "";
+  const recortada = ultima.trim();
+  return maximo === undefined ? recortada : recortada.slice(0, maximo);
+}
+
 function estadoFrozen(ejecucion) {
   return Object.freeze({
     solicitud: ejecucion.solicitud,

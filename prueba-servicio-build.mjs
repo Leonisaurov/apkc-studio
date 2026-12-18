@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   TIPOS_BUILD, FASES_BUILD, crearSolicitudBuild, identidadSolicitud,
-  argvDeSolicitud, redactarArgv, crearEjecucionBuild, crearArtefactoBuild,
+  argvDeSolicitud, redactarArgv, ultimaLineaDeSalida, crearEjecucionBuild, crearArtefactoBuild,
   coincideArtefacto, verificarArtefactoBuild,
 } from "./servicio-build.mjs";
 
@@ -144,6 +144,16 @@ test("redactarArgv oculta credenciales, conserva --out tras --old-storepass=valo
     ["--storepass=***", "--keyalias", "androiddebugkey"]);
 });
 
+test("ultimaLineaDeSalida limpia ANSI, ignora vacías y acota la longitud", () => {
+  assert.equal(ultimaLineaDeSalida("\u001b[31m[build] compilando\u001b[0m\n"), "[build] compilando");
+  assert.equal(ultimaLineaDeSalida("uno\n\n dos \n"), "dos");
+  assert.equal(ultimaLineaDeSalida(""), "");
+  assert.equal(ultimaLineaDeSalida(null), "");
+  assert.equal(ultimaLineaDeSalida("x".repeat(100)).length, 70);
+  assert.equal(ultimaLineaDeSalida("x".repeat(100), 5), "xxxxx");
+  assert.equal(ultimaLineaDeSalida("[a] uno\n[b] dos", 20), "[b] dos");
+});
+
 test("las fases avanzan en orden, la salida UTF-16 queda bien formada y cancelar detiene", () => {
   const s = crearSolicitudBuild(base({ tipo: "debug" }));
   const e = crearEjecucionBuild(s, { limiteSalida: 20 });
@@ -229,4 +239,17 @@ test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI"
   assert.match(pkg.scripts.test, /node --test prueba-servicio-build\.mjs/);
   const workflow = readFileSync(new URL("./.github/workflows/test.yml", import.meta.url), "utf8");
   assert.match(workflow, /node --test prueba-servicio-build\.mjs/);
+});
+
+test("pestana conecta fases, salida, cancelación y artefacto del build real", () => {
+  const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
+  assert.match(pestana, /ejecucion = crearEjecucionBuild\(solicitud\)/);
+  assert.match(pestana, /EJECUCION_BUILD_ACTIVA = ejecucion/);
+  assert.match(pestana, /EJECUCION_BUILD_ACTIVA\.cancelar\("detenido"\)/);
+  assert.match(pestana, /EJECUCION_BUILD_ACTIVA\.registrarSalida\(texto\)/);
+  assert.match(pestana, /crearArtefactoBuild\(solicitud, \{/);
+  assert.match(pestana, /ejecucion\.terminar\(\{ codigo: 0, artefacto \}\)/);
+  assert.match(pestana, /if \(ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion\) EJECUCION_BUILD_ACTIVA = null/);
+  // La cadena exacta que vigila prueba.js no puede desaparecer al conectar el flujo.
+  assert.ok(pestana.includes("const r = await correr(argv, { build: tipo });"));
 });

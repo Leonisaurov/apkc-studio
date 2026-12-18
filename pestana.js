@@ -22,7 +22,8 @@ import { instalarPuenteWisp } from "./wisp-puente.js";
 import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
-import { crearSolicitudBuild, argvDeSolicitud, redactarArgv } from "./servicio-build.mjs";
+import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
+  crearEjecucionBuild, crearArtefactoBuild, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -38,6 +39,9 @@ const PROYECTO = "/proyecto";
 // mataría el worker, así que se protege cualquier build, firma o compilación del usuario que esté
 // en la misma cola: lo que se cancela es el check, no su trabajo.
 let comandosDelUsuario = 0;
+// Ejecución de build en curso (fases, salida, cancelación y artefacto). Solo es una
+// instantánea interna del flujo estándar; los comandos sueltos no la tocan.
+let EJECUCION_BUILD_ACTIVA = null;
 
 // Un fallo que se deja a propósito sin mensaje visible no puede ser invisible del todo: el `.catch`
 // de las cáscaras de refresco y de historial lo deja por aquí con su contexto, en vez de tragárselo.
@@ -3090,9 +3094,9 @@ async function correr(argv, opciones = {}) {
     // crece y el `slice` final vuelve a incluir el trozo, así que no se pierde salida.
     CONSOLA.escribir(texto);
     recibido += texto.length;
-    const lineas = texto.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split("\n").filter((l) => l.trim());
-    const ultima = lineas[lineas.length - 1];
-    if (ocupado && ultima) ocupado.textContent = "apkc: " + ultima.trim().slice(0, 70);
+    if (EJECUCION_BUILD_ACTIVA) EJECUCION_BUILD_ACTIVA.registrarSalida(texto);
+    const ultima = ultimaLineaDeSalida(texto);
+    if (ocupado && ultima) ocupado.textContent = "apkc: " + ultima;
   });
   try {
     comandosDelUsuario++;
@@ -3107,7 +3111,9 @@ async function correr(argv, opciones = {}) {
     if (botonDetener) botonDetener.hidden = true;
   }
   const completa = String(r.consola || "");
-  CONSOLA.escribir(completa.slice(recibido) + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
+  const resto = completa.slice(recibido);
+  if (EJECUCION_BUILD_ACTIVA && resto) EJECUCION_BUILD_ACTIVA.registrarSalida(resto);
+  CONSOLA.escribir(resto + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
   if (recordar && r.tipo === "terminado") codigoUltimo(r.codigo);
   await refrescarArbol();
   return r;
@@ -3117,6 +3123,7 @@ async function correr(argv, opciones = {}) {
 // otro. Es honesto avisar de que el build puede quedar a medias.
 function detener() {
   if (!hospedador.cancelar()) return;
+  if (EJECUCION_BUILD_ACTIVA) EJECUCION_BUILD_ACTIVA.cancelar("detenido");
   CONSOLA.escribir("\ncomando detenido; el build puede quedar a medias (apkc clean para empezar de cero).\n");
   const codigo = document.getElementById("ultimo-codigo");
   if (codigo) codigo.textContent = "(detenido)";
@@ -4310,6 +4317,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
+  let ejecucion = null;
   try {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename, ruta } = p;
@@ -4342,28 +4350,49 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       destino: opciones.destino,
     });
     const argv = argvDeSolicitud(solicitud, { storepass: k.pass });
+    if (!opciones.metodoExacto) {
+      ejecucion = crearEjecucionBuild(solicitud);
+      // El guardado previo ya dejó las revisiones que fija la instantánea; se registra
+      // cubierto antes de entrar a compilar.
+      ejecucion.avanzar("guardando");
+      ejecucion.avanzar("compilando");
+      EJECUCION_BUILD_ACTIVA = ejecucion;
+    }
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
-    const r = await conBloqueo(async () => {
-      if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
-      await hospedador.cwd(PROYECTO);
-      if (!opciones.metodoExacto) {
-        const r = await correr(argv, { build: tipo });
-        return r;
+    let r;
+    try {
+      r = await conBloqueo(async () => {
+        if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
+        await hospedador.cwd(PROYECTO);
+        if (!opciones.metodoExacto) {
+          const r = await correr(argv, { build: tipo });
+          return r;
+        }
+        const respuesta = await correr(argv, { build: tipo, recordar:false });
+        if (respuesta?.codigo === 0 && opciones.metodoExacto())
+          respuesta.buildExacto = await dexDelUltimoBuild();
+        return respuesta;
+      });
+    } catch (e) {
+      if (ejecucion && ejecucion.puedeContinuar()) {
+        ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
       }
-      const respuesta = await correr(argv, { build: tipo, recordar:false });
-      if (respuesta?.codigo === 0 && opciones.metodoExacto())
-        respuesta.buildExacto = await dexDelUltimoBuild();
-      return respuesta;
-    });
+      throw e;
+    }
     if (opciones.metodoExacto) return r;
     // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
     // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
     // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
     // dejar el código del build anterior en la barra.
     if (!r || r.tipo !== "terminado" || r.codigo === undefined) {
-      noCompile(r && r.error ? r.error : "la orden no terminó");
+      const motivo = r && r.error ? r.error : "la orden no terminó";
+      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.terminar({ codigo: 1, error: motivo });
+      noCompile(motivo);
       nota("la compilación falló; el motivo está en la consola");
     } else if (r.codigo !== 0) {
+      if (ejecucion && ejecucion.puedeContinuar()) {
+        ejecucion.terminar({ codigo: r.codigo, error: "código de salida " + r.codigo });
+      }
       nota("la compilación falló; el motivo está en la consola");
     } else {
       nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
@@ -4371,7 +4400,24 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     if (r && r.codigo === 0) {
       await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
       await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
+      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("verificando");
       await verificarLoCompilado();
+      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("publicando");
+      if (ejecucion && ejecucion.puedeContinuar()) {
+        try {
+          const bytes = await hospedador.bytes(PROYECTO + "/build/app.apk");
+          if (!bytes || !bytes.length) throw new Error("build/app.apk no existe o está vacío");
+          const artefacto = await crearArtefactoBuild(solicitud, {
+            ruta: PROYECTO + "/build/app.apk", bytes,
+          });
+          ejecucion.terminar({ codigo: 0, artefacto });
+        } catch (e) {
+          if (ejecucion.puedeContinuar()) {
+            ejecucion.terminar({ codigo: 1,
+              error: "no se pudo identificar el artefacto: " + (e && e.message ? e.message : e) });
+          }
+        }
+      }
       // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
       // falla se dice en la barra, pero no se invalida un build que ya salió bien
       try {
@@ -4392,6 +4438,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     }
     return r;
   } finally {
+    if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
     if (tipo !== "debug") {
       const campoPass = document.getElementById(KEYSTORES.compilar.pass);
       if (campoPass) campoPass.value = "";
