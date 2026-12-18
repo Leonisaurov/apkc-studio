@@ -36,6 +36,8 @@ test("registro explícito: sin selección automática, duplicados y capacidades 
   assert.throws(() => r.registrar({ id: "x", tipo: "usb", nombre: "x", capacidades: {} }), /Tipo/);
   assert.throws(() => r.registrar({ id: "x", tipo: "apk-simulator", nombre: "x", capacidades: { inventada: true } }), /desconocida/);
   assert.throws(() => r.registrar({ id: "x", tipo: "apk-simulator", nombre: "x", capacidades: { desplegar: "sí" } }), /booleana/);
+  assert.throws(() => r.registrar({ id: "x", tipo: "apk-simulator", nombre: "x", estado: "volando", capacidades: {} }), /Estado de destino/);
+  assert.throws(() => r.registrar({ id: "x", tipo: "physical", nombre: "x", consentido: "sí", capacidades: {} }), /consentido/);
   assert.equal(r.seleccionar("no-existe"), false);
   assert.equal(r.seleccionar("sim"), true);
   assert.equal(r.seleccionado().id, "sim");
@@ -78,6 +80,7 @@ test("artefacto inmutable validado y comparación de identidad", () => {
   assert.throws(() => artifact({ formato: "aab" }), /APK/);
   assert.throws(() => artifact({ minSdk: 0 }), /entero positivo/);
   assert.throws(() => artifact({ compileSdk: "34" }), /entero positivo/);
+  assert.throws(() => artifact({ targetSdk: 1.5 }), /entero positivo/);
   assert.throws(() => artifact({ minSdk: 33, targetSdk: 21 }), /targetSdk/);
   assert.throws(() => artifact({ targetSdk: 35, compileSdk: 34 }), /compileSdk/);
 });
@@ -261,6 +264,7 @@ test("estados de build y SDK: no se ejecuta un build fallido o sin SDK", async (
   assert.equal(c.estadoActual().estado, "listo");
   c.marcarGuardando();
   assert.equal(c.estadoActual().estado, "guardando");
+  assert.match((await c.iniciar()).motivo, /compilación/);
   c.marcarCompilando();
   assert.equal(c.estadoActual().estado, "compilando");
   assert.match((await c.iniciar()).motivo, /compilación/);
@@ -273,6 +277,11 @@ test("estados de build y SDK: no se ejecuta un build fallido o sin SDK", async (
   assert.equal(mismoFallido.estado, "build-fallido");
   assert.match(mismoFallido.motivo, /build fallido/);
   assert.equal(c.estadoActual().error, "", "un rechazo no arrastra el error anterior");
+  const sdkBypass = c.marcarSdkListo();
+  assert.equal(sdkBypass.estado, "build-fallido");
+  assert.match(sdkBypass.motivo, /build fallido/);
+  assert.equal((await c.iniciar()).ok, false);
+  assert.equal(llamado, 0, "el bypass por marcarSdkListo no despliega el artefacto fallido");
   c.preparar(artifact({ buildId: "b2" }));
   assert.equal(c.estadoActual().estado, "listo");
   assert.equal((await c.iniciar()).ok, true);
@@ -311,6 +320,71 @@ test("desconexión del destino activo no cambia la selección ni reinstala en ot
   assert.equal(c.estadoActual().estado, "desconectado");
   assert.equal(llamadas, 0);
   assert.equal(c.marcarDestinoDesconectado("no-existe"), false);
+
+  // Desconectar mientras `stop` espera conserva `desconectado` al volver de `detener`.
+  const rD = crearRegistroDestinos();
+  rD.registrar({ id: "usb-1", tipo: "physical", nombre: "A", capacidades: caps(), consentido: true });
+  rD.seleccionar("usb-1");
+  const stopD = diferido();
+  const cD = crearControladorEjecucion({ registro: rD, adaptadores: {
+    "usb-1": { deployAndLaunch: async () => "run-d", stop: async () => stopD.promesa },
+  } });
+  cD.preparar(artifact());
+  await cD.iniciar();
+  const deteniendoD = cD.detener();
+  assert.equal(cD.marcarDestinoDesconectado("usb-1"), true);
+  assert.equal(cD.estadoActual().estado, "desconectado");
+  stopD.resolver();
+  await deteniendoD;
+  assert.equal(cD.estadoActual().estado, "desconectado");
+  assert.equal(cD.estadoActual().motivo, "conexión perdida");
+
+  // Consentimiento revocado durante el despliegue no termina ejecutando.
+  const rC = crearRegistroDestinos();
+  rC.registrar({ id: "usb-2", tipo: "physical", nombre: "B", capacidades: caps(), consentido: true });
+  rC.seleccionar("usb-2");
+  const dC = diferido();
+  const cC = crearControladorEjecucion({ registro: rC, adaptadores: {
+    "usb-2": { deployAndLaunch: async () => dC.promesa, stop: async () => {} },
+  } });
+  cC.preparar(artifact());
+  const pC = cC.iniciar();
+  rC.autorizar("usb-2", false);
+  dC.resolver({ runId: "no-debe" });
+  const resC = await pC;
+  assert.equal(resC.ok, false);
+  assert.equal(cC.estadoActual().estado, "detenido");
+
+  // Rechazo tardío del adaptador tras detener no revive un error ni pisa el estado.
+  const rR = crearRegistroDestinos();
+  rR.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
+  rR.seleccionar("sim");
+  const dR = diferido();
+  const cR = crearControladorEjecucion({ registro: rR, adaptadores: {
+    sim: { deployAndLaunch: async () => dR.promesa, stop: async () => {} },
+  } });
+  cR.preparar(artifact());
+  const pR = cR.iniciar();
+  await cR.detener();
+  dR.rechazar(new Error("tarde"));
+  assert.equal((await pR).ok, false);
+  assert.equal(cR.estadoActual().estado, "detenido");
+  assert.equal(cR.estadoActual().error, "");
+
+  // Mientras `deteniendo` está activo no se inicia otra ejecución.
+  const rQ = crearRegistroDestinos();
+  rQ.registrar({ id: "sim", tipo: "apk-simulator", nombre: "Sim", capacidades: caps() });
+  rQ.seleccionar("sim");
+  const stopQ = diferido();
+  const cQ = crearControladorEjecucion({ registro: rQ, adaptadores: {
+    sim: { deployAndLaunch: async () => "run-q", stop: async () => stopQ.promesa },
+  } });
+  cQ.preparar(artifact());
+  await cQ.iniciar();
+  const detQ = cQ.detener();
+  assert.match((await cQ.iniciar()).motivo, /ejecución en curso/);
+  stopQ.resolver();
+  await detQ;
 
   // También una actualización directa del registro durante el despliegue invalida el inicio.
   const r2 = crearRegistroDestinos();

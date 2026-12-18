@@ -195,6 +195,9 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
   function marcarSdkListo() {
     if (activo()) return rechazar("Hay una ejecución en curso.");
     if (!artefacto) return transicion("sin-proyecto");
+    if (artefactoFallido && mismoArtefacto(artefacto, artefactoFallido)) {
+      return rechazar("El artefacto pertenece a un build fallido; prepara uno nuevo.");
+    }
     return transicion("listo");
   }
   function marcarGuardando() {
@@ -218,7 +221,7 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
     if (estado === "compilando" || estado === "guardando") {
       return rechazar("La compilación aún no ha terminado.");
     }
-    if (estado === "build-fallido") {
+    if (estado === "build-fallido" || (artefactoFallido && mismoArtefacto(artefacto, artefactoFallido))) {
       return rechazar("El build falló; prepara un artefacto nuevo antes de ejecutar.");
     }
     const seleccionado = registro.seleccionado();
@@ -263,6 +266,13 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
           { motivo: motivoFinal });
         return Object.freeze({ ok: false, estado: estadoActual().estado, motivo: motivoFinal });
       }
+      if (actual.tipo === "physical" && !actual.consentido) {
+        abortActual = null;
+        abort.abort();
+        const motivoFinal = "El consentimiento del dispositivo se revocó durante el despliegue.";
+        transicion("detenido", { motivo: motivoFinal });
+        return Object.freeze({ ok: false, estado: "detenido", motivo: motivoFinal });
+      }
       runId = typeof resultado === "string" && resultado ? resultado
         : (resultado && typeof resultado.runId === "string" && resultado.runId ? resultado.runId
           : "run-" + (++secuencia));
@@ -292,8 +302,11 @@ export function crearControladorEjecucion({ registro, adaptadores = {} } = {}) {
       if (id && destinoFijado?.capacidades.detener && typeof adaptador?.stop === "function") {
         try { await adaptador.stop(id); } catch (e) { errorDetener = String((e && e.message) || e); }
       }
-      transicion("detenido", { motivo: "detenido", error: errorDetener });
-      return Object.freeze({ ok: true, estado: "detenido", runId: id });
+      // Si una desconexión cambió el estado mientras `stop` esperaba, se conserva: no se pisa.
+      if (estado === "desplegando" || estado === "ejecutando") {
+        transicion("detenido", { motivo: "detenido", error: errorDetener });
+      }
+      return Object.freeze({ ok: true, estado: estadoActual().estado, runId: id });
     } finally {
       deteniendo = false;
     }
