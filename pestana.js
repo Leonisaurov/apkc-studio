@@ -3488,20 +3488,36 @@ async function seleccionSdkParaCompilar(p) {
 }
 
 async function huellaSha256Sdk(bytes) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Web Crypto no está disponible para verificar el JAR SDK.");
+  }
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function rutaSdkOpfsValida(ruta) {
+  if (typeof ruta !== "string" || !ruta.startsWith("/sdk/") || !ruta.endsWith(".jar")) return false;
+  if (ruta.includes("\\") || ruta.includes("\0")) return false;
+  return !ruta.split("/").some((parte) => parte === "." || parte === "..");
+}
+
 // Inventario de solo lectura de los JAR que viven bajo /sdk en OPFS. No escribe ni migra.
 async function inventariarSdkOpfs() {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Web Crypto no está disponible para verificar los JAR SDK.");
+  }
   const arbol = await hospedador.arbol();
   const nodos = (arbol?.nodos || []).filter((n) => n && !n.dir &&
     typeof n.ruta === "string" && n.ruta.startsWith("/sdk/") && n.ruta.endsWith(".jar"));
   const archivos = [];
   for (const nodo of nodos) {
+    if (!rutaSdkOpfsValida(nodo.ruta)) {
+      archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
+      continue;
+    }
     try {
       const r = await hospedador.leer(nodo.ruta);
-      if (!r?.bytes) {
+      if (r?.tipo === "error" || !r?.bytes) {
         archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
         continue;
       }
@@ -3530,8 +3546,12 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
   if (!origen || (origen !== rutaLegacy && origen !== rutaCanonica)) {
     throw new Error("La ruta de origen no pertenece a la ficha SDK.");
   }
+  // Debe llamarse fuera de otro conBloqueo: el candado no es reentrante.
   return conBloqueo(async () => {
     const fuente = await hospedador.leer(origen);
+    if (fuente?.tipo === "error") {
+      throw new Error("No se pudo leer el JAR de origen: " + (fuente.error || "error de lectura"));
+    }
     if (!fuente?.bytes) throw new Error("No hay JAR de origen en " + origen + ".");
     const bytesFuente = fuente.bytes;
     const shaFuente = await huellaSha256Sdk(bytesFuente);
@@ -3539,6 +3559,9 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
       throw new Error("El JAR de origen no coincide con la ficha SDK.");
     }
     const actual = await hospedador.leer(rutaCanonica);
+    if (actual?.tipo === "error") {
+      throw new Error("No se pudo leer el destino canónico: " + (actual.error || "error de lectura"));
+    }
     if (actual?.bytes) {
       const bytesActuales = actual.bytes;
       const shaActual = await huellaSha256Sdk(bytesActuales);
@@ -3550,6 +3573,9 @@ async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
     const r = await hospedador.escribir(rutaCanonica, bytesFuente);
     if (r && r.tipo === "error") throw new Error(r.error);
     const leido = await hospedador.leer(rutaCanonica);
+    if (leido?.tipo === "error") {
+      throw new Error("No se pudo releer el destino canónico: " + (leido.error || "error de lectura"));
+    }
     if (!leido?.bytes) throw new Error("La escritura canónica no se pudo releer.");
     const shaLeido = await huellaSha256Sdk(leido.bytes);
     if (leido.bytes.length !== ficha.bytes || shaLeido !== ficha.sha256) {

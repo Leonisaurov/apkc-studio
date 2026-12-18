@@ -44,12 +44,14 @@ function prepararEntorno() {
   const metodos = ["leer", "escribir", "arbol", "bytes"];
   const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
   const archivos = new Map();
+  const erroresLectura = new Map();
   let nodos = [];
   let fallarEscritura = false;
   let alterarEscritura = null;
   h.arbol = async () => ({ nodos });
   h.leer = async (ruta) => {
     eventos.push(["leer", ruta]);
+    if (erroresLectura.has(ruta)) return { tipo: "error", error: erroresLectura.get(ruta) };
     return archivos.has(ruta) ? { bytes: archivos.get(ruta) } : {};
   };
   h.escribir = async (ruta, bytes) => {
@@ -63,6 +65,10 @@ function prepararEntorno() {
     h, archivos, eventos, canonicaG, canonicaA,
     get maxActivo() { return maxActivo; },
     setNodos: (lista) => { nodos = lista; },
+    setErrorLectura: (ruta, mensaje) => {
+      if (mensaje === null) erroresLectura.delete(ruta);
+      else erroresLectura.set(ruta, mensaje);
+    },
     setFallarEscritura: (v) => { fallarEscritura = v; },
     setAlterarEscritura: (fn) => { alterarEscritura = fn; },
     restaurar() {
@@ -83,6 +89,7 @@ test("inventariarSdkOpfs clasifica los JAR de /sdk sin escribir", async () => {
   env.archivos.set(canonicaA, bytesA);
   env.archivos.set("/sdk/android-35.jar", { length: g34.bytes, marca: "mal" });
   env.archivos.set("/sdk/ajeno.jar", { length: 99, marca: "otro" });
+  env.archivos.set("/sdk/../otro/secreto.jar", { length: 10, marca: "otro" });
   env.archivos.set("/sdk/notas.txt", { length: 4, marca: "otro" });
   env.archivos.set("/proyecto/otro.jar", { length: 10, marca: "otro" });
   env.setNodos([
@@ -90,6 +97,7 @@ test("inventariarSdkOpfs clasifica los JAR de /sdk sin escribir", async () => {
     { ruta: canonicaA, dir: false },
     { ruta: "/sdk/android-35.jar", dir: false },
     { ruta: "/sdk/ajeno.jar", dir: false },
+    { ruta: "/sdk/../otro/secreto.jar", dir: false },
     { ruta: "/sdk/android-27.jar", dir: false },
     { ruta: "/sdk/notas.txt", dir: false },
     { ruta: "/proyecto/otro.jar", dir: false },
@@ -103,10 +111,14 @@ test("inventariarSdkOpfs clasifica los JAR de /sdk sin escribir", async () => {
     assert.equal(inv.legacy.length, 1);
     assert.equal(inv.legacy[0].descriptor.id, "google-34");
     assert.equal(inv.legacy[0].ruta, "/sdk/android.jar");
-    assert.equal(inv.invalidas.length, 2, "API 35 con huella mala y API 27 ausente son inválidas");
+    assert.equal(inv.invalidas.length, 3,
+      "API 35 con huella mala, API 27 ausente y la ruta con .. son inválidas");
+    assert.ok(inv.invalidas.some((e) => e.ruta === "/sdk/../otro/secreto.jar"));
     assert.equal(inv.ajenas.length, 1);
     assert.equal(inv.ajenas[0].ruta, "/sdk/ajeno.jar");
     assert.equal(env.eventos.some((e) => e[0] === "escribir"), false);
+    assert.equal(env.eventos.some((e) => e[0] === "leer" && e[1] === "/sdk/../otro/secreto.jar"), false,
+      "la ruta con .. se rechaza sin leerla");
     assert.deepEqual(env.eventos.filter((e) => e[0] === "leer").map((e) => e[1]).sort(), [
       "/sdk/ajeno.jar", "/sdk/android-27.jar", "/sdk/android-35.jar", "/sdk/android.jar", canonicaA,
     ].sort());
@@ -196,5 +208,27 @@ test("prepararJarSdkEnOpfs rechaza origen o destino inválidos y falla cerrado",
     await assert.rejects(pestana.prepararJarSdkEnOpfs("google-34"), /escritura canónica no coincide/);
     assert.equal(env.eventos[env.eventos.length - 1][0], "lock-salir");
     assert.equal(env.maxActivo, 1);
+
+    // Un error de lectura del destino no se confunde con ausencia: no se escribe nada.
+    env.archivos.delete(canonicaG);
+    env.setAlterarEscritura(null);
+    env.archivos.set("/sdk/android.jar", bytesG);
+    env.setErrorLectura(canonicaG, "EIO");
+    env.eventos.length = 0;
+    await assert.rejects(pestana.prepararJarSdkEnOpfs("google-34"),
+      /No se pudo leer el destino canónico: EIO/);
+    assert.equal(env.eventos.some((e) => e[0] === "escribir"), false);
+    assert.equal(env.archivos.has(canonicaG), false);
+    assert.equal(env.eventos[env.eventos.length - 1][0], "lock-salir");
+    env.setErrorLectura(canonicaG, null);
+
+    // Un error de lectura del origen tampoco se confunde con «no hay JAR».
+    env.setErrorLectura("/sdk/android.jar", "EIO2");
+    env.eventos.length = 0;
+    await assert.rejects(pestana.prepararJarSdkEnOpfs("google-34"),
+      /No se pudo leer el JAR de origen: EIO2/);
+    assert.equal(env.eventos.some((e) => e[0] === "escribir"), false);
+    assert.equal(env.eventos[env.eventos.length - 1][0], "lock-salir");
+    env.setErrorLectura("/sdk/android.jar", null);
   } finally { env.restaurar(); }
 });
