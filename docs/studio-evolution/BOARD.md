@@ -6,8 +6,8 @@
 | A0.2 | DONE (baseline reproducible disponible) | Dots, perfil de escritorio local pendiente | CI exacto y gates aislados; Local amplía evidencia host/SDK/visual sin duplicar lo ya probado |
 | A0.3 | DONE | Dots | Propiedad, pins y claims. Identidad/ref WebADB pendiente externamente, no bloquea shell |
 | A0.4 | DONE | QA read-only | Hallazgos visuales y capturas de prueba; no tocar producto |
-| A1.1-a | CLAIMED | Dots | Modelo puro y registro de comandos en archivos nuevos; ver claim |
-| A1.1-b | TODO | Dots | Conectar router/paleta y verificar documento correcto, después del contrato |
+| A1.1-a | DONE | Dots | Modelo puro y registro en dc273ab4f4a485f73feb85a3033499a7852202a7; Node 6/6 |
+| A1.1-b | CLAIMED | Dots | Primera conexión real: router legacy y Back/Forward, ver claim b |
 | A2.1 | TODO (reservado para Local, aún sin claim) | Local | Tras A1.1; caracterización/extracción aislada del build, no solapar pestana.js sin acordar |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 

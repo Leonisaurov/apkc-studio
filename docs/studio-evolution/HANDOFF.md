@@ -4,4 +4,4 @@ Integrador: Dots. Base 38c8903a en Studio, ramas de coordinación e integración
 
 Local: usa el ZIP del propietario y este directorio sin depender del chat. Abre worktrees separados, confirma la versión del navegador/JDK/SDK y toma únicamente el alcance complementario A0.2 (perfil visual/SDK local no ejercido en CI). Después de A1.1, reclama A2.1 con rutas propias de caracterización/extracción y deja el enlace. No editar los mismos archivos del shell a la vez. No hay aceptación local registrada todavía.
 
-Siguiente en Dots: publicar el claim de A1.1-a, preparar contrato puro y pruebas en rama de trabajo. Al cerrar: registrar SHA, gates, estado y primer adaptador; no omitir la prueba de navegador de A1.1-b. No empujes a github-pages-preview.
+Siguiente en Dots: A1.1-a subido y verificado, véase checkpoint del bloque. El claim A1.1-b cubre primera conexión real del router, sin tocar paleta/build todavía. Integración sigue separada y no desplegada.
