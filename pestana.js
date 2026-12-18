@@ -22,6 +22,11 @@ import { instalarPuenteWisp } from "./wisp-puente.js";
 import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
+import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
+  crearEjecucionBuild, prepararPublicacionBuild, sellarArtefactoBuild,
+  resultadoTerminadoOk, capturarArtefactoBuild, ejecutarAccionSobreArtefacto,
+  ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
+import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -36,6 +41,9 @@ const PROYECTO = "/proyecto";
 // mataría el worker, así que se protege cualquier build, firma o compilación del usuario que esté
 // en la misma cola: lo que se cancela es el check, no su trabajo.
 let comandosDelUsuario = 0;
+// Ejecución de build en curso (fases, salida, cancelación y artefacto). Solo es una
+// instantánea interna del flujo estándar; los comandos sueltos no la tocan.
+let EJECUCION_BUILD_ACTIVA = null;
 
 // Un fallo que se deja a propósito sin mensaje visible no puede ser invisible del todo: el `.catch`
 // de las cáscaras de refresco y de historial lo deja por aquí con su contexto, en vez de tragárselo.
@@ -1025,6 +1033,26 @@ function claveRevision(ruta) {
 }
 function revisionActual(ruta) {
   try { return localStorage.getItem(claveRevision(ruta)); } catch (e) { return null; }
+}
+// Revisión compuesta del proyecto para la instantánea del build: reúne las revisiones
+// que Studio guarda por fichero (crear/importar/guardar/renombrar). Un cambio externo
+// que no pase por Studio y no actualice esta marca no se detecta aquí; el snapshot es
+// de la sesión, no un hash de OPFS.
+function revisionDeProyecto() {
+  try {
+    const pares = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const clave = localStorage.key(i);
+      if (!clave || !clave.startsWith(REV_PREF)) continue;
+      let ruta;
+      try { ruta = decodeURIComponent(clave.slice(REV_PREF.length)); } catch (e) { continue; }
+      if (ruta === PROYECTO || ruta.startsWith(PROYECTO + "/")) {
+        pares.push(ruta + "=" + (localStorage.getItem(clave) || ""));
+      }
+    }
+    pares.sort();
+    return pares.join("|");
+  } catch (e) { return ""; }
 }
 function nuevaRevision() {
   return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
@@ -2503,56 +2531,28 @@ async function guardar() {
 // Antes de compilar se guardan todos los documentos sucios —lo que hace un IDE al construir— y si
 // uno no se puede guardar no se compila a medias: se devuelve -1 y el motivo ya está en la barra.
 async function guardarParaCompilar() {
-  const sucios = DOCUMENTOS.lista.filter((doc) => doc.sucio && !doc.soloLectura);
-  if (!sucios.length) {
-    // buffer sin pestaña: la compatibilidad con `estadoPestana.ruta` puesto a mano
-    if (!(estadoPestana.sucio && !documentoActivo())) return 0;
-    return (await guardar()) ? 1 : -1;
-  }
-  let guardados = 0;
-  for (const doc of sucios) {
-    if (DOCUMENTOS.activa === doc.ruta) {
-      // el documento activo vive en el textarea, y `guardar` es la entrada única (revisiones,
-      // historial y aviso a las otras ventanas)
-      if (!await guardar()) return -1;
-      guardados += 1;
-      continue;
-    }
-    // el documento no activo conserva su texto en `doc.texto` mientras está sucio; si no lo
-    // tuviera, guardarlo como vacío borraría el fichero: mejor no compilar y decirlo
-    if (typeof doc.texto !== "string") {
-      nota("no se pudo guardar " + relativa(doc.ruta) + " antes de compilar: el editor no tiene su texto");
-      return -1;
-    }
-    const texto = doc.texto;
-    // mismo veto que `guardar`: compilar con un manifiesto que no es manifiesto falla lejos
-    // de la causa, y dejar el fichero a medias es peor que no compilar
-    if (rutaDeManifiesto(doc.ruta) && !pareceManifiesto(texto)) {
-      avisarManifiestoInvalido(doc.ruta);
-      return -1;
-    }
-    const revision = nuevaRevision();
-    try {
-      await conBloqueo(async () => {
-        const escrito = await hospedador.escribir(doc.ruta, new TextEncoder().encode(texto));
-        if (escrito && escrito.tipo === "error") throw new Error(escrito.error);
-        try { localStorage.setItem(claveRevision(doc.ruta), revision); } catch (e) { /* sin revisión */ }
-      });
-    } catch (e) {
-      nota("no se pudo guardar " + relativa(doc.ruta) + " antes de compilar: " + (e && e.message ? e.message : e));
-      return -1;
-    }
-    doc.revision = revision;
-    doc.base = texto;
-    doc.sucio = false;
-    doc.texto = null;
-    publicar({ tipo: "guardado", ruta: doc.ruta, revision });
-    guardados += 1;
-  }
-  renderPestanas();
-  renderHistorial();
-  actualizarAccionesFichero();
-  return guardados;
+  return guardarDocumentosParaCompilar({
+    documentos: DOCUMENTOS.lista,
+    esActivo: (ruta) => DOCUMENTOS.activa === ruta,
+    estadoSucio: estadoPestana.sucio,
+    hayDocumentoActivo: () => !!documentoActivo(),
+    guardarActivo: guardar,
+    rutaDeManifiesto,
+    pareceManifiesto,
+    avisarManifiestoInvalido,
+    nuevaRevision,
+    conBloqueo,
+    escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
+    guardarRevision: (ruta, revision) => localStorage.setItem(claveRevision(ruta), revision),
+    publicar,
+    nota,
+    relativa,
+    despuesDeGuardar: () => {
+      renderPestanas();
+      renderHistorial();
+      actualizarAccionesFichero();
+    },
+  });
 }
 
 // El nombre por defecto sale del package que la persona escribió en Inicio, y cualquier ruta
@@ -3048,20 +3048,10 @@ async function ejecutarUltimo() {
 }
 
 // La línea que se pinta en la consola no puede repetir una contraseña: el buffer de CONSOLA
-// guarda muchos caracteres y limpiar el campo del formulario no borra lo ya escrito. Se redacta
-// solo la copia que se muestra; `argv` sigue intacto para hospedador.ejecutar. Cubre tanto
-// `--storepass saludo` como `--storepass=saludo` y nombres como `--old-storepass`. El valor se
-// redacta aunque empiece por `-`: una contraseña así también es una contraseña.
-function redactarArgv(argv) {
-  return argv.map((arg, i) => {
-    const s = String(arg);
-    const igual = s.indexOf("=");
-    if (igual > 0 && /pass/i.test(s.slice(0, igual))) return s.slice(0, igual + 1) + "***";
-    const anterior = String(argv[i - 1] || "");
-    if (anterior.startsWith("-") && /pass/i.test(anterior)) return "***";
-    return s;
-  });
-}
+// guarda muchos caracteres y limpiar el campo del formulario no borra lo ya escrito. La
+// redacción vive en servicio-build.mjs y se aplica solo a la copia que se muestra; `argv` sigue
+// intacto para hospedador.ejecutar. Cubre tanto `--storepass saludo` como `--storepass=saludo`
+// y nombres como `--old-storepass`. El valor se redacta aunque empiece por `-`.
 
 // El estado de `#ultimo-codigo` es de la compilación, no de cualquier orden: C1 dice «no compilé»
 // cuando el build ni siquiera empezó y C2 evita que el `verify` posterior pise el código del
@@ -3106,9 +3096,9 @@ async function correr(argv, opciones = {}) {
     // crece y el `slice` final vuelve a incluir el trozo, así que no se pierde salida.
     CONSOLA.escribir(texto);
     recibido += texto.length;
-    const lineas = texto.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split("\n").filter((l) => l.trim());
-    const ultima = lineas[lineas.length - 1];
-    if (ocupado && ultima) ocupado.textContent = "apkc: " + ultima.trim().slice(0, 70);
+    if (EJECUCION_BUILD_ACTIVA && opciones.build) EJECUCION_BUILD_ACTIVA.registrarSalida(texto);
+    const ultima = ultimaLineaDeSalida(texto);
+    if (ocupado && ultima) ocupado.textContent = "apkc: " + ultima;
   });
   try {
     comandosDelUsuario++;
@@ -3123,7 +3113,9 @@ async function correr(argv, opciones = {}) {
     if (botonDetener) botonDetener.hidden = true;
   }
   const completa = String(r.consola || "");
-  CONSOLA.escribir(completa.slice(recibido) + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
+  const resto = completa.slice(recibido);
+  if (EJECUCION_BUILD_ACTIVA && opciones.build && resto) EJECUCION_BUILD_ACTIVA.registrarSalida(resto);
+  CONSOLA.escribir(resto + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
   if (recordar && r.tipo === "terminado") codigoUltimo(r.codigo);
   await refrescarArbol();
   return r;
@@ -3133,6 +3125,7 @@ async function correr(argv, opciones = {}) {
 // otro. Es honesto avisar de que el build puede quedar a medias.
 function detener() {
   if (!hospedador.cancelar()) return;
+  if (EJECUCION_BUILD_ACTIVA) EJECUCION_BUILD_ACTIVA.cancelar("detenido");
   CONSOLA.escribir("\ncomando detenido; el build puede quedar a medias (apkc clean para empezar de cero).\n");
   const codigo = document.getElementById("ultimo-codigo");
   if (codigo) codigo.textContent = "(detenido)";
@@ -3230,12 +3223,18 @@ function ponerBlob(enlace, bytes, tipo) {
   return url;
 }
 
-async function descargar(ruta, ancla) {
+async function descargar(ruta, ancla, bytesDados = undefined) {
   const nombre = ruta.split("/").pop();
   return conCarga("Preparando " + nombre + "…", async () => {
-    const r = await hospedador.leer(ruta);
-    if (!r.bytes) { nota("no hay nada en " + ruta); return; }
-    const bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
+    let bytes;
+    if (bytesDados !== undefined) {
+      if (!bytesDados || !bytesDados.length) { nota("no hay nada en " + ruta); return; }
+      bytes = bytesDados instanceof Uint8Array ? bytesDados : new Uint8Array(bytesDados);
+    } else {
+      const r = await hospedador.leer(ruta);
+      if (!r.bytes) { nota("no hay nada en " + ruta); return; }
+      bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
+    }
     const enlace = document.getElementById(ancla || "descargar-apk");
     if (!enlace) return;
     const tipo = /\.aab$/i.test(ruta) ? "application/octet-stream" : "application/vnd.android.package-archive";
@@ -3255,19 +3254,30 @@ async function descargar(ruta, ancla) {
 
 // El .idsig viaja al lado del apk. Si no existe (un .aab, o --v4=false) el enlace se
 // esconde, para que no quede un botón que no lleva a nada.
-async function ofrecerDescarga(ruta, ancla) {
+async function ofrecerDescarga(ruta, ancla, bytesDados = undefined) {
   const nombre = ruta.split("/").pop();
   return conCarga("Preparando " + nombre + "…", async () => {
     const enlace = document.getElementById(ancla);
     if (!enlace) return;
-    const r = await hospedador.leer(ruta);
-    if (!r.bytes) {
-      enlace.hidden = true;
-      if (enlace.dataset.blob) { URL.revokeObjectURL(enlace.dataset.blob); delete enlace.dataset.blob; }
-      enlace.removeAttribute("href");
-      return;
+    let bytes;
+    if (bytesDados !== undefined) {
+      if (!bytesDados || !bytesDados.length) {
+        enlace.hidden = true;
+        if (enlace.dataset.blob) { URL.revokeObjectURL(enlace.dataset.blob); delete enlace.dataset.blob; }
+        enlace.removeAttribute("href");
+        return;
+      }
+      bytes = bytesDados instanceof Uint8Array ? bytesDados : new Uint8Array(bytesDados);
+    } else {
+      const r = await hospedador.leer(ruta);
+      if (!r.bytes) {
+        enlace.hidden = true;
+        if (enlace.dataset.blob) { URL.revokeObjectURL(enlace.dataset.blob); delete enlace.dataset.blob; }
+        enlace.removeAttribute("href");
+        return;
+      }
+      bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
     }
-    const bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
     ponerBlob(enlace, bytes, "application/octet-stream");
     enlace.download = nombre;
     enlace.textContent = enlace.download + " (" + bytes.length + " bytes)";
@@ -4317,6 +4327,22 @@ async function intercambiarTrasCompilar() {
   return aplicado;
 }
 
+// Ejecuta preview/swap solo si `build/app.apk` sigue siendo exactamente el artefacto que se
+// verificó y selló, con el candado del consumidor tomado. Si otro build lo reemplazó, omite
+// únicamente esta acción y nunca procesa el APK ajeno.
+async function conArtefactoVerificado(shaEsperado, accion, etiqueta) {
+  return ejecutarAccionSobreArtefacto({
+    shaEsperado,
+    conBloqueo,
+    leerActual: () => hospedador.bytes(PROYECTO + "/build/app.apk"),
+    huella: huellaBytes,
+    accion,
+    alOmitir: (causa) => nota(causa === "ausente"
+      ? "build/app.apk ya no está; no se ejecutó " + etiqueta + "."
+      : "build/app.apk cambió; se omitió " + etiqueta + " para no usar otro build."),
+  });
+}
+
 // Por defecto la página compila con `--inc`: saltarse el enlace de recursos cuando `res/` no
 // cambió deja el apk igual entrada por entrada y es el 23 % de la pasada caliente en wasm
 // (docs/plan-incremental-web.md). El checkbox `#inc-compilar` permite desactivarlo, y
@@ -4326,6 +4352,8 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
+  let ejecucion = null;
+  let capturaBuild = null;
   try {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename, ruta } = p;
@@ -4339,62 +4367,143 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
     if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
-    const argv = ["build"];
-    if (inc) argv.push("--inc");
-    argv.push("--linker", "go", "--compiler", "go",
-      "--android-jar", ruta, "--sdk-version", String(api), "--codename", codename,
-      "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
-      "--v4=" + (v4 ? "true" : "false"));
-    // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
-    const r = await conBloqueo(async () => {
-      if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
-      await hospedador.cwd(PROYECTO);
-      if (!opciones.metodoExacto) {
-        const r = await correr(argv, { build: tipo });
-        return r;
-      }
-      const respuesta = await correr(argv, { build: tipo, recordar:false });
-      if (respuesta?.codigo === 0 && opciones.metodoExacto())
-        respuesta.buildExacto = await dexDelUltimoBuild();
-      return respuesta;
+    // La instantánea fija proyecto, revisión, SDK, documentos, dependencias, destino y opciones;
+    // el argv sale del contrato puro y la contraseña no entra en la solicitud ni en su identidad.
+    const solicitud = crearSolicitudBuild({
+      proyecto: PROYECTO,
+      revisionProyecto: opciones.revisionProyecto || revisionDeProyecto(),
+      tipo,
+      sdk: { api, codename, ruta },
+      keystore: { ruta: k.ruta, alias: k.alias },
+      incremental: Boolean(inc),
+      v4: Boolean(v4),
+      documentos: (DOCUMENTOS.lista || [])
+        .filter((doc) => doc && typeof doc.ruta === "string" && doc.ruta)
+        .map((doc) => ({ ruta: doc.ruta,
+          revision: (typeof doc.revision === "string" && doc.revision) ||
+            (revisionActual(doc.ruta) || "") })),
+      dependencias: opciones.dependencias || [],
+      destino: opciones.destino,
     });
-    if (opciones.metodoExacto) return r;
-    // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
-    // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
-    // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
-    // dejar el código del build anterior en la barra.
-    if (!r || r.tipo !== "terminado" || r.codigo === undefined) {
-      noCompile(r && r.error ? r.error : "la orden no terminó");
-      nota("la compilación falló; el motivo está en la consola");
-    } else if (r.codigo !== 0) {
-      nota("la compilación falló; el motivo está en la consola");
-    } else {
-      nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
-    }
-    if (r && r.codigo === 0) {
-      await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
-      await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
-      await verificarLoCompilado();
-      // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
-      // falla se dice en la barra, pero no se invalida un build que ya salió bien
-      try {
-        const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk", { tipo });
-        if (meta && typeof document !== "undefined") {
-          document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+    const argv = argvDeSolicitud(solicitud, { storepass: k.pass });
+    let r;
+    let shaArtefacto = null;
+    let accionTrasPublicar = null;
+    // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
+    try {
+      r = await conBloqueo(async () => {
+        if (!opciones.metodoExacto) {
+          ejecucion = crearEjecucionBuild(solicitud);
+          // El guardado previo ya dejó las revisiones que fija la instantánea; se registra
+          // cubierto antes de entrar a compilar.
+          ejecucion.avanzar("guardando");
+          ejecucion.avanzar("compilando");
+          // El dueño de la ejecución es el comando real del bloqueo, también durante verify:
+          // Detener cancela esta ejecución y no la de otro build en cola.
+          EJECUCION_BUILD_ACTIVA = ejecucion;
         }
-      } catch (e) {
-        nota("el build salió bien, pero no se pudo guardar la última apk: " +
-          (e && e.message ? e.message : e));
+        if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
+        await hospedador.cwd(PROYECTO);
+        if (opciones.metodoExacto) {
+          const respuesta = await correr(argv, { build: tipo, recordar:false });
+          if (respuesta?.codigo === 0 && opciones.metodoExacto())
+            respuesta.buildExacto = await dexDelUltimoBuild();
+          return respuesta;
+        }
+        const r = await correr(argv, { build: tipo });
+        if (resultadoTerminadoOk(r)) {
+          // Bajo el mismo candado se copian apk e idsig: la verificación, el digest,
+          // la descarga y la última APK usan esta instantánea aunque otro build la pise.
+          capturaBuild = await capturarArtefactoBuild({
+            ruta: PROYECTO + "/build/app.apk",
+            leerBytes: (rt) => hospedador.bytes(rt),
+            leerIdsig: v4 ? (rt) => hospedador.bytes(rt) : undefined,
+          });
+        }
+        // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
+        // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
+        // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
+        // dejar el código del build anterior en la barra.
+        if (!r || r.tipo !== "terminado" || r.codigo === undefined) {
+          const motivo = r && r.error ? r.error : "la orden no terminó";
+          if (ejecucion && ejecucion.puedeContinuar()) ejecucion.terminar({ codigo: 1, error: motivo });
+          noCompile(motivo);
+          nota("la compilación falló; el motivo está en la consola");
+        } else if (r.codigo !== 0) {
+          if (ejecucion && ejecucion.puedeContinuar()) {
+            ejecucion.terminar({ codigo: r.codigo, error: "código de salida " + r.codigo });
+          }
+          nota("la compilación falló; el motivo está en la consola");
+        } else if (ejecucion && ejecucion.estado().cancelado) {
+          nota("la compilación se detuvo; no se publicó la apk");
+        } else {
+          nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
+        }
+        if (r && r.codigo === 0) {
+          const buildOk = resultadoTerminadoOk(r);
+          const cancelada = !!(ejecucion && ejecucion.estado().cancelado);
+          if (buildOk && !cancelada) {
+            if (!capturaBuild || !capturaBuild.bytes || !capturaBuild.bytes.length) {
+              if (ejecucion && ejecucion.puedeContinuar()) {
+                ejecucion.terminar({ codigo: 1, error: "build/app.apk no existe o está vacío" });
+              }
+              nota("la compilación no produjo build/app.apk; no se publicó la apk");
+            } else {
+              const publicacion = await prepararPublicacionBuild(ejecucion, {
+                esperaIdsig: Boolean(solicitud.v4),
+                verificar: () => verificarLoCompilado(capturaBuild),
+                sellar: () => sellarArtefactoBuild(ejecucion, solicitud, {
+                  ruta: PROYECTO + "/build/app.apk",
+                  leerBytes: () => capturaBuild.bytes,
+                }),
+                descargar: () => descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada",
+                  capturaBuild.bytes),
+                ofrecerDescarga: () => ofrecerDescarga(PROYECTO + "/build/app.apk.idsig",
+                  "descargar-idsig-compilada", capturaBuild.idsig),
+              });
+              if (!publicacion.ok) {
+                if (publicacion.motivo !== "cancelado") {
+                  nota("la verificación falló; no se publicó la apk");
+                }
+              } else if (publicacion.artefacto) {
+                shaArtefacto = publicacion.artefacto.sha256;
+                // la copia estable usa los mismos bytes capturados, no vuelve a leer la ruta
+                try {
+                  const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk",
+                    { tipo, bytes: capturaBuild.bytes });
+                  if (meta && typeof document !== "undefined") {
+                    document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+                  }
+                } catch (e) {
+                  nota("el build salió bien, pero no se pudo guardar la última apk: " +
+                    (e && e.message ? e.message : e));
+                }
+                // El preview/swap corre fuera del candado de compilación, con su propia
+                // comprobación de huella bajo candado: usa A o se omite; nunca procesa B.
+                accionTrasPublicar = () => {
+                  const casillaHotswap = document.getElementById("hotswap-compilar");
+                  if (casillaHotswap && casillaHotswap.checked) return intercambiarTrasCompilar();
+                  return previsualizarLoCompilado();
+                };
+              }
+            }
+          }
+        }
+        return r;
+      });
+      if (opciones.metodoExacto) return r;
+      if (shaArtefacto && accionTrasPublicar) {
+        await conArtefactoVerificado(shaArtefacto, accionTrasPublicar, "la vista previa o intercambio");
       }
-      // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
-      // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
-      // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
-      const casillaHotswap = document.getElementById("hotswap-compilar");
-      if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
-      else await previsualizarLoCompilado();
+      return r;
+    } catch (e) {
+      if (ejecucion && ejecucion.puedeContinuar()) {
+        ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
+      }
+      throw e;
     }
-    return r;
   } finally {
+    if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
     if (tipo !== "debug") {
       const campoPass = document.getElementById(KEYSTORES.compilar.pass);
       if (campoPass) campoPass.value = "";
@@ -4470,15 +4579,26 @@ async function compilarDelTodo() {
 // hace sobre el fs de la pestaña, sin apksigner y sin red. Si el verificador dice mal, su motivo es la
 // única frase que le interesa a quien espera una apk utilizable. Es un paso interno: no pisa
 // `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
-async function verificarLoCompilado() {
+async function verificarLoCompilado(instantanea = null) {
   const aviso = document.getElementById("estado-verificacion");
-  await hospedador.cwd(PROYECTO);
-  const r = await correr(["verify", "build/app.apk"], { recordar: false });
+  const token = globalThis.crypto?.randomUUID?.() ||
+    (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+  const salida = await ejecutarVerificacionTemporal(instantanea, {
+    token,
+    escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
+    limpiar: (ruta) => hospedador.limpiar(ruta),
+    ejecutar: async (ruta) => {
+      await hospedador.cwd(PROYECTO);
+      return correr(["verify", ruta], { recordar: false });
+    },
+  });
+  const r = salida.resultado;
   const lineas = String(r.consola || "")
     .replace(/\u001b\[[0-9]*m/g, "")
     .split("\n")
     .map((l) => l.replace("[verify] ", "").trim())
     .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
+      l.startsWith("v3 (") || l.startsWith("v3.1 (") || l.startsWith("v4 (") ||
       l.startsWith("certificado") || l.startsWith("par desconocido"));
   if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
   return r;
