@@ -28,7 +28,7 @@ import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK, crearSeleccionSdk,
-  capturarSdkParaBuild, crearRegistroSeleccionesSdk } from "./catalogo-sdk.mjs";
+  capturarSdkParaBuild, crearRegistroSeleccionesSdk, inventariarSdk } from "./catalogo-sdk.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -3548,8 +3548,125 @@ async function huellaSha256Sdk(bytes) {
   return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function rutaSdkOpfsValida(ruta) {
+  if (typeof ruta !== "string" || !ruta.startsWith("/sdk/") || !ruta.endsWith(".jar")) return false;
+  if (ruta.includes("\\") || ruta.includes("\0")) return false;
+  return !ruta.split("/").some((parte) => parte === "." || parte === "..");
+}
+
+// Refresca una ruta desde el disco antes de leerla o verificarla: el worker conserva un espejo
+// en memoria y otra pestaña puede haber escrito o reemplazado los bytes reales en OPFS.
+async function refrescarRutaSdkDesdeDisco(ruta, contexto) {
+  let refresco;
+  try { refresco = await hospedador.refrescar(ruta); }
+  catch (e) {
+    throw new Error(contexto + ": " + String((e && e.message) || e));
+  }
+  if (!refresco || refresco.tipo !== "refrescado") {
+    throw new Error(contexto + ": " +
+      ((refresco && refresco.error) ||
+        (refresco ? "respuesta de refresco inválida (" + String(refresco.tipo) + ")" :
+          "sin respuesta de refresco")));
+  }
+}
+
+// Inventario de solo lectura de los JAR que viven bajo /sdk en OPFS. No escribe ni migra.
+async function inventariarSdkOpfs() {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Web Crypto no está disponible para verificar los JAR SDK.");
+  }
+  await refrescarRutaSdkDesdeDisco("/sdk", "No se pudo refrescar /sdk desde OPFS");
+  const arbol = await hospedador.arbol();
+  const nodos = (arbol?.nodos || []).filter((n) => n && !n.dir &&
+    typeof n.ruta === "string" && n.ruta.startsWith("/sdk/") && n.ruta.endsWith(".jar"));
+  const archivos = [];
+  for (const nodo of nodos) {
+    if (!rutaSdkOpfsValida(nodo.ruta)) {
+      archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
+      continue;
+    }
+    try {
+      const r = await hospedador.leer(nodo.ruta);
+      if (r?.tipo === "error" || !r?.bytes) {
+        archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
+        continue;
+      }
+      const bytes = r.bytes;
+      const sha256 = await huellaSha256Sdk(bytes);
+      archivos.push({ ruta: nodo.ruta, bytes: bytes.length, sha256 });
+    } catch {
+      archivos.push({ ruta: nodo.ruta, bytes: 0, sha256: "" });
+    }
+  }
+  return inventariarSdk({ archivos, catalogo: CATALOGO_SDK });
+}
+
+// Preparación no destructiva de un JAR en su ruta canónica. Todo ocurre bajo el candado del
+// proyecto: se revalidan los bytes de origen contra la ficha, se comprueba el destino y solo se
+// reemplaza un destino presente si no coincide con la huella de la ficha. La ruta legacy se
+// conserva como alias; no se borra nada.
+async function prepararJarSdkEnOpfs(descriptorOrId, origenRuta) {
+  const id = typeof descriptorOrId === "string" ? descriptorOrId : descriptorOrId?.id;
+  const ficha = CATALOGO_SDK.porId(id);
+  if (!ficha) throw new Error("Descriptor SDK desconocido.");
+  let rutaLegacy = null;
+  try { rutaLegacy = CATALOGO_SDK.rutaLegacy(ficha); } catch { rutaLegacy = null; }
+  const rutaCanonica = CATALOGO_SDK.rutaCanonica(ficha);
+  const origen = origenRuta === undefined ? rutaLegacy : origenRuta;
+  if (!origen || (origen !== rutaLegacy && origen !== rutaCanonica)) {
+    throw new Error("La ruta de origen no pertenece a la ficha SDK.");
+  }
+  // Debe llamarse fuera de otro conBloqueo: el candado no es reentrante.
+  return conBloqueo(async () => {
+    // Invalidar el espejo del worker para leer del disco los bytes reales de origen y destino.
+    await refrescarRutaSdkDesdeDisco(origen, "No se pudo refrescar el JAR de origen desde OPFS");
+    if (rutaCanonica !== origen) {
+      await refrescarRutaSdkDesdeDisco(rutaCanonica, "No se pudo refrescar el destino canónico desde OPFS");
+    }
+    const fuente = await hospedador.leer(origen);
+    if (fuente?.tipo === "error") {
+      throw new Error("No se pudo leer el JAR de origen: " + (fuente.error || "error de lectura"));
+    }
+    if (!fuente?.bytes) throw new Error("No hay JAR de origen en " + origen + ".");
+    const bytesFuente = fuente.bytes;
+    const shaFuente = await huellaSha256Sdk(bytesFuente);
+    if (bytesFuente.length !== ficha.bytes || shaFuente !== ficha.sha256) {
+      throw new Error("El JAR de origen no coincide con la ficha SDK.");
+    }
+    const actual = await hospedador.leer(rutaCanonica);
+    if (actual?.tipo === "error") {
+      throw new Error("No se pudo leer el destino canónico: " + (actual.error || "error de lectura"));
+    }
+    if (actual?.bytes) {
+      const bytesActuales = actual.bytes;
+      const shaActual = await huellaSha256Sdk(bytesActuales);
+      if (bytesActuales.length === ficha.bytes && shaActual === ficha.sha256) {
+        return Object.freeze({ accion: "reutilizar", descriptor: ficha, ruta: rutaCanonica, origen });
+      }
+    }
+    const accion = actual?.bytes ? "reemplazar" : "escribir";
+    const r = await hospedador.escribir(rutaCanonica, bytesFuente);
+    if (r && r.tipo === "error") throw new Error(r.error);
+    // Verificar los bytes persistidos desde el disco, no la copia en memoria de este worker.
+    await refrescarRutaSdkDesdeDisco(rutaCanonica, "No se pudo refrescar el destino canónico escrito");
+    const leido = await hospedador.leer(rutaCanonica);
+    if (leido?.tipo === "error") {
+      throw new Error("No se pudo releer el destino canónico: " + (leido.error || "error de lectura"));
+    }
+    if (!leido?.bytes) throw new Error("La escritura canónica no se pudo releer.");
+    const shaLeido = await huellaSha256Sdk(leido.bytes);
+    if (leido.bytes.length !== ficha.bytes || shaLeido !== ficha.sha256) {
+      throw new Error("La escritura canónica no coincide con la ficha SDK.");
+    }
+    return Object.freeze({ accion, descriptor: ficha, ruta: rutaCanonica, origen });
+  });
+}
+
 async function verificarJarSdkParaCompilar(ruta, seleccion) {
   try {
+    // Invalidar el espejo del worker: otra pestaña pudo reemplazar el JAR en OPFS y una copia
+    // cacheada con los bytes viejos haría pasar la verificación.
+    await refrescarRutaSdkDesdeDisco(ruta, "No se pudo refrescar el android.jar antes de compilar");
     const lectura = await hospedador.leer(ruta);
     if (lectura?.tipo === "error") {
       return "no se pudo leer el android.jar para verificar: " + (lectura.error || "error de lectura");
@@ -5171,6 +5288,7 @@ export {
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
   seleccionSdkParaCompilar, fijarPlataformaVerificada, verificarJarSdkParaCompilar,
   guardarSeleccionSdkProyecto, leerSeleccionSdkProyecto,
+  inventariarSdkOpfs, prepararJarSdkEnOpfs,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
   conBloqueo, publicar, recibirRemoto, decirEstadoClave,
   actualizarEstadoClave, abrirDialogoClave, generarClaveRelease, redactarArgv,
