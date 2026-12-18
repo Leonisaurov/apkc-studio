@@ -18,9 +18,9 @@
 | A1.4-a | DONE | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
-| A2.1 | CAMBIOS SOLICITADOS | Local → Dots | 727fc5d corrige publicación cuando falla verify y congela descarga/última APK; quedan preview, swap y cancelación del comando verify. |
-| A2.4-a | CAMBIOS SOLICITADOS | Local → Dots | c8eb486: dos casos reproducidos con mocks; depende de A2.1; sin hardware ni WebADB |
-| A2.4-b-USB | IN_PROGRESS | Dots | Credencial temporal implementada y probada en ee48f4f; falta fachada de instalación y conexión con Tango |
+| A2.1 | CAMBIOS SOLICITADOS | Local → Dots | 1202909 corrige v4, preview/swap y cancelación; el campo de clave release no se limpia ante guardado/solicitud fallidos. |
+| A2.4-a | APROBADO AISLADO, depende de A2.1 | Local → Dots | 24992c6: corregidos consentimiento reentrante y desconexión tardía A→B; sin hardware |
+| A2.4-b-USB | IN_PROGRESS | Dots | f5f1505: credencial y fachada probadas con mock; falta adaptador real Tango y UI |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
 | A2.4-c-WiFi | TODO posterior a USB | Por asignar | Emparejamiento ADB oficial mediante ayudante local acotado, sin exponer consola |
 

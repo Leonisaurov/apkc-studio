@@ -19,3 +19,7 @@ El propietario reabrió el desarrollo. La falta de un dispositivo de pruebas sol
 ## Primer corte implementado
 
 ee48f4f6c52ebe49c4a376d80b2da561ef5a1f41: almacén en memoria compatible con el contrato de Tango. Dos pruebas Node: PKCS8 RSA normal, generación única dentro de una sesión y claves distintas entre sesiones; cierre antes de que termine la exportación sin que vuelva a quedar disponible. El cierre limpia el búfer que controla el módulo (no garantiza borrar copias internas del navegador). La capa no conecta a USB, no persiste claves en el origen, no monta UI y no integra todavía con TargetRegistry. Siguiente: fachada de instalación con transporte falso y plan de empaquetado fijado; sin hardware.
+
+## Fachada simulada
+
+f5f15054e69c8e814158ca8b137eb0067551c8af, en work/dots/A2.4-tango-usb. Ahora hay una fachada que verifica SHA-256 de un Blob inmutable y exige el resultado positivo del verificador inyectado; una confirmación solo autoriza una tentativa y se invalida por cambio de sesión. Un evento de desconexión viejo no corta una reconexión al mismo dispositivo. Tras iniciar el commit, un recibo ambiguo o una pérdida de conexión dejan «no-confirmado», sin reintento ni comandos de limpieza al destino equivocado. 9/9 con Node (2 de credencial + 7 de fachada inerte); no hay USB real, lógica criptográfica de firma APK, acceso a comandos ni UI. El verificador y transporte reales aún no se conectan.
