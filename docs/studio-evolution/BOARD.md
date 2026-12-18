@@ -14,13 +14,13 @@
 | A1.3-b | TODO | Dots / Local según entorno | Teclado de dispositivo y perfiles responsive restantes, no probados aquí |
 | A1.3-b-tablet | DONE | Dots | c6ca6fa integrado; CI 50239397169 y 50239397174 exitosos; sin hardware |
 | A1.3-c | DONE | Dots | Acceso desde Inicio móvil verificado 320/390, CI 50235599451 e integración caf8dd18 |
-| A1.3-d | REVIEW | Dots | ab708ab probado en paquete oficial; CI de candidato en curso |
+| A1.3-d | DONE | Dots | ab708ab integrado; CI 50249600590 y 50249600632 aprobados; sin despliegue |
 | A1.4-a | DONE | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | CAMBIOS SOLICITADOS | Local → Dots | 727fc5d corrige publicación cuando falla verify y congela descarga/última APK; quedan preview, swap y cancelación del comando verify. |
 | A2.4-a | CAMBIOS SOLICITADOS | Local → Dots | c8eb486: dos casos reproducidos con mocks; depende de A2.1; sin hardware ni WebADB |
-| A2.4-b-USB | IN_PROGRESS | Dots | Adaptador Studio sobre Tango, USB primero; contrato de A2.4-a, sin cambiar código de Local |
+| A2.4-b-USB | IN_PROGRESS | Dots | Credencial temporal implementada y probada en ee48f4f; falta fachada de instalación y conexión con Tango |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
 | A2.4-c-WiFi | TODO posterior a USB | Por asignar | Emparejamiento ADB oficial mediante ayudante local acotado, sin exponer consola |
 
