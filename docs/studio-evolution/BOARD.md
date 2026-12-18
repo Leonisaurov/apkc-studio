@@ -21,6 +21,7 @@
 | A2.1 | DONE | Local → Dots | 9d2806d integrado; CI 50256555013 y 50256554937 verdes, APK firmada en Chromium, sin deploy |
 | A2.2-a | REVIEW CI | Local → Dots | d5e9c93: catálogo puro y gate CI de 8 contratos |
 | A2.2-b | REVIEW (APROBAR adversarial ronda 4; políticas de migración y multirrevisión cerradas) | Local → Dots | `9659d37`: inventario/preparación/selección por proyecto y captura de build; base `da05915`; 9/9 + 8/8 y npm test verdes; sin UI/OPFS/Web/pins |
+| A2.2-c | IN_PROGRESS | Local → Dots | Captura de selección SDK en `crearSolicitudBuild` (validada contra catálogo, congelada e incluida en identidad; `argv` sin cambios); base `9659d37`, sin UI/OPFS/Web/pins |
 | A2.4-a | DONE | Local → Dots | b4e3a48 integrado tras CI 50256677214 y 50256677222; contrato sin hardware |
 | A2.4-b-USB | IN_PROGRESS | Dots | a2510c8: adaptador tipado, 17 pruebas simuladas; falta cableado del transporte real y UI |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
