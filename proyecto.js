@@ -67,12 +67,22 @@ const atributoDe = (texto, nombre) => {
 const atributoAndroid = (texto, nombre) => atributoDe(texto, prefijoAndroid(texto) + ":" + nombre);
 
 export function ajustesDelManifiesto(texto) {
+  // Se leen el manifiesto y su bloque uses-sdk efectivos, sin comentarios XML: un comentario
+  // con `android:minSdkVersion="19"` no puede cambiar los ajustes que valen para el proyecto.
+  const limpio = String(texto || "").replace(/<!--[\s\S]*?-->/g, "");
+  const manifiesto = (limpio.match(ETIQUETA_MANIFIESTO) || [""])[0];
+  const usos = (limpio.match(ETIQUETA_USES_SDK) || [""])[0];
+  const prefijo = prefijoAndroid(limpio);
+  const atributoEn = (bloque, nombre) => {
+    const m = bloque.match(new RegExp("\\b" + escapaRegex(prefijo + ":" + nombre) + '\\s*=\\s*"([^"]*)"'));
+    return m ? m[1] : "";
+  };
   return {
-    package: atributoDe(texto, "package"),
-    versionCode: atributoAndroid(texto, "versionCode"),
-    versionName: atributoAndroid(texto, "versionName"),
-    minSdk: atributoAndroid(texto, "minSdkVersion"),
-    targetSdk: atributoAndroid(texto, "targetSdkVersion"),
+    package: atributoDe(manifiesto, "package"),
+    versionCode: atributoEn(manifiesto, "versionCode"),
+    versionName: atributoEn(manifiesto, "versionName"),
+    minSdk: atributoEn(usos, "minSdkVersion"),
+    targetSdk: atributoEn(usos, "targetSdkVersion"),
   };
 }
 

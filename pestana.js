@@ -27,7 +27,8 @@ import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   resultadoTerminadoOk, capturarArtefactoBuild, ejecutarAccionSobreArtefacto,
   ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
-import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK } from "./catalogo-sdk.mjs";
+import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK, crearSeleccionSdk,
+  capturarSdkParaBuild, crearRegistroSeleccionesSdk } from "./catalogo-sdk.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -3298,11 +3299,13 @@ const RUTA_LINAJE = "/lineage.bin";
 // Las plataformas, huellas y guías viven en el catálogo puro (`catalogo-sdk.mjs`).
 const PREF_SDK = "apkc-studio/sdk-verificado";
 let plataformaSdk = PLATAFORMAS_SDK["34"];
+let jarVerificadoActual = null;
 function fijarPlataformaVerificada(evento) {
   const selector = document.getElementById("api-version");
   let elegida = selector?.value;
   if (!evento) { try { elegida = localStorage.getItem(PREF_SDK) || elegida; } catch {} }
   plataformaSdk = Object.hasOwn(PLATAFORMAS_SDK, elegida) ? PLATAFORMAS_SDK[elegida] : PLATAFORMAS_SDK["34"];
+  jarVerificadoActual = null;
   const { api, codename, ruta, paquete } = plataformaSdk;
   if (selector) selector.value = String(api);
   RUTA_JAR = ruta;
@@ -3402,6 +3405,179 @@ const JAR_SDK = {
   disponible: false, consultado: false, version: null, bytes: 0,
   sha256: "", url: "/android-jar", origen: "SDK", tag: "",
 };
+
+// Selección SDK verificada del proyecto. La ruta legacy del JAR no cambia todavía; la selección
+// guarda descriptor, proveedor, revisión, huella y compile/min/target/runtime separados para la
+// solicitud de build. Se persiste en OPFS por proyecto, fuera del árbol exportable del proyecto.
+const REGISTRO_SELECCIONES_SDK = crearRegistroSeleccionesSdk();
+const RUTA_SELECCION_SDK = "/sdk/seleccion-sdk.json";
+
+function textoManifiestoParaSeleccionSdk() {
+  const ruta = PROYECTO + "/AndroidManifest.xml";
+  const doc = (DOCUMENTOS.lista || []).find((d) => d && d.ruta === ruta);
+  if (!doc) return null;
+  const activo = DOCUMENTOS.activa === ruta;
+  const buffer = activo ? (typeof EDITOR.texto === "function" ? EDITOR.texto() : null) : doc.texto;
+  return typeof buffer === "string" ? buffer : null;
+}
+
+async function guardarSeleccionSdkEnOpfs(seleccion) {
+  REGISTRO_SELECCIONES_SDK.guardar(seleccion);
+  try {
+    await conBloqueo(async () => {
+      // Revalidar la selección dentro del candado: no se escribe una instantánea vieja o
+      // manipulada. El mapa destino se relee del disco sin caché local del worker antes de
+      // fusionar, para no perder entradas escritas por otra pestaña.
+      const validada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
+      let mapa = {};
+      const refresco = await hospedador.refrescar(RUTA_SELECCION_SDK);
+      if (refresco?.tipo === "error") {
+        throw new Error("No se pudo refrescar el mapa de selecciones SDK: " +
+          (refresco.error || "error de lectura"));
+      }
+      let lectura;
+      try { lectura = await hospedador.leer(RUTA_SELECCION_SDK); }
+      catch (e) {
+        throw new Error("No se pudo leer el mapa de selecciones SDK: " + String((e && e.message) || e));
+      }
+      if (lectura?.tipo === "error") {
+        throw new Error("No se pudo leer el mapa de selecciones SDK: " +
+          (lectura.error || "error de lectura"));
+      }
+      let texto = "";
+      if (lectura?.bytes) {
+        const bytes = lectura.bytes instanceof Uint8Array ? lectura.bytes
+          : new TextEncoder().encode(String(lectura.bytes));
+        texto = new TextDecoder().decode(bytes);
+      }
+      if (texto) {
+        const datos = JSON.parse(texto);
+        if (!datos || typeof datos !== "object" || Array.isArray(datos)) {
+          throw new Error("mapa de selecciones SDK inválido");
+        }
+        mapa = datos;
+      }
+      mapa[validada.proyectoId] = validada;
+      const r = await hospedador.escribir(RUTA_SELECCION_SDK,
+        new TextEncoder().encode(JSON.stringify(mapa)));
+      if (r && r.tipo === "error") throw new Error(r.error);
+      REGISTRO_SELECCIONES_SDK.guardar(validada);
+    });
+  } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
+  return REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
+}
+
+async function armarSeleccionSdkProyecto(descriptor, p) {
+  if (!descriptor || descriptor.api !== Number(p.api) || p !== plataformaSdk) return null;
+  let texto = textoManifiestoParaSeleccionSdk();
+  if (texto === null) {
+    try { texto = await hospedador.texto(PROYECTO + "/AndroidManifest.xml"); } catch { texto = null; }
+  }
+  if (typeof texto !== "string" || !texto) return null;
+  if (p !== plataformaSdk) return null;
+  let ajustes;
+  try { ajustes = ajustesDelManifiesto(texto); } catch { return null; }
+  const minSdk = Number(ajustes?.minSdk || 21);
+  const targetSdk = Number(ajustes?.targetSdk || p.api);
+  try {
+    const seleccion = crearSeleccionSdk({
+      proyectoId: PROYECTO, descriptorId: descriptor.id, compileSdk: p.api,
+      minSdk, targetSdk, runtimeSdk: null, catalogo: CATALOGO_SDK,
+    });
+    const capturada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
+    await guardarSeleccionSdkEnOpfs(capturada);
+    return capturada;
+  } catch { return null; }
+}
+
+async function seleccionSdkParaCompilar(p) {
+  if (p !== plataformaSdk) return null;
+  const verificado = jarVerificadoActual;
+  if (!verificado || verificado.api !== Number(p.api) || verificado.ruta !== p.ruta) return null;
+  const descriptor = verificado.descriptor;
+  let rutaLegacy = null, rutaCanonica = null;
+  try { rutaLegacy = CATALOGO_SDK.rutaLegacy(descriptor); } catch { rutaLegacy = null; }
+  try { rutaCanonica = CATALOGO_SDK.rutaCanonica(descriptor); } catch { rutaCanonica = null; }
+  if (p.ruta !== rutaLegacy && p.ruta !== rutaCanonica) return null;
+  return armarSeleccionSdkProyecto(descriptor, p);
+}
+
+// Verificación de los bytes efectivos del JAR justo antes de compilar, dentro del candado del
+// build: otra pestaña no puede sustituir el archivo entre la verificación y la compilación.
+async function guardarSeleccionSdkProyecto(seleccion) {
+  const capturada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
+  return guardarSeleccionSdkEnOpfs(capturada);
+}
+
+async function leerSeleccionSdkProyecto(proyectoId = PROYECTO) {
+  if (typeof proyectoId !== "string" || !proyectoId.trim()) {
+    throw new TypeError("proyectoId debe ser texto no vacío.");
+  }
+  const refresco = await hospedador.refrescar(RUTA_SELECCION_SDK);
+  if (refresco?.tipo === "error") {
+    throw new Error("No se pudo refrescar el mapa de selecciones SDK: " +
+      (refresco.error || "error de lectura"));
+  }
+  const lectura = await hospedador.leer(RUTA_SELECCION_SDK);
+  if (lectura?.tipo === "error") {
+    throw new Error("No se pudo leer el mapa de selecciones SDK: " + (lectura.error || "error de lectura"));
+  }
+  if (!lectura?.bytes) return null;
+  const bytes = lectura.bytes instanceof Uint8Array ? lectura.bytes
+    : new TextEncoder().encode(String(lectura.bytes));
+  let datos;
+  try { datos = JSON.parse(new TextDecoder().decode(bytes)); }
+  catch (e) { throw new Error("mapa de selecciones SDK inválido"); }
+  if (!datos || typeof datos !== "object" || Array.isArray(datos)) {
+    throw new Error("mapa de selecciones SDK inválido");
+  }
+  const bruto = datos[proyectoId];
+  if (!bruto) return null;
+  const capturada = capturarSdkParaBuild(bruto, { catalogo: CATALOGO_SDK });
+  if (capturada.proyectoId !== proyectoId) {
+    throw new Error("La selección SDK guardada no pertenece al proyecto.");
+  }
+  return capturada;
+}
+
+async function huellaSha256Sdk(bytes) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Web Crypto no está disponible para verificar el JAR SDK.");
+  }
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function verificarJarSdkParaCompilar(ruta, seleccion) {
+  try {
+    // Invalidar el espejo del worker: otra pestaña pudo reemplazar el JAR en OPFS y una copia
+    // cacheada con los bytes viejos haría pasar la verificación.
+    let refresco;
+    try { refresco = await hospedador.refrescar(ruta); }
+    catch (e) {
+      throw new Error("No se pudo refrescar el android.jar antes de compilar: " +
+        String((e && e.message) || e));
+    }
+    if (!refresco || refresco.tipo !== "refrescado") {
+      throw new Error("No se pudo refrescar el android.jar antes de compilar: " +
+        ((refresco && refresco.error) ||
+          (refresco ? "respuesta de refresco inválida (" + String(refresco.tipo) + ")" :
+            "sin respuesta de refresco")));
+    }
+    const lectura = await hospedador.leer(ruta);
+    if (lectura?.tipo === "error") {
+      return "no se pudo leer el android.jar para verificar: " + (lectura.error || "error de lectura");
+    }
+    if (!lectura?.bytes) return "el android.jar ya no está en " + ruta;
+    const sha = await huellaSha256Sdk(lectura.bytes);
+    if (lectura.bytes.length !== seleccion.bytes || sha !== seleccion.sha256) {
+      return "el android.jar cambió después de verificar; vuelve a seleccionarlo";
+    }
+    return null;
+  } catch (e) {
+    return "no se pudo verificar el android.jar: " + String((e && e.message) || e);
+  }
+}
 
 // Un keystore por flujo: el del build queda en OPFS (`/sdk/release.keystore`) y el de `sign` en
 // `/keystore`, las rutas que ya usaban los botones. Lo nuevo es la contraseña, el alias que se
@@ -3906,16 +4082,27 @@ async function decirEstadoJar(p = plataformaSdk) {
         else sdkAnteriorNoVerificado.add(p.api);
       }
       if (!verificado) {
+        if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
         pintar(false, apiNoVerificada(p) + " El archivo anterior no se borró.");
         return false;
+      }
+      if (plataformaSdk === p && serie === serieEstadoSdk) {
+        const verificadoAhora = { api: p.api, ruta: p.ruta, descriptor: ficha };
+        jarVerificadoActual = verificadoAhora;
+        await armarSeleccionSdkProyecto(ficha, p);
+        // Otra consulta más nueva puede reemplazar la marca; solo se limpia si cambió la
+        // plataforma y esta sigue siendo la marca de esta llamada.
+        if (plataformaSdk !== p && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
       }
       pintar(true, "API " + ficha.api + " verificada por huella · " + ficha.origen +
         " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);
       return true;
     }
+    if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
     if (serie === serieEstadoSdk) sdkAnteriorNoVerificado.delete(p.api);
     pintar(false, "sin android.jar de API " + p.api + " en esta pestaña todavía");
   } catch (e) {
+    if (plataformaSdk === p && serie === serieEstadoSdk) jarVerificadoActual = null;
     pintar(false, "no se puede leer OPFS en este contexto: " + (e && e.message ? e.message : e));
     sdkAnteriorNoVerificado.add(p.api);
   }
@@ -4303,11 +4490,12 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
     // La instantánea fija proyecto, revisión, SDK, documentos, dependencias, destino y opciones;
     // el argv sale del contrato puro y la contraseña no entra en la solicitud ni en su identidad.
+    const seleccionSdk = await seleccionSdkParaCompilar(p);
     const solicitud = crearSolicitudBuild({
       proyecto: PROYECTO,
       revisionProyecto: opciones.revisionProyecto || revisionDeProyecto(),
       tipo,
-      sdk: { api, codename, ruta },
+      sdk: { api, codename, ruta, ...(seleccionSdk ? { seleccionSdk } : {}) },
       keystore: { ruta: k.ruta, alias: k.alias },
       incremental: Boolean(inc),
       v4: Boolean(v4),
@@ -4337,6 +4525,19 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
           EJECUCION_BUILD_ACTIVA = ejecucion;
         }
         if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
+        if (seleccionSdk) {
+          const problema = await verificarJarSdkParaCompilar(p.ruta, seleccionSdk);
+          if (problema) {
+            if (ejecucion && ejecucion.puedeContinuar()) {
+              ejecucion.terminar({ codigo: 1, error: problema });
+            }
+            if (!opciones.metodoExacto) {
+              noCompile(problema);
+              nota("la compilación falló; el motivo está en la consola");
+            }
+            return { tipo: "error", error: problema, consola: "" };
+          }
+        }
         await hospedador.cwd(PROYECTO);
         if (opciones.metodoExacto) {
           const respuesta = await correr(argv, { build: tipo, recordar:false });
@@ -4982,6 +5183,8 @@ export {
   firmar, asegurarDebugKeystore, compilarCon, firmaPorDefectoDe, firmaDeHotswap,
   actualizarFirmaAutomatica, nuevoFichero,
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
+  seleccionSdkParaCompilar, fijarPlataformaVerificada, verificarJarSdkParaCompilar,
+  guardarSeleccionSdkProyecto, leerSeleccionSdkProyecto,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
   conBloqueo, publicar, recibirRemoto, decirEstadoClave,
   actualizarEstadoClave, abrirDialogoClave, generarClaveRelease, redactarArgv,
