@@ -583,6 +583,68 @@ test("recibirRemoto durante un guardado no deja pisar la revisión recibida", as
   assert.equal(remoto.archivos.get(ruta).texto, remotoTexto);
 });
 
+test("vaciar espera un guardado en curso aunque el buffer ya esté revertido", async () => {
+  let secuencia = 0;
+  const { store, remoto, timers } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  store.cambiarTexto(ruta, "a");
+  assert.equal(store.estado(ruta).sucio, false);
+  const vaciado = store.vaciarAutoguardado();
+  soltar();
+  await p1;
+  const resultados = await vaciado;
+  assert.equal(resultados.length >= 1, true);
+  assert.equal(resultados.at(-1).ok, true);
+  assert.equal(resultados.at(-1).texto, "a");
+  assert.equal(remoto.archivos.get(ruta).texto, "a");
+  assert.equal(store.estado(ruta).texto, "a");
+  assert.equal(store.estado(ruta).guardado, "a");
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(store.estadoAutoguardado().estado, "guardado");
+  assert.equal(timers.pendientes(), 0);
+  assert.equal(store.exportar().ok, true);
+});
+
+test("cerrar se niega mientras hay un guardado en curso aunque el buffer esté limpio", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(ruta);
+  store.cambiarTexto(ruta, "a");
+  assert.equal(store.estado(ruta).sucio, false);
+  const rechazado = store.cerrar(ruta);
+  assert.equal(rechazado.ok, false);
+  assert.equal(rechazado.motivo, "guardado en curso");
+  assert.equal(store.estado(ruta).texto, "a");
+  soltar();
+  await p1;
+  assert.equal(store.estado(ruta).revision, "g1");
+  const restaurado = await store.guardar(ruta);
+  assert.equal(restaurado.ok, true);
+  assert.equal(remoto.archivos.get(ruta).texto, "a");
+  assert.equal(store.estado(ruta).sucio, false);
+  assert.equal(store.cerrar(ruta).ok, true);
+});
+
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
   const { store } = crearEntorno({ proyectoId: "proyecto:A" });
   assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);

@@ -243,6 +243,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const r = normalizarRuta(ruta);
     const doc = docs.get(r);
     if (!doc) return Object.freeze({ ok: false, motivo: "no abierto", ruta: r });
+    if (doc.guardando && forzar !== true) {
+      return Object.freeze({ ok: false, motivo: "guardado en curso", ruta: r });
+    }
     if (doc.texto !== doc.guardado && forzar !== true) {
       return Object.freeze({ ok: false, motivo: "cambios sin guardar", ruta: r });
     }
@@ -481,15 +484,6 @@ export function crearAlmacenDocumentos(entrada = {}) {
 
   function guardar(ruta) {
     const doc = exigirDoc(ruta);
-    if (doc.texto === doc.guardado) {
-      cancelarTemporizador(doc.ruta);
-      if (estadoAuto.estado === "pendiente" && estadoAuto.ruta === doc.ruta) {
-        ponerEstado("inactivo", null);
-      }
-      return Promise.resolve(Object.freeze({
-        ok: true, estado: "sin-cambios", revision: doc.revision,
-      }));
-    }
     if (doc.guardando) {
       if (doc.texto === doc.guardandoTexto) return doc.guardando;
       const previo = doc.guardando;
@@ -502,6 +496,15 @@ export function crearAlmacenDocumentos(entrada = {}) {
         }
         return guardar(doc.ruta);
       });
+    }
+    if (doc.texto === doc.guardado) {
+      cancelarTemporizador(doc.ruta);
+      if (estadoAuto.estado === "pendiente" && estadoAuto.ruta === doc.ruta) {
+        ponerEstado("inactivo", null);
+      }
+      return Promise.resolve(Object.freeze({
+        ok: true, estado: "sin-cambios", revision: doc.revision,
+      }));
     }
     return iniciarGuardado(doc);
   }
@@ -576,19 +579,21 @@ export function crearAlmacenDocumentos(entrada = {}) {
   }
 
   async function vaciarAutoguardado() {
-    const pendientes = [...docs.values()].filter((d) => d.texto !== d.guardado);
+    const pendientes = [...docs.values()].filter((d) =>
+      d.texto !== d.guardado || !!d.guardando);
     for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
     const resultados = [];
     for (const inicial of pendientes) {
       const r = inicial.ruta;
       for (;;) {
         const actual = docs.get(r);
-        if (!actual || actual.cerrado || actual.texto === actual.guardado) break;
+        if (!actual || actual.cerrado) break;
+        if (!actual.guardando && actual.texto === actual.guardado) break;
         const resultado = await guardar(r);
         resultados.push(resultado);
         if (!resultado.ok) break;
         const tras = docs.get(r);
-        if (!tras || tras.cerrado || tras.texto === tras.guardado) break;
+        if (!tras || tras.cerrado || (!tras.guardando && tras.texto === tras.guardado)) break;
       }
     }
     return Object.freeze(resultados);
