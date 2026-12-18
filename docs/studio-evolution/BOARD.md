@@ -19,8 +19,8 @@
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1-a | REVIEW (entregada por Local; APROBAR adversarial; pendiente de Dots) | Local | Contrato puro BuildService (`servicio-build.mjs`), argv/redacción, listas de shell y pruebas a npm/CI; HEAD `d364e3a` en `work/local/A2.1-build-host`; checkpoint 2026-12-18-A2.1-a |
 | A2.1-b | REVIEW (entregada por Local; APROBAR adversarial; pendiente de Dots) | Local | `guardarParaCompilar` extraído a `guardado-compilacion.mjs` con 10 pruebas y `esActivo` vivo; commits `ca81efd`,`b8d654c` en `work/local/A2.1-b-build-run`; checkpoint 2026-12-18-A2.1-b |
-| A2.1-c | REVIEW (entregada por Local; APROBAR adversarial; pendiente de Dots) | Local | Fases/salida/cancelación/artefacto conectados en el build real con helpers puros; commits `e7b56ef`,`9cec837`,`c62fa8f` + merge `e0a8654` en `work/local/A2.1-c-ejecucion`; checkpoint 2026-12-18-A2.1-c |
-| A2.4-a | CLAIMED (Local, 2026-12-18T07:05Z) | Local | Contrato puro de destinos/RunController y adaptador simulator con mock físico; sin backend WebADB ni UI; base `e0a8654` en `work/local/A2.4-a-destinos` |
+| A2.1-c | CAMBIOS SOLICITADOS ATENDIDOS (`727fc5d`, pendiente re-revisión de Dots) | Local | Gate de Dots aplicado: solo `terminado/0` publica; instantánea capturada bajo candado para verify/descarga/última APK; cancelación antes/durante verify y hash; smoke debug v4 on/off PASS; rama `work/local/A2.1-c-ejecucion` y PR #1 actualizados; checkpoint 2026-12-18-A2.1-c |
+| A2.4-a | REVIEW (entregada por Local; APROBAR adversarial; pendiente de Dots) | Local | Contrato puro de destinos/RunController, consentimiento y artefacto fallido cerrados; rama empujada `work/local/A2.4-a-destinos` en `c8eb486`; sin backend WebADB ni UI; checkpoint 2026-12-18-A2.4-a |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
 Cualquier actualización del tablero hace fast-forward sobre coordinación. No tomar una tarea ajena sin reconciliar su claim y ramas.
