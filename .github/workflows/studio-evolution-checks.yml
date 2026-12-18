@@ -60,6 +60,8 @@ jobs:
         run: bash studio/.github/scripts/pages-build.sh web emulator-ui "$RUNNER_TEMP/apkc-studio" emulator-ui
       - name: Check the Workspace command contract
         run: node --test studio/prueba-workspace-comandos.mjs
+      - name: Check the Project identity and store contract
+        run: node --test studio/prueba-almacen-proyectos.mjs
       - name: Check the SDK catalog contract
         run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs
       - name: Check the packaged Workspace in Chromium
