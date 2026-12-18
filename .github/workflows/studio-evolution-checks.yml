@@ -1,0 +1,80 @@
+name: Studio evolution checks
+
+on:
+  push:
+    branches:
+      - 'work/dots/**'
+      - integration/studio-evolution
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workspace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: studio
+          persist-credentials: false
+      - name: Read exact Pages build inputs
+        id: pins
+        shell: bash
+        run: python3 studio/.github/scripts/evolution-pins.py >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: ${{ steps.pins.outputs.web }}
+          path: web
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: ${{ steps.pins.outputs.emulator }}
+          path: emulator-ui
+          persist-credentials: false
+      - name: Verify checked-out commits and the Studio Emulator module
+        env:
+          WEB_SHA: ${{ steps.pins.outputs.web }}
+          EMULATOR_SHA: ${{ steps.pins.outputs.emulator }}
+        shell: bash
+        run: |
+          [[ "$WEB_SHA" =~ ^[0-9a-f]{40}$ && "$EMULATOR_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git -C web rev-parse HEAD)" = "$WEB_SHA"
+          test "$(git -C emulator-ui rev-parse HEAD)" = "$EMULATOR_SHA"
+          python3 studio/.github/scripts/actualizar-emulador-ui.py emulator-ui "$EMULATOR_SHA" --check
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ steps.pins.outputs.go }}
+          cache-dependency-path: web/apkc/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+      - name: Assemble the official static editor and compiler, without deployment
+        shell: bash
+        run: bash studio/.github/scripts/pages-build.sh web emulator-ui "$RUNNER_TEMP/apkc-studio" emulator-ui
+      - name: Check the Workspace command contract
+        run: node --test studio/prueba-workspace-comandos.mjs
+      - name: Check the packaged Workspace in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          node --version
+          "$CHROME" --version
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          npm install --prefix "$browser_deps" --no-audit --no-fund --ignore-scripts "playwright@$PLAYWRIGHT_VERSION"
+          export NODE_PATH="$browser_deps/node_modules"
+          for archivo in prueba-navegacion-workspace.cjs prueba-paleta-comandos.cjs \
+            prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
+            prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
+            prueba-tablet-teclado.cjs; do
+            node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
+          done

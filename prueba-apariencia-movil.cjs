@@ -82,7 +82,9 @@ async function probar(browser, url, width) {
     await resumen.waitFor();
     await cabe();
     await pagina.reload();
-    await pagina.waitForFunction(() => document.getElementById("codigo")?.readOnly === false);
+    // La restauración de OPFS abre Editor por su cuenta; esperar ese efecto antes del toque.
+    await pagina.waitForFunction(() => location.hash === "#pestana" && estadoPestana.ruta === "/proyecto/AndroidManifest.xml" &&
+      !document.getElementById("codigo").readOnly);
     await trasladado("#apariencia-inicio-movil");
     await nav.locator('[data-vista="crear"]').tap();
     await resumen.tap();
