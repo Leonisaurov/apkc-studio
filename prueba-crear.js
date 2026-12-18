@@ -705,6 +705,20 @@ async function target() {
     sdkEnSegunda.a?.descriptorId === "google-34" && sdkEnSegunda.a?.minSdk === 21 &&
     sdkEnSegunda.b?.descriptorId === "apkc-34" && sdkEnSegunda.b?.minSdk === 23 &&
     sdkEnSegunda.b?.targetSdk === 33, JSON.stringify(sdkEnSegunda));
+  // A→B→A: la primera ventana vuelve a guardar su proyecto; no debe perder la entrada de B
+  // ni fiarse de la copia cacheada de su worker.
+  const sdkA2 = await guardarSeleccionSdk(evaluar, "/proyecto", "google-34", 22, 33);
+  const sdkEnSegunda2 = await ventanaSdk.evaluar(`(async () => {
+    const m = await import("/pestana.js");
+    const a = await m.leerSeleccionSdkProyecto("/proyecto");
+    const b = await m.leerSeleccionSdkProyecto("/otro-proyecto");
+    return { a: a && { descriptorId: a.descriptorId, minSdk: a.minSdk, targetSdk: a.targetSdk },
+      b: b && { descriptorId: b.descriptorId, minSdk: b.minSdk, targetSdk: b.targetSdk } };
+  })()`);
+  comprueba("A→B→A conserva las dos entradas del mapa SDK en OPFS",
+    sdkA2.minSdk === 22 && sdkEnSegunda2.a?.minSdk === 22 && sdkEnSegunda2.a?.targetSdk === 33 &&
+    sdkEnSegunda2.b?.descriptorId === "apkc-34" && sdkEnSegunda2.b?.minSdk === 23 &&
+    sdkEnSegunda2.b?.targetSdk === 33, JSON.stringify({ sdkA2, sdkEnSegunda2 }));
   ventanaSdk.ws.close();
   await exec("Page.enable");
   await exec("Page.navigate", { url: URL_PAGINA });
@@ -722,8 +736,8 @@ async function target() {
       b: b && { descriptorId: b.descriptorId, minSdk: b.minSdk, targetSdk: b.targetSdk } };
   })()`);
   comprueba("las selecciones SDK sobreviven a una recarga del navegador desde OPFS",
-    sdkTrasRecarga.a?.descriptorId === "google-34" && sdkTrasRecarga.a?.minSdk === 21 &&
-    sdkTrasRecarga.a?.targetSdk === 34 && sdkTrasRecarga.b?.descriptorId === "apkc-34" &&
+    sdkTrasRecarga.a?.descriptorId === "google-34" && sdkTrasRecarga.a?.minSdk === 22 &&
+    sdkTrasRecarga.a?.targetSdk === 33 && sdkTrasRecarga.b?.descriptorId === "apkc-34" &&
     sdkTrasRecarga.b?.minSdk === 23 && sdkTrasRecarga.b?.targetSdk === 33,
     JSON.stringify(sdkTrasRecarga));
 
