@@ -8,8 +8,8 @@
 | A0.4 | DONE | QA read-only | Hallazgos visuales y capturas de prueba; no tocar producto |
 | A1.1-a | DONE | Dots | Modelo puro y registro en dc273ab4f4a485f73feb85a3033499a7852202a7; Node 6/6 |
 | A1.1-b | DONE | Dots | Router y Atrás/Adelante verificados; integrado como candidato 0477266 |
-| A1.1-c | REVIEW | Dots | Paleta y Guardar probados en Chromium; CI remoto pendiente |
-| A2.1 | TODO (reservado para Local, aún sin claim) | Local | Tras A1.1; caracterización/extracción aislada del build, no solapar pestana.js sin acordar |
+| A1.1-c | DONE | Dots | Paleta y Guardar probados; CI 50231253785 verde, candidato f40dff26 |
+| A2.1 | TODO (reservado para Local, aún sin claim) | Local | A1.1 listo; caracterización/extracción aislada del build, no solapar pestana.js sin acordar |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
 Cualquier actualización del tablero hace fast-forward sobre coordinación. No tomar una tarea ajena sin reconciliar su claim y ramas.
