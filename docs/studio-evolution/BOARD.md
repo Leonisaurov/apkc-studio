@@ -19,6 +19,7 @@
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | REVIEW (APROBAR adversarial ronda 4; tercera revisión atendida en `2680d89`; pendiente Dots) | Local → Dots | 727fc5d/1202909/1377166/edb445c/2680d89: verify v2/v4 estricto con par temporal y CN acotado, preview/swap por huella bajo candado, Detener durante verify con dueño real y prueba de cola; limpieza release en todo el flujo de `compilarCon`; smoke v4 on/off PASS; rama `work/local/A2.1-c-ejecucion` y PR #1 actualizados |
+| A2.2-a | IN_PROGRESS | Local → Dots | Catálogo SDK puro: descriptores normalizados (api/proveedor/revisión/hash/bytes/fuente/cobertura/licencia/capacidades) y migración de rutas legacy confirmando huella; base `2680d89`, sin Web ni pins |
 | A2.4-a | APROBADO AISLADO, depende de A2.1 (incluye A2.1 `2680d89`; APROBAR adversarial ronda 4) | Local → Dots | `dd7be77`: revalidación previa al adaptador y reinicio/filtro de identidad por preparación; 20/20 + 10/10 + 13/13 pruebas; sin hardware ni WebADB |
 | A2.4-b-USB | IN_PROGRESS | Dots | f5f1505: credencial y fachada probadas con mock; falta adaptador real Tango y UI |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
