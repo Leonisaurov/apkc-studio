@@ -12,3 +12,9 @@ Se fijan Tango ADB 2.6.4, WebUSB 2.3.2 y Android Bin 2.1.0, más las dependencia
 La fachada de navegador recibe un verificador obligatorio e independiente: debe confirmar los bytes, el SHA-256 y el paquete. No incluye un verificador permisivo. Un clic de selección no autoriza instalación: se requiere otro clic explícito para la propuesta, que se consume una vez y queda invalidada si cambia la APK, se cierra el diálogo, se cambia de sesión o se desconecta el teléfono. Studio todavía no enchufa este módulo a su BuildService ni a su UI.
 
 `recibo-build.mjs` es el puente que debe invocar el host desde la publicación exitosa de BuildService, con los bytes capturados bajo candado. Fija el paquete leído del APK, exige que el artefacto pertenezca a la ejecución verificada, y vuelve a cotejar los bytes en la preparación USB. No toma la última APK ni relee una ruta de build reemplazable. `iniciar` o `invalidar` deben enlazarse al ciclo de compilación/proyecto para que cambien tanto el recibo como el consentimiento. La prueba del puente no monta esta llamada en Studio.
+
+Prueba compuesta de publicación y diálogo (Chromium, sin USB): pasar como primer
+argumento la raíz exacta de Studio que contiene `servicio-build.mjs` y
+`catalogo-sdk.mjs` a `node tools/tango-usb/prueba-flujo-build.cjs <studio>`.
+Usa bytes, veredicto de firma y dispositivo de prueba. Prueba la huella real
+y el flujo de publicación, no la criptografía de firmas, ADB ni un teléfono.
