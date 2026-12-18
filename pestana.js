@@ -24,7 +24,8 @@ import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   crearEjecucionBuild, prepararPublicacionBuild, sellarArtefactoBuild,
-  resultadoTerminadoOk, capturarArtefactoBuild, ultimaLineaDeSalida } from "./servicio-build.mjs";
+  resultadoTerminadoOk, capturarArtefactoBuild, ejecutarAccionSobreArtefacto,
+  ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -4326,6 +4327,22 @@ async function intercambiarTrasCompilar() {
   return aplicado;
 }
 
+// Ejecuta preview/swap solo si `build/app.apk` sigue siendo exactamente el artefacto que se
+// verificó y selló, con el candado del consumidor tomado. Si otro build lo reemplazó, omite
+// únicamente esta acción y nunca procesa el APK ajeno.
+async function conArtefactoVerificado(shaEsperado, accion, etiqueta) {
+  return ejecutarAccionSobreArtefacto({
+    shaEsperado,
+    conBloqueo,
+    leerActual: () => hospedador.bytes(PROYECTO + "/build/app.apk"),
+    huella: huellaBytes,
+    accion,
+    alOmitir: (causa) => nota(causa === "ausente"
+      ? "build/app.apk ya no está; no se ejecutó " + etiqueta + "."
+      : "build/app.apk cambió; se omitió " + etiqueta + " para no usar otro build."),
+  });
+}
+
 // Por defecto la página compila con `--inc`: saltarse el enlace de recursos cuando `res/` no
 // cambió deja el apk igual entrada por entrada y es el 23 % de la pasada caliente en wasm
 // (docs/plan-incremental-web.md). El checkbox `#inc-compilar` permite desactivarlo, y
@@ -4337,7 +4354,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // La rama `debug` no toca el campo, igual que antes.
   let ejecucion = null;
   let capturaBuild = null;
-  try {
+  {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename, ruta } = p;
     const casillaInc = document.getElementById("inc-compilar");
@@ -4369,122 +4386,127 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       destino: opciones.destino,
     });
     const argv = argvDeSolicitud(solicitud, { storepass: k.pass });
-    if (!opciones.metodoExacto) {
-      ejecucion = crearEjecucionBuild(solicitud);
-      // El guardado previo ya dejó las revisiones que fija la instantánea; se registra
-      // cubierto antes de entrar a compilar.
-      ejecucion.avanzar("guardando");
-      ejecucion.avanzar("compilando");
-    }
-    // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
     let r;
+    let shaArtefacto = null;
+    let accionTrasPublicar = null;
+    // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
     try {
       r = await conBloqueo(async () => {
+        if (!opciones.metodoExacto) {
+          ejecucion = crearEjecucionBuild(solicitud);
+          // El guardado previo ya dejó las revisiones que fija la instantánea; se registra
+          // cubierto antes de entrar a compilar.
+          ejecucion.avanzar("guardando");
+          ejecucion.avanzar("compilando");
+          // El dueño de la ejecución es el comando real del bloqueo, también durante verify:
+          // Detener cancela esta ejecución y no la de otro build en cola.
+          EJECUCION_BUILD_ACTIVA = ejecucion;
+        }
         if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
         await hospedador.cwd(PROYECTO);
-        if (!opciones.metodoExacto) {
-          // La ejecución activa se fija dentro del bloqueo: dos builds encolados no comparten
-          // salida ni cancelación, y solo la orden con `build` captura salida (verify no).
-          if (ejecucion) EJECUCION_BUILD_ACTIVA = ejecucion;
-          try {
-            const r = await correr(argv, { build: tipo });
-            if (resultadoTerminadoOk(r)) {
-              // Bajo el mismo candado se copian apk e idsig: la verificación, el digest,
-              // la descarga y la última APK usan esta instantánea aunque otro build la pise.
-              capturaBuild = await capturarArtefactoBuild({
-                ruta: PROYECTO + "/build/app.apk",
-                leerBytes: (rt) => hospedador.bytes(rt),
-                leerIdsig: (rt) => hospedador.bytes(rt),
+        if (opciones.metodoExacto) {
+          const respuesta = await correr(argv, { build: tipo, recordar:false });
+          if (respuesta?.codigo === 0 && opciones.metodoExacto())
+            respuesta.buildExacto = await dexDelUltimoBuild();
+          return respuesta;
+        }
+        const r = await correr(argv, { build: tipo });
+        if (resultadoTerminadoOk(r)) {
+          // Bajo el mismo candado se copian apk e idsig: la verificación, el digest,
+          // la descarga y la última APK usan esta instantánea aunque otro build la pise.
+          capturaBuild = await capturarArtefactoBuild({
+            ruta: PROYECTO + "/build/app.apk",
+            leerBytes: (rt) => hospedador.bytes(rt),
+            leerIdsig: v4 ? (rt) => hospedador.bytes(rt) : undefined,
+          });
+        }
+        // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
+        // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
+        // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
+        // dejar el código del build anterior en la barra.
+        if (!r || r.tipo !== "terminado" || r.codigo === undefined) {
+          const motivo = r && r.error ? r.error : "la orden no terminó";
+          if (ejecucion && ejecucion.puedeContinuar()) ejecucion.terminar({ codigo: 1, error: motivo });
+          noCompile(motivo);
+          nota("la compilación falló; el motivo está en la consola");
+        } else if (r.codigo !== 0) {
+          if (ejecucion && ejecucion.puedeContinuar()) {
+            ejecucion.terminar({ codigo: r.codigo, error: "código de salida " + r.codigo });
+          }
+          nota("la compilación falló; el motivo está en la consola");
+        } else if (ejecucion && ejecucion.estado().cancelado) {
+          nota("la compilación se detuvo; no se publicó la apk");
+        } else {
+          nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
+        }
+        if (r && r.codigo === 0) {
+          const buildOk = resultadoTerminadoOk(r);
+          const cancelada = !!(ejecucion && ejecucion.estado().cancelado);
+          if (buildOk && !cancelada) {
+            if (!capturaBuild || !capturaBuild.bytes || !capturaBuild.bytes.length) {
+              if (ejecucion && ejecucion.puedeContinuar()) {
+                ejecucion.terminar({ codigo: 1, error: "build/app.apk no existe o está vacío" });
+              }
+              nota("la compilación no produjo build/app.apk; no se publicó la apk");
+            } else {
+              const publicacion = await prepararPublicacionBuild(ejecucion, {
+                esperaIdsig: Boolean(solicitud.v4),
+                verificar: () => verificarLoCompilado(capturaBuild),
+                sellar: () => sellarArtefactoBuild(ejecucion, solicitud, {
+                  ruta: PROYECTO + "/build/app.apk",
+                  leerBytes: () => capturaBuild.bytes,
+                }),
+                descargar: () => descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada",
+                  capturaBuild.bytes),
+                ofrecerDescarga: () => ofrecerDescarga(PROYECTO + "/build/app.apk.idsig",
+                  "descargar-idsig-compilada", capturaBuild.idsig),
               });
+              if (!publicacion.ok) {
+                if (publicacion.motivo !== "cancelado") {
+                  nota("la verificación falló; no se publicó la apk");
+                }
+              } else if (publicacion.artefacto) {
+                shaArtefacto = publicacion.artefacto.sha256;
+                // la copia estable usa los mismos bytes capturados, no vuelve a leer la ruta
+                try {
+                  const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk",
+                    { tipo, bytes: capturaBuild.bytes });
+                  if (meta && typeof document !== "undefined") {
+                    document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+                  }
+                } catch (e) {
+                  nota("el build salió bien, pero no se pudo guardar la última apk: " +
+                    (e && e.message ? e.message : e));
+                }
+                // El preview/swap corre fuera del candado de compilación, con su propia
+                // comprobación de huella bajo candado: usa A o se omite; nunca procesa B.
+                accionTrasPublicar = () => {
+                  const casillaHotswap = document.getElementById("hotswap-compilar");
+                  if (casillaHotswap && casillaHotswap.checked) return intercambiarTrasCompilar();
+                  return previsualizarLoCompilado();
+                };
+              }
             }
-            return r;
-          } finally {
-            if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
           }
         }
-        const respuesta = await correr(argv, { build: tipo, recordar:false });
-        if (respuesta?.codigo === 0 && opciones.metodoExacto())
-          respuesta.buildExacto = await dexDelUltimoBuild();
-        return respuesta;
+        return r;
       });
+      if (opciones.metodoExacto) return r;
+      if (shaArtefacto && accionTrasPublicar) {
+        await conArtefactoVerificado(shaArtefacto, accionTrasPublicar, "la vista previa o intercambio");
+      }
+      return r;
     } catch (e) {
       if (ejecucion && ejecucion.puedeContinuar()) {
         ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
       }
       throw e;
-    }
-    if (opciones.metodoExacto) return r;
-    // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
-    // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
-    // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
-    // dejar el código del build anterior en la barra.
-    if (!r || r.tipo !== "terminado" || r.codigo === undefined) {
-      const motivo = r && r.error ? r.error : "la orden no terminó";
-      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.terminar({ codigo: 1, error: motivo });
-      noCompile(motivo);
-      nota("la compilación falló; el motivo está en la consola");
-    } else if (r.codigo !== 0) {
-      if (ejecucion && ejecucion.puedeContinuar()) {
-        ejecucion.terminar({ codigo: r.codigo, error: "código de salida " + r.codigo });
+    } finally {
+      if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
+      if (tipo !== "debug") {
+        const campoPass = document.getElementById(KEYSTORES.compilar.pass);
+        if (campoPass) campoPass.value = "";
       }
-      nota("la compilación falló; el motivo está en la consola");
-    } else if (ejecucion && ejecucion.estado().cancelado) {
-      nota("la compilación se detuvo; no se publicó la apk");
-    } else {
-      nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
-    }
-    if (r && r.codigo === 0) {
-      const buildOk = resultadoTerminadoOk(r);
-      const cancelada = !!(ejecucion && ejecucion.estado().cancelado);
-      if (buildOk && !cancelada) {
-        if (!capturaBuild || !capturaBuild.bytes || !capturaBuild.bytes.length) {
-          if (ejecucion && ejecucion.puedeContinuar()) {
-            ejecucion.terminar({ codigo: 1, error: "build/app.apk no existe o está vacío" });
-          }
-          nota("la compilación no produjo build/app.apk; no se publicó la apk");
-        } else {
-          const publicacion = await prepararPublicacionBuild(ejecucion, {
-            verificar: () => verificarLoCompilado(capturaBuild.bytes),
-            sellar: () => sellarArtefactoBuild(ejecucion, solicitud, {
-              ruta: PROYECTO + "/build/app.apk",
-              leerBytes: () => capturaBuild.bytes,
-            }),
-            descargar: () => descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada",
-              capturaBuild.bytes),
-            ofrecerDescarga: () => ofrecerDescarga(PROYECTO + "/build/app.apk.idsig",
-              "descargar-idsig-compilada", capturaBuild.idsig),
-          });
-          if (!publicacion.ok) {
-            if (publicacion.motivo !== "cancelado") {
-              nota("la verificación falló; no se publicó la apk");
-            }
-          } else if (publicacion.artefacto) {
-            // la copia estable usa los mismos bytes capturados, no vuelve a leer la ruta
-            try {
-              const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk",
-                { tipo, bytes: capturaBuild.bytes });
-              if (meta && typeof document !== "undefined") {
-                document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
-              }
-            } catch (e) {
-              nota("el build salió bien, pero no se pudo guardar la última apk: " +
-                (e && e.message ? e.message : e));
-            }
-            // Con el modo intercambio encendido no se reinicia la sesión; el camino DEX
-            // y hot swap se conserva sin cambios.
-            const casillaHotswap = document.getElementById("hotswap-compilar");
-            if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
-            else await previsualizarLoCompilado();
-          }
-        }
-      }
-    }
-    return r;
-  } finally {
-    if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
-    if (tipo !== "debug") {
-      const campoPass = document.getElementById(KEYSTORES.compilar.pass);
-      if (campoPass) campoPass.value = "";
     }
   }
 }
@@ -4557,37 +4579,29 @@ async function compilarDelTodo() {
 // hace sobre el fs de la pestaña, sin apksigner y sin red. Si el verificador dice mal, su motivo es la
 // única frase que le interesa a quien espera una apk utilizable. Es un paso interno: no pisa
 // `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
-async function verificarLoCompilado(bytesDados = null) {
+async function verificarLoCompilado(instantanea = null) {
   const aviso = document.getElementById("estado-verificacion");
-  let temporal = null;
-  try {
-    let ruta = "build/app.apk";
-    if (bytesDados) {
-      const token = (globalThis.crypto?.randomUUID?.() ||
-        (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)))
-        .replace(/[^a-zA-Z0-9-]/g, "");
-      ruta = "/sdk/.apkc-verificar-" + token + ".apk";
-      temporal = ruta;
-      const escrito = await hospedador.escribir(ruta, bytesDados);
-      if (escrito && escrito.tipo === "error") {
-        throw new Error(escrito.error || "no se pudo escribir la copia a verificar");
-      }
-    }
-    await hospedador.cwd(PROYECTO);
-    const r = await correr(["verify", ruta], { recordar: false });
-    const lineas = String(r.consola || "")
-      .replace(/\u001b\[[0-9]*m/g, "")
-      .split("\n")
-      .map((l) => l.replace("[verify] ", "").trim())
-      .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
-        l.startsWith("certificado") || l.startsWith("par desconocido"));
-    if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
-    return r;
-  } finally {
-    if (temporal) {
-      try { await hospedador.limpiar(temporal); } catch (e) { /* copia temporal */ }
-    }
-  }
+  const token = globalThis.crypto?.randomUUID?.() ||
+    (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+  const salida = await ejecutarVerificacionTemporal(instantanea, {
+    token,
+    escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
+    limpiar: (ruta) => hospedador.limpiar(ruta),
+    ejecutar: async (ruta) => {
+      await hospedador.cwd(PROYECTO);
+      return correr(["verify", ruta], { recordar: false });
+    },
+  });
+  const r = salida.resultado;
+  const lineas = String(r.consola || "")
+    .replace(/\u001b\[[0-9]*m/g, "")
+    .split("\n")
+    .map((l) => l.replace("[verify] ", "").trim())
+    .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
+      l.startsWith("v3 (") || l.startsWith("v3.1 (") || l.startsWith("v4 (") ||
+      l.startsWith("certificado") || l.startsWith("par desconocido"));
+  if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
+  return r;
 }
 
 // --- ajustes del proyecto ------------------------------------------------------------------

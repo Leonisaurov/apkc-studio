@@ -6,7 +6,8 @@ import {
   TIPOS_BUILD, FASES_BUILD, crearSolicitudBuild, identidadSolicitud,
   argvDeSolicitud, redactarArgv, ultimaLineaDeSalida, crearEjecucionBuild, crearArtefactoBuild,
   coincideArtefacto, verificarArtefactoBuild, prepararPublicacionBuild, sellarArtefactoBuild,
-  resultadoTerminadoOk, capturarArtefactoBuild,
+  resultadoTerminadoOk, capturarArtefactoBuild, veredictoVerificacionValido,
+  ejecutarAccionSobreArtefacto, ejecutarVerificacionTemporal,
 } from "./servicio-build.mjs";
 import { guardarUltimaApk } from "./ultima-apk.js";
 
@@ -299,7 +300,7 @@ test("sellarArtefactoBuild sella solo si sigue activo y deja la ejecución falli
   assert.equal(e6.estado().artefacto, null);
 });
 
-test("prepararPublicacionBuild exige verificación 0 y terminada antes de sellar o publicar", async () => {
+test("prepararPublicacionBuild exige verificación 0, v2 y v4 si corresponde, antes de publicar", async () => {
   const s = crearSolicitudBuild(base({ tipo: "debug" }));
   const enVerificando = () => {
     const e = crearEjecucionBuild(s);
@@ -307,11 +308,30 @@ test("prepararPublicacionBuild exige verificación 0 y terminada antes de sellar
     e.avanzar("compilando");
     return e;
   };
+  const v2 = "v2 (APK Signature Scheme v2): ok — 7 entradas";
+  const v4 = "v4 (APK Signature Scheme v4): ok — árbol de verity";
+  const okV2 = { tipo: "terminado", codigo: 0, consola: v2 };
+  const okV2V4 = { tipo: "terminado", codigo: 0, consola: v2 + "\n" + v4 };
+  assert.equal(veredictoVerificacionValido(okV2), true);
+  assert.equal(veredictoVerificacionValido(okV2, { esperaIdsig: true }), false);
+  assert.equal(veredictoVerificacionValido(okV2V4, { esperaIdsig: true }), true);
+  assert.equal(veredictoVerificacionValido({ tipo: "terminado", codigo: 0, consola: "v1 ok" }), false);
+  const conPrefijo = { tipo: "terminado", codigo: 0,
+    consola: "\u001b[32m[verify] " + v2 + "\u001b[0m\n[verify] " + v4 };
+  assert.equal(veredictoVerificacionValido(conPrefijo, { esperaIdsig: true }), true);
+  const cnMalicioso = { tipo: "terminado", codigo: 0,
+    consola: v2 + "\ncertificado v2: ok, CN=malo · v4 (APK Signature Scheme v4): ok" };
+  assert.equal(veredictoVerificacionValido(cnMalicioso, { esperaIdsig: true }), false,
+    "un CN del certificado no puede fabricar el veredicto v4");
+  assert.equal(veredictoVerificacionValido({ tipo: "terminado", codigo: 0,
+    consola: "v2 (APK Signature Scheme v2): ok\n" +
+      "certificado v4 (APK Signature Scheme v4): ok, CN=malo" }, { esperaIdsig: true }), false);
   const orden = [];
   const artefactoFalso = Object.freeze({ ok: true });
   const e1 = enVerificando();
   const res1 = await prepararPublicacionBuild(e1, {
-    verificar: async () => { orden.push("verificar"); assert.equal(e1.estado().fase, "verificando"); return { tipo: "terminado", codigo: 0 }; },
+    esperaIdsig: true,
+    verificar: async () => { orden.push("verificar"); assert.equal(e1.estado().fase, "verificando"); return okV2V4; },
     sellar: async () => { orden.push("sellar"); assert.equal(e1.estado().fase, "publicando"); return artefactoFalso; },
     descargar: async () => { orden.push("descargar"); },
     ofrecerDescarga: async () => { orden.push("idsig"); },
@@ -321,8 +341,32 @@ test("prepararPublicacionBuild exige verificación 0 y terminada antes de sellar
   assert.equal(res1.artefacto, artefactoFalso);
   assert.equal(e1.estado().fase, "publicando");
 
+  const eSinV4 = enVerificando();
+  const llamadasSinV4 = [];
+  const resSinV4 = await prepararPublicacionBuild(eSinV4, {
+    esperaIdsig: true,
+    verificar: async () => okV2,
+    sellar: async () => { llamadasSinV4.push("sellar"); return artefactoFalso; },
+    descargar: async () => { llamadasSinV4.push("descargar"); },
+    ofrecerDescarga: async () => { llamadasSinV4.push("idsig"); },
+  });
+  assert.equal(resSinV4.ok, false);
+  assert.match(resSinV4.motivo, /v4/);
+  assert.deepEqual(llamadasSinV4, []);
+  assert.equal(eSinV4.estado().fase, "fallido");
+
+  const eSinV2 = enVerificando();
+  assert.equal((await prepararPublicacionBuild(eSinV2, {
+    esperaIdsig: false,
+    verificar: async () => ({ tipo: "terminado", codigo: 0, consola: v4 }),
+    sellar: async () => { throw new Error("no"); },
+    descargar: async () => {},
+    ofrecerDescarga: async () => {},
+  })).motivo.includes("v2"), true);
+  assert.equal(eSinV2.estado().fase, "fallido");
+
   for (const verificacion of [
-    { tipo: "terminado", codigo: 3 }, { tipo: "error", codigo: 0 }, {}, null,
+    { tipo: "terminado", codigo: 3, consola: v2 }, { tipo: "error", codigo: 0, consola: v2 }, {}, null,
   ]) {
     const e = enVerificando();
     const llamadas = [];
@@ -346,7 +390,7 @@ test("prepararPublicacionBuild exige verificación 0 y terminada antes de sellar
       await prepararPublicacionBuild(e, {
         verificar: async () => {
           if (fallo === "verificar") throw error;
-          return { tipo: "terminado", codigo: 0 };
+          return okV2;
         },
         sellar: async () => { if (fallo === "sellar") throw error; return artefactoFalso; },
         descargar: async () => { if (fallo === "descargar") throw error; },
@@ -371,8 +415,10 @@ test("cancelación antes/durante verificación o hash no publica enlaces ni sell
   const e1 = crear();
   e1.cancelar("antes");
   let llamadas = 0;
+  const okV2 = { tipo: "terminado", codigo: 0,
+    consola: "v2 (APK Signature Scheme v2): ok — 7 entradas" };
   const res1 = await prepararPublicacionBuild(e1, {
-    verificar: async () => { llamadas += 1; return { tipo: "terminado", codigo: 0 }; },
+    verificar: async () => { llamadas += 1; return okV2; },
     sellar: async () => { llamadas += 1; return {}; },
     descargar: async () => { llamadas += 1; },
     ofrecerDescarga: async () => { llamadas += 1; },
@@ -383,7 +429,7 @@ test("cancelación antes/durante verificación o hash no publica enlaces ni sell
 
   const e2 = crear();
   const res2 = await prepararPublicacionBuild(e2, {
-    verificar: async () => { e2.cancelar("durante verify"); return { tipo: "terminado", codigo: 0 }; },
+    verificar: async () => { e2.cancelar("durante verify"); return okV2; },
     sellar: async () => { llamadas += 1; return {}; },
     descargar: async () => { llamadas += 1; },
     ofrecerDescarga: async () => { llamadas += 1; },
@@ -392,10 +438,13 @@ test("cancelación antes/durante verificación o hash no publica enlaces ni sell
   assert.equal(res2.motivo, "cancelado");
   assert.equal(e2.estado().fase, "cancelado");
   assert.equal(llamadas, 0);
+  const eEnCola = crear();
+  assert.equal(eEnCola.estado().fase, "compilando");
+  assert.equal(eEnCola.puedeContinuar(), true, "cancelar la ejecución en verify no toca otra en cola");
 
   const e3 = crear();
   const res3 = await prepararPublicacionBuild(e3, {
-    verificar: async () => ({ tipo: "terminado", codigo: 0 }),
+    verificar: async () => okV2,
     sellar: async () => { e3.cancelar("tras esperar hash"); return null; },
     descargar: async () => { llamadas += 1; },
     ofrecerDescarga: async () => { llamadas += 1; },
@@ -435,7 +484,11 @@ test("dos builds con barrera conservan bytes, digest y última APK de su instant
     e.avanzar("compilando");
     let descargado = null, idsigOfrecido = undefined;
     const res = await prepararPublicacionBuild(e, {
-      verificar: async () => ({ tipo: "terminado", codigo: 0 }),
+      esperaIdsig: !!(cap.idsig && cap.idsig.length),
+      verificar: async () => ({ tipo: "terminado", codigo: 0, consola: [
+        "v2 (APK Signature Scheme v2): ok — 7 entradas",
+        cap.idsig ? "v4 (APK Signature Scheme v4): ok — árbol de verity" : "",
+      ].filter(Boolean).join("\n") }),
       sellar: () => sellarArtefactoBuild(e, s, { ruta: cap.ruta, leerBytes: () => cap.bytes }),
       descargar: async () => { descargado = cap.bytes; },
       ofrecerDescarga: async () => { idsigOfrecido = cap.idsig; },
@@ -474,6 +527,129 @@ test("dos builds con barrera conservan bytes, digest y última APK de su instant
   assert.equal(resultadoTerminadoOk({ tipo: "terminado", codigo: 2 }), false);
 });
 
+test("verificar par temporal escribe apk e idsig, verifica y limpia ambos siempre", async () => {
+  const bytes = new TextEncoder().encode("apk");
+  const idsig = new TextEncoder().encode("sig");
+  const eventos = [];
+  const vistos = [];
+  const ok = { tipo: "terminado", codigo: 0, consola: "v2 ok" };
+  const res = await ejecutarVerificacionTemporal(
+    { bytes, idsig },
+    {
+      token: "tok-1",
+      escribir: async (ruta, datos) => { eventos.push(["escribir", ruta, datos.length]); return { tipo: "ok" }; },
+      limpiar: async (ruta) => { eventos.push(["limpiar", ruta]); },
+      ejecutar: async (ruta) => { vistos.push(ruta); return ok; },
+    },
+  );
+  assert.equal(res.resultado, ok);
+  assert.equal(res.temporal, true);
+  assert.equal(res.ruta, "/sdk/.apkc-verificar-tok-1.apk");
+  assert.equal(res.rutaIdsig, "/sdk/.apkc-verificar-tok-1.apk.idsig");
+  assert.deepEqual(vistos, ["/sdk/.apkc-verificar-tok-1.apk"]);
+  assert.deepEqual(eventos, [
+    ["escribir", "/sdk/.apkc-verificar-tok-1.apk", 3],
+    ["escribir", "/sdk/.apkc-verificar-tok-1.apk.idsig", 3],
+    ["limpiar", "/sdk/.apkc-verificar-tok-1.apk.idsig"],
+    ["limpiar", "/sdk/.apkc-verificar-tok-1.apk"],
+  ]);
+
+  // Sin idsig (v4 apagado): solo se escribe y limpia la APK.
+  eventos.length = 0;
+  await ejecutarVerificacionTemporal({ bytes, idsig: null }, {
+    token: "tok-2",
+    escribir: async (ruta) => { eventos.push(["escribir", ruta]); return { tipo: "ok" }; },
+    limpiar: async (ruta) => { eventos.push(["limpiar", ruta]); },
+    ejecutar: async () => ok,
+  });
+  assert.deepEqual(eventos, [
+    ["escribir", "/sdk/.apkc-verificar-tok-2.apk"],
+    ["limpiar", "/sdk/.apkc-verificar-tok-2.apk"],
+  ]);
+
+  // Error del verificador: se limpian las dos copias y se relanza el fallo.
+  eventos.length = 0;
+  const errorVerificar = new Error("verify caído");
+  await assert.rejects(ejecutarVerificacionTemporal({ bytes, idsig }, {
+    token: "tok-3",
+    escribir: async () => ({ tipo: "ok" }),
+    limpiar: async (ruta) => { eventos.push(["limpiar", ruta]); },
+    ejecutar: async () => { throw errorVerificar; },
+  }), errorVerificar);
+  assert.deepEqual(eventos, [
+    ["limpiar", "/sdk/.apkc-verificar-tok-3.apk.idsig"],
+    ["limpiar", "/sdk/.apkc-verificar-tok-3.apk"],
+  ]);
+
+  // Par inválido: la verificación devuelve código no cero y no habilita publicar.
+  const s = crearSolicitudBuild(base({ tipo: "debug" }));
+  const e = crearEjecucionBuild(s);
+  e.avanzar("guardando"); e.avanzar("compilando");
+  let llamadas = 0;
+  const publicacion = await prepararPublicacionBuild(e, {
+    esperaIdsig: true,
+    verificar: async () => {
+      const par = await ejecutarVerificacionTemporal({ bytes, idsig }, {
+        token: "tok-4",
+        escribir: async () => ({ tipo: "ok" }),
+        limpiar: async () => {},
+        ejecutar: async () => ({ tipo: "terminado", codigo: 1,
+          consola: "v2 (APK Signature Scheme v2): ok\nv4 (APK Signature Scheme v4): mal — árbol alterado" }),
+      });
+      return par.resultado;
+    },
+    sellar: async () => { llamadas += 1; return {}; },
+    descargar: async () => { llamadas += 1; },
+    ofrecerDescarga: async () => { llamadas += 1; },
+  });
+  assert.equal(publicacion.ok, false);
+  assert.equal(llamadas, 0, "un par inválido no publica");
+  assert.equal(e.estado().fase, "fallido");
+});
+
+test("preview/swap solo procesa la huella verificada bajo candado o se omite", async () => {
+  const sha = (texto) => createHash("sha256").update(texto).digest("hex");
+  const shaA = sha("apk-A"), shaB = sha("apk-B");
+  let ruta = new TextEncoder().encode("apk-B");
+  let dentro = false, acciones = 0;
+  const conBloqueo = async (fn) => {
+    assert.equal(dentro, false, "el candado no se anida");
+    dentro = true;
+    try { return await fn(); } finally { dentro = false; }
+  };
+  const omitidos = [];
+  const resA = await ejecutarAccionSobreArtefacto({
+    shaEsperado: shaA, conBloqueo,
+    leerActual: async () => ruta,
+    huella: async (b) => sha(new TextDecoder().decode(b)),
+    accion: async () => { acciones += 1; return "A"; },
+    alOmitir: (causa) => omitidos.push(causa),
+  });
+  assert.equal(resA, null, "si la ruta ya tiene B, la acción de A se omite");
+  assert.equal(acciones, 0);
+  assert.deepEqual(omitidos, ["cambiado"]);
+  const resB = await ejecutarAccionSobreArtefacto({
+    shaEsperado: shaB, conBloqueo,
+    leerActual: async () => ruta,
+    huella: async (b) => sha(new TextDecoder().decode(b)),
+    accion: async () => { acciones += 1; return "B"; },
+    alOmitir: (causa) => omitidos.push(causa),
+  });
+  assert.equal(resB, "B");
+  assert.equal(acciones, 1);
+  ruta = null;
+  const resAusente = await ejecutarAccionSobreArtefacto({
+    shaEsperado: shaA, conBloqueo,
+    leerActual: async () => ruta,
+    huella: async (b) => sha(new TextDecoder().decode(b)),
+    accion: async () => { acciones += 1; return "no"; },
+    alOmitir: (causa) => omitidos.push(causa),
+  });
+  assert.equal(resAusente, null);
+  assert.equal(acciones, 1);
+  assert.deepEqual(omitidos, ["cambiado", "ausente"]);
+});
+
 test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /revisionProyecto: opciones\.revisionProyecto \|\| revisionDeProyecto\(\)/);
@@ -491,15 +667,24 @@ test("pestana conecta fases, salida, cancelación y artefacto del build real", (
   assert.match(pestana, /EJECUCION_BUILD_ACTIVA\.cancelar\("detenido"\)/);
   assert.match(pestana, /if \(EJECUCION_BUILD_ACTIVA && opciones\.build\) EJECUCION_BUILD_ACTIVA\.registrarSalida\(texto\)/);
   assert.match(pestana, /await prepararPublicacionBuild\(ejecucion, \{/);
-  assert.match(pestana, /verificar: \(\) => verificarLoCompilado\(capturaBuild\.bytes\)/);
+  assert.match(pestana, /esperaIdsig: Boolean\(solicitud\.v4\)/);
+  assert.match(pestana, /verificar: \(\) => verificarLoCompilado\(capturaBuild\)/);
   assert.match(pestana, /sellar: \(\) => sellarArtefactoBuild\(ejecucion, solicitud, \{/);
   assert.match(pestana, /capturaBuild = await capturarArtefactoBuild\(\{/);
+  assert.match(pestana, /leerIdsig: v4 \?/);
   assert.match(pestana, /guardarUltimaApk\(hospedador, PROYECTO \+ "\/build\/app\.apk",\s*\{ tipo, bytes: capturaBuild\.bytes \}\)/);
-  assert.match(pestana, /async function verificarLoCompilado\(bytesDados = null\)/);
-  assert.match(pestana, /capturaBuild\.idsig/);
-  // La ejecución activa se fija y se suelta dentro de la tarea bloqueada del build.
-  assert.match(pestana, /if \(ejecucion\) EJECUCION_BUILD_ACTIVA = ejecucion;/);
+  assert.match(pestana, /async function verificarLoCompilado\(instantanea = null\)/);
+  assert.match(pestana, /ejecutarVerificacionTemporal\(instantanea, \{/);
+  assert.match(pestana, /escribir: \(ruta, bytes\) => hospedador\.escribir\(ruta, bytes\)/);
+  assert.match(pestana, /limpiar: \(ruta\) => hospedador\.limpiar\(ruta\)/);
+  assert.match(pestana, /conArtefactoVerificado\(shaArtefacto, accionTrasPublicar/);
+  assert.match(pestana, /ejecutarAccionSobreArtefacto\(\{/);
+  // La ejecución activa se fija dentro del candado que también cubre verify/publicación,
+  // y se suelta en el finally del mismo flujo: Detener cancela el dueño real.
+  assert.match(pestana, /EJECUCION_BUILD_ACTIVA = ejecucion;/);
   assert.match(pestana, /if \(ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion\) EJECUCION_BUILD_ACTIVA = null;/);
+  assert.ok(pestana.indexOf("r = await conBloqueo(async () => {") <
+    pestana.indexOf("verificarLoCompilado(capturaBuild)"));
   // La cadena exacta que vigila prueba.js no puede desaparecer al conectar el flujo.
   assert.ok(pestana.includes("const r = await correr(argv, { build: tipo });"));
 });
