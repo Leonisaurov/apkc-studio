@@ -7,6 +7,7 @@ export const VERSION_ESQUEMA_PROYECTO = 1;
 export const VERSION_ESQUEMA_ALMACEN = 1;
 export const RAIZ_PROYECTOS = "/proyectos";
 export const RAIZ_LLAVES = "/llaves";
+export const ORIGEN_LEGACY_PROYECTO = "/proyecto";
 export const RAICES_COMPARTIDAS = Object.freeze({
   sdk: "/sdk",
   dependencias: "/deps",
@@ -53,13 +54,24 @@ function normalizarRoot(valor) {
   if (partes.some((p) => p === "." || p === "..")) throw new TypeError("root no puede subir con .. ni usar .");
   const normal = ruta.length > 1 ? ruta.replace(/\/+$/, "") : "/";
   if (normal === "/") throw new TypeError("root no puede ser la raíz del almacenamiento.");
-  if (normal === RAIZ_PROYECTOS) throw new TypeError("root no puede ser la raíz común de proyectos.");
+  if (!normal.startsWith(RAIZ_PROYECTOS + "/")) {
+    throw new TypeError("root debe estar dentro del namespace de proyectos (" + RAIZ_PROYECTOS + "/<uuid>).");
+  }
   for (const reservada of RESERVADAS) {
     if (normal === reservada || normal.startsWith(reservada + "/")) {
       throw new TypeError("root no puede estar dentro de una raíz compartida o de llaves: " + reservada + ".");
     }
   }
   return normal;
+}
+
+// El origen legacy solo se acepta por la puerta de importación explícita; una identidad normal
+// nunca puede tener root en /proyecto. La importación asigna el root nuevo en /proyectos/<uuid>.
+export function validarOrigenLegacyProyecto(origen = ORIGEN_LEGACY_PROYECTO) {
+  if (origen !== ORIGEN_LEGACY_PROYECTO) {
+    throw new TypeError("El origen legacy debe ser exactamente " + ORIGEN_LEGACY_PROYECTO + ".");
+  }
+  return ORIGEN_LEGACY_PROYECTO;
 }
 
 function normalizarNombre(valor) {
@@ -105,6 +117,7 @@ function normalizarBuild(valor, base = AJUSTES_BUILD_DEFECTO) {
   const minSdk = enteroPositivo(mezcla.minSdk, "build.minSdk");
   const targetSdk = enteroPositivo(mezcla.targetSdk, "build.targetSdk");
   if (targetSdk < minSdk) throw new TypeError("build.targetSdk no puede ser menor que build.minSdk.");
+  if (compileSdk < targetSdk) throw new TypeError("build.compileSdk no puede ser menor que build.targetSdk.");
   const runtimeSdk = mezcla.runtimeSdk === null || mezcla.runtimeSdk === undefined
     ? null : enteroPositivo(mezcla.runtimeSdk, "build.runtimeSdk");
   for (const campo of ["incremental", "v4"]) {
@@ -206,6 +219,23 @@ export function actualizarIdentidadProyecto(identidad, cambios = {}, { ahora } =
     id: actual.id, package: paquete, nombre, root: actual.root, build,
     creadoEn: actual.creadoEn, actualizadoEn,
   });
+}
+
+export function crearIdentidadProyectoLegacy(entrada = {}, {
+  generarId, ahora, origenLegacy = ORIGEN_LEGACY_PROYECTO,
+} = {}) {
+  const origen = validarOrigenLegacyProyecto(origenLegacy);
+  if (!esObjetoPlano(entrada)) throw new TypeError("Los datos legacy del proyecto deben ser un objeto.");
+  if (Object.hasOwn(entrada, "root")) {
+    throw new TypeError("La importación legacy no acepta root; el destino se asigna en " + RAIZ_PROYECTOS + "/<uuid>.");
+  }
+  for (const clave of Object.keys(entrada)) {
+    if (!["id", "package", "nombre", "build"].includes(clave)) {
+      throw new TypeError("Campo legacy desconocido: " + clave + ".");
+    }
+  }
+  const identidad = crearIdentidadProyecto(entrada, { generarId, ahora });
+  return Object.freeze({ identidad, origenLegacy: origen });
 }
 
 export function rutasProyecto(identidad) {

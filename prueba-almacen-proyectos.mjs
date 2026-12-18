@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   VERSION_ESQUEMA_PROYECTO, VERSION_ESQUEMA_ALMACEN, RAIZ_PROYECTOS, RAIZ_LLAVES,
-  RAICES_COMPARTIDAS, crearIdentidadProyecto, validarIdentidadProyecto,
-  actualizarIdentidadProyecto, rutasProyecto, crearAlmacenProyectos,
+  ORIGEN_LEGACY_PROYECTO, RAICES_COMPARTIDAS, crearIdentidadProyecto, validarIdentidadProyecto,
+  actualizarIdentidadProyecto, validarOrigenLegacyProyecto, crearIdentidadProyectoLegacy,
+  rutasProyecto, crearAlmacenProyectos,
 } from "./almacen-proyectos.mjs";
 
 const ID_A = "123e4567-e89b-42d3-a456-426614174000";
@@ -42,12 +43,12 @@ test("crearIdentidadProyecto normaliza UUID, root y ajustes de build con esquema
 
   const personalizada = crearIdentidadProyecto(base({
     id: ID_B,
-    root: "/proyecto",
-    build: { compileSdk: 31, minSdk: 24, targetSdk: 34, runtimeSdk: 28, incremental: false, v4: false },
+    root: "/proyectos/custom-2",
+    build: { compileSdk: 34, minSdk: 24, targetSdk: 31, runtimeSdk: 28, incremental: false, v4: false },
   }), { ahora: () => T0 });
-  assert.equal(personalizada.root, "/proyecto", "el root legacy se puede modelar para migrar");
-  assert.equal(personalizada.build.compileSdk, 31);
-  assert.equal(personalizada.build.targetSdk, 34, "targetSdk no se deduce de compileSdk");
+  assert.equal(personalizada.root, "/proyectos/custom-2");
+  assert.equal(personalizada.build.compileSdk, 34);
+  assert.equal(personalizada.build.targetSdk, 31, "targetSdk puede ser distinto de compileSdk sin superarlo");
   assert.equal(personalizada.build.minSdk, 24);
   assert.equal(personalizada.build.runtimeSdk, 28);
   assert.equal(personalizada.build.incremental, false);
@@ -71,6 +72,8 @@ test("crearIdentidadProyecto normaliza UUID, root y ajustes de build con esquema
     () => crearIdentidadProyecto(base({ root: "/" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "relativo" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: RAIZ_PROYECTOS }), { generarId: () => ID_A, ahora: () => T0 }),
+    () => crearIdentidadProyecto(base({ root: "/proyecto" }), { generarId: () => ID_A, ahora: () => T0 }),
+    () => crearIdentidadProyecto(base({ root: "/x" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "/sdk/x" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: "/deps" }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ root: RAIZ_LLAVES + "/x" }), { generarId: () => ID_A, ahora: () => T0 }),
@@ -80,6 +83,7 @@ test("crearIdentidadProyecto normaliza UUID, root y ajustes de build con esquema
     () => crearIdentidadProyecto(base({ build: { compileSdk: "34" } }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ build: { minSdk: 0 } }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ build: { minSdk: 34, targetSdk: 33 } }), { generarId: () => ID_A, ahora: () => T0 }),
+    () => crearIdentidadProyecto(base({ build: { compileSdk: 33, targetSdk: 34 } }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ build: { runtimeSdk: "34" } }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ build: { incremental: "si" } }), { generarId: () => ID_A, ahora: () => T0 }),
     () => crearIdentidadProyecto(base({ build: { desconocido: true } }), { generarId: () => ID_A, ahora: () => T0 }),
@@ -88,6 +92,29 @@ test("crearIdentidadProyecto normaliza UUID, root y ajustes de build con esquema
   ]) {
     assert.throws(malo, TypeError);
   }
+});
+
+test("la importación legacy exige /proyecto explícito y asigna el root al namespace de proyectos", () => {
+  const legado = crearIdentidadProyectoLegacy(base({ id: ID_A, nombre: "Legacy" }), { ahora: () => T0 });
+  assert.equal(legado.origenLegacy, ORIGEN_LEGACY_PROYECTO);
+  assert.equal(legado.identidad.root, RAIZ_PROYECTOS + "/" + ID_A);
+  assert.equal(legado.identidad.nombre, "Legacy");
+  assert.equal(Object.isFrozen(legado), true);
+  assert.equal(Object.isFrozen(legado.identidad), true);
+  assert.equal(validarOrigenLegacyProyecto(), "/proyecto");
+  assert.equal(validarOrigenLegacyProyecto("/proyecto"), "/proyecto");
+  for (const malo of ["/otro", "/proyecto/", "/sdk", "", null]) {
+    assert.throws(() => validarOrigenLegacyProyecto(malo), TypeError);
+    assert.throws(() => crearIdentidadProyectoLegacy(base(), {
+      generarId: () => ID_B, ahora: () => T0, origenLegacy: malo,
+    }), TypeError);
+  }
+  assert.throws(() => crearIdentidadProyectoLegacy(base({ root: "/proyecto" }), {
+    generarId: () => ID_B, ahora: () => T0,
+  }), /no acepta root/);
+  assert.throws(() => crearIdentidadProyectoLegacy(base({ otro: 1 }), {
+    generarId: () => ID_B, ahora: () => T0,
+  }), /legacy desconocido/);
 });
 
 test("validarIdentidadProyecto exige la forma canónica y actualizar conserva id/root/creadoEn", () => {
@@ -197,9 +224,11 @@ test("crearAlmacenProyectos crea, registra, actualiza y elimina con unicidad de 
   assert.throws(() => almacen.crear(base({ nombre: "hijo", id: ID_C, root: "/proyectos/b/hijo" })),
     /root de proyecto duplicado o solapado/);
   assert.throws(() => almacen.crear(base({ nombre: "padre", id: ID_C, root: "/proyectos" })),
-    /raíz común de proyectos/);
+    /namespace de proyectos/);
+  assert.throws(() => almacen.crear(base({ nombre: "legacy", id: ID_C, root: "/proyecto" })),
+    /namespace de proyectos/);
 
-  const c = crearIdentidadProyecto(base({ id: ID_C, nombre: "C", root: "/tercero" }), { ahora: () => T0 });
+  const c = crearIdentidadProyecto(base({ id: ID_C, nombre: "C", root: "/proyectos/tercero" }), { ahora: () => T0 });
   const registrada = almacen.registrar(c);
   assert.deepEqual(registrada, c);
   assert.equal(almacen.obtener(ID_C), registrada);
