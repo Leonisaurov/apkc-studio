@@ -3309,6 +3309,7 @@ function fijarPlataformaVerificada(evento, opciones = {}) {
   plataformaSdk = Object.hasOwn(PLATAFORMAS_SDK, elegida) ? PLATAFORMAS_SDK[elegida] : PLATAFORMAS_SDK["34"];
   jarVerificadoActual = null;
   serieEstadoSdk += 1;
+  generacionSeleccionSdk += 1;
   const { api, codename, ruta, paquete } = plataformaSdk;
   if (selector) selector.value = String(api);
   RUTA_JAR = ruta;
@@ -3389,6 +3390,7 @@ function apiNoVerificada(p) {
 }
 const sdkAnteriorNoVerificado = new Set();
 let serieEstadoSdk = 0;
+let generacionSeleccionSdk = 0;
 async function guardarJarVerificado(jar, p = plataformaSdk) {
   const ficha = await identificarJar(jar);
   if (ficha?.api !== p.api) {
@@ -3427,10 +3429,21 @@ function textoManifiestoParaSeleccionSdk() {
 }
 
 async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
-  REGISTRO_SELECCIONES_SDK.guardar(seleccion);
+  const validar = typeof opciones.validar === "function" ? opciones.validar : null;
+  const sigueVigente = () => !validar || validar();
   let persistida = false;
+  const resultadoVigente = (superada = false) => {
+    const actual = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
+    if (opciones && opciones.devolverEstado === true) {
+      return Object.freeze({ seleccion: actual, persistida, superada });
+    }
+    return actual;
+  };
+  if (!sigueVigente()) return resultadoVigente(true);
+  REGISTRO_SELECCIONES_SDK.guardar(seleccion);
   try {
     await conBloqueo(async () => {
+      if (!sigueVigente()) return;
       // Revalidar la selección dentro del candado: no se escribe una instantánea vieja o
       // manipulada. El mapa destino se relee del disco sin caché local del worker antes de
       // fusionar, para no perder entradas escritas por otra pestaña.
@@ -3463,19 +3476,17 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
         }
         mapa = datos;
       }
+      if (!sigueVigente()) return;
       mapa[validada.proyectoId] = validada;
       const r = await hospedador.escribir(RUTA_SELECCION_SDK,
         new TextEncoder().encode(JSON.stringify(mapa)));
       if (r && r.tipo === "error") throw new Error(r.error);
+      if (!sigueVigente()) return;
       REGISTRO_SELECCIONES_SDK.guardar(validada);
+      persistida = true;
     });
-    persistida = true;
   } catch (e) { falloSilencioso("guardar la selección SDK en OPFS", e); }
-  const seleccionFinal = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
-  if (opciones && opciones.devolverEstado === true) {
-    return Object.freeze({ seleccion: seleccionFinal, persistida });
-  }
-  return seleccionFinal;
+  return resultadoVigente(!persistida && !sigueVigente());
 }
 
 async function armarSeleccionSdkProyecto(descriptor, p, opciones = {}) {
@@ -3498,8 +3509,40 @@ async function armarSeleccionSdkProyecto(descriptor, p, opciones = {}) {
     const capturada = capturarSdkParaBuild(seleccion, { catalogo: CATALOGO_SDK });
     const resultado = await guardarSeleccionSdkEnOpfs(capturada, opciones);
     if (opciones && opciones.devolverEstado === true) return resultado;
-    return capturada;
+    return resultado;
   } catch { return null; }
+}
+
+function capturarIdentidadSdkVerificada(p) {
+  if (p !== plataformaSdk) return null;
+  const verificado = jarVerificadoActual;
+  if (!verificado || verificado.api !== Number(p.api)) return null;
+  const descriptor = verificado.descriptor;
+  if (!descriptor || descriptor.api !== Number(p.api)) return null;
+  let rutaLegacy = null, rutaCanonica = null;
+  try { rutaLegacy = CATALOGO_SDK.rutaLegacy(descriptor); } catch { rutaLegacy = null; }
+  try { rutaCanonica = CATALOGO_SDK.rutaCanonica(descriptor); } catch { rutaCanonica = null; }
+  if (verificado.ruta !== rutaLegacy && verificado.ruta !== rutaCanonica) return null;
+  return Object.freeze({
+    ruta: verificado.ruta, descriptorId: descriptor.id, proveedor: descriptor.proveedor,
+    revision: descriptor.revision, bytes: descriptor.bytes, sha256: descriptor.sha256,
+  });
+}
+
+function mismaIdentidadSdk(a, b) {
+  if (!a || !b) return false;
+  return a.ruta === b.ruta && a.descriptorId === b.descriptorId &&
+    a.proveedor === b.proveedor && a.revision === b.revision &&
+    a.bytes === b.bytes && a.sha256 === b.sha256;
+}
+
+function identidadDeSdkResuelto(resuelto) {
+  if (!resuelto || !resuelto.seleccion) return null;
+  const s = resuelto.seleccion;
+  return Object.freeze({
+    ruta: resuelto.ruta, descriptorId: s.descriptorId, proveedor: s.proveedor,
+    revision: s.revision, bytes: s.bytes, sha256: s.sha256,
+  });
 }
 
 async function resolverSdkProyectoParaCompilar(p) {
@@ -3513,7 +3556,7 @@ async function resolverSdkProyectoParaCompilar(p) {
   try { rutaCanonica = CATALOGO_SDK.rutaCanonica(descriptor); } catch { rutaCanonica = null; }
   if (verificado.ruta !== rutaLegacy && verificado.ruta !== rutaCanonica) return null;
   const seleccion = await armarSeleccionSdkProyecto(descriptor, p);
-  if (!seleccion) return null;
+  if (!seleccion || seleccion.descriptorId !== descriptor.id) return null;
   return Object.freeze({ seleccion, ruta: verificado.ruta, descriptor });
 }
 
@@ -3662,10 +3705,15 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
   if (!plataformaSdk || plataformaSdk.api !== descriptor.api) {
     return Object.freeze({ ok: false, motivo: "La plataforma elegida no es la del descriptor." });
   }
+  const generacion = ++generacionSeleccionSdk;
+  const plataformaElegida = plataformaSdk;
+  const sigueVigente = () => generacion === generacionSeleccionSdk &&
+    plataformaSdk === plataformaElegida && plataformaSdk.api === descriptor.api;
+  const superada = () => Object.freeze({
+    ok: false, motivo: "Otra selección de SDK más reciente reemplazó a esta solicitud.",
+  });
   const encontrado = await resolverJarInstaladoDeDescriptor(descriptor);
-  if (!plataformaSdk || plataformaSdk.api !== descriptor.api) {
-    return Object.freeze({ ok: false, motivo: "La plataforma cambió durante la selección." });
-  }
+  if (!sigueVigente()) return superada();
   if (!encontrado) {
     jarVerificadoActual = null;
     RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
@@ -3677,7 +3725,8 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
     });
   }
   const armado = await armarSeleccionSdkProyecto(descriptor, plataformaSdk,
-    { devolverEstado: true });
+    { devolverEstado: true, validar: sigueVigente });
+  if (!sigueVigente()) return superada();
   if (!armado) {
     jarVerificadoActual = null;
     RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
@@ -3685,7 +3734,7 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
       ok: false, motivo: "No se pudo capturar la selección SDK del proyecto; revisa AndroidManifest.xml.",
     });
   }
-  if (!armado.persistida) {
+  if (armado.superada || !armado.persistida) {
     jarVerificadoActual = null;
     RUTA_JAR = plataformaSdk?.ruta || "/sdk/android.jar";
     return Object.freeze({
@@ -3693,12 +3742,13 @@ async function seleccionarDescriptorSdkProyecto(descriptorId) {
       motivo: "No se pudo persistir la selección SDK en OPFS; no se anuncia como seleccionada.",
     });
   }
+  if (!sigueVigente()) return superada();
   const seleccion = armado.seleccion;
   jarVerificadoActual = { api: descriptor.api, ruta: encontrado.ruta, descriptor };
   RUTA_JAR = encontrado.ruta;
   sdkAnteriorNoVerificado.delete(descriptor.api);
   const aviso = document.getElementById("estado-jar");
-  if (aviso && plataformaSdk && plataformaSdk.api === descriptor.api) {
+  if (aviso && sigueVigente()) {
     actualizarEstadoSdk(true, encontrado.bytes.length);
     const via = encontrado.ruta === CATALOGO_SDK.rutaCanonica(descriptor)
       ? "ruta canónica" : "alias legacy";
@@ -4351,23 +4401,26 @@ function actualizarEstadoSdk(tiene, bytes) {
 
 async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
   const serie = ++serieEstadoSdk;
+  const generacion = ++generacionSeleccionSdk;
   const aviso = document.getElementById("estado-jar");
+  const vigente = () => plataformaSdk === p && serie === serieEstadoSdk &&
+    generacion === generacionSeleccionSdk;
   const pintar = (tiene, texto, bytes) => {
-    if (!aviso || plataformaSdk !== p || serie !== serieEstadoSdk) return;
+    if (!aviso || !vigente()) return;
     actualizarEstadoSdk(tiene, bytes);
     aviso.textContent = texto;
   };
   const marcarVerificado = async (encontrado) => {
     const descriptor = encontrado.descriptor;
     const verificadoAhora = { api: p.api, ruta: encontrado.ruta, descriptor };
-    if (plataformaSdk === p && serie === serieEstadoSdk) {
+    if (vigente()) {
       jarVerificadoActual = verificadoAhora;
       RUTA_JAR = encontrado.ruta;
       sdkAnteriorNoVerificado.delete(p.api);
-      await armarSeleccionSdkProyecto(descriptor, p);
-      // Otra consulta más nueva puede reemplazar la marca; solo se limpia si cambió la
-      // plataforma y esta sigue siendo la marca de esta llamada.
-      if (plataformaSdk !== p && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
+      await armarSeleccionSdkProyecto(descriptor, p, { validar: vigente });
+      // Otra consulta o selección más nueva puede reemplazar la marca; solo se limpia si esta
+      // sigue siendo la marca de esta llamada.
+      if (!vigente() && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
     }
     let via = "alias legacy";
     try {
@@ -4384,7 +4437,7 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
       if (descriptor && descriptor.api === Number(p.api)) {
         const encontrado = await resolverJarInstaladoDeDescriptor(descriptor);
         if (encontrado) return await marcarVerificado(encontrado);
-        if (plataformaSdk === p && serie === serieEstadoSdk) {
+        if (vigente()) {
           jarVerificadoActual = null;
           RUTA_JAR = p.ruta;
           sdkAnteriorNoVerificado.add(p.api);
@@ -4398,44 +4451,44 @@ async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
     if (r.bytes) {
       const ficha = await identificarJar(r.bytes);
       const verificado = ficha?.api === p.api;
-      if (serie === serieEstadoSdk) {
+      if (vigente()) {
         if (verificado) sdkAnteriorNoVerificado.delete(p.api);
         else sdkAnteriorNoVerificado.add(p.api);
       }
       if (!verificado) {
-        if (plataformaSdk === p && serie === serieEstadoSdk) {
+        if (vigente()) {
           jarVerificadoActual = null;
           RUTA_JAR = p.ruta;
         }
         pintar(false, apiNoVerificada(p) + " El archivo anterior no se borró.");
         return false;
       }
-      if (plataformaSdk === p && serie === serieEstadoSdk) {
+      if (vigente()) {
         const verificadoAhora = { api: p.api, ruta: p.ruta, descriptor: ficha };
         jarVerificadoActual = verificadoAhora;
         RUTA_JAR = p.ruta;
-        await armarSeleccionSdkProyecto(ficha, p);
-        // Otra consulta más nueva puede reemplazar la marca; solo se limpia si cambió la
-        // plataforma y esta sigue siendo la marca de esta llamada.
-        if (plataformaSdk !== p && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
+        await armarSeleccionSdkProyecto(ficha, p, { validar: vigente });
+        // Otra consulta o selección más nueva puede reemplazar la marca; solo se limpia si esta
+        // sigue siendo la marca de esta llamada.
+        if (!vigente() && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
       }
       pintar(true, "API " + ficha.api + " verificada por huella · " + ficha.origen +
         " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);
       return true;
     }
-    if (plataformaSdk === p && serie === serieEstadoSdk) {
+    if (vigente()) {
       jarVerificadoActual = null;
       RUTA_JAR = p.ruta;
     }
-    if (serie === serieEstadoSdk) sdkAnteriorNoVerificado.delete(p.api);
+    if (vigente()) sdkAnteriorNoVerificado.delete(p.api);
     pintar(false, "sin android.jar de API " + p.api + " en esta pestaña todavía");
   } catch (e) {
-    if (plataformaSdk === p && serie === serieEstadoSdk) {
+    if (vigente()) {
       jarVerificadoActual = null;
       RUTA_JAR = p.ruta;
     }
     pintar(false, "no se puede leer OPFS en este contexto: " + (e && e.message ? e.message : e));
-    sdkAnteriorNoVerificado.add(p.api);
+    if (vigente()) sdkAnteriorNoVerificado.add(p.api);
   }
   return false;
 }
@@ -4661,7 +4714,7 @@ async function compilarMetodoExacto(e) {
     if (!await asegurarJarDelProyecto(p) || !vigente()) throw Error("Falta el SDK o cambió la sesión.");
     const k = await asegurarDebugKeystore();
     if (!k || !vigente()) throw Error("Falta la clave de debug o cambió la sesión.");
-    const r = await compilarCon(k, "debug", { metodoExacto:vigente }, p);
+    const r = await compilarCon(k, "debug", { metodoExacto:vigente, exigirSdkVerificado: true }, p);
     if (!r || r.codigo !== 0 || !r.buildExacto) throw Error("No se obtuvo un DEX de esta compilación.");
     const { entradas } = r.buildExacto, huella = await huellaCodigoYManifiesto(entradas);
     if (!vigente()) throw Error("Cambió el proyecto o la sesión durante la compilación.");
@@ -4809,6 +4862,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   try {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename } = p;
+    const capturaSdkPrevia = capturarIdentidadSdkVerificada(p);
     const casillaInc = document.getElementById("inc-compilar");
     const inc = opciones.incremental === undefined
       ? (casillaInc ? casillaInc.checked : true)
@@ -4822,7 +4876,21 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     // La instantánea fija proyecto, revisión, SDK, documentos, dependencias, destino y opciones;
     // el argv sale del contrato puro y la contraseña no entra en la solicitud ni en su identidad.
     // La ruta efectiva puede ser la canónica del descriptor (sin alias legacy) o el alias legacy.
+    // Si ya había una captura verificada al empezar, guardar documentos no puede hacerla
+    // desaparecer ni cambiarla para caer a un alias sin huella; en build explícito tampoco se
+    // compila sin SDK verificado.
     const sdkResuelto = await resolverSdkProyectoParaCompilar(p);
+    if (capturaSdkPrevia &&
+        !mismaIdentidadSdk(capturaSdkPrevia, identidadDeSdkResuelto(sdkResuelto))) {
+      noCompile("el SDK verificado cambió mientras se guardaban los documentos; vuelve a seleccionarlo");
+      nota("la compilación no empezó: el SDK verificado cambió antes de compilar");
+      return null;
+    }
+    if (opciones.exigirSdkVerificado === true && !sdkResuelto) {
+      noCompile("falta un SDK verificado para compilar; vuelve a seleccionarlo");
+      nota("la compilación no empezó: falta un SDK verificado");
+      return null;
+    }
     const seleccionSdk = sdkResuelto ? sdkResuelto.seleccion : null;
     const rutaSdk = sdkResuelto ? sdkResuelto.ruta : p.ruta;
     const solicitud = crearSolicitudBuild({
@@ -5028,7 +5096,7 @@ async function compilarDebug() {
   const k = await asegurarDebugKeystore();
   if (!k) { noCompile("no hay clave de depuración"); return null; }
   nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
-  return compilarCon(k, "debug", {}, p);
+  return compilarCon(k, "debug", { exigirSdkVerificado: true }, p);
 }
 
 async function compilarDelTodo() {
@@ -5041,7 +5109,7 @@ async function compilarDelTodo() {
   if (detalle) detalle.open = true;
   const k = await prepararKeystore(KEYSTORES.compilar);
   if (!k) { noCompile("no hay keystore de release con el que firmar"); return null; }
-  return compilarCon(k, "release", {}, p);
+  return compilarCon(k, "release", { exigirSdkVerificado: true }, p);
 }
 
 // Verificar lo que se compiló aquí, con el lector de firmas del propio binario: la vuelta al apk se
