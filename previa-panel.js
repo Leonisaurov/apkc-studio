@@ -4125,6 +4125,7 @@ export function crearPreviaPanel({
       e.preventDefault();
       // La capa retiene la interacción aun si no se pulsó un control visible.
       if (modal.zona && !modal.zona.editable) void pulsar(modal.zona.id);
+      else if (modal.cancelar) void pulsar(modal.cancelar);
       return;
     }
     const modelo = esEmulador ? (canvas.__modeloPintado || modeloDelEmulador())
@@ -4168,7 +4169,7 @@ export function crearPreviaPanel({
       // arrastrar una lista no pulsa el componente que quede bajo el dedo.
       inmediato:e => e.pointerType !== "touch",
       preparar:() => desplazamientoDe(canvas),
-      esArrastre:(_dx, dy) => Math.abs(dy) >= 6,
+      esArrastre:(dx, dy) => (enModal() ? Math.hypot(dx, dy) : Math.abs(dy)) >= 6,
       mover(e, gesto, _dx, dy) {
         e.preventDefault();
         if (!enModal()) fijarDesplazamiento(canvas, gesto.datos - dy / pxPorDpDe(canvas));

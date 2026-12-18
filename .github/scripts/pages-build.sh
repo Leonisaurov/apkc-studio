@@ -8,7 +8,7 @@ shared="${4:-}"
 test ! -e "$dest"
 if [ -n "$shared" ]; then
   module="$(realpath "$shared")/laboratorio/shared-emulator.mjs"
-  printf '%s  %s\n' 749358f734918b8f6559e59ade8dc1ff5d16bf7c9fcb6a3e00264cbf079512c6 "$module" | sha256sum -c -
+  printf '%s  %s\n' 0d8bce2075ecf9e6f3c1b21dc7ac2448817d07b8767ba5e496143b4144d02e3a "$module" | sha256sum -c -
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -48,7 +48,7 @@ if [ -n "$shared" ]; then
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
-  printf '%s  %s\n' 34ba29a1095c584bde7463d9cbf9b5a141f21972dbfdc09dc9d6b45f1f9fd50c "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
+  printf '%s  %s\n' 773c8394ba89beb2e67f8f7a1b496a32824deecdc685fe9ec5fc369075115e38 "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
   cmp "$shared_dir/vendor/vista-previa.js" "$studio/vista-previa.js"
   cp "$shared_dir/vendor/vista-previa.js" "$scratch/dist/"
   cmp "$shared_dir/vendor/lienzo.js" "$studio/lienzo.js"
@@ -65,7 +65,7 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' b0ff478f893b39fb7a3494731e56a1e4900cba61e92818f8733c6a669c112d04 "$shared_dir/android-reproductor.mjs" | sha256sum -c -
   cmp "$shared_dir/android-reproductor.mjs" "$studio/android-reproductor.mjs"
   cmp "$shared_dir/android-reproductor.mjs" "$scratch/dist/android-reproductor.mjs"
-  printf '%s  %s\n' a8a7d4cfb1a5eaa2a96a48159bc0bfc9c5d43cbfa1190ac11f1df68fffefaca1 "$shared_dir/campo-editable.js" | sha256sum -c -
+  printf '%s  %s\n' dab64be295736ace926d0163a8d8e966e01a0166a506ccef81d41b34852e5268 "$shared_dir/campo-editable.js" | sha256sum -c -
   cmp "$shared_dir/campo-editable.js" "$studio/campo-editable.js"
   cmp "$shared_dir/campo-editable.js" "$scratch/dist/campo-editable.js"
   cmp "$module" "$studio/shared-emulator.mjs"
@@ -90,6 +90,7 @@ touch "$scratch/dist/.nojekyll"
 sed -i 's|href="/"|href="/apkc-studio/"|' "$scratch/dist/404.html"
 mkdir "$scratch/dist/avisos-compilador"
 cp "$web/LICENSE" "$scratch/dist/avisos-compilador/apkc-web.txt"
+cp "$emu/laboratorio/vendor/NOTICE-AOSP-ICONO.txt" "$scratch/dist/avisos-compilador/icono-ajuste-AOSP.txt"
 cp "$web/apkc/LICENSE" "$scratch/dist/avisos-compilador/apkc.txt"
 cp "$web/apkc/internal/arm64asm/LICENSE" "$scratch/dist/avisos-compilador/arm64asm.txt"
 cp "$APKC_GOROOT/LICENSE" "$scratch/dist/avisos-compilador/go.txt"

@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 8d9dd50537d9d67f4dc8f61b91ee46bd0334ccdd
+          ref: 8b16a0676516c4b9486123bdd123bdb4b08dc163
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
@@ -78,6 +78,10 @@ jobs:
         run: |
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROMIUM="$(command -v google-chrome)" \
             node emulator-ui/laboratorio/pages/test-lista-estilo.cjs "$RUNNER_TEMP/apkc-studio"
+      - name: Verify native EditText palette and hint on both input modes
+        run: |
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules" CHROMIUM="$(command -v google-chrome)" \
+            node emulator-ui/laboratorio/pages/test-campo-tema.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/campo-editable.js"
       - name: Check default Studio guest Menu with the shared Android engine
         run: |
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-menu-fixtures"
