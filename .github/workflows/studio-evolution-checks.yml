@@ -67,6 +67,8 @@ jobs:
         run: |
           export CHROME
           CHROME="$(command -v google-chrome)"
+          node --version
+          "$CHROME" --version
           browser_deps="$RUNNER_TEMP/studio-browser"
           npm install --prefix "$browser_deps" --no-audit --no-fund --ignore-scripts "playwright@$PLAYWRIGHT_VERSION"
           export NODE_PATH="$browser_deps/node_modules"
