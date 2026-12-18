@@ -63,7 +63,7 @@ jobs:
       - name: Check the Project identity and store contract
         run: node --test studio/prueba-almacen-proyectos.mjs
       - name: Check the SDK catalog contract
-        run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs
+        run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs studio/prueba-seleccion-sdk-pestana.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
@@ -79,6 +79,6 @@ jobs:
           for archivo in prueba-navegacion-workspace.cjs prueba-paleta-comandos.cjs \
             prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
             prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
-            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs; do
+            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs; do
             node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
