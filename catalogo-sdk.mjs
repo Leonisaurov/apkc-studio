@@ -152,6 +152,9 @@ export function validarDescriptor(entrada) {
   if (!Number.isInteger(entrada.api) || entrada.api < 1) throw new TypeError("descriptor.api inválido.");
   if (!RE_PROVEEDOR.test(entrada.proveedor)) throw new TypeError("descriptor.proveedor inválido.");
   texto(entrada.revision, "descriptor.revision");
+  if (/[\s\0]/.test(entrada.revision)) {
+    throw new TypeError("descriptor.revision no puede contener espacios ni NUL.");
+  }
   if (!Number.isInteger(entrada.bytes) || entrada.bytes < 1) throw new TypeError("descriptor.bytes inválido.");
   if (typeof entrada.sha256 !== "string" || !RE_SHA256.test(entrada.sha256)) {
     throw new TypeError("descriptor.sha256 debe ser SHA-256 hexadecimal en minúsculas.");
@@ -212,25 +215,29 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
   if (!Array.isArray(descriptoresEntrada)) throw new TypeError("descriptores debe ser una lista.");
   if (!plataformas || typeof plataformas !== "object") throw new TypeError("plataformas inválidas.");
   const porId = new Map();
-  const porApiProveedor = new Map();
+  const porRevision = new Map();
   const porHuella = new Map();
   const lista = [];
   for (const entrada of descriptoresEntrada) {
     validarDescriptor(entrada);
     if (porId.has(entrada.id)) throw new TypeError("Descriptor duplicado: " + entrada.id);
-    const claveApi = entrada.api + ":" + entrada.proveedor;
-    if (porApiProveedor.has(claveApi)) {
-      throw new TypeError("API " + entrada.api + " duplicada para " + entrada.proveedor + ".");
+    // Varias revisiones del mismo proveedor y API pueden coexistir si tienen revisión, id y
+    // huella distintas; la ruta canónica las separa por SHA-256. La ruta legacy sigue siendo
+    // un alias por API que se resuelve por huella en la migración.
+    const claveRevision = entrada.api + ":" + entrada.proveedor + ":" + entrada.revision;
+    if (porRevision.has(claveRevision)) {
+      throw new TypeError("Revisión duplicada para " + entrada.proveedor + " API " + entrada.api + ": " + entrada.revision + ".");
     }
-    const claveHuella = entrada.bytes + ":" + entrada.sha256;
-    if (porHuella.has(claveHuella)) {
+    // Un mismo SHA-256 no puede repetirse aunque cambien bytes o revisión: la ruta canónica se
+    // indexa por huella y dos fichas con el mismo hash se pisarían.
+    if (porHuella.has(entrada.sha256)) {
       throw new TypeError("Huella duplicada: " + entrada.sha256);
     }
     const copia = Object.isFrozen(entrada) && Object.isFrozen(entrada.cobertura) &&
       Object.isFrozen(entrada.capacidades) ? entrada : ficha(entrada);
     porId.set(copia.id, copia);
-    porApiProveedor.set(claveApi, copia);
-    porHuella.set(claveHuella, copia);
+    porRevision.set(claveRevision, copia);
+    porHuella.set(entrada.sha256, copia);
     lista.push(copia);
   }
   const listaFija = Object.freeze(lista);
@@ -271,9 +278,11 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
   function porApiDeCatalogo(api, proveedor) {
     const numero = normalizarApi(api);
     const entradas = numero === null ? Object.freeze([]) : (porApi.get(numero) || Object.freeze([]));
-    return proveedor === undefined
-      ? entradas
-      : (entradas.find((d) => d.proveedor === proveedor) || null);
+    if (proveedor === undefined) return entradas;
+    const delProveedor = entradas.filter((d) => d.proveedor === proveedor);
+    // Con una sola revisión del proveedor devuelve la ficha; si hay varias, el llamador debe
+    // elegir con `seleccionar({ api, proveedor, revision })` en vez de recibir una arbitraria.
+    return delProveedor.length === 1 ? delProveedor[0] : null;
   }
   function plataforma(api) {
     const numero = normalizarApi(api);
@@ -288,7 +297,8 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     if (typeof sha256 !== "string" || !RE_SHA256.test(sha256)) {
       throw new TypeError("sha256 debe ser SHA-256 hexadecimal en minúsculas.");
     }
-    return porHuella.get(bytes + ":" + sha256) || null;
+    const descriptor = porHuella.get(sha256) || null;
+    return descriptor && descriptor.bytes === bytes ? descriptor : null;
   }
   function rutaLegacy(descriptor) {
     const fichaValida = porId.get(descriptor?.id);
@@ -301,13 +311,20 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
     const p = rutasLegacy.get(ruta);
     return p ? Object.freeze({ api: p.api, ruta: p.ruta }) : null;
   }
+  function rutaCanonicaDe(ficha) {
+    // Ruta nueva por proveedor y huella: dos JAR de la misma API (Google y stub APKC) nunca
+    // comparten archivo, y dos revisiones del mismo proveedor tampoco.
+    return "/sdk/catalogo/" + ficha.proveedor + "/api-" + ficha.api + "/" + ficha.sha256 + ".jar";
+  }
+  const porRutaCanonicaMap = new Map();
+  for (const ficha of listaFija) porRutaCanonicaMap.set(rutaCanonicaDe(ficha), ficha);
   function rutaCanonica(descriptor) {
     const fichaValida = porId.get(descriptor?.id);
     if (!fichaValida) throw new TypeError("Descriptor desconocido.");
-    // Ruta nueva por proveedor y huella: dos JAR de la misma API (Google y stub APKC) nunca
-    // comparten archivo, y dos revisiones del mismo proveedor tampoco.
-    return "/sdk/catalogo/" + fichaValida.proveedor + "/api-" + fichaValida.api + "/" +
-      fichaValida.sha256 + ".jar";
+    return rutaCanonicaDe(fichaValida);
+  }
+  function porRutaCanonica(ruta) {
+    return typeof ruta === "string" ? (porRutaCanonicaMap.get(ruta) || null) : null;
   }
   function migrarLegacy({ ruta, bytes, sha256 } = {}) {
     const rutaValida = resolverRutaLegacy(ruta);
@@ -340,8 +357,262 @@ export function crearCatalogoSdk({ descriptores: descriptoresEntrada = DESCRIPTO
   return Object.freeze({
     descriptores: listaDescriptores, plataformas: plataformasDeCatalogo, porId: porIdDeCatalogo,
     porApi: porApiDeCatalogo, plataforma, candidatosPorTamano, identificarPorHuella,
-    rutaLegacy, resolverRutaLegacy, rutaCanonica, migrarLegacy, seleccionar,
+    rutaLegacy, resolverRutaLegacy, rutaCanonica, porRutaCanonica, migrarLegacy, seleccionar,
   });
 }
 
 export const CATALOGO_SDK = crearCatalogoSdk();
+
+function exigirCatalogo(catalogo) {
+  for (const metodo of ["porId", "rutaCanonica", "porRutaCanonica", "resolverRutaLegacy", "migrarLegacy"]) {
+    if (!catalogo || typeof catalogo[metodo] !== "function") {
+      throw new TypeError("catálogo SDK inválido: falta " + metodo + ".");
+    }
+  }
+  return catalogo;
+}
+
+function textoNoVacioSdk(valor, campo) {
+  if (typeof valor !== "string" || !valor.trim()) {
+    throw new TypeError(campo + " debe ser texto no vacío.");
+  }
+  return valor;
+}
+
+function enteroPositivoSdk(valor, campo) {
+  if (!Number.isInteger(valor) || valor < 1) {
+    throw new TypeError(campo + " debe ser un entero positivo.");
+  }
+  return valor;
+}
+
+function rutaSdkValida(ruta) {
+  if (typeof ruta !== "string" || !ruta.startsWith("/sdk/")) return false;
+  if (ruta.includes("\\") || ruta.includes("\0")) return false;
+  return !ruta.split("/").some((parte) => parte === "." || parte === "..");
+}
+
+function entradaInventario(indice, entrada) {
+  const base = {
+    indice,
+    ruta: typeof entrada?.ruta === "string" ? entrada.ruta : null,
+    bytes: Number.isInteger(entrada?.bytes) ? entrada.bytes : null,
+    sha256: typeof entrada?.sha256 === "string" ? entrada.sha256 : null,
+  };
+  return (estado, extra = {}) => Object.freeze({
+    ...base,
+    estado,
+    descriptor: extra.descriptor || null,
+    rutaCanonica: extra.rutaCanonica || null,
+    motivo: extra.motivo || "",
+  });
+}
+
+export function inventariarSdk({ archivos = [], catalogo = CATALOGO_SDK } = {}) {
+  if (!Array.isArray(archivos)) throw new TypeError("archivos debe ser una lista.");
+  exigirCatalogo(catalogo);
+  const entradas = [];
+  const conflictos = [];
+  const vistosPorRuta = new Map();
+  for (let indice = 0; indice < archivos.length; indice++) {
+    const bruto = archivos[indice];
+    const armar = entradaInventario(indice, bruto);
+    let entrada;
+    if (!bruto || typeof bruto !== "object" || Array.isArray(bruto)) {
+      entrada = armar("invalida", { motivo: "entrada inválida" });
+    } else if (typeof bruto.ruta !== "string" || !rutaSdkValida(bruto.ruta)) {
+      entrada = armar("invalida", { motivo: "ruta fuera del catálogo SDK" });
+    } else if (!Number.isInteger(bruto.bytes) || bruto.bytes < 1 ||
+        typeof bruto.sha256 !== "string" || !RE_SHA256.test(bruto.sha256)) {
+      entrada = armar("invalida", { motivo: "tamaño o huella inválidos" });
+    } else {
+      const canonica = catalogo.porRutaCanonica(bruto.ruta);
+      if (canonica) {
+        entrada = canonica.bytes === bruto.bytes && canonica.sha256 === bruto.sha256
+          ? armar("canonica", { descriptor: canonica, rutaCanonica: bruto.ruta })
+          : armar("invalida", { motivo: "la ruta canónica no coincide con su huella" });
+      } else if (catalogo.resolverRutaLegacy(bruto.ruta)) {
+        const migrada = catalogo.migrarLegacy({
+          ruta: bruto.ruta, bytes: bruto.bytes, sha256: bruto.sha256,
+        });
+        entrada = migrada.ok
+          ? armar("legacy", {
+            descriptor: migrada.descriptor,
+            rutaCanonica: migrada.rutaCanonica,
+          })
+          : armar("invalida", { motivo: migrada.motivo });
+      } else {
+        entrada = armar("ajena", { motivo: "ruta fuera del catálogo SDK" });
+      }
+    }
+    entradas.push(entrada);
+    if (entrada.ruta !== null) {
+      const previa = vistosPorRuta.get(entrada.ruta);
+      if (!previa) {
+        vistosPorRuta.set(entrada.ruta, entrada);
+      } else if (previa.bytes !== entrada.bytes || previa.sha256 !== entrada.sha256) {
+        conflictos.push(Object.freeze({
+          ruta: entrada.ruta,
+          motivo: "ruta duplicada con contenidos distintos",
+        }));
+      }
+    }
+  }
+  const porEstado = (estado) => Object.freeze(entradas.filter((e) => e.estado === estado));
+  const canonicas = porEstado("canonica");
+  const legacy = porEstado("legacy");
+  return Object.freeze({
+    entradas: Object.freeze(entradas),
+    validas: Object.freeze([...canonicas, ...legacy]),
+    canonicas,
+    legacy,
+    invalidas: porEstado("invalida"),
+    ajenas: porEstado("ajena"),
+    conflictos: Object.freeze(conflictos),
+  });
+}
+
+export function planificarPreparacionSdk({
+  archivos = [], descriptor, catalogo = CATALOGO_SDK,
+} = {}) {
+  const inventario = inventariarSdk({ archivos, catalogo });
+  const ficha = catalogo.porId(descriptor?.id);
+  if (!ficha) throw new TypeError("Descriptor desconocido.");
+  const rutaCanonica = catalogo.rutaCanonica(ficha);
+  let rutaLegacy = null;
+  try { rutaLegacy = catalogo.rutaLegacy(ficha); } catch { rutaLegacy = null; }
+  const conflictos = inventario.conflictos.filter((c) =>
+    c.ruta === rutaCanonica || (rutaLegacy !== null && c.ruta === rutaLegacy));
+  if (conflictos.length) {
+    return Object.freeze({
+      ok: false,
+      accion: "conflicto",
+      descriptor: ficha,
+      rutaCanonica,
+      rutaOrigen: null,
+      reemplazar: false,
+      motivo: "inventario con conflicto en la ruta",
+      conflictos: Object.freeze(conflictos),
+    });
+  }
+  const invalidaEnCanonica = inventario.invalidas.some((e) => e.ruta === rutaCanonica);
+  const canonica = inventario.canonicas.find((e) => e.descriptor.id === ficha.id);
+  if (canonica) {
+    return Object.freeze({
+      ok: true,
+      accion: "reutilizar",
+      descriptor: ficha,
+      rutaCanonica,
+      rutaOrigen: null,
+      reemplazar: false,
+      motivo: "",
+      conflictos: Object.freeze([]),
+    });
+  }
+  const legacy = inventario.legacy.find((e) => e.descriptor.id === ficha.id);
+  if (legacy) {
+    return Object.freeze({
+      ok: true,
+      accion: "migrar",
+      descriptor: ficha,
+      rutaCanonica,
+      rutaOrigen: legacy.ruta,
+      // Si la ruta canónica destino ya tiene un archivo inválido, la migración debe avisar de
+      // que lo reemplaza; sin esto la copia podría fallar o dejar el archivo equivocado.
+      reemplazar: invalidaEnCanonica,
+      motivo: "",
+      conflictos: Object.freeze([]),
+    });
+  }
+  return Object.freeze({
+    ok: true,
+    accion: "escribir",
+    descriptor: ficha,
+    rutaCanonica,
+    rutaOrigen: null,
+    reemplazar: invalidaEnCanonica,
+    motivo: "",
+    conflictos: Object.freeze([]),
+  });
+}
+
+export function crearSeleccionSdk({
+  proyectoId, descriptorId, compileSdk, minSdk, targetSdk, runtimeSdk = null,
+  catalogo = CATALOGO_SDK,
+} = {}) {
+  exigirCatalogo(catalogo);
+  const proyecto = textoNoVacioSdk(proyectoId, "proyectoId");
+  const id = textoNoVacioSdk(descriptorId, "descriptorId");
+  const descriptor = catalogo.porId(id);
+  if (!descriptor || descriptor.id !== id) throw new TypeError("Descriptor SDK desconocido.");
+  const compile = enteroPositivoSdk(compileSdk, "compileSdk");
+  if (compile !== descriptor.api) {
+    throw new TypeError("compileSdk debe coincidir con la API del descriptor (" + descriptor.api + ").");
+  }
+  const min = enteroPositivoSdk(minSdk, "minSdk");
+  const target = enteroPositivoSdk(targetSdk, "targetSdk");
+  if (target < min) throw new TypeError("targetSdk no puede ser menor que minSdk.");
+  const runtime = runtimeSdk === undefined ? null : runtimeSdk;
+  if (runtime !== null) enteroPositivoSdk(runtime, "runtimeSdk");
+  return Object.freeze({
+    proyectoId: proyecto,
+    descriptorId: descriptor.id,
+    proveedor: descriptor.proveedor,
+    revision: descriptor.revision,
+    compileSdk: descriptor.api,
+    minSdk: min,
+    targetSdk: target,
+    runtimeSdk: runtime,
+    bytes: descriptor.bytes,
+    sha256: descriptor.sha256,
+  });
+}
+
+export function capturarSdkParaBuild(seleccion, { catalogo = CATALOGO_SDK } = {}) {
+  exigirCatalogo(catalogo);
+  if (!seleccion || typeof seleccion !== "object" || Array.isArray(seleccion)) {
+    throw new TypeError("Selección SDK inválida.");
+  }
+  const capturada = crearSeleccionSdk({
+    proyectoId: seleccion.proyectoId,
+    descriptorId: seleccion.descriptorId,
+    compileSdk: seleccion.compileSdk,
+    minSdk: seleccion.minSdk,
+    targetSdk: seleccion.targetSdk,
+    runtimeSdk: seleccion.runtimeSdk,
+    catalogo,
+  });
+  if (capturada.sha256 !== seleccion.sha256 || capturada.bytes !== seleccion.bytes ||
+      capturada.proveedor !== seleccion.proveedor || capturada.revision !== seleccion.revision) {
+    throw new TypeError("La selección SDK no coincide con el descriptor del catálogo.");
+  }
+  const descriptor = catalogo.porId(capturada.descriptorId);
+  return Object.freeze({ ...capturada, rutaCanonica: catalogo.rutaCanonica(descriptor) });
+}
+
+export function crearRegistroSeleccionesSdk({ catalogo = CATALOGO_SDK } = {}) {
+  exigirCatalogo(catalogo);
+  const selecciones = new Map();
+  function guardar(seleccion) {
+    const capturada = capturarSdkParaBuild(seleccion, { catalogo });
+    selecciones.set(capturada.proyectoId, capturada);
+    return capturada;
+  }
+  function obtener(proyectoId) {
+    const proyecto = textoNoVacioSdk(proyectoId, "proyectoId");
+    return selecciones.get(proyecto) || null;
+  }
+  function listar() {
+    return Object.freeze([...selecciones.values()]);
+  }
+  function borrar(proyectoId) {
+    const proyecto = textoNoVacioSdk(proyectoId, "proyectoId");
+    return selecciones.delete(proyecto);
+  }
+  function capturarParaBuild(proyectoId) {
+    const seleccion = obtener(proyectoId);
+    if (!seleccion) throw new Error("No hay selección SDK para el proyecto " + proyectoId + ".");
+    return capturarSdkParaBuild(seleccion, { catalogo });
+  }
+  return Object.freeze({ guardar, obtener, listar, borrar, capturarParaBuild });
+}

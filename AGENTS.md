@@ -65,7 +65,7 @@ dar el editor por probado, comprueba en la salida `pestaña: N comprobaciones` y
 | `historial.js` | undo tree por documento: deltas, checkpoints, poda, IndexedDB por ventana. |
 | `fusion.js` | fusión de tres vías (base/local/remoto) por líneas; conflicto explícito si se pisan. |
 | `proyecto.js` | zip de exportar/importar (STORE/DEFLATE, CRC y rutas seguras) y ajustes leídos/escritos en el manifiesto. |
-| `catalogo-sdk.mjs` | catálogo puro de los `android.jar` reconocidos: descriptores por API, proveedor y revisión con tamaño, SHA-256, fuente, cobertura, licencia y capacidades medidas; migración de rutas legacy confirmando huella. Sin DOM, OPFS ni red. |
+| `catalogo-sdk.mjs` | catálogo puro de los `android.jar` reconocidos: descriptores por API, proveedor y revisión con tamaño, SHA-256, fuente, cobertura, licencia y capacidades medidas; inventario/preparación por ruta canónica o legacy confirmando huella; selección SDK por proyecto con `compileSdk`, `minSdk`, `targetSdk` y `runtimeSdk` separados y captura de build. Sin DOM, OPFS ni red. |
 | `temas.js` | temas de interfaz y terminal; cambia `data-tema` y variables CSS. Se carga como módulo en el `<head>`. |
 | `vistas.js` | cambio de vista, reflejo nombre/package y creación del proyecto desde el formulario. |
 | `vista-previa.js` | modelo y pintura de `apkc preview`: funciones puras y canvas; publica `apkc:previa-actualizada`. |
