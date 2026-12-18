@@ -721,12 +721,20 @@ test("conflictos se conservan por documento y descarte explícito reabre export"
   assert.equal(exportado.ruta, a);
   assert.deepEqual(exportado.rutas, [a]);
 
-  // Un reintento sin cambios de A no oculta el conflicto.
+  // Un reintento limpio de A no oculta el conflicto ni permite compilar/exportar.
+  const escriturasAntes = remoto.escrituras.length;
   const reintento = await store.guardar(a);
-  assert.equal(reintento.ok, true);
-  assert.equal(reintento.estado, "sin-cambios");
+  assert.equal(reintento.ok, false);
+  assert.equal(reintento.estado, "conflicto");
+  assert.equal(remoto.escrituras.length, escriturasAntes, "no escribe con conflicto");
   assert.equal(store.exportar().estado, "conflicto");
   assert.equal(store.estadoAutoguardado().estado, "conflicto");
+  const vaciado = await store.vaciarAutoguardado();
+  assert.equal(vaciado.length >= 1, true);
+  assert.equal(vaciado[0].ok, false);
+  assert.equal(vaciado[0].estado, "conflicto");
+  assert.equal(remoto.escrituras.length, escriturasAntes, "vaciar no escribe con conflicto");
+  assert.equal(store.exportar().estado, "conflicto");
 
   const descartado = store.descartarConflicto(a);
   assert.equal(descartado.ok, true);
@@ -740,6 +748,43 @@ test("conflictos se conservan por documento y descarte explícito reabre export"
   assert.equal(final.documentos.find((d) => d.ruta === a).texto, suyo);
   assert.equal(final.documentos.find((d) => d.ruta === b).texto, "b2");
   assert.equal(store.descartarConflicto(a).ok, false);
+  const limpio = await store.guardar(a);
+  assert.equal(limpio.ok, true);
+  assert.equal(limpio.estado, "sin-cambios");
+});
+
+test("sin remoto conocido no se resuelve ni se limpia el conflicto hasta releerlo", async () => {
+  const { store, remoto } = crearEntorno();
+  const ruta = "/proyecto/A.java";
+  remoto.setArchivo(ruta, "r1", "a");
+  store.abrir({ ruta, texto: "a", revision: "r1" });
+  store.cambiarTexto(ruta, "b");
+  remoto.setConflictoEscritura("sin-snapshot");
+  const conflicto = await store.guardar(ruta);
+  assert.equal(conflicto.ok, false);
+  assert.equal(conflicto.estado, "conflicto");
+  assert.equal(store.exportar().estado, "conflicto");
+  const intento = store.resolverConflicto(ruta, "a");
+  assert.equal(intento.ok, false);
+  assert.match(intento.motivo, /sin remoto conocido/);
+  assert.equal(store.estado(ruta).texto, "b");
+  assert.equal(store.estado(ruta).guardado, "a");
+  assert.equal(store.exportar().estado, "conflicto");
+  assert.equal(store.descartarConflicto(ruta).ok, false);
+  remoto.setConflictoEscritura(null);
+
+  const recibido = store.recibirRemoto({ ruta, revision: "r2", texto: "c" });
+  assert.equal(recibido.aplicado, false);
+  assert.equal(recibido.conflicto, true);
+  const resuelto = store.resolverConflicto(ruta, "c");
+  assert.equal(resuelto.ok, true);
+  assert.equal(resuelto.estado, "limpio");
+  assert.equal(store.estado(ruta).revision, "r2");
+  assert.equal(store.estado(ruta).texto, "c");
+  assert.equal(store.exportar().ok, true);
+  const limpio = await store.guardar(ruta);
+  assert.equal(limpio.ok, true);
+  assert.equal(limpio.estado, "sin-cambios");
 });
 
 test("resolverConflicto explícito con texto final reabre export tras guardar", async () => {

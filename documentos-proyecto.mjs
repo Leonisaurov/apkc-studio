@@ -544,6 +544,13 @@ export function crearAlmacenDocumentos(entrada = {}) {
       });
     }
     if (doc.texto === doc.guardado) {
+      if (doc.conflicto) {
+        return Promise.resolve(Object.freeze({
+          ok: false, estado: "conflicto",
+          motivo: doc.conflicto.motivo || "conflicto pendiente",
+          remoto: doc.conflicto.remoto || null,
+        }));
+      }
       cancelarTemporizador(doc.ruta);
       if (estadoAuto.estado === "pendiente" && estadoAuto.ruta === doc.ruta) {
         ponerEstado("inactivo", null);
@@ -685,11 +692,15 @@ export function crearAlmacenDocumentos(entrada = {}) {
     }
     const texto = normalizarTexto(textoFinal);
     const remoto = doc.conflicto.remoto;
-    if (remoto) {
-      const revision = normalizarRevision(remoto.revision);
-      doc.guardado = normalizarTexto(remoto.texto);
-      doc.revision = revision;
+    if (!remoto) {
+      return Object.freeze({
+        ok: false, motivo: "conflicto sin remoto conocido; hay que releer el remoto antes de resolver",
+        ruta: doc.ruta,
+      });
     }
+    const revision = normalizarRevision(remoto.revision);
+    doc.guardado = normalizarTexto(remoto.texto);
+    doc.revision = revision;
     if (texto !== doc.texto) {
       Historial.agregar(doc.historial, texto, {
         autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll],
@@ -715,7 +726,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
 
   async function vaciarAutoguardado() {
     const pendientes = [...docs.values()].filter((d) =>
-      d.texto !== d.guardado || !!d.guardando);
+      d.texto !== d.guardado || !!d.guardando || !!d.conflicto);
     for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
     const resultados = [];
     for (const inicial of pendientes) {
@@ -723,12 +734,13 @@ export function crearAlmacenDocumentos(entrada = {}) {
       for (;;) {
         const actual = docs.get(r);
         if (!actual || actual.cerrado) break;
-        if (!actual.guardando && actual.texto === actual.guardado) break;
+        if (!actual.guardando && actual.texto === actual.guardado && !actual.conflicto) break;
         const resultado = await guardar(r);
         resultados.push(resultado);
         if (!resultado.ok) break;
         const tras = docs.get(r);
-        if (!tras || tras.cerrado || (!tras.guardando && tras.texto === tras.guardado)) break;
+        if (!tras || tras.cerrado ||
+            (!tras.guardando && tras.texto === tras.guardado && !tras.conflicto)) break;
       }
     }
     return Object.freeze(resultados);
