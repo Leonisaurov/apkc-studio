@@ -27,6 +27,7 @@ import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   resultadoTerminadoOk, capturarArtefactoBuild, ejecutarAccionSobreArtefacto,
   ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
+import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK } from "./catalogo-sdk.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -3294,20 +3295,7 @@ const RUTA_VIEJO = "/keystore-viejo";
 const RUTA_LINAJE = "/lineage.bin";
 
 // Mantén el alias 34 para proyectos existentes; nunca intercambies el SDK entre plataformas.
-const GUIA_JAR_27 = "https://github.com/Leonisaurov/apkc-web/blob/d6b7162b7b2d4fe0a56af20374d0884807481c8d/tools/androidjar/README.md#api-27-a-33-compilaci%C3%B3n-local";
-const GUIA_JAR_28 = "https://github.com/Leonisaurov/apkc-web/blob/884d5703adbb26e45c948803645cb59bb4e451f7/tools/androidjar/README.md#proyecci%C3%B3n-optativa-de-m%C3%A9todos-nfc-para-api-28";
-const GUIA_JAR_12 = "https://github.com/Leonisaurov/apkc-web/blob/6942b856b966c71e11accc957c20ab88459e186f/tools/androidjar/README.md#cierre-de-firmas-p%C3%BAblicas-de-android-12-y-12l-perfiles-opcionales";
-const PLATAFORMAS_SDK = {
-  "27": { api: 27, codename: "8.1", ruta: "/sdk/android-27.jar", paquete: "platform-27_r03.zip", guia:GUIA_JAR_27 },
-  "28": { api: 28, codename: "9", ruta: "/sdk/android-28.jar", paquete: "platform-28_r06.zip", guia:GUIA_JAR_28 },
-  "29": { api: 29, codename: "10", ruta: "/sdk/android-29.jar", paquete: "platform-29_r05.zip" },
-  "30": { api: 30, codename: "11", ruta: "/sdk/android-30.jar", paquete: "platform-30_r03.zip" },
-  "31": { api: 31, codename: "12", ruta: "/sdk/android-31.jar", paquete: "platform-31_r01.zip", guia:GUIA_JAR_12 },
-  "32": { api: 32, codename: "12.1", ruta: "/sdk/android-32.jar", paquete: "platform-32_r01.zip", guia:GUIA_JAR_12 },
-  "33": { api: 33, codename: "13", ruta: "/sdk/android-33.jar", paquete: "platform-33-ext3_r03.zip" },
-  "34": { api: 34, codename: "14", ruta: "/sdk/android.jar", paquete: "platform-34-ext7_r03.zip" },
-  "35": { api: 35, codename: "15", ruta: "/sdk/android-35.jar", paquete: "platform-35_r02.zip" },
-};
+// Las plataformas, huellas y guías viven en el catálogo puro (`catalogo-sdk.mjs`).
 const PREF_SDK = "apkc-studio/sdk-verificado";
 let plataformaSdk = PLATAFORMAS_SDK["34"];
 function fijarPlataformaVerificada(evento) {
@@ -3375,68 +3363,14 @@ function fijarPlataformaVerificada(evento) {
   }
 }
 
-// Google repository2-1.xml fija platform-34-ext7_r03.zip (63180081 bytes,
-// SHA-1 1f2e9478d6a7601425ceaa553311dc43191f103d); abajo figura el JAR extraído.
-// AOSP: artifact full de apkc-web 49919049189, android-14.0.0_r75. Reconocer
-// el stub no implica que contenga toda la API, ni distribuye su binario.
-const JARS_VERIFICADOS = [
-  // Android 8.1: firma pública AOSP histórica, parcial y sin Google.
-  { api: 27, tipo: "aosp", origen: "JAR propio de APKC (parcial)", bytes: 2539054,
-    sha256: "1e35fd411b9c4fee48e1da540b15e778ae496353988e1ad9d9f38b3f9145c01d" },
-  // Android 9: perfiles opcionales NFC y texto. Cobertura parcial explícita.
-  { api: 28, tipo: "aosp", origen: "JAR propio de APKC (parcial)", bytes: 2628617,
-    sha256: "27fdb37bd664ed49be8227fb532045f1f3465fd97649eb703a6bae4eb9d41c31" },
-  // Dos emisiones reproducibles de las fuentes fijadas Android 10 y 11.
-  { api: 29, tipo: "aosp", origen: "JAR propio de APKC", bytes: 2751414,
-    sha256: "c8eb5aec0269fb0d7becf6afc8c3c41c40ce6b250275857ed3beea2c8624c943" },
-  { api: 30, tipo: "aosp", origen: "JAR propio de APKC", bytes: 2901002,
-    sha256: "c8c2ffe34b199956ebc0b3503ad881e11f3c9f4719bf7b5f4d4bccbe8e8dcbf4" },
-  // Perfiles AOSP de Android 12 y 12L verificados en apkc-web 6942b856.
-  // Esta huella autoriza la importación local, no la distribución del JAR.
-  { api: 31, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3192793,
-    sha256: "7c920716e6e1531e4eba88d84d0fe7abf94e471662117c2e8387e9d9ed6c2722" },
-  { api: 32, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3196852,
-    sha256: "1a9c2ab598b88ae168dd453a55d34ca4db026c5bdba032cd5b78ee0d253d5934" },
-  // JAR propio generado de fuentes AOSP, receta comprobada en apkc-web 3e7bddd.
-  { api: 33, tipo: "aosp", origen: "JAR propio de APKC", bytes: 3338420,
-    sha256: "4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0" },
-  // ZIP oficiales del catálogo repository2-3.xml; solo se guardan huellas, no archivos.
-  // platform-27_r03.zip: 65635348 bytes, SHA-1 35f747e7e70b2d16e0e4246876be28d15ea1c353; android-8.1.0/android.jar.
-  { api: 27, tipo: "google", origen: "SDK de Google", bytes: 29515251,
-    sha256: "c94be7c1b823cd9672636f92d3c995e85cecb3674b2cbd4e8614db731367dc7f" },
-  // platform-28_r06.zip: 75565084 bytes, SHA-1 9a4e52b1d55bd2e24216b150aafae2503d3efba6; android-9/android.jar.
-  { api: 28, tipo: "google", origen: "SDK de Google", bytes: 46784255,
-    sha256: "d20853d289a5161d9cf1c1268d7923076487d4fa68c970b0733e2d5a0ccfc3c5" },
-  // platform-29_r05.zip: 78293913 bytes, SHA-1 9d8a7e0ffa5168dbca6c60355b9129c6c7572aff; android-10/android.jar.
-  { api: 29, tipo: "google", origen: "SDK de Google", bytes: 21171708,
-    sha256: "d4ce0daae1695abc7497009c61237f774f52c6ffdc222784e03f60effb917532" },
-  // platform-30_r03.zip: 52328361 bytes, SHA-1 e7c6280901dcfa511af098d67dd88c4dfcbc6ea2; android-11/android.jar.
-  { api: 30, tipo: "google", origen: "SDK de Google", bytes: 21500314,
-    sha256: "96ccfdc84d15fad4e22d76cbb8ef38b150a4b56327957067875ca7e18113a424" },
-  // platform-31_r01.zip: 56475526 bytes, SHA-1 ca5bcaa565cb37e9d287051d6dd0e49a5426ec29; android-12/android.jar.
-  { api: 31, tipo: "google", origen: "SDK de Google", bytes: 22022041,
-    sha256: "d53c940da56e816deb259c3b43b667b43d82d8615029ee10fa5bff641ef0123d" },
-  // platform-32_r01.zip: 66108299 bytes, SHA-1 afae86ed55d29733d50996ffed832f2d1bd75b9a; android-12/android.jar.
-  { api: 32, tipo: "google", origen: "SDK de Google", bytes: 26713515,
-    sha256: "173d24a7b972769008d3c789073c21b3be6a8ecdbf946bacb9ef261b70fdfa54" },
-  // Google repository2-3.xml: platform-33-ext3_r03.zip (67 334 237 bytes,
-  // SHA-1 394bc86d8d3452aa4d419b67743025a6fb2cd9d0); aquí solo la huella del JAR.
-  { api: 33, tipo: "google", origen: "SDK de Google", bytes: 27139018,
-    sha256: "fd628aa21321859a9035c6aae4b084b7d3fdb3f230be5cd5ec76541e32f7c963" },
-  { api: 35, tipo: "google", origen: "SDK de Google", bytes: 27092450,
-    sha256: "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b" },
-  { api: 34, tipo: "google", origen: "SDK de Google", bytes: 26361808,
-    sha256: "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad" },
-  { api: 34, tipo: "aosp", origen: "stub AOSP parcial (usa el SDK de Google para Lienzo o Chat Bluetooth)", bytes: 3003638,
-    sha256: "930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204" },
-];
+// Las huellas verificadas (Google y APKC) y su procedencia viven en `catalogo-sdk.mjs`.
 async function identificarJar(bytes) {
-  const candidatos = JARS_VERIFICADOS.filter(j => j.bytes === bytes?.length);
-  if (!candidatos.length || !globalThis.crypto?.subtle) return null;
+  if (!(bytes?.length) || !globalThis.crypto?.subtle) return null;
+  if (!CATALOGO_SDK.candidatosPorTamano(bytes.length).length) return null;
   try {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     const hex = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
-    return candidatos.find(j => j.sha256 === hex) || null;
+    return CATALOGO_SDK.identificarPorHuella({ bytes: bytes.length, sha256: hex });
   } catch { return null; }
 }
 function apiNoVerificada(p) {
