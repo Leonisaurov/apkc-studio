@@ -73,6 +73,32 @@ test("inventariarSdk detecta conflictos de la misma ruta con contenidos distinto
   });
   assert.deepEqual(repetido.conflictos, [], "repetir exactamente la misma entrada no es conflicto");
   assert.equal(Object.isFrozen(repetido.conflictos), true);
+
+  // Mismo SHA-256 pero distinto tamaño: la ruta sigue en conflicto.
+  const mismoSha = inventariarSdk({
+    archivos: [
+      { ruta: "/sdk/android.jar", bytes: g34.bytes, sha256: g34.sha256 },
+      { ruta: "/sdk/android.jar", bytes: g34.bytes + 1, sha256: g34.sha256 },
+    ],
+  });
+  assert.equal(mismoSha.conflictos.length, 1);
+  assert.equal(mismoSha.validas.length, 1, "la primera entrada es legacy válida; la segunda inválida");
+});
+
+test("rutas con barra invertida, NUL o segmentos prohibidos nunca son válidas", () => {
+  const raras = inventariarSdk({
+    archivos: [
+      { ruta: "/sdk/\\android.jar", bytes: g34.bytes, sha256: g34.sha256 },
+      { ruta: "/sdk/android.jar\0", bytes: g34.bytes, sha256: g34.sha256 },
+      { ruta: "/sdk/./android.jar", bytes: g34.bytes, sha256: g34.sha256 },
+      { ruta: "/sdk/../sdk/android.jar", bytes: g34.bytes, sha256: g34.sha256 },
+      { ruta: "/sdk//android.jar", bytes: g34.bytes, sha256: g34.sha256 },
+    ],
+  });
+  assert.equal(raras.validas.length, 0);
+  assert.equal(raras.invalidas.length, 4);
+  assert.equal(raras.ajenas.length, 1);
+  for (const e of raras.invalidas) assert.match(e.motivo, /ruta fuera/);
 });
 
 test("planificarPreparacionSdk decide escribir, migrar o reutilizar sin tocar archivos", () => {
@@ -122,6 +148,27 @@ test("planificarPreparacionSdk decide escribir, migrar o reutilizar sin tocar ar
   });
   assert.equal(reemplazar.accion, "escribir");
   assert.equal(reemplazar.reemplazar, true, "una canónica inválida se marca para reemplazo");
+
+  // Migrar sobre una canónica inválida también marca reemplazo; una legacy inválida no.
+  const migrarReemplazando = planificarPreparacionSdk({
+    archivos: [
+      { ruta: canonicaG, bytes: g33.bytes, sha256: g33.sha256 },
+      archivo(g34, "/sdk/android.jar"),
+    ],
+    descriptor: g34,
+  });
+  assert.equal(migrarReemplazando.accion, "migrar");
+  assert.equal(migrarReemplazando.rutaOrigen, "/sdk/android.jar");
+  assert.equal(migrarReemplazando.reemplazar, true);
+  const legacyInvalida = planificarPreparacionSdk({
+    archivos: [
+      { ruta: "/sdk/android.jar", bytes: g34.bytes, sha256: "0".repeat(64) },
+    ],
+    descriptor: g34,
+  });
+  assert.equal(legacyInvalida.accion, "escribir");
+  assert.equal(legacyInvalida.reemplazar, false,
+    "una ruta legacy inválida no es la ruta canónica destino");
 
   const conflicto = planificarPreparacionSdk({
     archivos: [
@@ -181,6 +228,14 @@ test("crearSeleccionSdk separa compileSdk de minSdk, targetSdk y runtimeSdk", ()
   ]) {
     assert.throws(() => crearSeleccionSdk(malo), TypeError, JSON.stringify(malo));
   }
+  const catalogoRaro = {
+    ...CATALOGO_SDK,
+    porId(id) { return id === "google-34" ? { ...g34, id: "otro" } : CATALOGO_SDK.porId(id); },
+  };
+  assert.throws(() => crearSeleccionSdk({
+    proyectoId: "A", descriptorId: "google-34", compileSdk: 34, minSdk: 21, targetSdk: 34,
+    catalogo: catalogoRaro,
+  }), /Descriptor SDK desconocido/);
 });
 
 test("capturarSdkParaBuild congela la huella y rechaza selecciones manipuladas", () => {
@@ -252,4 +307,22 @@ test("el registro guarda selecciones por proyecto, las aisla y captura la del bu
   // Dos registros no comparten estado.
   const otro = crearRegistroSeleccionesSdk();
   assert.equal(otro.obtener("B"), null);
+
+  // Si el catálogo cambia tras guardar, capturar para build falla en vez de devolver la copia vieja.
+  let version = 0;
+  const mutable = {
+    ...CATALOGO_SDK,
+    porId(id) {
+      const base = CATALOGO_SDK.porId(id);
+      if (version === 1 && base) return Object.freeze({ ...base, sha256: "0".repeat(64) });
+      return base;
+    },
+  };
+  const registroMutable = crearRegistroSeleccionesSdk({ catalogo: mutable });
+  registroMutable.guardar(crearSeleccionSdk({
+    proyectoId: "M", descriptorId: "google-34", compileSdk: 34,
+    minSdk: 21, targetSdk: 34, catalogo: mutable,
+  }));
+  version = 1;
+  assert.throws(() => registroMutable.capturarParaBuild("M"), /no coincide/);
 });

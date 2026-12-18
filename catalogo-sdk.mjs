@@ -485,6 +485,7 @@ export function planificarPreparacionSdk({
       conflictos: Object.freeze(conflictos),
     });
   }
+  const invalidaEnCanonica = inventario.invalidas.some((e) => e.ruta === rutaCanonica);
   const canonica = inventario.canonicas.find((e) => e.descriptor.id === ficha.id);
   if (canonica) {
     return Object.freeze({
@@ -506,12 +507,13 @@ export function planificarPreparacionSdk({
       descriptor: ficha,
       rutaCanonica,
       rutaOrigen: legacy.ruta,
-      reemplazar: false,
+      // Si la ruta canónica destino ya tiene un archivo inválido, la migración debe avisar de
+      // que lo reemplaza; sin esto la copia podría fallar o dejar el archivo equivocado.
+      reemplazar: invalidaEnCanonica,
       motivo: "",
       conflictos: Object.freeze([]),
     });
   }
-  const invalidaEnCanonica = inventario.invalidas.some((e) => e.ruta === rutaCanonica);
   return Object.freeze({
     ok: true,
     accion: "escribir",
