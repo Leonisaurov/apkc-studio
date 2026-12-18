@@ -3985,9 +3985,12 @@ async function decirEstadoJar(p = plataformaSdk) {
         return false;
       }
       if (plataformaSdk === p && serie === serieEstadoSdk) {
-        jarVerificadoActual = { api: p.api, ruta: p.ruta, descriptor: ficha };
+        const verificadoAhora = { api: p.api, ruta: p.ruta, descriptor: ficha };
+        jarVerificadoActual = verificadoAhora;
         await armarSeleccionSdkProyecto(ficha, p);
-        if (plataformaSdk !== p || serie !== serieEstadoSdk) jarVerificadoActual = null;
+        // Otra consulta más nueva puede reemplazar la marca; solo se limpia si cambió la
+        // plataforma y esta sigue siendo la marca de esta llamada.
+        if (plataformaSdk !== p && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
       }
       pintar(true, "API " + ficha.api + " verificada por huella · " + ficha.origen +
         " (" + r.bytes.length + " bytes en esta pestaña)", r.bytes.length);
