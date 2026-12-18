@@ -166,7 +166,7 @@ for (const nombre of [...FICHEROS_SERVIBLES]) {
 }
 // Dos carpetas legítimas: los iconos del manifest y los artefactos que resuelve `deps.js`. Cada una
 // se comprueba contra su propia raíz para que un `deps/../.git/config` no escape del subárbol.
-const CARPETAS_SERVIBLES = new Set(["icons", "deps"]);
+const CARPETAS_SERVIBLES = new Set(["icons", "deps", "android-diseno"]);
 
 function ficheroServible(rel) {
   if (rel.includes("\\") || rel.includes("\0")) return null;

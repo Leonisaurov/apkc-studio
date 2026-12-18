@@ -672,6 +672,75 @@ async function target() {
     /proyecto importado: 2 ficheros/.test(String(github.aviso)),
     JSON.stringify(github).slice(0, 260));
 
+  // A2.2-d: selección SDK persistida en OPFS real, escrita desde dos ventanas y releída tras
+  // recargar el navegador. No depende de un JAR de 26 MB: la selección se captura con el catálogo.
+  const ventanaSdk = await abrirSegundaPagina();
+  const guardarSeleccionSdk = (pagina, proyectoId, descriptorId, minSdk, targetSdk) => pagina(`(async () => {
+    const { crearSeleccionSdk, capturarSdkParaBuild } = await import("/catalogo-sdk.mjs");
+    const m = await import("/pestana.js");
+    const sel = capturarSdkParaBuild(crearSeleccionSdk({
+      proyectoId: ${JSON.stringify(proyectoId)}, descriptorId: ${JSON.stringify(descriptorId)},
+      compileSdk: 34, minSdk: ${minSdk}, targetSdk: ${targetSdk}, runtimeSdk: null,
+    }));
+    const guardada = await m.guardarSeleccionSdkProyecto(sel);
+    return { proyectoId: guardada.proyectoId, descriptorId: guardada.descriptorId,
+      minSdk: guardada.minSdk, targetSdk: guardada.targetSdk };
+  })()`);
+  const [sdkA, sdkB] = await Promise.all([
+    guardarSeleccionSdk(evaluar, "/proyecto", "google-34", 21, 34),
+    guardarSeleccionSdk(ventanaSdk.evaluar, "/otro-proyecto", "apkc-34", 23, 33),
+  ]);
+  comprueba("dos ventanas escriben sus selecciones SDK en OPFS real",
+    sdkA.descriptorId === "google-34" && sdkB.descriptorId === "apkc-34" &&
+    sdkA.proyectoId === "/proyecto" && sdkB.proyectoId === "/otro-proyecto",
+    JSON.stringify({ sdkA, sdkB }));
+  const sdkEnSegunda = await ventanaSdk.evaluar(`(async () => {
+    const m = await import("/pestana.js");
+    const a = await m.leerSeleccionSdkProyecto("/proyecto");
+    const b = await m.leerSeleccionSdkProyecto("/otro-proyecto");
+    return { a: a && { descriptorId: a.descriptorId, minSdk: a.minSdk, targetSdk: a.targetSdk },
+      b: b && { descriptorId: b.descriptorId, minSdk: b.minSdk, targetSdk: b.targetSdk } };
+  })()`);
+  comprueba("la segunda ventana lee ambas selecciones del mapa OPFS sin pisarse",
+    sdkEnSegunda.a?.descriptorId === "google-34" && sdkEnSegunda.a?.minSdk === 21 &&
+    sdkEnSegunda.b?.descriptorId === "apkc-34" && sdkEnSegunda.b?.minSdk === 23 &&
+    sdkEnSegunda.b?.targetSdk === 33, JSON.stringify(sdkEnSegunda));
+  // A→B→A: la primera ventana vuelve a guardar su proyecto; no debe perder la entrada de B
+  // ni fiarse de la copia cacheada de su worker.
+  const sdkA2 = await guardarSeleccionSdk(evaluar, "/proyecto", "google-34", 22, 33);
+  const sdkEnSegunda2 = await ventanaSdk.evaluar(`(async () => {
+    const m = await import("/pestana.js");
+    const a = await m.leerSeleccionSdkProyecto("/proyecto");
+    const b = await m.leerSeleccionSdkProyecto("/otro-proyecto");
+    return { a: a && { descriptorId: a.descriptorId, minSdk: a.minSdk, targetSdk: a.targetSdk },
+      b: b && { descriptorId: b.descriptorId, minSdk: b.minSdk, targetSdk: b.targetSdk } };
+  })()`);
+  comprueba("A→B→A conserva las dos entradas del mapa SDK en OPFS",
+    sdkA2.minSdk === 22 && sdkEnSegunda2.a?.minSdk === 22 && sdkEnSegunda2.a?.targetSdk === 33 &&
+    sdkEnSegunda2.b?.descriptorId === "apkc-34" && sdkEnSegunda2.b?.minSdk === 23 &&
+    sdkEnSegunda2.b?.targetSdk === 33, JSON.stringify({ sdkA2, sdkEnSegunda2 }));
+  ventanaSdk.ws.close();
+  await exec("Page.enable");
+  await exec("Page.navigate", { url: URL_PAGINA });
+  for (let i = 0; i < 80; i++) {
+    try {
+      if (await evaluar("typeof abrir === 'function' && !!document.getElementById('pestanas-archivo')")) break;
+    } catch (e) { /* aún carga */ }
+    await esperar(150);
+  }
+  const sdkTrasRecarga = await evaluar(`(async () => {
+    const m = await import("/pestana.js");
+    const a = await m.leerSeleccionSdkProyecto("/proyecto");
+    const b = await m.leerSeleccionSdkProyecto("/otro-proyecto");
+    return { a: a && { descriptorId: a.descriptorId, minSdk: a.minSdk, targetSdk: a.targetSdk },
+      b: b && { descriptorId: b.descriptorId, minSdk: b.minSdk, targetSdk: b.targetSdk } };
+  })()`);
+  comprueba("las selecciones SDK sobreviven a una recarga del navegador desde OPFS",
+    sdkTrasRecarga.a?.descriptorId === "google-34" && sdkTrasRecarga.a?.minSdk === 22 &&
+    sdkTrasRecarga.a?.targetSdk === 33 && sdkTrasRecarga.b?.descriptorId === "apkc-34" &&
+    sdkTrasRecarga.b?.minSdk === 23 && sdkTrasRecarga.b?.targetSdk === 33,
+    JSON.stringify(sdkTrasRecarga));
+
   ws.close();
   apagar();
   console.log(fallos ? "crear: " + fallos + " problemas" : "crear: todo en orden (" + hechos + " comprobaciones)");
