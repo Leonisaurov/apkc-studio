@@ -14,7 +14,11 @@ function montarEntorno() {
   const descriptor = CATALOGO_SDK.porId("google-34");
   const shaBytes = Uint8Array.from(descriptor.sha256.match(/../g).map((h) => parseInt(h, 16)));
   const elems = new Map([
-    ["api-version", { value: "34" }],
+    ["api-version", {
+      value: "34",
+      options: ["27", "28", "29", "30", "31", "32", "33", "34", "35"]
+        .map((value) => ({ value, disabled: false })),
+    }],
     ["v4-compilar", { checked: true }],
     ["inc-compilar", { checked: true }],
     ["ultimo-codigo", { textContent: "" }],
@@ -325,6 +329,378 @@ test("compilarCon no compila si el JAR cambió después de verificar dentro del 
     assert.match(String(r?.error), /cambió después de verificar/);
     assert.equal(env.elements.get("ultimo-codigo").textContent, "no compilé");
     assert.match(env.elements.get("estado-pestana").textContent, /la compilación falló/);
+  } finally {
+    env.restaurar();
+  }
+});
+
+test("selección canónica persistida compila desde su ruta sin alias legacy y rechaza bytes ajenos", async () => {
+  const env = montarEntorno();
+  const { h, descriptor, archivos, p34 } = env;
+  const canonica = CATALOGO_SDK.rutaCanonica(descriptor);
+  const leerBase = h.leer;
+  let lecturaLegacy = 0;
+  let jarCanonico = { bytes: { length: descriptor.bytes, marca: "buena" } };
+  h.leer = async (ruta) => {
+    if (ruta === canonica) return jarCanonico;
+    if (ruta === "/sdk/android.jar") { lecturaLegacy += 1; return { bytes: null }; }
+    return leerBase(ruta);
+  };
+  const shaBytes = Uint8Array.from(descriptor.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const descriptorCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const seleccion = capturarSdkParaBuild(crearSeleccionSdk({
+      proyectoId: "/proyecto", descriptorId: "google-34", compileSdk: 34,
+      minSdk: 21, targetSdk: 34,
+    }));
+    await pestana.guardarSeleccionSdkProyecto(seleccion);
+    assert.equal(await pestana.decirEstadoJar(), true,
+      "la copia canónica del descriptor google-34 se verifica sin alias legacy");
+    assert.equal(lecturaLegacy, 0, "no se leyó el alias legacy");
+    assert.match(env.elements.get("estado-jar").textContent, /ruta canónica/);
+    const resuelto = await pestana.resolverSdkProyectoParaCompilar(p34);
+    assert.equal(resuelto?.ruta, canonica);
+    assert.equal(resuelto?.seleccion.descriptorId, "google-34");
+    assert.equal(resuelto?.seleccion.proveedor, "google");
+    assert.equal(resuelto?.seleccion.revision, descriptor.revision);
+    assert.equal(resuelto?.seleccion.minSdk, 21);
+    assert.equal(resuelto?.seleccion.targetSdk, 34);
+    assert.equal(pestana.RUTA_JAR, canonica);
+
+    // La solicitud y el argv usan la ruta canónica, no el alias legacy.
+    let argvCompilado = null;
+    h.ejecutar = async (argv) => {
+      argvCompilado = argv;
+      return { tipo: "terminado", codigo: 0, consola: "" };
+    };
+    await pestana.compilarCon(
+      { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" },
+      "debug", { incremental: false }, p34);
+    assert.ok(argvCompilado, "se invocó la compilación");
+    const iJar = argvCompilado.indexOf("--android-jar");
+    assert.equal(argvCompilado[iJar + 1], canonica);
+    assert.equal(argvCompilado.includes("/sdk/android.jar"), false);
+    assert.equal(lecturaLegacy, 0);
+
+    // Al recargar, la identidad persistida restaura la API del proyecto.
+    env.apiVersion.value = "27";
+    pestana.fijarPlataformaVerificada();
+    assert.equal(env.apiVersion.value, "27");
+    const restaurada = await pestana.restaurarSeleccionSdkProyecto();
+    assert.equal(restaurada?.descriptorId, "google-34");
+    assert.equal(env.apiVersion.value, "34");
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "google-34");
+
+    // Cambiar los bytes canónicos (aunque sea por un JAR válido de otro proveedor) falla cerrado
+    // y no sustituye la selección por el alias legacy.
+    jarCanonico = { bytes: { length: descriptor.bytes, marca: "otro" } };
+    assert.equal(await pestana.decirEstadoJar(), false);
+    assert.match(env.elements.get("estado-jar").textContent,
+      /no se sustituye por otro proveedor/);
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null);
+    assert.equal((await pestana.leerSeleccionSdkProyecto("/proyecto"))?.descriptorId, "google-34");
+
+    // Un JAR válido de APKC 34 en la ruta canónica de google-34 tampoco se acepta como google-34.
+    const apkc = CATALOGO_SDK.porId("apkc-34");
+    const apkcSha = Uint8Array.from(apkc.sha256.match(/../g).map((x) => parseInt(x, 16)));
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true, writable: true,
+      value: { subtle: { digest: async (_algoritmo, bytes) =>
+        bytes?.marca === "apkc" ? apkcSha : shaBytes } },
+    });
+    jarCanonico = { bytes: { length: apkc.bytes, marca: "apkc" } };
+    assert.equal(await pestana.decirEstadoJar(), false);
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null);
+    assert.equal((await pestana.leerSeleccionSdkProyecto("/proyecto"))?.descriptorId, "google-34");
+  } finally {
+    if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
+    else delete globalThis.crypto;
+    env.restaurar();
+  }
+});
+
+test("selecciones concurrentes de la misma API no dejan ganar a la respuesta vieja", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  const google = CATALOGO_SDK.porId("google-34");
+  const apkc = CATALOGO_SDK.porId("apkc-34");
+  const rutaGoogle = CATALOGO_SDK.rutaCanonica(google);
+  const rutaApkc = CATALOGO_SDK.rutaCanonica(apkc);
+  const leerBase = h.leer;
+  let avisarGoogle;
+  const googleLeida = new Promise((r) => { avisarGoogle = r; });
+  let soltarGoogle;
+  const googleDetenida = new Promise((r) => { soltarGoogle = r; });
+  h.leer = async (ruta) => {
+    if (ruta === rutaGoogle) {
+      avisarGoogle();
+      await googleDetenida;
+      return { bytes: { length: google.bytes, marca: "google" } };
+    }
+    if (ruta === rutaApkc) return { bytes: { length: apkc.bytes, marca: "apkc" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    return leerBase(ruta);
+  };
+  const shaGoogle = Uint8Array.from(google.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const shaApkc = Uint8Array.from(apkc.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const descriptorCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true, writable: true,
+    value: { subtle: { digest: async (_algoritmo, bytes) =>
+      bytes?.marca === "apkc" ? shaApkc : shaGoogle } },
+  });
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const pGoogle = pestana.seleccionarDescriptorSdkProyecto("google-34");
+    await googleLeida;
+    const pApkc = await pestana.seleccionarDescriptorSdkProyecto("apkc-34");
+    assert.equal(pApkc.ok, true);
+    assert.equal(pApkc.descriptor.id, "apkc-34");
+    soltarGoogle();
+    const resultadoGoogle = await pGoogle;
+    assert.equal(resultadoGoogle.ok, false);
+    assert.match(resultadoGoogle.motivo, /reemplazó a esta solicitud/);
+    const persistida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(persistida?.descriptorId, "apkc-34",
+      "la respuesta vieja de Google no pisa la selección APKC ya persistida");
+    assert.equal(pestana.RUTA_JAR, rutaApkc);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "apkc-34");
+  } finally {
+    soltarGoogle();
+    if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
+    else delete globalThis.crypto;
+    env.restaurar();
+  }
+});
+
+test("una escritura de selección completada no se informa como fallida si otra falla al superarla", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  const google = CATALOGO_SDK.porId("google-34");
+  const rutaGoogle = CATALOGO_SDK.rutaCanonica(google);
+  const leerBase = h.leer;
+  const escribirBase = h.escribir;
+  h.leer = async (ruta) => {
+    if (ruta === rutaGoogle) return { bytes: { length: google.bytes, marca: "buena" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    if (ruta.startsWith("/sdk/catalogo/")) return { bytes: null };
+    return leerBase(ruta);
+  };
+  let avisarEscritura;
+  const escrituraIniciada = new Promise((r) => { avisarEscritura = r; });
+  let soltarEscritura;
+  const escrituraPausada = new Promise((r) => { soltarEscritura = r; });
+  let pausada = false;
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json" && !pausada) {
+      pausada = true;
+      avisarEscritura();
+      await escrituraPausada;
+    }
+    return escribirBase(ruta, datos);
+  };
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const pGoogle = pestana.seleccionarDescriptorSdkProyecto("google-34");
+    await escrituraIniciada;
+    // Mientras Google está en `hospedador.escribir`, entra APKC 34 sin JAR y falla.
+    const apkc = await pestana.seleccionarDescriptorSdkProyecto("apkc-34");
+    assert.equal(apkc.ok, false);
+    soltarEscritura();
+    const googleFinal = await pGoogle;
+    assert.equal(googleFinal.ok, true,
+      "la escritura ya completada de Google no se informa como no guardada");
+    const persistida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(persistida?.descriptorId, "google-34");
+    assert.equal(pestana.RUTA_JAR, rutaGoogle);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "google-34");
+  } finally {
+    soltarEscritura?.();
+    env.restaurar();
+  }
+});
+
+test("dos selecciones válidas concurrentes devuelven recibos coherentes y la última persiste", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  const google = CATALOGO_SDK.porId("google-34");
+  const apkc = CATALOGO_SDK.porId("apkc-34");
+  const rutaGoogle = CATALOGO_SDK.rutaCanonica(google);
+  const rutaApkc = CATALOGO_SDK.rutaCanonica(apkc);
+  const leerBase = h.leer;
+  const escribirBase = h.escribir;
+  h.leer = async (ruta) => {
+    if (ruta === rutaGoogle) return { bytes: { length: google.bytes, marca: "google" } };
+    if (ruta === rutaApkc) return { bytes: { length: apkc.bytes, marca: "apkc" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    return leerBase(ruta);
+  };
+  let avisarEscritura;
+  const escrituraIniciada = new Promise((r) => { avisarEscritura = r; });
+  let soltarEscritura;
+  const escrituraPausada = new Promise((r) => { soltarEscritura = r; });
+  let pausada = false;
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json" && !pausada) {
+      pausada = true;
+      avisarEscritura();
+      await escrituraPausada;
+    }
+    return escribirBase(ruta, datos);
+  };
+  const shaGoogle = Uint8Array.from(google.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const shaApkc = Uint8Array.from(apkc.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const descriptorCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true, writable: true,
+    value: { subtle: { digest: async (_algoritmo, bytes) =>
+      bytes?.marca === "apkc" ? shaApkc : shaGoogle } },
+  });
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const pGoogle = pestana.seleccionarDescriptorSdkProyecto("google-34");
+    await escrituraIniciada;
+    const pApkc = pestana.seleccionarDescriptorSdkProyecto("apkc-34");
+    soltarEscritura();
+    const [rGoogle, rApkc] = await Promise.all([pGoogle, pApkc]);
+    assert.equal(rGoogle.ok, true);
+    assert.equal(rGoogle.descriptor.id, "google-34");
+    assert.equal(rGoogle.ruta, rutaGoogle);
+    assert.equal(rGoogle.seleccion.descriptorId, "google-34",
+      "el recibo de Google no mezcla el descriptor de APKC");
+    assert.equal(rGoogle.seleccion.rutaCanonica, rutaGoogle);
+    assert.equal(rGoogle.seleccion.sha256, google.sha256);
+    assert.equal(rApkc.ok, true);
+    assert.equal(rApkc.descriptor.id, "apkc-34");
+    assert.equal(rApkc.ruta, rutaApkc);
+    assert.equal(rApkc.seleccion.descriptorId, "apkc-34");
+    assert.equal(rApkc.seleccion.rutaCanonica, rutaApkc);
+    assert.equal(rApkc.seleccion.sha256, apkc.sha256);
+    const persistida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(persistida?.descriptorId, "apkc-34");
+    assert.equal(pestana.RUTA_JAR, rutaApkc);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "apkc-34");
+
+    // Simula recarga: se pierde la memoria y la selección persistida restaura APKC.
+    env.apiVersion.value = "27";
+    pestana.fijarPlataformaVerificada();
+    const restaurada = await pestana.restaurarSeleccionSdkProyecto();
+    assert.equal(restaurada?.descriptorId, "apkc-34");
+    assert.equal(env.apiVersion.value, "34");
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(pestana.RUTA_JAR, rutaApkc);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "apkc-34");
+  } finally {
+    soltarEscritura?.();
+    if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
+    else delete globalThis.crypto;
+    env.restaurar();
+  }
+});
+
+test("compilarCon falla cerrado si el SDK cambia al guardar o falta captura explícita", async () => {
+  const env = montarEntorno();
+  const { h, descriptor, p34 } = env;
+  const canonica = CATALOGO_SDK.rutaCanonica(descriptor);
+  const leerBase = h.leer;
+  h.leer = async (ruta) => {
+    if (ruta === canonica) return { bytes: { length: descriptor.bytes, marca: "buena" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    return leerBase(ruta);
+  };
+  const escribirBase = h.escribir;
+  const ejecutarBase = h.ejecutar;
+  let ejecuciones = 0;
+  h.ejecutar = async () => {
+    ejecuciones += 1;
+    return { tipo: "terminado", codigo: 0, consola: "" };
+  };
+  const listaAntes = pestana.DOCUMENTOS.lista;
+  const activaAntes = pestana.DOCUMENTOS.activa;
+  const sucioAntes = pestana.estadoPestana.sucio;
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    await pestana.guardarSeleccionSdkProyecto(capturarSdkParaBuild(crearSeleccionSdk({
+      proyectoId: "/proyecto", descriptorId: "google-34", compileSdk: 34,
+      minSdk: 21, targetSdk: 34,
+    })));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    // Guardar un documento cambia la plataforma/SDK a mitad del guardado previo al build.
+    h.escribir = async (ruta, datos) => {
+      const r = await escribirBase(ruta, datos);
+      if (ruta === "/proyecto/A.java") {
+        env.apiVersion.value = "27";
+        pestana.fijarPlataformaVerificada();
+      }
+      return r;
+    };
+    pestana.DOCUMENTOS.lista = [
+      { ruta: "/proyecto/A.java", texto: "hola", sucio: true, soloLectura: false },
+    ];
+    pestana.DOCUMENTOS.activa = null;
+    pestana.estadoPestana.sucio = false;
+    const r = await pestana.compilarCon(
+      { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" },
+      "debug", { exigirSdkVerificado: true }, p34);
+    assert.equal(r, null);
+    assert.equal(ejecuciones, 0, "no se invocó apkc con el SDK cambiado");
+    assert.equal(env.elements.get("ultimo-codigo").textContent, "no compilé");
+    assert.match(env.elements.get("estado-pestana").textContent, /SDK verificado cambió/);
+
+    // Sin captura previa, el modo explícito de la página tampoco compila sin SDK verificado.
+    h.escribir = escribirBase;
+    pestana.DOCUMENTOS.lista = [];
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const sinSdk = await pestana.compilarCon(
+      { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" },
+      "debug", { exigirSdkVerificado: true }, p34);
+    assert.equal(sinSdk, null);
+    assert.equal(ejecuciones, 0);
+    assert.equal(env.elements.get("ultimo-codigo").textContent, "no compilé");
+    assert.match(env.elements.get("estado-pestana").textContent, /falta un SDK verificado/);
+  } finally {
+    h.escribir = escribirBase;
+    h.ejecutar = ejecutarBase;
+    pestana.DOCUMENTOS.lista = listaAntes;
+    pestana.DOCUMENTOS.activa = activaAntes;
+    pestana.estadoPestana.sucio = sucioAntes;
+    env.restaurar();
+  }
+});
+
+test("seleccionarDescriptorSdkProyecto no anuncia éxito si el mapa SDK no se persiste", async () => {
+  const env = montarEntorno();
+  const { h, descriptor, p34 } = env;
+  const canonica = CATALOGO_SDK.rutaCanonica(descriptor);
+  const leerBase = h.leer;
+  const escribirBase = h.escribir;
+  h.leer = async (ruta) => {
+    if (ruta === canonica) return { bytes: { length: descriptor.bytes, marca: "buena" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    return leerBase(ruta);
+  };
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json") return { tipo: "error", error: "cuota" };
+    return escribirBase(ruta, datos);
+  };
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const resultado = await pestana.seleccionarDescriptorSdkProyecto("google-34");
+    assert.equal(resultado.ok, false);
+    assert.match(resultado.motivo, /No se pudo persistir la selección SDK/);
+    assert.equal(await pestana.leerSeleccionSdkProyecto("/proyecto"), null);
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null);
+    assert.equal(pestana.RUTA_JAR, "/sdk/android.jar",
+      "un fallo de persistencia no deja la ruta canónica como JAR verificado");
   } finally {
     env.restaurar();
   }
