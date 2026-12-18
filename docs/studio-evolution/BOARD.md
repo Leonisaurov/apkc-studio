@@ -19,10 +19,10 @@
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | DONE | Local → Dots | 9d2806d integrado; CI 50256555013 y 50256554937 verdes, APK firmada en Chromium, sin deploy |
-| A2.2-a | REVIEW (APROBAR adversarial ronda 2; pendiente Dots) | Local → Dots | `da05915`: catálogo SDK puro en `catalogo-sdk.mjs` con 17 descriptores normalizados, migración legacy por huella/API, pruebas 8/8, npm test y CI push 50258516616 verdes; base `b4e3a48`, sin Web/pins/UI |
-| A2.2-b | IN_PROGRESS | Local → Dots | Inventario, preparación y selección SDK por proyecto/captura de build como contrato puro; base `da05915`, sin UI/Web/pins |
+| A2.2-a | REVIEW CI | Local → Dots | d5e9c93: catálogo puro y gate CI de 8 contratos |
+| A2.2-b | REVIEW (APROBAR adversarial ronda 4; políticas de migración y multirrevisión cerradas) | Local → Dots | `9659d37`: inventario/preparación/selección por proyecto y captura de build; base `da05915`; 9/9 + 8/8 y npm test verdes; sin UI/OPFS/Web/pins |
 | A2.4-a | DONE | Local → Dots | b4e3a48 integrado tras CI 50256677214 y 50256677222; contrato sin hardware |
-| A2.4-b-USB | IN_PROGRESS | Dots | f56937c: 12 pruebas aisladas; sigue transporte tipado con simulación, sin dispositivo |
+| A2.4-b-USB | IN_PROGRESS | Dots | a2510c8: adaptador tipado, 17 pruebas simuladas; falta cableado del transporte real y UI |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |
 | A2.4-c-WiFi | TODO posterior a USB | Por asignar | Emparejamiento ADB oficial mediante ayudante local acotado, sin exponer consola |
 

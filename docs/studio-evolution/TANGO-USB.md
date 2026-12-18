@@ -27,3 +27,9 @@ f5f15054e69c8e814158ca8b137eb0067551c8af, en work/dots/A2.4-tango-usb. Ahora hay
 Revisión independiente 7/7 en archivo del commit f5f1505. Antes de cablear el dispositivo hay que invalidar confirmaciones también al reemplazar build/diálogo, consumir intentos ocupados (sin cola automática), y exigir al adaptador cancelación/limpieza con tiempo acotado. Revocar hoy invalida el resultado pero no cancela por sí solo una promesa del adaptador; no confundir el mock con tolerancia de un equipo real.
 
 f56937cae3112a36aaccadec43d7aa08c5c54eb3 completa el ciclo aislado: cambiar build/diálogo invalida propuestas y dispara la señal de cancelación, un intento ocupado consume su permiso, el aborto se propaga al transporte y una limpieza que no responde vence y obliga a elegir de nuevo. Pasan 12 pruebas Node (incluyendo las dos de credencial); CI 50256347188 y 50256347151 verdes. El futuro adaptador debe respetar AbortSignal y cerrar su transporte; no se afirma un comportamiento físico.
+
+## Adaptador tipado
+
+a2510c8baea1bacd2e9254291a932ace70ec0101: implementado tango-adaptador.mjs, usando solo create / addSplitStream / commit / abandon de la interfaz de sesión de instalación de Tango (fuente fijada https://github.com/yume-chan/ya-webadb/blob/cdc74fa6b14313ae38c3136f32cf5b0a153a20f0/libraries/android-bin/src/pm.ts#L588-L631). Requiere paquete explícito y skipExisting, usa únicamente el Blob de la fachada y admite un uso por vínculo. Pruebas de transporte inerte: 17/17 combinadas; confirma hash/carga, no reemplazo, aborto, limpieza y resultado no confirmado tras desconexión. No importó ni ejecutó Tango, no está montado en el editor, no obtuvo permisos WebUSB de un dispositivo. Siguiente: verificar bundle fijado y conexión de sesión con proveedor simulado antes del gate físico.
+
+CI general y shell del SHA a2510c8: 50260287496 y 50260287485 verdes; los 17 casos específicos fueron ejecutados aparte en Node, no atribuirlos a esos workflows.
