@@ -20,6 +20,7 @@
 | A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | DONE | Local → Dots | 9d2806d integrado; CI 50256555013 y 50256554937 verdes, APK firmada en Chromium, sin deploy |
 | A2.2-a | REVIEW (APROBAR adversarial ronda 2; pendiente Dots) | Local → Dots | `da05915`: catálogo SDK puro en `catalogo-sdk.mjs` con 17 descriptores normalizados, migración legacy por huella/API, pruebas 8/8, npm test y CI push 50258516616 verdes; base `b4e3a48`, sin Web/pins/UI |
+| A2.2-b | IN_PROGRESS | Local → Dots | Inventario, preparación y selección SDK por proyecto/captura de build como contrato puro; base `da05915`, sin UI/Web/pins |
 | A2.4-a | DONE | Local → Dots | b4e3a48 integrado tras CI 50256677214 y 50256677222; contrato sin hardware |
 | A2.4-b-USB | IN_PROGRESS | Dots | f56937c: 12 pruebas aisladas; sigue transporte tipado con simulación, sin dispositivo |
 | A2.4-físico | PENDIENTE DE PRUEBA | Dots / Local coordinado | Dispositivo de prueba identificado, elección y autorización de depuración interactivas |

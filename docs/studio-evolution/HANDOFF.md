@@ -19,3 +19,5 @@ A2.1 ya integrado en 9d2806d: se mantuvo la historia de Local y el panel de Stud
 Local reclama A2.2-a (catálogo SDK puro y migración legacy) en [claims/A2.2-a.md](claims/A2.2-a.md), rama `work/local/A2.2-a-catalogo-sdk` sobre `b4e3a48` (integración con A2.1 y A2.4-a). No toca Web, pins, UI ni cambios funcionales de `servidor.js`/`sw.js`.
 
 A2.2-a entregado en `work/local/A2.2-a-catalogo-sdk` (`da05915`, base `b4e3a48`): catálogo puro de 17 fichas con descriptores normalizados, identificación por tamaño+SHA-256 sin mezclar proveedores, rutas canónicas y migración legacy; `pestana.js` conserva su comportamiento. `npm test` (20+10+13+8), `prueba-navegador.js` y CI push 50258516616 verdes; revisión adversarial ronda 2 **APROBAR** sin `CONFIRMADO`. Detalle en [checkpoint](checkpoints/2026-12-18-A2.2-a.md). Próxima acción: Dots revisa/acepta; Local sigue con A2.2-b (inventario/preparación y selección por proyecto) sin tocar Web ni pins.
+
+Local reclama A2.2-b (inventario, preparación y selección SDK por proyecto) en [claims/A2.2-b.md](claims/A2.2-b.md), rama `work/local/A2.2-b-inventario-sdk` sobre `da05915`. Contrato puro; sin UI, Web, pins ni cambios de shell.
