@@ -19,3 +19,5 @@ A2.2-a integrado en d5e9c93 (CI 50260387632 y 50260387634). Sin publicar Pages n
 A2.2-b: 9659d37 corrige coexistencia y canónica inválida. Revisión independiente 17/17 y prueba adicional. Candidato de dos padres 49fd73cc68ed53b806939eeb29671db0d35efb47 (npm test verde), espera CI; no conecta la persistencia. Local conserva A2.2-c y debe revalidar bytes de origen y condición del destino antes de reemplazar bajo lock.
 
 Tango paquete 0e1a258eca2ea4aaad52e2a86446ccb449c1468f: lock npm y avisos de licencia. Dos npm builds coinciden (módulo SHA256 9232f87225ba841344be2c5b4e97164367731b34a260cae52ef214a5acd0b4fc); 19 pruebas Node y carga estática en Chromium sin solicitudes externas ni acceso USB/IndexedDB. El módulo incluye la sesión real de instalación y un adaptador estrecho, no el gestor WebUSB. La próxima conexión es independiente y primero se prueba con dobles inertes. Sin hardware ni cambio a producción.
+
+A2.2-b promovido a integración tras los dos workflows exactos de push 50264777530 y 50264777497; ref remoto verificado. A2.2-c sigue en Local.
