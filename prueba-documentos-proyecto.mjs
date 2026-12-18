@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   crearAlmacenDocumentos, ESTADOS_AUTOGUARDADO,
+  MAX_INTENTOS_VACIADO_POR_DOCUMENTO,
   nombreCanalProyecto, nombreBloqueoProyecto, nombreBloqueoDocumento,
 } from "./documentos-proyecto.mjs";
 import { fusionar } from "./fusion.js";
@@ -997,6 +998,98 @@ test("vaciar informa todos los conflictos pendientes y no los deja fuera", async
   const exportado = store.exportar();
   assert.equal(exportado.ok, false);
   assert.deepEqual(exportado.rutas, [a, b]);
+});
+
+test("vaciar informa conflictos pendientes aunque otro guardado termine en error", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const a = "/proyecto/A.java";
+  const b = "/proyecto/B.java";
+  const base = "uno\ndos\ntres\n";
+  remoto.setArchivo(a, "r1", base);
+  remoto.setArchivo(b, "r1", base);
+  store.abrir({ ruta: a, texto: base, revision: "r1" });
+  store.abrir({ ruta: b, texto: base, revision: "r1" });
+  store.cambiarTexto(a, "uno\nMIO-A\ntres\n");
+  store.cambiarTexto(b, "uno\nMIO-B\ntres\n");
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeEscribir(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  remoto.setErrorEscritura("cuota");
+  const vaciado = store.vaciarAutoguardado();
+  // Mientras A espera en la escritura, B entra en conflicto.
+  remoto.setArchivo(b, "r9", "uno\nSUYO\ntres\n");
+  const recibido = store.recibirRemoto({
+    ruta: b, revision: "r9", texto: "uno\nSUYO\ntres\n",
+  });
+  assert.equal(recibido.conflicto, true);
+  soltar();
+  const resultados = await vaciado;
+  const errorA = resultados.find((r) => r.ruta === a);
+  assert.equal(errorA?.ok, false);
+  assert.equal(errorA?.estado, "error");
+  assert.match(errorA?.motivo || "", /cuota/);
+  const conflictoB = resultados.find((r) => r.ruta === b);
+  assert.equal(conflictoB?.ok, false);
+  assert.equal(conflictoB?.estado, "conflicto");
+  assert.equal(resultados.filter((r) => r.ruta === a).length, 1,
+    "el error de A no se duplica como pendiente");
+  assert.equal(resultados.filter((r) => r.ruta === b).length, 1);
+  assert.equal(remoto.escrituras.length, 1, "no sigue escribiendo tras el error");
+  assert.equal(remoto.archivos.get(b).texto, "uno\nSUYO\ntres\n");
+  assert.equal(store.exportar().estado, "conflicto");
+});
+
+test("vaciar acota escrituras bajo edición continua y no monopoliza otros documentos", async () => {
+  let secuencia = 0;
+  const { store, remoto, timers } = crearEntorno({
+    generarRevision: () => "g" + (++secuencia),
+  });
+  const a = "/proyecto/A.java";
+  const b = "/proyecto/B.java";
+  remoto.setArchivo(a, "r1", "a0");
+  remoto.setArchivo(b, "r1", "b0");
+  store.abrir({ ruta: a, texto: "a0", revision: "r1" });
+  store.abrir({ ruta: b, texto: "b0", revision: "r1" });
+  store.cambiarTexto(a, "a1");
+  store.cambiarTexto(b, "b1");
+  let ediciones = 0;
+  remoto.setAntesDeEscribir((ruta) => {
+    if (ruta === a) {
+      ediciones += 1;
+      store.cambiarTexto(a, "a-edit-" + ediciones);
+    }
+  });
+  const resultados = await store.vaciarAutoguardado();
+  assert.equal(remoto.escrituras.filter((e) => e.ruta === a).length,
+    MAX_INTENTOS_VACIADO_POR_DOCUMENTO, "A se escribe como máximo la cota");
+  assert.equal(remoto.escrituras.filter((e) => e.ruta === b).length, 1,
+    "B se guarda aunque A siga recibiendo ediciones");
+  assert.equal(remoto.archivos.get(b).texto, "b1");
+  assert.equal(store.estado(b).sucio, false);
+  assert.equal(store.estado(a).sucio, true);
+  const pendienteA = resultados.find((r) => r.estado === "pendiente" && r.ruta === a);
+  assert.equal(pendienteA?.ok, false);
+  assert.match(pendienteA?.motivo || "", /pendientes/);
+  assert.equal(resultados.some((r) => r.ok && r.ruta === b && r.texto === "b1"), true);
+  assert.equal(resultados.filter((r) => r.ruta === a && r.estado === "pendiente").length, 1);
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, false);
+  assert.equal(exportado.estado, "sucio");
+  assert.equal(timers.pendientes(), 0);
+
+  // La cota es por llamada: sin más ediciones, un segundo vaciado termina el pendiente.
+  remoto.setAntesDeEscribir(null);
+  const restos = await store.vaciarAutoguardado();
+  assert.equal(restos.length, 1);
+  assert.equal(restos[0].ok, true);
+  assert.equal(restos[0].ruta, a);
+  assert.equal(store.estado(a).sucio, false);
+  assert.equal(remoto.archivos.get(a).texto, "a-edit-2");
+  assert.equal(store.exportar().ok, true);
 });
 
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
