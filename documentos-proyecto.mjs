@@ -7,7 +7,9 @@
 // `escribir`, y los temporizadores por `programar`/`cancelar`. Usa la fusión de tres vías de
 // `fusion.js` y el historial de `historial.js`. El llamador debe serializar la escritura bajo el
 // bloqueo namespaced del documento; este contrato nunca escribe si la revisión remota cambió de
-// forma conflictiva.
+// forma conflictiva. Los conflictos quedan marcados por documento: guardar otro documento no los
+// limpia ni desbloquea `exportar()`; solo se cierran con `resolverConflicto(ruta, textoFinal)` o
+// `descartarConflicto(ruta)` (o con un guardado exitoso posterior del propio documento).
 import { Historial } from "./historial.js";
 import { fusionar } from "./fusion.js";
 
@@ -179,6 +181,33 @@ export function crearAlmacenDocumentos(entrada = {}) {
     return estadoAuto;
   }
 
+  function remotoDeConflicto(remoto) {
+    if (!remoto || typeof remoto !== "object" || Array.isArray(remoto)) return null;
+    try {
+      return Object.freeze({
+        revision: normalizarRevision(remoto.revision),
+        texto: normalizarTexto(remoto.texto),
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  function marcarConflicto(doc, info) {
+    doc.conflicto = Object.freeze({
+      motivo: info.motivo || "conflicto pendiente",
+      conflictos: Object.freeze([...(info.conflictos || [])]),
+      base: info.base === undefined ? doc.guardado : info.base,
+      local: info.local === undefined ? doc.texto : info.local,
+      remoto: info.remoto || null,
+    });
+    return doc.conflicto;
+  }
+
+  function rutasEnConflicto() {
+    return [...docs.values()].filter((d) => !!d.conflicto).map((d) => d.ruta).sort();
+  }
+
   function programarAutoguardado(ruta) {
     cancelarTemporizador(ruta);
     ponerEstado("pendiente", ruta);
@@ -232,6 +261,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
       guardando: null,
       guardandoTexto: null,
       cerrado: false,
+      conflicto: null,
     };
     docs.set(r, doc);
     pestanas = [...pestanas, r];
@@ -245,6 +275,9 @@ export function crearAlmacenDocumentos(entrada = {}) {
     if (!doc) return Object.freeze({ ok: false, motivo: "no abierto", ruta: r });
     if (doc.guardando && forzar !== true) {
       return Object.freeze({ ok: false, motivo: "guardado en curso", ruta: r });
+    }
+    if (doc.conflicto && forzar !== true) {
+      return Object.freeze({ ok: false, motivo: "conflicto pendiente", ruta: r });
     }
     if (doc.texto !== doc.guardado && forzar !== true) {
       return Object.freeze({ ok: false, motivo: "cambios sin guardar", ruta: r });
@@ -355,6 +388,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const conflictoDuranteGuardado = (motivo) => {
       if (vivo()) {
         cancelarTemporizador(r);
+        if (!doc.conflicto) marcarConflicto(doc, { motivo });
         ponerEstado("conflicto", r, motivo);
       }
       return Object.freeze({ ok: false, estado: "conflicto", motivo });
@@ -395,6 +429,12 @@ export function crearAlmacenDocumentos(entrada = {}) {
             if (fusion.estado === "conflicto") {
               if (vivo()) {
                 cancelarTemporizador(r);
+                marcarConflicto(doc, {
+                  motivo: "conflicto con el remoto",
+                  conflictos: fusion.conflictos || [],
+                  base: guardadoAlIniciar, local: textoAlIniciar,
+                  remoto: Object.freeze({ revision: remoto.revision, texto: remoto.texto }),
+                });
                 ponerEstado("conflicto", r, "conflicto con el remoto");
               }
               return Object.freeze({
@@ -433,6 +473,10 @@ export function crearAlmacenDocumentos(entrada = {}) {
           if (resultado && resultado.conflicto) {
             if (vivo()) {
               cancelarTemporizador(r);
+              marcarConflicto(doc, {
+                motivo, base: guardadoAlIniciar, local: textoAlIniciar,
+                remoto: remotoDeConflicto(resultado.remoto), conflictos: [],
+              });
               ponerEstado("conflicto", r, motivo);
             }
             return Object.freeze({ ok: false, estado: "conflicto", motivo,
@@ -454,6 +498,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
         }
         doc.guardado = candidato;
         doc.revision = nuevaRevision;
+        doc.conflicto = null;
         if (doc.texto === doc.guardado) {
           cancelarTemporizador(r);
           ponerEstado("guardado", r);
@@ -522,11 +567,25 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const texto = normalizarTexto(entrada.texto);
     const doc = docs.get(r);
     if (!doc) return Object.freeze({ aplicado: false, motivo: "no abierto", ruta: r });
+    if (doc.conflicto) {
+      marcarConflicto(doc, {
+        motivo: doc.conflicto.motivo, conflictos: doc.conflicto.conflictos,
+        base: doc.conflicto.base, local: doc.conflicto.local,
+        remoto: Object.freeze({ revision, texto }),
+      });
+      return Object.freeze({
+        aplicado: false, conflicto: true, motivo: "conflicto pendiente de resolver", ruta: r,
+      });
+    }
     if (revision === doc.revision) {
       if (texto === doc.guardado) {
         return Object.freeze({ aplicado: false, motivo: "sin cambios", ruta: r });
       }
       cancelarTemporizador(r);
+      marcarConflicto(doc, {
+        motivo: "misma revisión con contenido distinto",
+        remoto: Object.freeze({ revision, texto }), conflictos: [],
+      });
       ponerEstado("conflicto", r, "misma revisión con contenido distinto");
       return Object.freeze({
         aplicado: false, conflicto: true, motivo: "misma revisión con contenido distinto", ruta: r,
@@ -551,6 +610,10 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const fusion = fusionar(doc.guardado, doc.texto, texto);
     if (fusion.estado === "conflicto") {
       cancelarTemporizador(r);
+      marcarConflicto(doc, {
+        motivo: "conflicto con el remoto", conflictos: fusion.conflictos || [],
+        remoto: Object.freeze({ revision, texto }),
+      });
       ponerEstado("conflicto", r, "conflicto con el remoto");
       return Object.freeze({
         aplicado: false, conflicto: true, ruta: r, motivo: "conflicto con el remoto",
@@ -576,6 +639,71 @@ export function crearAlmacenDocumentos(entrada = {}) {
     return Object.freeze({
       aplicado: true, fusion: true, ruta: r, texto: doc.texto,
       revision: doc.revision, sucio: doc.texto !== doc.guardado,
+    });
+  }
+
+  function descartarConflicto(ruta) {
+    const doc = exigirDoc(ruta);
+    if (!doc.conflicto) {
+      return Object.freeze({ ok: false, motivo: "sin conflicto", ruta: doc.ruta });
+    }
+    const remoto = doc.conflicto.remoto;
+    if (!remoto) {
+      return Object.freeze({
+        ok: false, motivo: "no hay texto remoto conocido para descartar", ruta: doc.ruta,
+      });
+    }
+    const revision = normalizarRevision(remoto.revision);
+    const texto = normalizarTexto(remoto.texto);
+    if (texto !== doc.texto) {
+      Historial.agregar(doc.historial, texto, {
+        autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+      });
+    }
+    doc.texto = texto;
+    doc.guardado = texto;
+    doc.revision = revision;
+    doc.conflicto = null;
+    doc.seleccion = ajustarSeleccion(doc.seleccion, texto);
+    cancelarTemporizador(doc.ruta);
+    if (estadoAuto.ruta === doc.ruta) ponerEstado("inactivo", null);
+    return Object.freeze({
+      ok: true, estado: "descartado", ruta: doc.ruta, revision, texto,
+    });
+  }
+
+  function resolverConflicto(ruta, textoFinal) {
+    const doc = exigirDoc(ruta);
+    if (!doc.conflicto) {
+      return Object.freeze({ ok: false, motivo: "sin conflicto", ruta: doc.ruta });
+    }
+    const texto = normalizarTexto(textoFinal);
+    const remoto = doc.conflicto.remoto;
+    if (remoto) {
+      const revision = normalizarRevision(remoto.revision);
+      doc.guardado = normalizarTexto(remoto.texto);
+      doc.revision = revision;
+    }
+    if (texto !== doc.texto) {
+      Historial.agregar(doc.historial, texto, {
+        autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+      });
+      doc.texto = texto;
+    }
+    doc.seleccion = ajustarSeleccion(doc.seleccion, texto);
+    doc.conflicto = null;
+    if (doc.texto === doc.guardado) {
+      cancelarTemporizador(doc.ruta);
+      if (estadoAuto.ruta === doc.ruta) ponerEstado("inactivo", null);
+      return Object.freeze({
+        ok: true, estado: "limpio", ruta: doc.ruta, texto: doc.texto,
+        revision: doc.revision, sucio: false,
+      });
+    }
+    programarAutoguardado(doc.ruta);
+    return Object.freeze({
+      ok: true, estado: "pendiente", ruta: doc.ruta, texto: doc.texto,
+      revision: doc.revision, sucio: true,
     });
   }
 
@@ -609,10 +737,13 @@ export function crearAlmacenDocumentos(entrada = {}) {
         motivo: "hay un guardado en curso",
       });
     }
-    if (estadoAuto.estado === "conflicto") {
+    const enConflicto = rutasEnConflicto();
+    if (enConflicto.length) {
+      const principal = enConflicto[0];
       return Object.freeze({
-        ok: false, estado: "conflicto", ruta: estadoAuto.ruta,
-        motivo: estadoAuto.motivo || "hay un conflicto pendiente",
+        ok: false, estado: "conflicto", ruta: principal,
+        rutas: Object.freeze(enConflicto),
+        motivo: docs.get(principal).conflicto.motivo || "hay un conflicto pendiente",
       });
     }
     const sucios = rutas.filter((r) => {
@@ -642,7 +773,34 @@ export function crearAlmacenDocumentos(entrada = {}) {
     });
   }
 
-  function estadoAutoguardado() {
+  function estadoAutoguardado(ruta) {
+    if (ruta !== undefined) {
+      const r = normalizarRuta(ruta);
+      const doc = docs.get(r);
+      if (!doc) return Object.freeze({ estado: "inactivo", ruta: r, motivo: "" });
+      if (doc.conflicto) {
+        return Object.freeze({ estado: "conflicto", ruta: r, motivo: doc.conflicto.motivo });
+      }
+      if (doc.guardando) return Object.freeze({ estado: "guardando", ruta: r, motivo: "" });
+      if (doc.texto !== doc.guardado) {
+        return Object.freeze({ estado: "pendiente", ruta: r, motivo: "" });
+      }
+      if (estadoAuto.ruta === r && ["error", "guardado", "conflicto"].includes(estadoAuto.estado)) {
+        if (estadoAuto.estado === "conflicto") {
+          return Object.freeze({ estado: "inactivo", ruta: r, motivo: "" });
+        }
+        return estadoAuto;
+      }
+      return Object.freeze({ estado: "inactivo", ruta: r, motivo: "" });
+    }
+    const enConflicto = rutasEnConflicto();
+    if (enConflicto.length) {
+      const principal = enConflicto[0];
+      return Object.freeze({
+        estado: "conflicto", ruta: principal,
+        motivo: docs.get(principal).conflicto.motivo || "conflicto pendiente",
+      });
+    }
     return estadoAuto;
   }
 
@@ -662,6 +820,8 @@ export function crearAlmacenDocumentos(entrada = {}) {
     rehacer,
     guardar,
     recibirRemoto,
+    descartarConflicto,
+    resolverConflicto,
     vaciarAutoguardado,
     exportar,
     estadoAutoguardado,

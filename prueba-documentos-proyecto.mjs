@@ -679,6 +679,117 @@ test("la cadena de guardado y exportación no ocultan un conflicto previo", asyn
   assert.equal(remoto.archivos.get(ruta).texto, suyo);
 });
 
+test("conflictos se conservan por documento y descarte explícito reabre export", async () => {
+  let secuencia = 0;
+  const { store, remoto } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const a = "/proyecto/A.java";
+  const b = "/proyecto/B.java";
+  const base = "uno\ndos\ntres\n";
+  const local = "uno\nMIO\ntres\n";
+  const suyo = "uno\nSUYO\ntres\n";
+  remoto.setArchivo(a, "r1", base);
+  store.abrir({ ruta: a, texto: base, revision: "r1" });
+  store.cambiarTexto(a, local);
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeLeer(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const p1 = store.guardar(a);
+  remoto.setArchivo(a, "r2", suyo);
+  store.cambiarTexto(a, base);
+  const p2 = store.guardar(a);
+  soltar();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.estado, "conflicto");
+  assert.equal(r2.estado, "conflicto");
+  assert.equal(store.exportar().ok, false);
+  assert.equal(store.cerrar(a).motivo, "conflicto pendiente");
+
+  // Guardar B no limpia el conflicto de A ni permite exportar.
+  remoto.setArchivo(b, "r1", "b");
+  store.abrir({ ruta: b, texto: "b", revision: "r1" });
+  store.cambiarTexto(b, "b2");
+  const guardadoB = await store.guardar(b);
+  assert.equal(guardadoB.ok, true);
+  assert.equal(store.estadoAutoguardado().estado, "conflicto");
+  assert.equal(store.estadoAutoguardado().ruta, a);
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, false);
+  assert.equal(exportado.estado, "conflicto");
+  assert.equal(exportado.ruta, a);
+  assert.deepEqual(exportado.rutas, [a]);
+
+  // Un reintento sin cambios de A no oculta el conflicto.
+  const reintento = await store.guardar(a);
+  assert.equal(reintento.ok, true);
+  assert.equal(reintento.estado, "sin-cambios");
+  assert.equal(store.exportar().estado, "conflicto");
+  assert.equal(store.estadoAutoguardado().estado, "conflicto");
+
+  const descartado = store.descartarConflicto(a);
+  assert.equal(descartado.ok, true);
+  assert.equal(descartado.estado, "descartado");
+  assert.equal(descartado.revision, "r2");
+  assert.equal(store.estado(a).texto, suyo);
+  assert.equal(store.estado(a).guardado, suyo);
+  assert.equal(store.estado(a).sucio, false);
+  const final = store.exportar();
+  assert.equal(final.ok, true);
+  assert.equal(final.documentos.find((d) => d.ruta === a).texto, suyo);
+  assert.equal(final.documentos.find((d) => d.ruta === b).texto, "b2");
+  assert.equal(store.descartarConflicto(a).ok, false);
+});
+
+test("resolverConflicto explícito con texto final reabre export tras guardar", async () => {
+  let secuencia = 0;
+  const { store, remoto, timers } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const ruta = "/proyecto/A.java";
+  const base = "uno\ndos\ntres\n";
+  const suyo = "uno\nSUYO\ntres\n";
+  const finalTexto = "uno\nMIO y SUYO\ntres\n";
+  remoto.setArchivo(ruta, "r1", base);
+  store.abrir({ ruta, texto: base, revision: "r1" });
+  store.cambiarTexto(ruta, "uno\nMIO\ntres\n");
+  remoto.setArchivo(ruta, "r2", suyo);
+  const conflicto = await store.guardar(ruta);
+  assert.equal(conflicto.estado, "conflicto");
+  assert.equal(store.exportar().estado, "conflicto");
+  const resuelto = store.resolverConflicto(ruta, finalTexto);
+  assert.equal(resuelto.ok, true);
+  assert.equal(resuelto.estado, "pendiente");
+  assert.equal(resuelto.sucio, true);
+  assert.equal(store.estado(ruta).texto, finalTexto);
+  assert.equal(store.estado(ruta).guardado, suyo);
+  assert.equal(store.estado(ruta).revision, "r2");
+  assert.equal(timers.pendientes(), 1);
+  assert.equal(store.exportar().estado, "sucio");
+  await timers.avanzar();
+  assert.equal(remoto.archivos.get(ruta).texto, finalTexto);
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, true);
+  assert.equal(exportado.documentos[0].texto, finalTexto);
+  assert.equal(store.estado(ruta).sucio, false);
+
+  // Resolver eligiendo el texto remoto deja limpio y exportable de inmediato.
+  store.cambiarTexto(ruta, "cambio local\n");
+  remoto.setArchivo(ruta, "r2", "uno\nSUYO\ntres\n");
+  // La revisión local ya no es r2: forzamos otro conflicto con revisión distinta.
+  const estadoActual = store.estado(ruta).revision;
+  assert.notEqual(estadoActual, "r2");
+  remoto.setArchivo(ruta, "r9", "remoto definitivo\n");
+  const choque = await store.guardar(ruta);
+  assert.equal(choque.estado, "conflicto");
+  const alRemoto = store.resolverConflicto(ruta, "remoto definitivo\n");
+  assert.equal(alRemoto.ok, true);
+  assert.equal(alRemoto.estado, "limpio");
+  assert.equal(alRemoto.sucio, false);
+  assert.equal(store.estado(ruta).revision, "r9");
+  assert.equal(store.exportar().ok, true);
+  assert.equal(store.resolverConflicto(ruta, "otra").ok, false);
+});
+
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
   const { store } = crearEntorno({ proyectoId: "proyecto:A" });
   assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);

@@ -6,7 +6,7 @@
   "description": "Crea, edita, compila y firma apps Android en el navegador, sin Gradle y sin backend.",
   "scripts": {
     "start": "node servidor.js",
-    "test": "node prueba.js && node --test prueba-servicio-build.mjs && node --test prueba-guardado-compilacion.mjs && node --test prueba-destinos-ejecucion.mjs && node --test prueba-catalogo-sdk.mjs && node --test prueba-inventario-sdk.mjs && node --test prueba-captura-sdk-build.mjs && node --test prueba-almacen-proyectos.mjs && node --test prueba-seleccion-sdk-pestana.mjs && node --test prueba-gestor-sdk.mjs && node --test prueba-migracion-sdk-opfs.mjs && node --test prueba-documentos-proyecto.mjs",
+    "test": "node prueba.js && node --test prueba-servicio-build.mjs && node --test prueba-guardado-compilacion.mjs && node --test prueba-destinos-ejecucion.mjs && node --test prueba-catalogo-sdk.mjs && node --test prueba-inventario-sdk.mjs && node --test prueba-captura-sdk-build.mjs && node --test prueba-almacen-proyectos.mjs && node --test prueba-seleccion-sdk-pestana.mjs && node --test prueba-gestor-sdk.mjs && node --test prueba-migracion-sdk-opfs.mjs && node --test prueba-migracion-proyectos.mjs && node --test prueba-documentos-proyecto.mjs",
     "test:navegador": "node prueba-navegador.js",
     "test:crear": "node prueba-crear.js",
     "test:pestana": "node prueba-pestana.js",
