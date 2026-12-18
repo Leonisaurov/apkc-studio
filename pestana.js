@@ -5078,7 +5078,7 @@ export {
   firmar, asegurarDebugKeystore, compilarCon, firmaPorDefectoDe, firmaDeHotswap,
   actualizarFirmaAutomatica, nuevoFichero,
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
-  seleccionSdkParaCompilar,
+  seleccionSdkParaCompilar, fijarPlataformaVerificada,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
   conBloqueo, publicar, recibirRemoto, decirEstadoClave,
   actualizarEstadoClave, abrirDialogoClave, generarClaveRelease, redactarArgv,

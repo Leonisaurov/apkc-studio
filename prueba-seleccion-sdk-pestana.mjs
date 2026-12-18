@@ -11,8 +11,8 @@ const manifiesto = (min, target, comentario = "") =>
 function montarEntorno() {
   const descriptor = CATALOGO_SDK.porId("google-34");
   const shaBytes = Uint8Array.from(descriptor.sha256.match(/../g).map((h) => parseInt(h, 16)));
-  const elemDoc = { textContent: "" };
   const elems = new Map([
+    ["api-version", { value: "34" }],
     ["estado-jar", { textContent: "" }],
     ["detalle-sdk", { classList: { toggle() {} } }],
     ["sdk-badge", { hidden: true, textContent: "" }],
@@ -69,8 +69,8 @@ function montarEntorno() {
   h.cancelar = async () => true;
   h.arbol = async () => ({ nodos: [] });
   return {
-    descriptor, h, archivos, escrituras, elemDoc,
-    p34: PLATAFORMAS_SDK["34"],
+    descriptor, h, archivos, escrituras, p34: PLATAFORMAS_SDK["34"],
+    apiVersion: elems.get("api-version"),
     setManifiesto: (texto) => { manifiestoActual = texto; },
     setJarPresente: (v) => { jarPresente = v; },
     restaurar() {
@@ -148,6 +148,26 @@ test("decirEstadoJar persiste la selección con reintento, rearmado, comentarios
     const conComentario = JSON.parse(guardadas[2].texto)["/proyecto"];
     assert.equal(conComentario.minSdk, 23);
     assert.equal(conComentario.targetSdk, 33);
+
+    // Cambiar de plataforma invalida la marca en memoria hasta volver a verificar el JAR.
+    env.apiVersion.value = "27";
+    pestana.fijarPlataformaVerificada();
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null);
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null,
+      "volver a la plataforma no recupera una marca sin verificar el JAR");
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "google-34");
+
+    // Un archivo de selecciones corrupto no se pisa; la selección sigue en memoria para el build.
+    env.archivos.set("/sdk/seleccion-sdk.json", "{corrupto");
+    env.setManifiesto(manifiesto(22, 34));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(env.archivos.get("/sdk/seleccion-sdk.json"), "{corrupto");
+    const enMemoria = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(enMemoria.minSdk, 22);
+    assert.equal(enMemoria.targetSdk, 34);
 
     env.setJarPresente(false);
     assert.equal(await pestana.decirEstadoJar(), false);
