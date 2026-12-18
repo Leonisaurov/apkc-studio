@@ -129,8 +129,8 @@ function crearFsFalso() {
       borrarMapa(memoria, prefijo);
       return { tipo: "limpiado", nodos, borradoDelDisco: true, existia };
     },
-    renombrar: async (de, a) => {
-      eventos.push(["renombrar", de, a]);
+    renombrarAtomico: async (de, a) => {
+      eventos.push(["renombrarAtomico", de, a]);
       if (fallarRenombrar) {
         const error = fallarRenombrar(de, a);
         if (error) return { tipo: "error", error };
@@ -409,7 +409,7 @@ test("migrarProyectoLegacy revierte cuota, verificación alterada y fallo de rol
     "un destino parcial no se sobrescribe automáticamente");
 });
 
-test("migrarProyectoLegacy valida entradas, manifiesto y refresco desde disco", async () => {
+test("migrarProyectoLegacy valida entradas, manifiesto, refresco y nodos duplicados", async () => {
   const fs = crearFsFalso();
   const almacen = crearAlmacenProyectos({ ahora: () => T0 });
   const identidad = crearIdentidadProyecto({
@@ -450,6 +450,22 @@ test("migrarProyectoLegacy valida entradas, manifiesto y refresco desde disco", 
   await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
     (e) => e.codigo === "CONFLICTO_DESTINO");
   assert.equal(dec(fs.leerDisco(ROOT_A + "/ajeno.txt")), "en disco");
+
+  // Un nodo de fichero duplicado en el árbol se detecta (el booleano `dir:false` no basta).
+  const fsDup = crearFsFalso();
+  const almacenDup = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fsDup);
+  const arbolOriginal = fsDup.arbol;
+  fsDup.arbol = async () => {
+    const arbol = await arbolOriginal();
+    const fichero = arbol.nodos.find((n) => n.ruta.endsWith("/src/Main.java"));
+    return { nodos: [...arbol.nodos, { ...fichero }] };
+  };
+  fsDup.eventos.length = 0;
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fsDup, almacenDup, identidad)),
+    (e) => e.codigo === "LEGACY_AUSENTE" && /nodo duplicado/.test(e.message));
+  assert.equal(fsDup.eventos.some((e) => e[0] === "escribir"), false);
+  assert.equal(almacenDup.listar().length, 0);
 });
 
 test("retirarProyectoLegacy exige autorización, titularidad y bytes idénticos", async () => {
@@ -505,7 +521,7 @@ test("retirarProyectoLegacy exige autorización, titularidad y bytes idénticos"
   assert.equal(fs.existeDisco(tumba), false);
   assert.equal(fs.existeDisco(ROOT_A + "/AndroidManifest.xml"), true,
     "el destino verificado permanece");
-  assert.equal(aminora(fs.eventos, "renombrar", "/proyecto") >= 0, true);
+  assert.equal(aminora(fs.eventos, "renombrarAtomico", "/proyecto") >= 0, true);
   assert.equal(fs.eventos.some((e) => e[0] === "limpiar" && e[1] === tumba), true);
   assert.equal(fs.eventos.some((e) => e[0] === "limpiar" && e[1] === "/proyecto"), false,
     "el retiro aparta y borra la tumba, no borra /proyecto directamente");
@@ -580,6 +596,30 @@ test("retirarProyectoLegacy restaura si limpiar la tumba lanza", async () => {
 function aminora(eventos, tipo, ruta) {
   return eventos.findIndex((e) => e[0] === tipo && e[1] === ruta);
 }
+
+test("retirarProyectoLegacy exige renombrarAtomico y no usa el renombrar genérico", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id: ID_A, package: "com.ejemplo.a", nombre: "A",
+  }, { ahora: () => T0 });
+  await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad));
+  let llamadasGenerico = 0;
+  const soloGenerico = {
+    ...fs,
+    renombrarAtomico: undefined,
+    renombrar: async () => { llamadasGenerico += 1; return { tipo: "renombrado" }; },
+  };
+  fs.eventos.length = 0;
+  await assert.rejects(retirarProyectoLegacy({
+    almacen, fs: soloGenerico, identidad, autorizar: true,
+  }), /fs\.renombrarAtomico debe ser una función/);
+  assert.equal(llamadasGenerico, 0, "no cae al renombrar genérico no atómico");
+  assert.equal(fs.eventos.length, 0, "no toca el FS antes de exigir la capacidad atómica");
+  assert.equal(fs.existeDisco("/proyecto/AndroidManifest.xml"), true);
+  assert.equal(fs.leerDisco(ROOT_A + "/AndroidManifest.xml") !== null, true);
+});
 
 test("la migración conserva bytes binarios, coincide con ZIP STORE y rechaza CRC corrupto", async () => {
   const entradas = [

@@ -5,9 +5,13 @@
 //
 // Garantías:
 // - `/proyecto` no se modifica ni se borra durante la migración; solo `retirarProyectoLegacy`
-//   puede borrarlo con autorización explícita. La retirada aparta `/proyecto` con un renombrado
-//   atómico, verifica la copia apartada byte a byte contra el destino y la restaura si cambió
-//   durante el proceso; solo borra la copia cuando coincide.
+//   puede borrarlo con autorización explícita. La retirada requiere del adaptador una operación
+//   `renombrarAtomico(de, a)` real (rename atómico en el mismo almacenamiento, exclusivo sin
+//   sobrescritura, que mueve el subárbol completo o deja el origen intacto). NO debe conectarse
+//   al `renombrar` genérico de `fs-fragmento.js`, que copia/escribe y después borra y no es
+//   atómico ni seguro ante carreras. La retirada aparta `/proyecto` con esa operación, verifica
+//   la copia apartada byte a byte contra el destino y la restaura si cambió durante el proceso;
+//   solo borra la copia cuando coincide.
 // - Toda lectura de árbol o bytes se hace después de `refrescar` la ruta, para no confiar en la
 //   copia en memoria del worker; la verificación posterior a escribir se relee desde disco.
 // - Un destino existente con contenido distinto, una raíz solapada o un id ya registrado con otra
@@ -54,9 +58,11 @@ function comprobarAlmacen(almacen) {
   }
 }
 
-function comprobarFs(fs) {
+function comprobarFs(fs, { requiereAtomico = false } = {}) {
   if (!fs || typeof fs !== "object") throw new TypeError("fs debe ser un adaptador de FS.");
-  for (const metodo of ["refrescar", "arbol", "leer", "escribir", "limpiar", "renombrar"]) {
+  const metodos = ["refrescar", "arbol", "leer", "escribir", "limpiar"];
+  if (requiereAtomico) metodos.push("renombrarAtomico");
+  for (const metodo of metodos) {
     if (typeof fs[metodo] !== "function") {
       throw new TypeError("fs." + metodo + " debe ser una función.");
     }
@@ -152,7 +158,7 @@ async function tomarSnapshot(fs, prefijo, contexto) {
     if (typeof nodo.dir !== "boolean") {
       throw new Error(contexto + ": el nodo " + nodo.ruta + " no declara si es directorio.");
     }
-    const previo = vistos.get(rel);
+    const previo = vistos.has(rel);
     if (previo) throw new Error(contexto + ": nodo duplicado en el árbol: " + rel);
     vistos.set(rel, nodo.dir);
   }
@@ -472,7 +478,7 @@ export async function migrarProyectoLegacy(entrada) {
 
 async function restaurarTumba(fs, tumba) {
   try {
-    const r = await fs.renombrar(tumba, ORIGEN_LEGACY_PROYECTO);
+    const r = await fs.renombrarAtomico(tumba, ORIGEN_LEGACY_PROYECTO);
     if (!r || r.tipo !== "renombrado") return false;
     await refrescarDesdeDisco(fs, ORIGEN_LEGACY_PROYECTO,
       "No se pudo refrescar /proyecto tras restaurarlo");
@@ -495,7 +501,7 @@ export async function retirarProyectoLegacy(entrada) {
       });
   }
   comprobarAlmacen(almacen);
-  comprobarFs(fs);
+  comprobarFs(fs, { requiereAtomico: true });
   const identidadValida = validarIdentidadProyecto(identidad);
   const canonica = RAIZ_PROYECTOS + "/" + identidadValida.id;
   if (identidadValida.root !== canonica) {
@@ -540,12 +546,13 @@ export async function retirarProyectoLegacy(entrada) {
       });
   }
 
-  // Apartar /proyecto con un rename atómico y verificar la copia apartada contra el destino:
-  // si otra pestaña cambió /proyecto entre la comparación y el retiro, la tumba no coincide y
-  // se restaura sin borrar nada.
+  // Apartar /proyecto con el rename atómico inyectado y verificar la copia apartada contra el
+  // destino: si otra pestaña cambió /proyecto entre la comparación y el retiro, la tumba no
+  // coincide y se restaura sin borrar nada. No se usa el `renombrar` genérico de fs-fragmento.js
+  // porque copia/escribe y después borra, sin atomicidad ni protección de sobrescritura.
   const tumba = ORIGEN_LEGACY_PROYECTO + ".retirando." + identidadValida.id;
   let renombrado;
-  try { renombrado = await fs.renombrar(ORIGEN_LEGACY_PROYECTO, tumba); }
+  try { renombrado = await fs.renombrarAtomico(ORIGEN_LEGACY_PROYECTO, tumba); }
   catch (e) {
     throw errorMigracion("RETIRO_FALLIDO",
       "No se pudo apartar /proyecto para retirarlo: " + String((e && e.message) || e), {
