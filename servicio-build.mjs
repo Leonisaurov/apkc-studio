@@ -379,6 +379,42 @@ export function resultadoTerminadoOk(resultado) {
   return !!resultado && resultado.tipo === "terminado" && resultado.codigo === 0;
 }
 
+const V2_OK = /v2 \(APK Signature Scheme v2\): ok/;
+const V4_OK = /v4 \(APK Signature Scheme v4\): ok/;
+
+export function veredictoVerificacionValido(resultado, { esperaIdsig = false } = {}) {
+  if (!resultadoTerminadoOk(resultado)) return false;
+  const consola = String(resultado.consola || "");
+  if (!V2_OK.test(consola)) return false;
+  if (esperaIdsig && !V4_OK.test(consola)) return false;
+  return true;
+}
+
+// Ejecuta una acción sobre build/app.apk solo si la ruta contiene la misma huella verificada
+// del build dueño. Todo ocurre bajo el candado del consumidor; si otro build la reemplazó,
+// se omite únicamente esa acción (preview/swap) y nunca se procesa el artefacto ajeno.
+export async function ejecutarAccionSobreArtefacto({
+  shaEsperado, conBloqueo, leerActual, huella, accion, alOmitir,
+} = {}) {
+  if (!shaEsperado || typeof conBloqueo !== "function" || typeof leerActual !== "function" ||
+      typeof huella !== "function" || typeof accion !== "function") return null;
+  return conBloqueo(async () => {
+    let bytes = null;
+    try { bytes = await leerActual(); } catch { bytes = null; }
+    if (!bytes || !bytes.length) {
+      if (typeof alOmitir === "function") alOmitir("ausente");
+      return null;
+    }
+    let actualSha = "";
+    try { actualSha = await huella(bytes); } catch { actualSha = ""; }
+    if (actualSha !== shaEsperado) {
+      if (typeof alOmitir === "function") alOmitir("cambiado");
+      return null;
+    }
+    return accion();
+  });
+}
+
 // Copia los bytes del build mientras el candado sigue tomado: digest, descarga y última APK
 // consumen esta instantánea aunque otra escritura reemplace `build/app.apk` después.
 export async function capturarArtefactoBuild({ ruta, leerBytes, leerIdsig } = {}) {
@@ -400,7 +436,7 @@ export async function capturarArtefactoBuild({ ruta, leerBytes, leerIdsig } = {}
 // Verifica la instantánea antes de tocar enlaces, ofrecer descarga o publicar. Si el
 // verificador no devuelve terminado con código 0, no se llama a los callbacks de publicación.
 export async function prepararPublicacionBuild(ejecucion,
-  { descargar, ofrecerDescarga, verificar, sellar } = {}) {
+  { descargar, ofrecerDescarga, verificar, sellar, esperaIdsig = false } = {}) {
   const estado = () => (ejecucion && typeof ejecucion.estado === "function" ? ejecucion.estado() : null);
   const cancelado = () => {
     const st = estado();
@@ -413,10 +449,14 @@ export async function prepararPublicacionBuild(ejecucion,
     if (ejecucion) ejecucion.avanzar("verificando");
     const verificacion = await verificar();
     if (!activo()) return { ok: false, motivo: motivoInactivo() };
-    if (!resultadoTerminadoOk(verificacion)) {
+    if (!veredictoVerificacionValido(verificacion, { esperaIdsig })) {
       const codigo = verificacion && Number.isInteger(verificacion.codigo) && verificacion.codigo !== 0
         ? verificacion.codigo : 1;
-      const motivo = "la verificación no terminó con código 0";
+      const motivo = !resultadoTerminadoOk(verificacion)
+        ? "la verificación no terminó con código 0"
+        : (esperaIdsig && !/v4 \(APK Signature Scheme v4\): ok/.test(String(verificacion.consola || ""))
+          ? "la verificación no confirmó la firma v4 del .idsig"
+          : "la verificación no confirmó la firma v2");
       if (ejecucion && ejecucion.puedeContinuar()) ejecucion.terminar({ codigo, error: motivo });
       return { ok: false, motivo, codigo };
     }
