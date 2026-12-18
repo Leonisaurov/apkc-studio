@@ -374,15 +374,65 @@ export function coincideArtefacto(artefacto, solicitud) {
   return pareceArtefactoValido(artefacto, s.id);
 }
 
-// Descarga, oferta de idsig y verificación interna tras un build correcto. Si cualquiera de
-// los pasos lanza, la ejecución queda en `fallido` (si seguía activa) y el error se relanza
-// igual que en el flujo original; no se traga el fallo ni se sella un artefacto posterior.
-export async function prepararPublicacionBuild(ejecucion, { descargar, ofrecerDescarga, verificar } = {}) {
+// Solo una orden terminada con código 0 puede seguir a publicación o sellado.
+export function resultadoTerminadoOk(resultado) {
+  return !!resultado && resultado.tipo === "terminado" && resultado.codigo === 0;
+}
+
+// Copia los bytes del build mientras el candado sigue tomado: digest, descarga y última APK
+// consumen esta instantánea aunque otra escritura reemplace `build/app.apk` después.
+export async function capturarArtefactoBuild({ ruta, leerBytes, leerIdsig } = {}) {
+  let apk = null, idsig = null;
+  try { apk = await leerBytes(ruta); } catch { apk = null; }
+  if (leerIdsig) {
+    try { idsig = await leerIdsig(ruta + ".idsig"); } catch { idsig = null; }
+  }
+  const copia = (bytes) => {
+    if (!bytes || !bytes.length) return null;
+    const vista = bytes instanceof Uint8Array ? bytes
+      : (ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : new Uint8Array(bytes));
+    return new Uint8Array(vista);
+  };
+  return Object.freeze({ ruta: String(ruta || ""), bytes: copia(apk), idsig: copia(idsig) });
+}
+
+// Verifica la instantánea antes de tocar enlaces, ofrecer descarga o publicar. Si el
+// verificador no devuelve terminado con código 0, no se llama a los callbacks de publicación.
+export async function prepararPublicacionBuild(ejecucion,
+  { descargar, ofrecerDescarga, verificar, sellar } = {}) {
+  const estado = () => (ejecucion && typeof ejecucion.estado === "function" ? ejecucion.estado() : null);
+  const cancelado = () => {
+    const st = estado();
+    return !!st && (st.cancelado === true || st.fase === "cancelado");
+  };
+  const activo = () => !ejecucion || ejecucion.puedeContinuar();
+  const motivoInactivo = () => (cancelado() ? "cancelado" : "no-activo");
+  if (!activo()) return { ok: false, motivo: motivoInactivo() };
   try {
+    if (ejecucion) ejecucion.avanzar("verificando");
+    const verificacion = await verificar();
+    if (!activo()) return { ok: false, motivo: motivoInactivo() };
+    if (!resultadoTerminadoOk(verificacion)) {
+      const codigo = verificacion && Number.isInteger(verificacion.codigo) && verificacion.codigo !== 0
+        ? verificacion.codigo : 1;
+      const motivo = "la verificación no terminó con código 0";
+      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.terminar({ codigo, error: motivo });
+      return { ok: false, motivo, codigo };
+    }
+    if (ejecucion) ejecucion.avanzar("publicando");
+    if (!activo()) return { ok: false, motivo: motivoInactivo() };
+    let artefacto = null;
+    if (typeof sellar === "function") {
+      artefacto = await sellar();
+      if (cancelado()) return { ok: false, motivo: "cancelado" };
+      if (!artefacto) return { ok: false, motivo: "sin-artefacto" };
+    }
+    if (cancelado()) return { ok: false, motivo: "cancelado" };
     await descargar();
+    if (cancelado()) return { ok: false, motivo: "cancelado" };
     await ofrecerDescarga();
-    if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("verificando");
-    await verificar();
+    return { ok: true, artefacto };
   } catch (e) {
     if (ejecucion && ejecucion.puedeContinuar()) {
       ejecucion.terminar({ codigo: 1, error: String((e && e.message) || e) });
@@ -394,13 +444,15 @@ export async function prepararPublicacionBuild(ejecucion, { descargar, ofrecerDe
 // Sella el artefacto del build al final del flujo. La guarda de cancelación se comprueba
 // antes de leer bytes y otra vez antes de terminar, porque detener() puede llegar durante
 // la lectura o el cálculo del digest. Un fallo deja la ejecución en `fallido`, no colgada.
-export async function sellarArtefactoBuild(ejecucion, solicitud, { ruta, leerBytes } = {}) {
+export async function sellarArtefactoBuild(ejecucion, solicitud,
+  { ruta, leerBytes, crearArtefacto = crearArtefactoBuild } = {}) {
   if (!ejecucion || typeof ejecucion.puedeContinuar !== "function" ||
       typeof ejecucion.terminar !== "function" || !ejecucion.puedeContinuar()) return null;
   try {
-    const bytes = await leerBytes(ruta);
+    const bytes = typeof leerBytes === "function" ? await leerBytes(ruta) : null;
     if (!bytes || !bytes.length) throw new Error("build/app.apk no existe o está vacío");
-    const artefacto = await crearArtefactoBuild(solicitud, { ruta, bytes });
+    const artefacto = await crearArtefacto(solicitud, { ruta, bytes });
+    // La cancelación o un cambio pueden llegar mientras se espera el hash.
     if (!ejecucion.puedeContinuar()) return null;
     ejecucion.terminar({ codigo: 0, artefacto });
     return artefacto;
