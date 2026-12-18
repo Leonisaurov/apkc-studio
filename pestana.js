@@ -24,7 +24,7 @@ import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   crearEjecucionBuild, prepararPublicacionBuild, sellarArtefactoBuild,
-  ultimaLineaDeSalida } from "./servicio-build.mjs";
+  resultadoTerminadoOk, capturarArtefactoBuild, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -3222,12 +3222,18 @@ function ponerBlob(enlace, bytes, tipo) {
   return url;
 }
 
-async function descargar(ruta, ancla) {
+async function descargar(ruta, ancla, bytesDados = undefined) {
   const nombre = ruta.split("/").pop();
   return conCarga("Preparando " + nombre + "…", async () => {
-    const r = await hospedador.leer(ruta);
-    if (!r.bytes) { nota("no hay nada en " + ruta); return; }
-    const bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
+    let bytes;
+    if (bytesDados !== undefined) {
+      if (!bytesDados || !bytesDados.length) { nota("no hay nada en " + ruta); return; }
+      bytes = bytesDados instanceof Uint8Array ? bytesDados : new Uint8Array(bytesDados);
+    } else {
+      const r = await hospedador.leer(ruta);
+      if (!r.bytes) { nota("no hay nada en " + ruta); return; }
+      bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
+    }
     const enlace = document.getElementById(ancla || "descargar-apk");
     if (!enlace) return;
     const tipo = /\.aab$/i.test(ruta) ? "application/octet-stream" : "application/vnd.android.package-archive";
@@ -3247,19 +3253,30 @@ async function descargar(ruta, ancla) {
 
 // El .idsig viaja al lado del apk. Si no existe (un .aab, o --v4=false) el enlace se
 // esconde, para que no quede un botón que no lleva a nada.
-async function ofrecerDescarga(ruta, ancla) {
+async function ofrecerDescarga(ruta, ancla, bytesDados = undefined) {
   const nombre = ruta.split("/").pop();
   return conCarga("Preparando " + nombre + "…", async () => {
     const enlace = document.getElementById(ancla);
     if (!enlace) return;
-    const r = await hospedador.leer(ruta);
-    if (!r.bytes) {
-      enlace.hidden = true;
-      if (enlace.dataset.blob) { URL.revokeObjectURL(enlace.dataset.blob); delete enlace.dataset.blob; }
-      enlace.removeAttribute("href");
-      return;
+    let bytes;
+    if (bytesDados !== undefined) {
+      if (!bytesDados || !bytesDados.length) {
+        enlace.hidden = true;
+        if (enlace.dataset.blob) { URL.revokeObjectURL(enlace.dataset.blob); delete enlace.dataset.blob; }
+        enlace.removeAttribute("href");
+        return;
+      }
+      bytes = bytesDados instanceof Uint8Array ? bytesDados : new Uint8Array(bytesDados);
+    } else {
+      const r = await hospedador.leer(ruta);
+      if (!r.bytes) {
+        enlace.hidden = true;
+        if (enlace.dataset.blob) { URL.revokeObjectURL(enlace.dataset.blob); delete enlace.dataset.blob; }
+        enlace.removeAttribute("href");
+        return;
+      }
+      bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
     }
-    const bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes);
     ponerBlob(enlace, bytes, "application/octet-stream");
     enlace.download = nombre;
     enlace.textContent = enlace.download + " (" + bytes.length + " bytes)";
@@ -4319,6 +4336,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
   let ejecucion = null;
+  let capturaBuild = null;
   try {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename, ruta } = p;
@@ -4370,6 +4388,15 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
           if (ejecucion) EJECUCION_BUILD_ACTIVA = ejecucion;
           try {
             const r = await correr(argv, { build: tipo });
+            if (resultadoTerminadoOk(r)) {
+              // Bajo el mismo candado se copian apk e idsig: la verificación, el digest,
+              // la descarga y la última APK usan esta instantánea aunque otro build la pise.
+              capturaBuild = await capturarArtefactoBuild({
+                ruta: PROYECTO + "/build/app.apk",
+                leerBytes: (rt) => hospedador.bytes(rt),
+                leerIdsig: (rt) => hospedador.bytes(rt),
+              });
+            }
             return r;
           } finally {
             if (ejecucion && EJECUCION_BUILD_ACTIVA === ejecucion) EJECUCION_BUILD_ACTIVA = null;
@@ -4401,37 +4428,56 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
         ejecucion.terminar({ codigo: r.codigo, error: "código de salida " + r.codigo });
       }
       nota("la compilación falló; el motivo está en la consola");
+    } else if (ejecucion && ejecucion.estado().cancelado) {
+      nota("la compilación se detuvo; no se publicó la apk");
     } else {
       nota("apk " + tipo + " en build/app.apk, firmado; consola con el detalle");
     }
     if (r && r.codigo === 0) {
-      await prepararPublicacionBuild(ejecucion, {
-        descargar: () => descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada"),
-        ofrecerDescarga: () => ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada"),
-        verificar: verificarLoCompilado,
-      });
-      if (ejecucion && ejecucion.puedeContinuar()) ejecucion.avanzar("publicando");
-      await sellarArtefactoBuild(ejecucion, solicitud, {
-        ruta: PROYECTO + "/build/app.apk",
-        leerBytes: (ruta) => hospedador.bytes(ruta),
-      });
-      // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
-      // falla se dice en la barra, pero no se invalida un build que ya salió bien
-      try {
-        const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk", { tipo });
-        if (meta && typeof document !== "undefined") {
-          document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+      const buildOk = resultadoTerminadoOk(r);
+      const cancelada = !!(ejecucion && ejecucion.estado().cancelado);
+      if (buildOk && !cancelada) {
+        if (!capturaBuild || !capturaBuild.bytes || !capturaBuild.bytes.length) {
+          if (ejecucion && ejecucion.puedeContinuar()) {
+            ejecucion.terminar({ codigo: 1, error: "build/app.apk no existe o está vacío" });
+          }
+          nota("la compilación no produjo build/app.apk; no se publicó la apk");
+        } else {
+          const publicacion = await prepararPublicacionBuild(ejecucion, {
+            verificar: () => verificarLoCompilado(capturaBuild.bytes),
+            sellar: () => sellarArtefactoBuild(ejecucion, solicitud, {
+              ruta: PROYECTO + "/build/app.apk",
+              leerBytes: () => capturaBuild.bytes,
+            }),
+            descargar: () => descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada",
+              capturaBuild.bytes),
+            ofrecerDescarga: () => ofrecerDescarga(PROYECTO + "/build/app.apk.idsig",
+              "descargar-idsig-compilada", capturaBuild.idsig),
+          });
+          if (!publicacion.ok) {
+            if (publicacion.motivo !== "cancelado") {
+              nota("la verificación falló; no se publicó la apk");
+            }
+          } else if (publicacion.artefacto) {
+            // la copia estable usa los mismos bytes capturados, no vuelve a leer la ruta
+            try {
+              const meta = await guardarUltimaApk(hospedador, PROYECTO + "/build/app.apk",
+                { tipo, bytes: capturaBuild.bytes });
+              if (meta && typeof document !== "undefined") {
+                document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK, { detail: meta }));
+              }
+            } catch (e) {
+              nota("el build salió bien, pero no se pudo guardar la última apk: " +
+                (e && e.message ? e.message : e));
+            }
+            // Con el modo intercambio encendido no se reinicia la sesión; el camino DEX
+            // y hot swap se conserva sin cambios.
+            const casillaHotswap = document.getElementById("hotswap-compilar");
+            if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
+            else await previsualizarLoCompilado();
+          }
         }
-      } catch (e) {
-        nota("el build salió bien, pero no se pudo guardar la última apk: " +
-          (e && e.message ? e.message : e));
       }
-      // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
-      // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
-      // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
-      const casillaHotswap = document.getElementById("hotswap-compilar");
-      if (casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
-      else await previsualizarLoCompilado();
     }
     return r;
   } finally {
@@ -4511,18 +4557,37 @@ async function compilarDelTodo() {
 // hace sobre el fs de la pestaña, sin apksigner y sin red. Si el verificador dice mal, su motivo es la
 // única frase que le interesa a quien espera una apk utilizable. Es un paso interno: no pisa
 // `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
-async function verificarLoCompilado() {
+async function verificarLoCompilado(bytesDados = null) {
   const aviso = document.getElementById("estado-verificacion");
-  await hospedador.cwd(PROYECTO);
-  const r = await correr(["verify", "build/app.apk"], { recordar: false });
-  const lineas = String(r.consola || "")
-    .replace(/\u001b\[[0-9]*m/g, "")
-    .split("\n")
-    .map((l) => l.replace("[verify] ", "").trim())
-    .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
-      l.startsWith("certificado") || l.startsWith("par desconocido"));
-  if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
-  return r;
+  let temporal = null;
+  try {
+    let ruta = "build/app.apk";
+    if (bytesDados) {
+      const token = (globalThis.crypto?.randomUUID?.() ||
+        (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)))
+        .replace(/[^a-zA-Z0-9-]/g, "");
+      ruta = "/sdk/.apkc-verificar-" + token + ".apk";
+      temporal = ruta;
+      const escrito = await hospedador.escribir(ruta, bytesDados);
+      if (escrito && escrito.tipo === "error") {
+        throw new Error(escrito.error || "no se pudo escribir la copia a verificar");
+      }
+    }
+    await hospedador.cwd(PROYECTO);
+    const r = await correr(["verify", ruta], { recordar: false });
+    const lineas = String(r.consola || "")
+      .replace(/\u001b\[[0-9]*m/g, "")
+      .split("\n")
+      .map((l) => l.replace("[verify] ", "").trim())
+      .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
+        l.startsWith("certificado") || l.startsWith("par desconocido"));
+    if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
+    return r;
+  } finally {
+    if (temporal) {
+      try { await hospedador.limpiar(temporal); } catch (e) { /* copia temporal */ }
+    }
+  }
 }
 
 // --- ajustes del proyecto ------------------------------------------------------------------

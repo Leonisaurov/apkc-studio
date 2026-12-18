@@ -65,8 +65,10 @@ export async function hashSha256(bytes) {
 // escrita o null si el origen no existe. Un fallo de OPFS se propaga para que el llamante lo
 // cuente en la barra sin convertir un build correcto en un build fallido.
 export async function guardarUltimaApk(hospedador, origen, datos = {}) {
-  if (!hospedador || typeof hospedador.bytes !== "function") return null;
-  const bytes = await hospedador.bytes(origen);
+  if (!hospedador || (typeof hospedador.bytes !== "function" && !(datos && datos.bytes))) return null;
+  const bytes = datos && datos.bytes !== undefined
+    ? datos.bytes
+    : await hospedador.bytes(origen);
   if (!bytes || !bytes.length) return null;
   // El paquete se conserva en la ficha para que «Usar última APK» fije la identidad de permisos
   // `paquete|sha256`, la misma que fija `abrirFicha` con una app instalada. Se toma el que pase
