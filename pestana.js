@@ -25,7 +25,7 @@ import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-re
 import { crearSolicitudBuild, argvDeSolicitud, redactarArgv,
   crearEjecucionBuild, prepararPublicacionBuild, sellarArtefactoBuild,
   resultadoTerminadoOk, capturarArtefactoBuild, ejecutarAccionSobreArtefacto,
-  ultimaLineaDeSalida } from "./servicio-build.mjs";
+  ejecutarVerificacionTemporal, ultimaLineaDeSalida } from "./servicio-build.mjs";
 import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
@@ -4581,50 +4581,27 @@ async function compilarDelTodo() {
 // `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
 async function verificarLoCompilado(instantanea = null) {
   const aviso = document.getElementById("estado-verificacion");
-  let temporal = null, temporalIdsig = null;
-  const bytesDados = instantanea instanceof Uint8Array
-    ? instantanea : (instantanea && instantanea.bytes ? instantanea.bytes : null);
-  const idsigDados = instantanea && !(instantanea instanceof Uint8Array) && instantanea.idsig
-    ? instantanea.idsig : null;
-  try {
-    let ruta = "build/app.apk";
-    if (bytesDados) {
-      const token = (globalThis.crypto?.randomUUID?.() ||
-        (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)))
-        .replace(/[^a-zA-Z0-9-]/g, "");
-      ruta = "/sdk/.apkc-verificar-" + token + ".apk";
-      temporal = ruta;
-      const escrito = await hospedador.escribir(ruta, bytesDados);
-      if (escrito && escrito.tipo === "error") {
-        throw new Error(escrito.error || "no se pudo escribir la copia a verificar");
-      }
-      if (idsigDados && idsigDados.length) {
-        temporalIdsig = ruta + ".idsig";
-        const escritoIdsig = await hospedador.escribir(temporalIdsig, idsigDados);
-        if (escritoIdsig && escritoIdsig.tipo === "error") {
-          throw new Error(escritoIdsig.error || "no se pudo escribir el .idsig a verificar");
-        }
-      }
-    }
-    await hospedador.cwd(PROYECTO);
-    const r = await correr(["verify", ruta], { recordar: false });
-    const lineas = String(r.consola || "")
-      .replace(/\u001b\[[0-9]*m/g, "")
-      .split("\n")
-      .map((l) => l.replace("[verify] ", "").trim())
-      .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
-        l.startsWith("v3 (") || l.startsWith("v3.1 (") || l.startsWith("v4 (") ||
-        l.startsWith("certificado") || l.startsWith("par desconocido"));
-    if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
-    return r;
-  } finally {
-    if (temporalIdsig) {
-      try { await hospedador.limpiar(temporalIdsig); } catch (e) { /* copia temporal */ }
-    }
-    if (temporal) {
-      try { await hospedador.limpiar(temporal); } catch (e) { /* copia temporal */ }
-    }
-  }
+  const token = globalThis.crypto?.randomUUID?.() ||
+    (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+  const salida = await ejecutarVerificacionTemporal(instantanea, {
+    token,
+    escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
+    limpiar: (ruta) => hospedador.limpiar(ruta),
+    ejecutar: async (ruta) => {
+      await hospedador.cwd(PROYECTO);
+      return correr(["verify", ruta], { recordar: false });
+    },
+  });
+  const r = salida.resultado;
+  const lineas = String(r.consola || "")
+    .replace(/\u001b\[[0-9]*m/g, "")
+    .split("\n")
+    .map((l) => l.replace("[verify] ", "").trim())
+    .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
+      l.startsWith("v3 (") || l.startsWith("v3.1 (") || l.startsWith("v4 (") ||
+      l.startsWith("certificado") || l.startsWith("par desconocido"));
+  if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
+  return r;
 }
 
 // --- ajustes del proyecto ------------------------------------------------------------------

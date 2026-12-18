@@ -379,15 +379,62 @@ export function resultadoTerminadoOk(resultado) {
   return !!resultado && resultado.tipo === "terminado" && resultado.codigo === 0;
 }
 
-const V2_OK = /v2 \(APK Signature Scheme v2\): ok/;
-const V4_OK = /v4 \(APK Signature Scheme v4\): ok/;
+function lineasDeVerificacion(consola) {
+  return String(consola || "")
+    .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
+    .split(/\r?\n/)
+    .map((linea) => linea.trim().replace(/^\[verify\]\s*/, ""))
+    .filter(Boolean);
+}
 
+// Exige el veredicto al inicio de su propia línea: un CommonName de certificado que contenga
+// el texto «v4 ... ok» no puede fabricar el veredicto.
 export function veredictoVerificacionValido(resultado, { esperaIdsig = false } = {}) {
   if (!resultadoTerminadoOk(resultado)) return false;
-  const consola = String(resultado.consola || "");
-  if (!V2_OK.test(consola)) return false;
-  if (esperaIdsig && !V4_OK.test(consola)) return false;
+  const lineas = lineasDeVerificacion(resultado.consola);
+  const v2 = lineas.some((l) => /^v2 \(APK Signature Scheme v2\): ok(?:\s|—|$)/.test(l));
+  if (!v2) return false;
+  if (esperaIdsig) {
+    const v4 = lineas.some((l) => /^v4 \(APK Signature Scheme v4\): ok(?:\s|—|$)/.test(l));
+    if (!v4) return false;
+  }
   return true;
+}
+
+// Verifica una instantánea escribiendo un par temporal apk (+ .idsig hermano si existe) y lo
+// limpia siempre en finally. Sin instantánea conserva el comportamiento de verificar la ruta.
+export async function ejecutarVerificacionTemporal(instantanea, {
+  escribir, limpiar, ejecutar, token, carpeta = "/sdk",
+} = {}) {
+  const bytes = instantanea instanceof Uint8Array
+    ? instantanea : (instantanea && instantanea.bytes ? instantanea.bytes : null);
+  const idsig = instantanea && !(instantanea instanceof Uint8Array) && instantanea.idsig
+    ? instantanea.idsig : null;
+  if (!bytes) return { resultado: await ejecutar("build/app.apk"), ruta: "build/app.apk", temporal: false };
+  const sufijo = String(token || (Date.now().toString(36) + Math.random().toString(36).slice(2)))
+    .replace(/[^a-zA-Z0-9-]/g, "");
+  const ruta = String(carpeta || "/sdk").replace(/\/+$/, "") + "/.apkc-verificar-" + sufijo + ".apk";
+  const rutaIdsig = ruta + ".idsig";
+  let intentoApk = false, intentoIdsig = false;
+  try {
+    intentoApk = true;
+    const escrito = await escribir(ruta, bytes);
+    if (escrito && escrito.tipo === "error") {
+      throw new Error(escrito.error || "no se pudo escribir la copia a verificar");
+    }
+    if (idsig && idsig.length) {
+      intentoIdsig = true;
+      const escritoIdsig = await escribir(rutaIdsig, idsig);
+      if (escritoIdsig && escritoIdsig.tipo === "error") {
+        throw new Error(escritoIdsig.error || "no se pudo escribir el .idsig a verificar");
+      }
+    }
+    const resultado = await ejecutar(ruta);
+    return { resultado, ruta, rutaIdsig: intentoIdsig ? rutaIdsig : null, temporal: true };
+  } finally {
+    if (intentoIdsig) { try { await limpiar(rutaIdsig); } catch { /* copia temporal */ } }
+    if (intentoApk) { try { await limpiar(ruta); } catch { /* copia temporal */ } }
+  }
 }
 
 // Ejecuta una acción sobre build/app.apk solo si la ruta contiene la misma huella verificada
