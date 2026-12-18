@@ -3434,8 +3434,11 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
   const sigueVigente = () => !validar || validar();
   let persistida = false;
   let escrituraCompletada = false;
+  let seleccionConfirmada = null;
   const resultadoVigente = (superada = false) => {
-    const actual = REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion;
+    const actual = persistida && seleccionConfirmada
+      ? seleccionConfirmada
+      : (REGISTRO_SELECCIONES_SDK.obtener(seleccion.proyectoId) || seleccion);
     if (opciones && opciones.devolverEstado === true) {
       return Object.freeze({ seleccion: actual, persistida, superada });
     }
@@ -3494,9 +3497,11 @@ async function guardarSeleccionSdkEnOpfs(seleccion, opciones = {}) {
       if (r && r.tipo === "error") throw new Error(r.error);
       // Punto de confirmación: la escritura ya se completó; aunque otra selección haya
       // avanzado su generación mientras estaba en vuelo, no se informa como no guardada ni se
-      // revierte el registro. La confirmación de estado se hace bajo el mismo candado.
+      // revierte el registro. La confirmación de estado se hace bajo el mismo candado y el
+      // recibo devuelto usa la selección capturada en esta escritura, no el registro global.
       escrituraCompletada = true;
       persistida = true;
+      seleccionConfirmada = validada;
       if (typeof opciones.alConfirmar === "function") {
         try { opciones.alConfirmar(validada); }
         catch (e) { falloSilencioso("confirmar la selección SDK", e); }

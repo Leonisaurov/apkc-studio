@@ -525,6 +525,85 @@ test("una escritura de selección completada no se informa como fallida si otra 
   }
 });
 
+test("dos selecciones válidas concurrentes devuelven recibos coherentes y la última persiste", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  const google = CATALOGO_SDK.porId("google-34");
+  const apkc = CATALOGO_SDK.porId("apkc-34");
+  const rutaGoogle = CATALOGO_SDK.rutaCanonica(google);
+  const rutaApkc = CATALOGO_SDK.rutaCanonica(apkc);
+  const leerBase = h.leer;
+  const escribirBase = h.escribir;
+  h.leer = async (ruta) => {
+    if (ruta === rutaGoogle) return { bytes: { length: google.bytes, marca: "google" } };
+    if (ruta === rutaApkc) return { bytes: { length: apkc.bytes, marca: "apkc" } };
+    if (ruta === "/sdk/android.jar") return { bytes: null };
+    return leerBase(ruta);
+  };
+  let avisarEscritura;
+  const escrituraIniciada = new Promise((r) => { avisarEscritura = r; });
+  let soltarEscritura;
+  const escrituraPausada = new Promise((r) => { soltarEscritura = r; });
+  let pausada = false;
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json" && !pausada) {
+      pausada = true;
+      avisarEscritura();
+      await escrituraPausada;
+    }
+    return escribirBase(ruta, datos);
+  };
+  const shaGoogle = Uint8Array.from(google.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const shaApkc = Uint8Array.from(apkc.sha256.match(/../g).map((x) => parseInt(x, 16)));
+  const descriptorCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true, writable: true,
+    value: { subtle: { digest: async (_algoritmo, bytes) =>
+      bytes?.marca === "apkc" ? shaApkc : shaGoogle } },
+  });
+  try {
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    const pGoogle = pestana.seleccionarDescriptorSdkProyecto("google-34");
+    await escrituraIniciada;
+    const pApkc = pestana.seleccionarDescriptorSdkProyecto("apkc-34");
+    soltarEscritura();
+    const [rGoogle, rApkc] = await Promise.all([pGoogle, pApkc]);
+    assert.equal(rGoogle.ok, true);
+    assert.equal(rGoogle.descriptor.id, "google-34");
+    assert.equal(rGoogle.ruta, rutaGoogle);
+    assert.equal(rGoogle.seleccion.descriptorId, "google-34",
+      "el recibo de Google no mezcla el descriptor de APKC");
+    assert.equal(rGoogle.seleccion.rutaCanonica, rutaGoogle);
+    assert.equal(rGoogle.seleccion.sha256, google.sha256);
+    assert.equal(rApkc.ok, true);
+    assert.equal(rApkc.descriptor.id, "apkc-34");
+    assert.equal(rApkc.ruta, rutaApkc);
+    assert.equal(rApkc.seleccion.descriptorId, "apkc-34");
+    assert.equal(rApkc.seleccion.rutaCanonica, rutaApkc);
+    assert.equal(rApkc.seleccion.sha256, apkc.sha256);
+    const persistida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(persistida?.descriptorId, "apkc-34");
+    assert.equal(pestana.RUTA_JAR, rutaApkc);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "apkc-34");
+
+    // Simula recarga: se pierde la memoria y la selección persistida restaura APKC.
+    env.apiVersion.value = "27";
+    pestana.fijarPlataformaVerificada();
+    const restaurada = await pestana.restaurarSeleccionSdkProyecto();
+    assert.equal(restaurada?.descriptorId, "apkc-34");
+    assert.equal(env.apiVersion.value, "34");
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(pestana.RUTA_JAR, rutaApkc);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "apkc-34");
+  } finally {
+    soltarEscritura?.();
+    if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
+    else delete globalThis.crypto;
+    env.restaurar();
+  }
+});
+
 test("compilarCon falla cerrado si el SDK cambia al guardar o falta captura explícita", async () => {
   const env = montarEntorno();
   const { h, descriptor, p34 } = env;
