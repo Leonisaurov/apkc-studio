@@ -3567,6 +3567,34 @@ pre {
   font-size: 11px;
 }
 .menu-apariencia-lista select { width: 100%; }
+#apariencia-inicio-movil:empty,
+html.modo-telefono #apariencia-inicio-movil { display: none; }
+#apariencia-inicio-movil {
+  margin-block-end: 12px;
+}
+#apariencia-inicio-movil .menu-apariencia {
+  --apariencia-foco: var(--foco);
+  --apariencia-hover: var(--texto-destacado);
+}
+#apariencia-inicio-movil .menu-apariencia > summary {
+  display: flex;
+  align-items: center;
+  inline-size: max-content;
+  min-block-size: 44px;
+  padding-inline: 12px;
+  border: 1px solid var(--apariencia-borde);
+  border-radius: 6px;
+  background: var(--apariencia-superficie);
+  color: var(--texto-fuerte);
+  font-size: 13px;
+}
+#apariencia-inicio-movil .menu-apariencia-lista {
+  position: static;
+  min-inline-size: 0;
+  margin-block-start: 6px;
+  box-shadow: none;
+}
+
 .reparacion { border-top: 1px solid var(--borde); padding-top: 8px; }
 .reparacion summary { font-size: 11px; color: var(--tenue); cursor: pointer; }
 .reparacion .nota { margin: 6px 0; font-size: 11px; line-height: 1.5; }

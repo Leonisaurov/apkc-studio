@@ -113,6 +113,23 @@
     const menu = document.getElementById("menu-apariencia");
     if (menu) {
       const resumen = menu.querySelector(":scope > summary");
+      const inicioMovil = document.getElementById("apariencia-inicio-movil");
+      if (inicioMovil) {
+        const ancla = document.createComment("Apariencia en la barra de estado");
+        menu.before(ancla);
+        const estrecha = window.matchMedia("(max-width: 760px)");
+        function ubicarMenu() {
+          if ((menu.parentNode === inicioMovil) === estrecha.matches) return;
+          const foco = menu.contains(document.activeElement) ? document.activeElement : null;
+          if (estrecha.matches) inicioMovil.append(menu);
+          else ancla.after(menu);
+          // Recolocar el mismo nodo conserva valores/eventos, pero puede perder el foco.
+          // Nunca se lo quitamos a otro control ni enfocamos una vista oculta.
+          if (foco?.getClientRects().length) foco.focus({ preventScroll: true });
+        }
+        estrecha.addEventListener("change", ubicarMenu);
+        ubicarMenu();
+      }
       document.addEventListener("pointerdown", (e) => {
         if (menu.open && !menu.contains(e.target)) menu.open = false;
       });
