@@ -125,8 +125,12 @@ export function crearDocumentosEditor(entrada = {}) {
     let actual;
     try { actual = foto(); }
     catch (e) { reportarError(e); return; }
-    try { alCambiar(actual, Object.freeze({ motivo: String(motivo || "") })); }
-    catch (e) { reportarError(e); }
+    try {
+      const respuesta = alCambiar(actual, Object.freeze({ motivo: String(motivo || "") }));
+      if (respuesta && typeof respuesta.then === "function") {
+        respuesta.catch((e) => reportarError(e));
+      }
+    } catch (e) { reportarError(e); }
   }
 
   const programarEnvuelto = (fn, ms) => {
