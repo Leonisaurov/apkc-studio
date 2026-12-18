@@ -15,7 +15,7 @@
 | A1.3-c | DONE | Dots | Acceso desde Inicio móvil verificado 320/390, CI 50235599451 e integración caf8dd18 |
 | A1.4-a | DONE | Dots | Accesibilidad del menú Apariencia y sus tokens, conservar todos los temas |
 | A1.4-b | DONE | Dots | Claro y Sistema probados en build local, candidato e2f7838, CI 50235061501 verde; integrado |
-| A1.5-a | REVIEW | Dots | Gate reproducible subido a candidato 47506c6; requiere CI 50236252111 y 50236252066 |
+| A1.5-a | DONE | Dots | 47506c6 integrado; CI 50236252111 y 50236252066 exitosos, sin despliegue |
 | A2.1 | TODO (reservado para Local, aún sin claim) | Local | A1.1 listo; caracterización/extracción aislada del build, no solapar pestana.js sin acordar |
 | A2.4-físico | BLOCKED externo | Responsable WebADB + Dots | Identificar ref y contrato; hardware solo con autorización explícita |
 
