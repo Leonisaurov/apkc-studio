@@ -10,4 +10,28 @@ const read=p=>p.evaluate(async()=>{const {leerSeleccionSdkProyecto:r}=window.mod
 const a=await page();const second=await page();await write(a,'/proyecto',21);await write(second,'/otro',23);await write(a,'/proyecto',22);assert.deepEqual(await read(second),[22,23]);await a.reload();await a.evaluate(async()=>{window.mod=await import('/pestana.js');window.sdk=await import('/catalogo-sdk.mjs');});assert.deepEqual(await read(a),[22,23]);
 for(const stage of ['refrescar','leer','escribir']){await write(second,'/proyecto',25,stage);assert.deepEqual(await read(a),[22,23]);}
 await write(second,'/proyecto',25);assert.deepEqual(await read(a),[25,23]);
+if (process.env.SDK_BYTES_CHECK === '1') {
+  const jar = '/sdk/android.jar';
+  const writeJar = (p, bytes) => p.evaluate(async ({ruta, datos}) => {
+    const {conBloqueo, hospedador} = window.mod;
+    const r = await conBloqueo(() => hospedador.escribir(ruta, Uint8Array.from(datos)));
+    if (r?.tipo === 'error') throw new Error(r.error);
+  }, {ruta: jar, datos: bytes});
+  const original = [71, 66, 65, 1], otro = [71, 66, 65, 2];
+  const sha256 = require('node:crypto').createHash('sha256').update(Buffer.from(original)).digest('hex');
+  const comprobar = () => a.evaluate(({ruta, sha256}) => {
+    const {conBloqueo, verificarJarSdkParaCompilar} = window.mod;
+    return conBloqueo(() => verificarJarSdkParaCompilar(ruta, {bytes: 4, sha256}));
+  }, {ruta: jar, sha256});
+  await writeJar(a, original);
+  assert.equal(await comprobar(), null);
+  await writeJar(a, original);
+  await writeJar(second, otro);
+  const espejo = await a.evaluate(async ruta => Array.from((await window.mod.hospedador.leer(ruta)).bytes), jar);
+  assert.deepEqual(espejo, original);
+  assert.match(await comprobar(), /cambió después de verificar/);
+  await writeJar(second, original);
+  assert.equal(await comprobar(), null);
+  console.log('SDK_REAL_BYTES_OK: edición desde otra ventana detectada con SHA-256 real');
+}
 console.log('SDK_REAL_ABA_OK luego de recarga [22,23]; 3 fallos inertes; reintento [25,23]');}finally{await b.close();srv.close();}})().catch(e=>{console.error(e);process.exitCode=1});

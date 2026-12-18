@@ -54,6 +54,7 @@ function montarEntorno() {
   const escrituras = [];
   let jarPresente = true;
   let jarMarca = "buena";
+  let jarCache = null;
   let manifiestoActual = manifiesto(21, 34);
   let refrescos = 0;
   let errorRefresco = null;
@@ -64,7 +65,7 @@ function montarEntorno() {
   });
   h.leer = async (ruta) => {
     if (ruta === "/sdk/android.jar") {
-      return jarPresente ? { bytes: { length: descriptor.bytes, marca: jarMarca } } : {};
+      return jarPresente ? { bytes: { length: descriptor.bytes, marca: jarCache ?? jarMarca } } : {};
     }
     if (erroresMapa.has(ruta)) return { tipo: "error", error: erroresMapa.get(ruta) };
     if (archivos.has(ruta)) return { bytes: new TextEncoder().encode(archivos.get(ruta)) };
@@ -85,8 +86,9 @@ function montarEntorno() {
   h.escucharSalida = () => {};
   h.cancelar = async () => true;
   h.arbol = async () => ({ nodos: [] });
-  h.refrescar = async () => {
+  h.refrescar = async (ruta) => {
     refrescos += 1;
+    if (ruta === "/sdk/android.jar") jarCache = jarMarca;
     return errorRefresco ? { tipo: "error", error: errorRefresco } : { tipo: "refrescado" };
   };
   return {
@@ -95,6 +97,7 @@ function montarEntorno() {
     setManifiesto: (texto) => { manifiestoActual = texto; },
     setJarPresente: (v) => { jarPresente = v; },
     setJarMarca: (m) => { jarMarca = m; },
+    setJarCache: (m) => { jarCache = m; },
     getRefrescos: () => refrescos,
     setErrorRefresco: (mensaje) => { errorRefresco = mensaje; },
     setErrorMapa: (mensaje) => {
@@ -300,8 +303,18 @@ test("compilarCon no compila si el JAR cambió después de verificar dentro del 
     const seleccion = await pestana.seleccionSdkParaCompilar(p34);
     assert.equal(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion), null);
     env.setJarMarca("otro");
+    // El espejo del worker conserva los bytes viejos: verificar debe refrescar desde disco.
+    env.setJarCache("buena");
+    const refrescosAntes = env.getRefrescos();
     assert.match(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion),
       /cambió después de verificar/);
+    assert.ok(env.getRefrescos() > refrescosAntes, "verificar refresca el JAR antes de leerlo");
+
+    const refrescarOriginal = h.refrescar;
+    h.refrescar = async () => undefined;
+    assert.match(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion),
+      /No se pudo refrescar el android\.jar/);
+    h.refrescar = refrescarOriginal;
 
     const r = await pestana.compilarCon(
       { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" },
