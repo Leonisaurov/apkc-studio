@@ -725,23 +725,41 @@ export function crearAlmacenDocumentos(entrada = {}) {
   }
 
   async function vaciarAutoguardado() {
-    const pendientes = [...docs.values()].filter((d) =>
-      d.texto !== d.guardado || !!d.guardando || !!d.conflicto);
-    for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
     const resultados = [];
-    for (const inicial of pendientes) {
-      const r = inicial.ruta;
-      for (;;) {
-        const actual = docs.get(r);
-        if (!actual || actual.cerrado) break;
-        if (!actual.guardando && actual.texto === actual.guardado && !actual.conflicto) break;
-        const resultado = await guardar(r);
-        resultados.push(resultado);
-        if (!resultado.ok) break;
-        const tras = docs.get(r);
-        if (!tras || tras.cerrado ||
-            (!tras.guardando && tras.texto === tras.guardado && !tras.conflicto)) break;
+    const conflictosReportados = new Set();
+    for (;;) {
+      for (const r of [...temporizadores.keys()]) cancelarTemporizador(r);
+      const pendientes = [...docs.values()].filter((d) =>
+        !d.cerrado && (!!d.conflicto || !!d.guardando || d.texto !== d.guardado));
+      if (!pendientes.length) break;
+      const conflicto = pendientes.find((d) => !!d.conflicto);
+      if (conflicto) {
+        if (!conflictosReportados.has(conflicto.ruta)) {
+          conflictosReportados.add(conflicto.ruta);
+          resultados.push(Object.freeze({
+            ok: false, estado: "conflicto", ruta: conflicto.ruta,
+            motivo: conflicto.conflicto.motivo || "conflicto pendiente",
+            remoto: conflicto.conflicto.remoto || null,
+          }));
+        }
+        if (!pendientes.some((d) => !d.conflicto)) break;
+        const siguiente = pendientes.find((d) => !d.conflicto);
+        const resultado = await guardar(siguiente.ruta);
+        if (!resultado.ok && resultado.estado !== "conflicto") {
+          resultados.push(resultado);
+          break;
+        }
+        continue;
       }
+      const doc = pendientes[0];
+      const resultado = await guardar(doc.ruta);
+      if (resultado.ok) {
+        resultados.push(resultado);
+        continue;
+      }
+      if (resultado.estado === "conflicto") continue;
+      resultados.push(resultado);
+      break;
     }
     return Object.freeze(resultados);
   }

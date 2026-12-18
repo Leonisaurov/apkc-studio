@@ -879,6 +879,98 @@ test("descartar y resolver se niegan mientras hay un guardado en curso", async (
   assert.equal(store.exportar().ok, true);
 });
 
+test("vaciar detecta un documento que queda en conflicto o sucio durante otro guardado", async () => {
+  let secuencia = 0;
+  const { store, remoto, timers } = crearEntorno({ generarRevision: () => "g" + (++secuencia) });
+  const a = "/proyecto/A.java";
+  const b = "/proyecto/B.java";
+  const base = "uno\ndos\ntres\n";
+  const localA = "uno\ndos\ntres\nA\n";
+  const localB = "uno\nMIO\ntres\n";
+  const remotoB = "uno\nSUYO\ntres\n";
+  remoto.setArchivo(a, "r1", base);
+  remoto.setArchivo(b, "r1", base);
+  store.abrir({ ruta: a, texto: base, revision: "r1" });
+  store.abrir({ ruta: b, texto: base, revision: "r1" });
+  store.cambiarTexto(a, localA);
+  let soltar;
+  const bloqueo = new Promise((r) => { soltar = r; });
+  let primera = true;
+  remoto.setAntesDeEscribir(async () => {
+    if (primera) { primera = false; await bloqueo; }
+  });
+  const vaciado = store.vaciarAutoguardado();
+  // Mientras A espera en la escritura, B se edita y recibe un remoto en conflicto.
+  store.cambiarTexto(b, localB);
+  remoto.setArchivo(b, "r9", remotoB);
+  const recibido = store.recibirRemoto({ ruta: b, revision: "r9", texto: remotoB });
+  assert.equal(recibido.conflicto, true);
+  const escriturasAntes = remoto.escrituras.length;
+  soltar();
+  const resultados = await vaciado;
+  assert.equal(resultados.some((r) => r.ok && r.texto === localA), true);
+  const conflictoB = resultados.find((r) => r.ruta === b);
+  assert.ok(conflictoB, "el vaciado debe informar el conflicto de B");
+  assert.equal(conflictoB.ok, false);
+  assert.equal(conflictoB.estado, "conflicto");
+  assert.equal(remoto.archivos.get(a).texto, localA);
+  assert.equal(remoto.archivos.get(b).texto, remotoB,
+    "B no se escribe mientras siga en conflicto");
+  const nuevas = remoto.escrituras.slice(escriturasAntes)
+    .filter((e) => e.ruta === b && e.texto === localB);
+  assert.equal(nuevas.length, 0);
+  assert.equal(store.exportar().estado, "conflicto");
+  assert.equal(timers.pendientes(), 0);
+
+  // Tras resolver B explícitamente, la captura de exportación contiene los bytes correctos.
+  const descartado = store.descartarConflicto(b);
+  assert.equal(descartado.ok, true);
+  const exportado = store.exportar();
+  assert.equal(exportado.ok, true);
+  assert.equal(exportado.documentos.find((d) => d.ruta === a).texto, localA);
+  assert.equal(exportado.documentos.find((d) => d.ruta === b).texto, remotoB);
+  assert.equal(exportado.documentos.find((d) => d.ruta === b).revision, "r9");
+
+  // Variante de misma revisión con bytes distintos: también queda en conflicto sin escribir B.
+  const c = "/proyecto/C.java";
+  const d = "/proyecto/D.java";
+  remoto.setArchivo(c, "r1", base);
+  remoto.setArchivo(d, "r1", base);
+  store.abrir({ ruta: c, texto: base, revision: "r1" });
+  store.abrir({ ruta: d, texto: base, revision: "r1" });
+  store.cambiarTexto(c, localA);
+  let soltar2;
+  const bloqueo2 = new Promise((r) => { soltar2 = r; });
+  let primera2 = true;
+  remoto.setAntesDeEscribir(async () => {
+    if (primera2) { primera2 = false; await bloqueo2; }
+  });
+  const vaciado2 = store.vaciarAutoguardado();
+  store.cambiarTexto(d, localB);
+  remoto.setArchivo(d, "r1", remotoB);
+  const mismaRev = store.recibirRemoto({ ruta: d, revision: "r1", texto: remotoB });
+  assert.equal(mismaRev.conflicto, true);
+  const escriturasD = remoto.escrituras.filter((e) => e.ruta === d).length;
+  soltar2();
+  const resultados2 = await vaciado2;
+  const conflictoD = resultados2.find((r) => r.ruta === d);
+  assert.equal(conflictoD?.ok, false);
+  assert.equal(conflictoD?.estado, "conflicto");
+  assert.equal(remoto.escrituras.filter((e) => e.ruta === d).length, escriturasD);
+  assert.equal(remoto.archivos.get(d).texto, remotoB);
+  assert.equal(store.exportar().estado, "conflicto");
+  const textoResuelto = "uno\nSUYO y MIO\ntres\n";
+  const resueltoD = store.resolverConflicto(d, textoResuelto);
+  assert.equal(resueltoD.ok, true);
+  assert.equal(resueltoD.estado, "pendiente");
+  await timers.avanzar();
+  assert.equal(remoto.archivos.get(d).texto, textoResuelto);
+  const export2 = store.exportar();
+  assert.equal(export2.ok, true);
+  assert.equal(export2.documentos.find((x) => x.ruta === c).texto, localA);
+  assert.equal(export2.documentos.find((x) => x.ruta === d).texto, textoResuelto);
+});
+
 test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqueo", () => {
   const { store } = crearEntorno({ proyectoId: "proyecto:A" });
   assert.throws(() => store.abrir({ ruta: "relativa", texto: "x", revision: "r1" }), TypeError);
