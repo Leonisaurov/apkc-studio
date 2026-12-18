@@ -4,4 +4,4 @@ Integrador: Dots. Base 38c8903a en Studio, ramas de coordinación e integración
 
 Local: usa el ZIP del propietario y este directorio sin depender del chat. Abre worktrees separados, confirma la versión del navegador/JDK/SDK y toma únicamente el alcance complementario A0.2 (perfil visual/SDK local no ejercido en CI). Después de A1.1, reclama A2.1 con rutas propias de caracterización/extracción y deja el enlace. No editar los mismos archivos del shell a la vez. No hay aceptación local registrada todavía.
 
-Siguiente en Dots: A1.3-a integrado en 2b87c2e8, CI verde y sin desplegar. Reclamo A1.4-a accesibilidad del menú Apariencia; la comprobación de teclado en dispositivo sigue aparte. A2.1 permanece reservado para el agente local.
+Siguiente en Dots: Apariencia por teclado integrado en 3c2e803e con CI 50234389771 verde. A1.4-b reclama Claro/Sistema para Studio, prueba contraste y separación de Android/terminal. El frente Local A2.1 continúa separado.
