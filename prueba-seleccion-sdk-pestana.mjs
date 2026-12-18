@@ -1,0 +1,371 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as pestana from "./pestana.js";
+import {
+  CATALOGO_SDK, PLATAFORMAS_SDK, crearSeleccionSdk, capturarSdkParaBuild,
+} from "./catalogo-sdk.mjs";
+
+const manifiesto = (min, target, comentario = "") =>
+  '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.x">' +
+  comentario + '<uses-sdk android:minSdkVersion="' + min + '" android:targetSdkVersion="' + target +
+  '"/><application/></manifest>';
+
+function montarEntorno() {
+  const descriptor = CATALOGO_SDK.porId("google-34");
+  const shaBytes = Uint8Array.from(descriptor.sha256.match(/../g).map((h) => parseInt(h, 16)));
+  const elems = new Map([
+    ["api-version", { value: "34" }],
+    ["v4-compilar", { checked: true }],
+    ["inc-compilar", { checked: true }],
+    ["ultimo-codigo", { textContent: "" }],
+    ["estado-pestana", { textContent: "" }],
+    ["estado-jar", { textContent: "" }],
+    ["detalle-sdk", { classList: { toggle() {} } }],
+    ["sdk-badge", { hidden: true, textContent: "" }],
+    ["abrir-dialogo-sdk", { textContent: "", classList: { toggle() {} } }],
+  ]);
+  const descriptorDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const descriptorNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const descriptorCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true, writable: true,
+    value: {
+      getElementById: (id) => elems.get(id) || null,
+      querySelector: () => null, querySelectorAll: () => [],
+      createElement: () => ({ style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} } }),
+      body: { dataset: {} }, documentElement: { dataset: {} },
+      addEventListener() {}, removeEventListener() {},
+    },
+  });
+  let cola = Promise.resolve();
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, writable: true,
+    value: { locks: { request(_nombre, _opciones, tarea) {
+      const turno = cola.then(() => tarea());
+      cola = turno.catch(() => {});
+      return turno;
+    } } },
+  });
+  const h = pestana.hospedador;
+  const metodos = ["cwd", "ejecutar", "bytes", "escribir", "limpiar", "escucharSalida", "cancelar", "leer", "texto", "arbol", "refrescar"];
+  const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
+  const archivos = new Map();
+  const erroresMapa = new Map();
+  const escrituras = [];
+  let jarPresente = true;
+  let jarMarca = "buena";
+  let jarCache = null;
+  let manifiestoActual = manifiesto(21, 34);
+  let refrescos = 0;
+  let errorRefresco = null;
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true, writable: true,
+    value: { subtle: { digest: async (_algoritmo, bytes) => bytes?.marca === "otro"
+      ? new Uint8Array(32).fill(0) : shaBytes } },
+  });
+  h.leer = async (ruta) => {
+    if (ruta === "/sdk/android.jar") {
+      return jarPresente ? { bytes: { length: descriptor.bytes, marca: jarCache ?? jarMarca } } : {};
+    }
+    if (erroresMapa.has(ruta)) return { tipo: "error", error: erroresMapa.get(ruta) };
+    if (archivos.has(ruta)) return { bytes: new TextEncoder().encode(archivos.get(ruta)) };
+    return { tipo: "contenido", bytes: null };
+  };
+  h.texto = async (ruta) => ruta === "/proyecto/AndroidManifest.xml"
+    ? manifiestoActual : (archivos.get(ruta) || "");
+  h.escribir = async (ruta, datos) => {
+    const texto = datos instanceof Uint8Array ? new TextDecoder().decode(datos) : String(datos);
+    archivos.set(ruta, texto);
+    escrituras.push({ ruta, texto });
+    return { tipo: "ok" };
+  };
+  h.bytes = async () => null;
+  h.cwd = async () => {};
+  h.ejecutar = async () => ({ tipo: "terminado", codigo: 0, consola: "" });
+  h.limpiar = async () => {};
+  h.escucharSalida = () => {};
+  h.cancelar = async () => true;
+  h.arbol = async () => ({ nodos: [] });
+  h.refrescar = async (ruta) => {
+    refrescos += 1;
+    if (ruta === "/sdk/android.jar") jarCache = jarMarca;
+    return errorRefresco ? { tipo: "error", error: errorRefresco } : { tipo: "refrescado" };
+  };
+  return {
+    descriptor, h, archivos, escrituras, elements: elems, p34: PLATAFORMAS_SDK["34"],
+    apiVersion: elems.get("api-version"),
+    setManifiesto: (texto) => { manifiestoActual = texto; },
+    setJarPresente: (v) => { jarPresente = v; },
+    setJarMarca: (m) => { jarMarca = m; },
+    setJarCache: (m) => { jarCache = m; },
+    getRefrescos: () => refrescos,
+    setErrorRefresco: (mensaje) => { errorRefresco = mensaje; },
+    setErrorMapa: (mensaje) => {
+      if (mensaje === null) erroresMapa.delete("/sdk/seleccion-sdk.json");
+      else erroresMapa.set("/sdk/seleccion-sdk.json", mensaje);
+    },
+    restaurar() {
+      for (const [m, fn] of Object.entries(originales)) h[m] = fn;
+      if (descriptorDoc) Object.defineProperty(globalThis, "document", descriptorDoc);
+      else delete globalThis.document;
+      if (descriptorNav) Object.defineProperty(globalThis, "navigator", descriptorNav);
+      else delete globalThis.navigator;
+      if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
+      else delete globalThis.crypto;
+    },
+  };
+}
+
+test("decirEstadoJar persiste la selección con reintento, rearmado, comentarios y limpieza", async () => {
+  const env = montarEntorno();
+  const { h, escrituras, archivos, p34, descriptor } = env;
+  const escribirBase = h.escribir;
+  let fallos = 1;
+  h.escribir = async (ruta, datos) => {
+    if (ruta === "/sdk/seleccion-sdk.json" && fallos > 0) {
+      fallos -= 1;
+      return { tipo: "error", error: "cuota" };
+    }
+    return escribirBase(ruta, datos);
+  };
+  try {
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json").length, 0);
+    assert.equal(archivos.has("/sdk/seleccion-sdk.json"), false,
+      "una escritura fallida no deja el archivo como persistido");
+
+    // La segunda verificación reintenta la escritura aunque la selección no haya cambiado.
+    assert.equal(await pestana.decirEstadoJar(), true);
+    let guardadas = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json");
+    assert.equal(guardadas.length, 1);
+    const seleccion = JSON.parse(guardadas[0].texto)["/proyecto"];
+    assert.equal(seleccion.proyectoId, "/proyecto");
+    assert.equal(seleccion.descriptorId, "google-34");
+    assert.equal(seleccion.proveedor, "google");
+    assert.equal(seleccion.revision, descriptor.revision);
+    assert.equal(seleccion.sha256, descriptor.sha256);
+    assert.equal(seleccion.bytes, descriptor.bytes);
+    assert.equal(seleccion.compileSdk, 34);
+    assert.equal(seleccion.minSdk, 21);
+    assert.equal(seleccion.targetSdk, 34);
+    assert.equal(seleccion.runtimeSdk, null);
+    assert.equal(seleccion.rutaCanonica, CATALOGO_SDK.rutaCanonica(descriptor));
+
+    const vigente = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(vigente.descriptorId, "google-34");
+    assert.equal(vigente.minSdk, 21);
+    assert.equal(vigente.targetSdk, 34);
+    assert.equal(await pestana.seleccionSdkParaCompilar({ ...p34 }), null,
+      "otra instancia de plataforma no pasa el guard de identidad");
+
+    const antes = escrituras.length;
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(escrituras.length, antes + 1,
+      "cada verificación refresca el mapa de OPFS y lo reescribe sin saltar por marca local");
+
+    // Rearmar en la captura de build: cambia el manifiesto sin volver a llamar decirEstadoJar.
+    const antesRearme = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json").length;
+    env.setManifiesto(manifiesto(24, 34));
+    const rearmada = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(rearmada.minSdk, 24);
+    assert.equal(rearmada.targetSdk, 34);
+    guardadas = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json");
+    assert.equal(guardadas.length, antesRearme + 1);
+
+    // Un comentario XML con minSdk/targetSdk falsos no cambia los ajustes efectivos.
+    const antesComentario = guardadas.length;
+    env.setManifiesto(manifiesto(23, 33,
+      '<!-- <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19"/> -->'));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    guardadas = escrituras.filter((e) => e.ruta === "/sdk/seleccion-sdk.json");
+    assert.equal(guardadas.length, antesComentario + 1);
+    const conComentario = JSON.parse(guardadas[guardadas.length - 1].texto)["/proyecto"];
+    assert.equal(conComentario.minSdk, 23);
+    assert.equal(conComentario.targetSdk, 33);
+
+    // Cambiar de plataforma invalida la marca en memoria hasta volver a verificar el JAR.
+    env.apiVersion.value = "27";
+    pestana.fijarPlataformaVerificada();
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null);
+    env.apiVersion.value = "34";
+    pestana.fijarPlataformaVerificada();
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null,
+      "volver a la plataforma no recupera una marca sin verificar el JAR");
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal((await pestana.seleccionSdkParaCompilar(p34))?.descriptorId, "google-34");
+
+    // Un archivo de selecciones corrupto no se pisa; la selección sigue en memoria para el build.
+    env.archivos.set("/sdk/seleccion-sdk.json", "{corrupto");
+    env.setManifiesto(manifiesto(22, 34));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(env.archivos.get("/sdk/seleccion-sdk.json"), "{corrupto");
+    const enMemoria = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(enMemoria.minSdk, 22);
+    assert.equal(enMemoria.targetSdk, 34);
+
+    env.setJarPresente(false);
+    assert.equal(await pestana.decirEstadoJar(), false);
+    assert.equal(await pestana.seleccionSdkParaCompilar(p34), null,
+      "un JAR ausente no deja selección vigente para compilar");
+  } finally {
+    env.restaurar();
+  }
+});
+
+test("una consulta vieja de decirEstadoJar no borra la marca verificada de otra más nueva", async () => {
+  const env = montarEntorno();
+  const { h, descriptor, p34 } = env;
+  let lecturas = 0;
+  let liberarMala;
+  h.leer = async (ruta) => {
+    if (ruta !== "/sdk/android.jar") return {};
+    lecturas += 1;
+    return { bytes: { length: descriptor.bytes, marca: lecturas === 1 ? "mala" : "buena" } };
+  };
+  const descriptorCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true, writable: true,
+    value: { subtle: { digest: (_algoritmo, bytes) => {
+      if (bytes && bytes.marca === "mala") {
+        return new Promise((resolve) => {
+          liberarMala = () => resolve(new Uint8Array(32).fill(0));
+        });
+      }
+      return Promise.resolve(Uint8Array.from(
+        descriptor.sha256.match(/../g).map((x) => parseInt(x, 16))));
+    } } },
+  });
+  try {
+    const pA = pestana.decirEstadoJar();
+    for (let i = 0; i < 100 && typeof liberarMala !== "function"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    assert.equal(typeof liberarMala, "function", "la primera consulta quedó esperando el digest");
+    const pB = pestana.decirEstadoJar();
+    assert.equal(await pB, true);
+    const vigenteB = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(vigenteB.descriptorId, "google-34");
+
+    liberarMala();
+    assert.equal(await pA, false);
+    const trasA = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(trasA?.descriptorId, "google-34",
+      "la consulta vieja no puede borrar la marca de la verificación nueva");
+    assert.equal(trasA?.compileSdk, 34);
+  } finally {
+    env.restaurar();
+    if (descriptorCrypto) Object.defineProperty(globalThis, "crypto", descriptorCrypto);
+    else delete globalThis.crypto;
+  }
+});
+
+test("un error de lectura del mapa SDK no destruye la entrada de otro proyecto", async () => {
+  const env = montarEntorno();
+  const { archivos, escrituras, p34 } = env;
+  env.setManifiesto(manifiesto(25, 34));
+  try {
+    assert.equal(await pestana.decirEstadoJar(), true);
+    const escriturasAntes = escrituras.length;
+    const mapaPrevio = JSON.parse(archivos.get("/sdk/seleccion-sdk.json"));
+    mapaPrevio["/otro"] = { proyectoId: "/otro", descriptorId: "apkc-34" };
+    const textoPrevio = JSON.stringify(mapaPrevio);
+    archivos.set("/sdk/seleccion-sdk.json", textoPrevio);
+
+    env.setErrorMapa("EIO");
+    env.setManifiesto(manifiesto(26, 34));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    assert.equal(escrituras.length, escriturasAntes, "un error de lectura no escribe el mapa");
+    assert.equal(archivos.get("/sdk/seleccion-sdk.json"), textoPrevio,
+      "el error de lectura no pisa las entradas existentes");
+    const enMemoria = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(enMemoria.minSdk, 26);
+
+    env.setErrorMapa(null);
+    env.setManifiesto(manifiesto(27, 34));
+    assert.equal(await pestana.decirEstadoJar(), true);
+    const despues = JSON.parse(archivos.get("/sdk/seleccion-sdk.json"));
+    assert.equal(despues["/otro"].descriptorId, "apkc-34",
+      "al reintentar se conserva la entrada de otro proyecto");
+    assert.equal(despues["/proyecto"].minSdk, 27);
+  } finally {
+    env.restaurar();
+  }
+});
+
+test("compilarCon no compila si el JAR cambió después de verificar dentro del candado", async () => {
+  const env = montarEntorno();
+  const { h, p34 } = env;
+  let ejecuciones = 0;
+  h.ejecutar = async () => { ejecuciones += 1; return { tipo: "terminado", codigo: 0, consola: "" }; };
+  h.cwd = async () => {};
+  try {
+    assert.equal(await pestana.decirEstadoJar(), true);
+    const seleccion = await pestana.seleccionSdkParaCompilar(p34);
+    assert.equal(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion), null);
+    env.setJarMarca("otro");
+    // El espejo del worker conserva los bytes viejos: verificar debe refrescar desde disco.
+    env.setJarCache("buena");
+    const refrescosAntes = env.getRefrescos();
+    assert.match(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion),
+      /cambió después de verificar/);
+    assert.ok(env.getRefrescos() > refrescosAntes, "verificar refresca el JAR antes de leerlo");
+
+    const refrescarOriginal = h.refrescar;
+    h.refrescar = async () => undefined;
+    assert.match(await pestana.verificarJarSdkParaCompilar("/sdk/android.jar", seleccion),
+      /No se pudo refrescar el android\.jar/);
+    h.refrescar = refrescarOriginal;
+
+    const r = await pestana.compilarCon(
+      { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" },
+      "debug", {}, p34,
+    );
+    assert.equal(ejecuciones, 0, "no se invocó apkc con un JAR distinto al verificado");
+    assert.equal(r?.tipo, "error");
+    assert.match(String(r?.error), /cambió después de verificar/);
+    assert.equal(env.elements.get("ultimo-codigo").textContent, "no compilé");
+    assert.match(env.elements.get("estado-pestana").textContent, /la compilación falló/);
+  } finally {
+    env.restaurar();
+  }
+});
+
+test("leerSeleccionSdkProyecto distingue ausencia, proyecto ajeno, corrupción y error de lectura", async () => {
+  const env = montarEntorno();
+  const { archivos } = env;
+  try {
+    const seleccion = capturarSdkParaBuild(crearSeleccionSdk({
+      proyectoId: "/proyecto", descriptorId: "google-34", compileSdk: 34,
+      minSdk: 21, targetSdk: 34,
+    }));
+    assert.equal((await pestana.guardarSeleccionSdkProyecto(seleccion)).descriptorId, "google-34");
+    assert.ok(env.getRefrescos() > 0, "guardar refresca el espejo del worker antes de fusionar");
+    const leida = await pestana.leerSeleccionSdkProyecto("/proyecto");
+    assert.equal(leida.descriptorId, "google-34");
+    assert.equal(leida.minSdk, 21);
+    assert.equal(await pestana.leerSeleccionSdkProyecto("/otro-proyecto"), null);
+
+    env.setErrorMapa("EIO");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /No se pudo leer el mapa/);
+    env.setErrorMapa(null);
+
+    const escriturasAntes = env.escrituras.length;
+    env.setErrorRefresco("EIO-refresco");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"),
+      /No se pudo refrescar el mapa/);
+    await pestana.guardarSeleccionSdkProyecto(seleccion);
+    assert.equal(env.escrituras.length, escriturasAntes,
+      "si falla el refresco no se escribe el mapa");
+    env.setErrorRefresco(null);
+
+    archivos.set("/sdk/seleccion-sdk.json", "{corrupto");
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /mapa de selecciones SDK inválido/);
+
+    archivos.set("/sdk/seleccion-sdk.json", JSON.stringify({
+      "/proyecto": { ...seleccion, proyectoId: "/otro-proyecto" },
+    }));
+    await assert.rejects(pestana.leerSeleccionSdkProyecto("/proyecto"), /no pertenece al proyecto/);
+  } finally {
+    env.restaurar();
+  }
+});
