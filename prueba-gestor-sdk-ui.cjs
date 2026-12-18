@@ -291,19 +291,47 @@ async function probarEscritorio(browser, url) {
       assert.equal(await googleCanonico.getAttribute("data-estado"), "canonica");
       assert.equal(await googleCanonico.getAttribute("data-alias-legacy"), "ausente");
       assert.match(await googleCanonico.locator(".gestor-sdk-badge").textContent(),
-        /el compilador aún no la usa/);
-      assert.match(await googleCanonico.textContent(), /no se promete compilación/);
-      assert.match(await googleCanonico.textContent(), /alias legacy de otro proveedor queda intacto/);
-      assert.equal(await googleCanonico.locator("button.gs-usar").count(), 0,
-        "una copia solo canónica no se ofrece como compilable por el selector actual");
+        /Instalado \(canónica\)/);
+      assert.match(await googleCanonico.textContent(), /El JAR verificado ya está en su ruta canónica/);
+      const botonCanonico = googleCanonico.locator("button.gs-usar");
+      assert.equal(await botonCanonico.count(), 1,
+        "la copia canónica se puede seleccionar para compilar sin alias legacy");
+      assert.match(await botonCanonico.textContent(), /desde su ruta canónica/);
+      await botonCanonico.click();
+      await pagina.waitForFunction(() => {
+        const texto = document.getElementById("gestor-sdk-estado")?.textContent || "";
+        return /SDK google-34 seleccionado/.test(texto) && /ruta canónica/.test(texto) &&
+          document.getElementById("api-version")?.value === "34";
+      });
+      const seleccionGuardada = await pagina.evaluate(async () => {
+        const m = await import("./pestana.js");
+        const s = await m.leerSeleccionSdkProyecto("/proyecto");
+        return s ? {
+          descriptorId: s.descriptorId, proveedor: s.proveedor, revision: s.revision,
+          compileSdk: s.compileSdk, minSdk: s.minSdk, targetSdk: s.targetSdk,
+          sha256: s.sha256, rutaCanonica: s.rutaCanonica,
+        } : null;
+      });
+      assert.equal(seleccionGuardada?.descriptorId, "google-34");
+      assert.equal(seleccionGuardada?.proveedor, "google");
+      assert.equal(seleccionGuardada?.compileSdk, 34);
+      assert.equal(seleccionGuardada?.minSdk, Number(atributosSdk(antes).min));
+      assert.equal(seleccionGuardada?.targetSdk, Number(atributosSdk(antes).target));
+      assert.equal(seleccionGuardada?.sha256,
+        "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad");
+      assert.deepEqual(atributosSdk(await manifiestoActual(pagina)), atributosSdk(antes),
+        "seleccionar el JAR canónico no reescribe minSdk/targetSdk");
     }
 
     await pagina.locator("#gestor-sdk-cerrar").click();
     await pagina.waitForFunction(() => !document.getElementById("gestor-sdk-dialogo").open);
-    assert.equal(await pagina.locator("#api-version").inputValue(), "33");
+    assert.equal(await pagina.locator("#api-version").inputValue(), hayJarGoogle ? "34" : "33");
     assert.deepEqual(atributosSdk(await manifiestoActual(pagina)), atributosSdk(antes));
 
     // El diálogo clásico y su nuevo acceso al gestor siguen funcionando.
+    if (!(await pagina.locator("#detalle-sdk").evaluate((el) => el.open))) {
+      await pagina.locator("#detalle-sdk > summary").click();
+    }
     await pagina.locator("#abrir-dialogo-sdk").click();
     await pagina.waitForFunction(() => document.getElementById("dialogo-sdk").open);
     await pagina.locator("#sdk-abrir-gestor").click();

@@ -3301,7 +3301,8 @@ const RUTA_LINAJE = "/lineage.bin";
 const PREF_SDK = "apkc-studio/sdk-verificado";
 let plataformaSdk = PLATAFORMAS_SDK["34"];
 let jarVerificadoActual = null;
-function fijarPlataformaVerificada(evento) {
+function fijarPlataformaVerificada(evento, opciones = {}) {
+  const silencioso = !!(opciones && opciones.silencioso === true);
   const selector = document.getElementById("api-version");
   let elegida = selector?.value;
   if (!evento) { try { elegida = localStorage.getItem(PREF_SDK) || elegida; } catch {} }
@@ -3361,7 +3362,7 @@ function fijarPlataformaVerificada(evento) {
   const nombre = document.getElementById("codename");
   if (version) version.value = String(api);
   if (nombre) nombre.value = codename;
-  if (evento) {
+  if (evento && !silencioso) {
     consultarJarDelSdk();
     decirEstadoJar();
   }
@@ -3395,7 +3396,9 @@ async function guardarJarVerificado(jar, p = plataformaSdk) {
   }
   const r = await conBloqueo(() => hospedador.escribir(p.ruta, jar));
   if (r?.tipo === "error") throw new Error(r.error);
-  if (plataformaSdk === p) await decirEstadoJar(p);
+  if (plataformaSdk === p) {
+    await decirEstadoJar(p, { ignorarSeleccionGuardada: true });
+  }
   return ficha;
 }
 
@@ -3491,16 +3494,24 @@ async function armarSeleccionSdkProyecto(descriptor, p) {
   } catch { return null; }
 }
 
-async function seleccionSdkParaCompilar(p) {
+async function resolverSdkProyectoParaCompilar(p) {
   if (p !== plataformaSdk) return null;
   const verificado = jarVerificadoActual;
-  if (!verificado || verificado.api !== Number(p.api) || verificado.ruta !== p.ruta) return null;
+  if (!verificado || verificado.api !== Number(p.api)) return null;
   const descriptor = verificado.descriptor;
+  if (!descriptor || descriptor.api !== Number(p.api)) return null;
   let rutaLegacy = null, rutaCanonica = null;
   try { rutaLegacy = CATALOGO_SDK.rutaLegacy(descriptor); } catch { rutaLegacy = null; }
   try { rutaCanonica = CATALOGO_SDK.rutaCanonica(descriptor); } catch { rutaCanonica = null; }
-  if (p.ruta !== rutaLegacy && p.ruta !== rutaCanonica) return null;
-  return armarSeleccionSdkProyecto(descriptor, p);
+  if (verificado.ruta !== rutaLegacy && verificado.ruta !== rutaCanonica) return null;
+  const seleccion = await armarSeleccionSdkProyecto(descriptor, p);
+  if (!seleccion) return null;
+  return Object.freeze({ seleccion, ruta: verificado.ruta, descriptor });
+}
+
+async function seleccionSdkParaCompilar(p) {
+  const resuelto = await resolverSdkProyectoParaCompilar(p);
+  return resuelto ? resuelto.seleccion : null;
 }
 
 // Verificación de los bytes efectivos del JAR justo antes de compilar, dentro del candado del
@@ -3539,6 +3550,141 @@ async function leerSeleccionSdkProyecto(proyectoId = PROYECTO) {
     throw new Error("La selección SDK guardada no pertenece al proyecto.");
   }
   return capturada;
+}
+
+function descriptorDeSeleccionSdk(seleccion) {
+  if (!seleccion || typeof seleccion !== "object") return null;
+  try {
+    const descriptor = CATALOGO_SDK.porId(seleccion.descriptorId);
+    if (!descriptor) return null;
+    if (descriptor.api !== seleccion.compileSdk ||
+        descriptor.proveedor !== seleccion.proveedor ||
+        descriptor.revision !== seleccion.revision ||
+        descriptor.bytes !== seleccion.bytes ||
+        descriptor.sha256 !== seleccion.sha256) return null;
+    return descriptor;
+  } catch { return null; }
+}
+
+async function leerSeleccionSdkGuardadaProyecto() {
+  try {
+    return await leerSeleccionSdkProyecto(PROYECTO);
+  } catch (e) {
+    falloSilencioso("leer la selección SDK guardada del proyecto", e);
+    return REGISTRO_SELECCIONES_SDK.obtener(PROYECTO) || null;
+  }
+}
+
+async function leerJarDescriptorEnRuta(ruta, descriptor) {
+  try {
+    await refrescarRutaSdkDesdeDisco(ruta, "No se pudo refrescar el JAR de " + descriptor.id);
+    const lectura = await hospedador.leer(ruta);
+    if (lectura?.tipo === "error" || !lectura?.bytes) return null;
+    const ficha = await identificarJar(lectura.bytes);
+    if (!ficha || ficha.id !== descriptor.id || ficha.api !== descriptor.api ||
+        ficha.proveedor !== descriptor.proveedor || ficha.revision !== descriptor.revision ||
+        ficha.bytes !== descriptor.bytes || ficha.sha256 !== descriptor.sha256) return null;
+    return Object.freeze({ ruta, bytes: lectura.bytes, descriptor: ficha });
+  } catch {
+    return null;
+  }
+}
+
+async function resolverJarInstaladoDeDescriptor(descriptor) {
+  if (!descriptor) return null;
+  const rutas = [];
+  try { rutas.push(CATALOGO_SDK.rutaCanonica(descriptor)); } catch { /* sin canónica */ }
+  try {
+    const legacy = CATALOGO_SDK.rutaLegacy(descriptor);
+    if (!rutas.includes(legacy)) rutas.push(legacy);
+  } catch { /* sin alias legacy */ }
+  for (const ruta of rutas) {
+    const encontrado = await leerJarDescriptorEnRuta(ruta, descriptor);
+    if (encontrado) return encontrado;
+  }
+  return null;
+}
+
+// Restaura la API de la selección persistida del proyecto al cargar la página para no perder
+// descriptor/proveedor/revisión ni adoptar el alias legacy de otro proveedor por la API sola.
+async function restaurarSeleccionSdkProyecto() {
+  let seleccion;
+  try { seleccion = await leerSeleccionSdkProyecto(PROYECTO); }
+  catch (e) { falloSilencioso("restaurar la selección SDK del proyecto", e); return null; }
+  const descriptor = descriptorDeSeleccionSdk(seleccion);
+  if (!descriptor) return null;
+  if (!Object.hasOwn(PLATAFORMAS_SDK, String(descriptor.api))) return null;
+  const selector = document.getElementById("api-version");
+  if (selector) {
+    const opcion = [...selector.options].find((o) =>
+      o.value === String(descriptor.api) && !o.disabled);
+    if (!opcion) return null;
+    selector.value = String(descriptor.api);
+  }
+  fijarPlataformaVerificada({}, { silencioso: true });
+  return seleccion;
+}
+
+async function seleccionarDescriptorSdkProyecto(descriptorId) {
+  if (typeof descriptorId !== "string" || !descriptorId.trim()) {
+    return Object.freeze({ ok: false, motivo: "Descriptor SDK inválido." });
+  }
+  const descriptor = CATALOGO_SDK.porId(descriptorId);
+  if (!descriptor) {
+    return Object.freeze({ ok: false, motivo: "Descriptor SDK desconocido: " + descriptorId + "." });
+  }
+  if (!Object.hasOwn(PLATAFORMAS_SDK, String(descriptor.api))) {
+    return Object.freeze({
+      ok: false, motivo: "La API " + descriptor.api + " no está soportada por el selector del proyecto.",
+    });
+  }
+  const selector = document.getElementById("api-version");
+  if (selector) {
+    const opcion = [...selector.options].find((o) =>
+      o.value === String(descriptor.api) && !o.disabled);
+    if (!opcion) {
+      return Object.freeze({
+        ok: false,
+        motivo: "La API " + descriptor.api + " no está disponible en el selector del proyecto.",
+      });
+    }
+    selector.value = String(descriptor.api);
+  }
+  fijarPlataformaVerificada({}, { silencioso: true });
+  if (!plataformaSdk || plataformaSdk.api !== descriptor.api) {
+    return Object.freeze({ ok: false, motivo: "La plataforma elegida no es la del descriptor." });
+  }
+  const encontrado = await resolverJarInstaladoDeDescriptor(descriptor);
+  if (!plataformaSdk || plataformaSdk.api !== descriptor.api) {
+    return Object.freeze({ ok: false, motivo: "La plataforma cambió durante la selección." });
+  }
+  if (!encontrado) {
+    jarVerificadoActual = null;
+    sdkAnteriorNoVerificado.add(descriptor.api);
+    return Object.freeze({
+      ok: false,
+      motivo: "No hay un JAR verificado de " + descriptor.id +
+        " en su ruta canónica ni en el alias legacy.",
+    });
+  }
+  jarVerificadoActual = { api: descriptor.api, ruta: encontrado.ruta, descriptor };
+  RUTA_JAR = encontrado.ruta;
+  sdkAnteriorNoVerificado.delete(descriptor.api);
+  const seleccion = await armarSeleccionSdkProyecto(descriptor, plataformaSdk);
+  if (!seleccion) {
+    return Object.freeze({
+      ok: false, motivo: "No se pudo capturar la selección SDK del proyecto; revisa AndroidManifest.xml.",
+    });
+  }
+  const aviso = document.getElementById("estado-jar");
+  if (aviso && plataformaSdk && plataformaSdk.api === descriptor.api) {
+    actualizarEstadoSdk(true, encontrado.bytes.length);
+    const via = encontrado.ruta === CATALOGO_SDK.rutaCanonica(descriptor)
+      ? "ruta canónica" : "alias legacy";
+    aviso.textContent = "API " + descriptor.api + " verificada por huella · " + descriptor.origen +
+      " (" + encontrado.bytes.length + " bytes · " + via + ")";
+  }
+  return Object.freeze({ ok: true, descriptor, ruta: encontrado.ruta, seleccion });
 }
 
 async function huellaSha256Sdk(bytes) {
@@ -4182,7 +4328,7 @@ function actualizarEstadoSdk(tiene, bytes) {
   }
 }
 
-async function decirEstadoJar(p = plataformaSdk) {
+async function decirEstadoJar(p = plataformaSdk, opciones = {}) {
   const serie = ++serieEstadoSdk;
   const aviso = document.getElementById("estado-jar");
   const pintar = (tiene, texto, bytes) => {
@@ -4190,7 +4336,42 @@ async function decirEstadoJar(p = plataformaSdk) {
     actualizarEstadoSdk(tiene, bytes);
     aviso.textContent = texto;
   };
+  const marcarVerificado = async (encontrado) => {
+    const descriptor = encontrado.descriptor;
+    const verificadoAhora = { api: p.api, ruta: encontrado.ruta, descriptor };
+    if (plataformaSdk === p && serie === serieEstadoSdk) {
+      jarVerificadoActual = verificadoAhora;
+      RUTA_JAR = encontrado.ruta;
+      sdkAnteriorNoVerificado.delete(p.api);
+      await armarSeleccionSdkProyecto(descriptor, p);
+      // Otra consulta más nueva puede reemplazar la marca; solo se limpia si cambió la
+      // plataforma y esta sigue siendo la marca de esta llamada.
+      if (plataformaSdk !== p && jarVerificadoActual === verificadoAhora) jarVerificadoActual = null;
+    }
+    let via = "alias legacy";
+    try {
+      if (encontrado.ruta === CATALOGO_SDK.rutaCanonica(descriptor)) via = "ruta canónica";
+    } catch { /* descriptor sin canónica */ }
+    pintar(true, "API " + descriptor.api + " verificada por huella · " + descriptor.origen +
+      " (" + encontrado.bytes.length + " bytes · " + via + ")", encontrado.bytes.length);
+    return true;
+  };
   try {
+    if (!opciones || opciones.ignorarSeleccionGuardada !== true) {
+      const seleccion = await leerSeleccionSdkGuardadaProyecto();
+      const descriptor = descriptorDeSeleccionSdk(seleccion);
+      if (descriptor && descriptor.api === Number(p.api)) {
+        const encontrado = await resolverJarInstaladoDeDescriptor(descriptor);
+        if (encontrado) return await marcarVerificado(encontrado);
+        if (plataformaSdk === p && serie === serieEstadoSdk) {
+          jarVerificadoActual = null;
+          sdkAnteriorNoVerificado.add(p.api);
+          pintar(false, "falta el JAR verificado de " + descriptor.id +
+            " en su ruta canónica ni en el alias legacy; no se sustituye por otro proveedor.");
+        }
+        return false;
+      }
+    }
     const r = await hospedador.leer(p.ruta);
     if (r.bytes) {
       const ficha = await identificarJar(r.bytes);
@@ -4207,6 +4388,7 @@ async function decirEstadoJar(p = plataformaSdk) {
       if (plataformaSdk === p && serie === serieEstadoSdk) {
         const verificadoAhora = { api: p.api, ruta: p.ruta, descriptor: ficha };
         jarVerificadoActual = verificadoAhora;
+        RUTA_JAR = p.ruta;
         await armarSeleccionSdkProyecto(ficha, p);
         // Otra consulta más nueva puede reemplazar la marca; solo se limpia si cambió la
         // plataforma y esta sigue siendo la marca de esta llamada.
@@ -4595,7 +4777,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   let capturaBuild = null;
   try {
     const v4 = document.getElementById("v4-compilar").checked;
-    const { api, codename, ruta } = p;
+    const { api, codename } = p;
     const casillaInc = document.getElementById("inc-compilar");
     const inc = opciones.incremental === undefined
       ? (casillaInc ? casillaInc.checked : true)
@@ -4608,12 +4790,15 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
     // La instantánea fija proyecto, revisión, SDK, documentos, dependencias, destino y opciones;
     // el argv sale del contrato puro y la contraseña no entra en la solicitud ni en su identidad.
-    const seleccionSdk = await seleccionSdkParaCompilar(p);
+    // La ruta efectiva puede ser la canónica del descriptor (sin alias legacy) o el alias legacy.
+    const sdkResuelto = await resolverSdkProyectoParaCompilar(p);
+    const seleccionSdk = sdkResuelto ? sdkResuelto.seleccion : null;
+    const rutaSdk = sdkResuelto ? sdkResuelto.ruta : p.ruta;
     const solicitud = crearSolicitudBuild({
       proyecto: PROYECTO,
       revisionProyecto: opciones.revisionProyecto || revisionDeProyecto(),
       tipo,
-      sdk: { api, codename, ruta, ...(seleccionSdk ? { seleccionSdk } : {}) },
+      sdk: { api, codename, ruta: rutaSdk, ...(seleccionSdk ? { seleccionSdk } : {}) },
       keystore: { ruta: k.ruta, alias: k.alias },
       incremental: Boolean(inc),
       v4: Boolean(v4),
@@ -4644,7 +4829,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
         }
         if (opciones.metodoExacto && !opciones.metodoExacto()) return null;
         if (seleccionSdk) {
-          const problema = await verificarJarSdkParaCompilar(p.ruta, seleccionSdk);
+          const problema = await verificarJarSdkParaCompilar(rutaSdk, seleccionSdk);
           if (problema) {
             if (ejecucion && ejecucion.puedeContinuar()) {
               ejecucion.terminar({ codigo: 1, error: problema });
@@ -4867,10 +5052,10 @@ const { leerAjustes, guardarAjustes } = crearAjustes({
 
 // --- arranque ----------------------------------------------------------------------------
 let listo = false;
-// --- gestor SDK por API (A2.3-b) ---------------------------------------------------------
-// Consume el contrato puro `gestor-sdk.mjs` y el inventario real de OPFS. No escribe el
-// manifiesto ni la selección del build: mostrar estados, marcar consentimiento Google o importar
-// un JAR solo actualiza el inventario/selector de plataforma, nunca minSdk/targetSdk.
+// --- gestor SDK por API (A2.3-c) ---------------------------------------------------------
+// Consume el contrato puro `gestor-sdk.mjs` y el inventario real de OPFS. Importar un JAR escribe
+// solo su ruta canónica; usar un JAR selecciona el descriptor exacto del proyecto y persiste la
+// selección sin tocar el manifiesto ni minSdk/targetSdk.
 let gestorSdkModelo = null;
 let gestorSdkInventario = null;
 let gestorSdkConsulta = 0;
@@ -4899,16 +5084,6 @@ function archivosGestorSdkDesdeInventario(inventario) {
     bytes: entrada.bytes,
     sha256: entrada.sha256,
   }));
-}
-
-function seleccionarApiDesdeGestor(api) {
-  const selector = document.getElementById("api-version");
-  if (!selector) return false;
-  const opcion = [...selector.options].find((o) => o.value === String(api) && !o.disabled);
-  if (!opcion) return false;
-  selector.value = String(api);
-  selector.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
 }
 
 function crearBotonImportarSdk(api, opcion, texto) {
@@ -4975,7 +5150,6 @@ function pintarGestorSdk() {
       }
       const aliasLegacy = (gestorSdkInventario?.legacy || [])
         .some((entrada) => entrada.descriptor?.id === opcion.id);
-      const canonicaSinAlias = opcion.estado === "canonica" && !aliasLegacy;
       const articulo = document.createElement("article");
       articulo.className = "gestor-sdk-opcion";
       articulo.dataset.proveedor = opcion.proveedor;
@@ -4992,9 +5166,7 @@ function pintarGestorSdk() {
       revision.textContent = "revisión " + opcion.revision;
       const badge = document.createElement("span");
       badge.className = "gestor-sdk-badge estado-" + opcion.estado;
-      badge.textContent = canonicaSinAlias
-        ? "Canónica · el compilador aún no la usa"
-        : etiquetaEstadoSdk(opcion.estado);
+      badge.textContent = etiquetaEstadoSdk(opcion.estado);
       filaTitulo.append(proveedor, revision, badge);
       articulo.append(filaTitulo);
 
@@ -5012,11 +5184,7 @@ function pintarGestorSdk() {
       meta.append(huella);
       articulo.append(meta);
 
-      const motivoTexto = canonicaSinAlias && plan.accion === "reutilizar"
-        ? "El JAR verificado está en su ruta canónica, pero el compilador de esta pestaña aún no " +
-          "consume esa copia ni se selecciona la API: no se promete compilación. El alias legacy " +
-          "de otro proveedor queda intacto."
-        : plan.motivo;
+      const motivoTexto = plan.motivo;
       if (motivoTexto) {
         const motivo = document.createElement("p");
         motivo.className = "nota gestor-sdk-motivo";
@@ -5026,23 +5194,35 @@ function pintarGestorSdk() {
 
       const acciones = document.createElement("div");
       acciones.className = "gestor-sdk-acciones-opcion";
-      const puedeUsarAlias = plan.accion === "migrar" ||
-        (plan.accion === "reutilizar" && !canonicaSinAlias);
-      if (puedeUsarAlias) {
+      if (plan.accion === "migrar" || plan.accion === "reutilizar") {
         const boton = document.createElement("button");
         boton.type = "button";
         boton.className = "gs-usar";
         boton.dataset.api = String(fila.api);
         boton.dataset.proveedor = opcion.proveedor;
-        boton.textContent = "Usar API " + fila.api + " en este proyecto";
+        const viaPlan = opcion.estado === "canonica" ? " desde su ruta canónica" : " desde el alias legacy";
+        boton.textContent = "Usar API " + fila.api + " con este JAR" + viaPlan;
         boton.setAttribute("aria-label", boton.textContent + " (" + proveedor.textContent + ")");
         boton.addEventListener("click", () => {
-          if (!seleccionarApiDesdeGestor(fila.api)) {
-            mensajeGestorSdk("La API " + fila.api + " no está disponible en el selector del proyecto.");
-            return;
-          }
-          mensajeGestorSdk("API " + fila.api + " seleccionada; minSdk y targetSdk del manifiesto no se modifican.");
-          pintarGestorSdk();
+          void (async () => {
+            try {
+              const resultado = await seleccionarDescriptorSdkProyecto(opcion.id);
+              if (!resultado?.ok) {
+                mensajeGestorSdk("No se pudo usar " + opcion.id + ": " +
+                  (resultado?.motivo || "error desconocido"));
+                pintarGestorSdk();
+                return;
+              }
+              const via = resultado.ruta === CATALOGO_SDK.rutaCanonica(resultado.descriptor)
+                ? "ruta canónica" : "alias legacy";
+              mensajeGestorSdk("SDK " + opcion.id + " seleccionado para este proyecto desde su " +
+                via + "; el manifiesto, minSdk y targetSdk no se modifican.");
+              pintarGestorSdk();
+            } catch (e) {
+              mensajeGestorSdk("No se pudo seleccionar el SDK: " + String((e && e.message) || e));
+              pintarGestorSdk();
+            }
+          })();
         });
         acciones.append(boton);
       } else if (plan.accion === "descargar-oficial-e-importar") {
@@ -5642,7 +5822,10 @@ if (typeof document !== "undefined") {
       e.returnValue = "";
     });
 
-    decirEstadoJar();
+    void (async () => {
+      await restaurarSeleccionSdkProyecto();
+      await decirEstadoJar();
+    })().catch((e) => falloSilencioso("estado inicial del SDK", e));
     decirEstadoClave();
     decirEstadoDepuracion();
     consultarJarDelSdk();
@@ -5670,7 +5853,8 @@ export {
   firmar, asegurarDebugKeystore, compilarCon, firmaPorDefectoDe, firmaDeHotswap,
   actualizarFirmaAutomatica, nuevoFichero,
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
-  seleccionSdkParaCompilar, fijarPlataformaVerificada, verificarJarSdkParaCompilar,
+  seleccionSdkParaCompilar, resolverSdkProyectoParaCompilar, fijarPlataformaVerificada,
+  verificarJarSdkParaCompilar, seleccionarDescriptorSdkProyecto, restaurarSeleccionSdkProyecto,
   guardarSeleccionSdkProyecto, leerSeleccionSdkProyecto,
   inventariarSdkOpfs, prepararJarSdkEnOpfs,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
@@ -5706,6 +5890,7 @@ if (typeof window !== "undefined") {
     actualizarFirmaAutomatica, nuevoFichero, renombrarRuta,
     borrarRuta, abrirMenuArchivo, decirEstadoJar, consultarJarDelSdk,
     traerJarDelSdk, asegurarJarDelProyecto, conBloqueo, publicar, recibirRemoto,
+    seleccionarDescriptorSdkProyecto, restaurarSeleccionSdkProyecto,
     decirEstadoClave, actualizarEstadoClave, abrirDialogoClave, generarClaveRelease,
     exportarProyecto, importarProyecto, descargarBytes,
     leerAjustes, guardarAjustes, irALinea, saltarALinea, detener, enlazarSalidas,
