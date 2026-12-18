@@ -2849,6 +2849,7 @@ pre {
   cursor: pointer;
 }
 .panel-tab:hover { color: var(--texto-destacado); }
+.panel-tab:focus-visible { outline: 2px solid var(--acento); outline-offset: -3px; }
 .panel-tab.activo { color: var(--texto-destacado); border-bottom-color: var(--acento); }
 .panel-tabs .nota { margin: 0 8px; }
 .panel-descargas {

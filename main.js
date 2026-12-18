@@ -15,6 +15,44 @@ import "./idioma.js";
 import "./offline.js";
 import "./reparar.js";
 
+// Un solo punto de tabulación para la consola. El mismo clic existente selecciona
+// el panel, también al usar el teclado; no se duplica ningún efecto del editor.
+const pestanasConsola = document.querySelector("#panel-inferior .panel-tabs");
+if (pestanasConsola) {
+  const botones = () => [...pestanasConsola.querySelectorAll(".panel-tab[role=tab]")];
+  const navegables = () => botones().filter(boton => !boton.disabled && !boton.hidden);
+  const sincronizarTabulacion = () => {
+    const disponibles = navegables();
+    const activo = disponibles.find(boton => boton.getAttribute("aria-selected") === "true") || disponibles[0];
+    for (const boton of botones()) boton.tabIndex = boton === activo ? 0 : -1;
+  };
+  sincronizarTabulacion();
+  new MutationObserver(sincronizarTabulacion).observe(pestanasConsola, {
+    subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected", "disabled", "hidden"],
+  });
+  pestanasConsola.addEventListener("keydown", evento => {
+    if (evento.defaultPrevented || evento.isComposing || evento.keyCode === 229 ||
+        evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
+    const disponibles = navegables();
+    const indice = disponibles.indexOf(evento.target);
+    if (indice < 0) return;
+    const rtl = getComputedStyle(pestanasConsola).direction === "rtl";
+    const ultimo = disponibles.length - 1;
+    let siguiente;
+    switch (evento.key) {
+      case "ArrowRight": siguiente = indice + (rtl ? -1 : 1); break;
+      case "ArrowLeft": siguiente = indice + (rtl ? 1 : -1); break;
+      case "Home": siguiente = 0; break;
+      case "End": siguiente = ultimo; break;
+      default: return;
+    }
+    evento.preventDefault();
+    const boton = disponibles[(siguiente + disponibles.length) % disponibles.length];
+    boton.click();
+    boton.focus();
+  });
+}
+
 // El launcher lista el registro del origen (la clave `localStorage` lo dice) y usa el mismo
 // candado que el panel para no cruzarse con un borrado. El panel es dueño de leer los bytes, medir
 // el hash y ejecutar `apkc preview`; `vistas.js` decide qué vista se ve.

@@ -75,6 +75,6 @@ jobs:
           for archivo in prueba-navegacion-workspace.cjs prueba-paleta-comandos.cjs \
             prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
             prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
-            prueba-tablet-teclado.cjs; do
+            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs; do
             node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
