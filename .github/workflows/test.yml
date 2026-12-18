@@ -17,6 +17,8 @@ jobs:
         run: for f in *.js; do node --check "$f"; done
       - name: pruebas puras
         run: node prueba.js
+      - name: contrato puro del BuildService
+        run: node --test prueba-servicio-build.mjs
       - name: Ejecutar los temporizadores pendientes de Android sin alterar el foco
         run: node prueba-cronometro-bombeo.js
       - name: Aislar ofertas de archivo por sesión y Worker

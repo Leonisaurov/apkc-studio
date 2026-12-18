@@ -1027,6 +1027,26 @@ function claveRevision(ruta) {
 function revisionActual(ruta) {
   try { return localStorage.getItem(claveRevision(ruta)); } catch (e) { return null; }
 }
+// Revisión compuesta del proyecto para la instantánea del build: reúne las revisiones
+// que Studio guarda por fichero (crear/importar/guardar/renombrar). Un cambio externo
+// que no pase por Studio y no actualice esta marca no se detecta aquí; el snapshot es
+// de la sesión, no un hash de OPFS.
+function revisionDeProyecto() {
+  try {
+    const pares = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const clave = localStorage.key(i);
+      if (!clave || !clave.startsWith(REV_PREF)) continue;
+      let ruta;
+      try { ruta = decodeURIComponent(clave.slice(REV_PREF.length)); } catch (e) { continue; }
+      if (ruta === PROYECTO || ruta.startsWith(PROYECTO + "/")) {
+        pares.push(ruta + "=" + (localStorage.getItem(clave) || ""));
+      }
+    }
+    pares.sort();
+    return pares.join("|");
+  } catch (e) { return ""; }
+}
 function nuevaRevision() {
   return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 }
@@ -4334,7 +4354,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     // el argv sale del contrato puro y la contraseña no entra en la solicitud ni en su identidad.
     const solicitud = crearSolicitudBuild({
       proyecto: PROYECTO,
-      revisionProyecto: opciones.revisionProyecto || "",
+      revisionProyecto: opciones.revisionProyecto || revisionDeProyecto(),
       tipo,
       sdk: { api, codename, ruta },
       keystore: { ruta: k.ruta, alias: k.alias },
@@ -4343,7 +4363,8 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
       documentos: (DOCUMENTOS.lista || [])
         .filter((doc) => doc && typeof doc.ruta === "string" && doc.ruta)
         .map((doc) => ({ ruta: doc.ruta,
-          revision: typeof doc.revision === "string" ? doc.revision : "" })),
+          revision: (typeof doc.revision === "string" && doc.revision) ||
+            (revisionActual(doc.ruta) || "") })),
       dependencias: opciones.dependencias || [],
       destino: opciones.destino,
     });

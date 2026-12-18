@@ -87,6 +87,10 @@ function copiarDato(valor, pila = new Set()) {
     return copia;
   }
   if (typeof valor === "object") {
+    const prototipo = Object.getPrototypeOf(valor);
+    if (prototipo !== Object.prototype && prototipo !== null) {
+      throw new TypeError("dependencia no es un objeto plano serializable.");
+    }
     if (pila.has(valor)) throw new TypeError("dependencia circular.");
     pila.add(valor);
     const claves = Object.keys(valor).sort();
@@ -96,7 +100,10 @@ function copiarDato(valor, pila = new Set()) {
       if (typeof v === "function" || typeof v === "symbol" || v === undefined) {
         throw new TypeError("dependencia no serializable en " + clave + ".");
       }
-      copia[clave] = copiarDato(v, pila);
+      // `defineProperty` evita que una clave `__proto__` cambie el prototipo de la copia.
+      Object.defineProperty(copia, clave, {
+        value: copiarDato(v, pila), enumerable: true, writable: false, configurable: false,
+      });
     }
     pila.delete(valor);
     return Object.freeze(copia);
@@ -238,12 +245,35 @@ function indiceFase(fase) {
   return i;
 }
 
-function pareceArtefactoValido(artefacto, idSolicitud) {
+// Solo los artefactos sellados por `crearArtefactoBuild` en esta sesión pueden
+// considerarse propios sin volver a leer sus bytes. Una copia plana con la misma
+// forma no entra: eso cierra el artefacto forjado sin convertir la identidad en fe.
+const artefactosCreados = new WeakSet();
+
+function formaArtefactoValida(artefacto, idSolicitud) {
   if (!artefacto || typeof artefacto !== "object" || artefacto.solicitud !== idSolicitud ||
       typeof artefacto.ruta !== "string" || !artefacto.ruta.startsWith("/") ||
       artefacto.ruta.split("/").includes("..")) return false;
   return Number.isSafeInteger(artefacto.bytes) && artefacto.bytes >= 0 &&
     typeof artefacto.sha256 === "string" && /^[0-9a-f]{64}$/.test(artefacto.sha256);
+}
+
+function pareceArtefactoValido(artefacto, idSolicitud) {
+  return formaArtefactoValida(artefacto, idSolicitud) && artefactosCreados.has(artefacto);
+}
+
+function bytesDe(valor) {
+  if (valor instanceof Uint8Array) return valor;
+  if (valor instanceof ArrayBuffer) return new Uint8Array(valor);
+  if (ArrayBuffer.isView(valor)) return new Uint8Array(valor.buffer, valor.byteOffset, valor.byteLength);
+  throw new TypeError("artefacto.bytes debe ser binario.");
+}
+
+async function sha256De(datos) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error("SHA-256 no está disponible en este entorno.");
+  const resumen = await subtle.digest("SHA-256", datos);
+  return Array.from(new Uint8Array(resumen), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function crearEjecucionBuild(solicitud, { limiteSalida = LIMITE_SALIDA } = {}) {
@@ -261,13 +291,24 @@ export function crearEjecucionBuild(solicitud, { limiteSalida = LIMITE_SALIDA } 
     if (ejecucion.terminal) throw new Error("El build ya terminó.");
     const actual = indiceFase(ejecucion.fase);
     if (siguiente < actual) throw new Error("El build no puede retroceder de " + ejecucion.fase + " a " + fase + ".");
+    if (siguiente > actual + 1) {
+      throw new Error("El build debe avanzar en orden: " + ejecucion.fase + " -> " + fase + ".");
+    }
     ejecucion.fase = fase;
     return estado();
   }
   function registrarSalida(trozo) {
     if (ejecucion.terminal) return estado();
     const texto = ejecucion.salida + String(trozo ?? "");
-    ejecucion.salida = texto.length > limiteSalida ? texto.slice(texto.length - limiteSalida) : texto;
+    if (texto.length <= limiteSalida) {
+      ejecucion.salida = texto;
+    } else {
+      // Recorte al final por límite de unidades UTF-16, sin partir pares sustitutos.
+      let inicio = texto.length - limiteSalida;
+      const primero = texto.charCodeAt(inicio);
+      if (primero >= 0xDC00 && primero <= 0xDFFF) inicio += 1;
+      ejecucion.salida = texto.slice(inicio);
+    }
     return estado();
   }
   function cancelar(motivo = "") {
@@ -282,6 +323,9 @@ export function crearEjecucionBuild(solicitud, { limiteSalida = LIMITE_SALIDA } 
   function terminar({ codigo, error = "", artefacto = null } = {}) {
     if (ejecucion.terminal) return estado();
     if (!Number.isSafeInteger(codigo)) throw new TypeError("codigo debe ser un entero.");
+    if (codigo === 0 && ejecucion.fase !== "publicando") {
+      throw new Error("Un build correcto debe llegar a la fase publicando.");
+    }
     if (codigo === 0 && !pareceArtefactoValido(artefacto, s.id)) {
       throw new TypeError("El artefacto no pertenece a esta solicitud de build.");
     }
@@ -306,20 +350,28 @@ export function crearEjecucionBuild(solicitud, { limiteSalida = LIMITE_SALIDA } 
 export async function crearArtefactoBuild(solicitud, { ruta, bytes } = {}) {
   const s = exigirSolicitud(solicitud);
   const normalizada = normalizarRutaAbsoluta(ruta, "artefacto.ruta");
-  let datos;
-  if (bytes instanceof Uint8Array) datos = bytes;
-  else if (bytes instanceof ArrayBuffer) datos = new Uint8Array(bytes);
-  else if (ArrayBuffer.isView(bytes)) datos = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  else throw new TypeError("artefacto.bytes debe ser binario.");
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new Error("SHA-256 no está disponible en este entorno.");
-  const resumen = await subtle.digest("SHA-256", datos);
-  const sha256 = Array.from(new Uint8Array(resumen), (b) => b.toString(16).padStart(2, "0")).join("");
-  return Object.freeze({ solicitud: s.id, ruta: normalizada, bytes: datos.byteLength, sha256 });
+  const datos = bytesDe(bytes);
+  const sha256 = await sha256De(datos);
+  const artefacto = Object.freeze({ solicitud: s.id, ruta: normalizada, bytes: datos.byteLength, sha256 });
+  artefactosCreados.add(artefacto);
+  return artefacto;
 }
 
 export function coincideArtefacto(artefacto, solicitud) {
   let s;
   try { s = exigirSolicitud(solicitud); } catch { return false; }
   return pareceArtefactoValido(artefacto, s.id);
+}
+
+// Comprobación con bytes para artefactos que se copiaron o serializaron fuera del módulo:
+// recalcula el digest en lugar de confiar en la forma declarada.
+export async function verificarArtefactoBuild(solicitud, artefacto, bytes) {
+  let s;
+  try { s = exigirSolicitud(solicitud); } catch { return false; }
+  if (!formaArtefactoValida(artefacto, s.id)) return false;
+  try {
+    const datos = bytesDe(bytes);
+    if (datos.byteLength !== artefacto.bytes) return false;
+    return (await sha256De(datos)) === artefacto.sha256;
+  } catch { return false; }
 }

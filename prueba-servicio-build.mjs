@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   TIPOS_BUILD, FASES_BUILD, crearSolicitudBuild, identidadSolicitud,
-  argvDeSolicitud, redactarArgv, crearEjecucionBuild, crearArtefactoBuild, coincideArtefacto,
+  argvDeSolicitud, redactarArgv, crearEjecucionBuild, crearArtefactoBuild,
+  coincideArtefacto, verificarArtefactoBuild,
 } from "./servicio-build.mjs";
 
 const base = (extra = {}) => ({
@@ -117,7 +119,19 @@ test("valida entradas y rechaza rutas que escapan o tipos inválidos", () => {
   assert.throws(() => argvDeSolicitud({ ...s, tipo: "release" }, { storepass: "android" }), /inválida/);
 });
 
-test("redactarArgv conserva la semántica actual y no muta el argv real", () => {
+test("las dependencias solo admiten datos planos y no contaminan prototipos", () => {
+  const conProto = JSON.parse('{"__proto__":{"malo":1},"ruta":"/deps/x.jar"}');
+  const s = crearSolicitudBuild(base({ dependencias: [conProto] }));
+  assert.equal(Object.getPrototypeOf(s.dependencias[0]), Object.prototype);
+  assert.equal(Object.hasOwn(s.dependencias[0], "__proto__"), true);
+  assert.equal(JSON.stringify(s.dependencias).includes('"__proto__"'), true);
+  assert.equal(({}).malo, undefined);
+  assert.throws(() => crearSolicitudBuild(base({ dependencias: [new Map()] })), /objeto plano/);
+  assert.throws(() => crearSolicitudBuild(base({ dependencias: [new Date()] })), /objeto plano/);
+  assert.throws(() => crearSolicitudBuild(base({ dependencias: [new Uint8Array(2)] })), /objeto plano/);
+});
+
+test("redactarArgv oculta credenciales, conserva --out tras --old-storepass=valor y no muta argv", () => {
   const argv = ["sign", "--keystore", "/ks.p12", "--storepass", "saludo", "--keyalias", "k",
     "--old-storepass=anterior", "--out", "/salida.apk"];
   const copia = argv.slice();
@@ -130,7 +144,7 @@ test("redactarArgv conserva la semántica actual y no muta el argv real", () => 
     ["--storepass=***", "--keyalias", "androiddebugkey"]);
 });
 
-test("las fases avanzan sin retroceder y la cancelación detiene el flujo", () => {
+test("las fases avanzan en orden, la salida UTF-16 queda bien formada y cancelar detiene", () => {
   const s = crearSolicitudBuild(base({ tipo: "debug" }));
   const e = crearEjecucionBuild(s, { limiteSalida: 20 });
   assert.equal(e.estado().fase, "preparando");
@@ -138,10 +152,17 @@ test("las fases avanzan sin retroceder y la cancelación detiene el flujo", () =
   e.avanzar("guardando");
   e.avanzar("compilando");
   e.avanzar("compilando");
+  assert.throws(() => e.avanzar("publicando"), /orden/);
   assert.throws(() => e.avanzar("guardando"), /retroceder/);
   assert.throws(() => e.avanzar("inventada"), /desconocida/);
   assert.equal(e.registrarSalida("12345678901234567890").salida.length, 20);
   assert.equal(e.registrarSalida("XYZ").salida, "45678901234567890XYZ");
+  const utf1 = crearEjecucionBuild(s, { limiteSalida: 1 });
+  assert.equal(utf1.registrarSalida("😀").salida.isWellFormed(), true);
+  assert.equal(utf1.estado().salida, "");
+  const utf2 = crearEjecucionBuild(s, { limiteSalida: 2 });
+  assert.equal(utf2.registrarSalida("a😀").salida, "😀");
+  assert.equal(utf2.estado().salida.isWellFormed(), true);
   assert.equal(e.cancelar("lo pidió la persona"), true);
   assert.equal(e.cancelar("otra vez"), false);
   const estado = e.estado();
@@ -154,10 +175,9 @@ test("las fases avanzan sin retroceder y la cancelación detiene el flujo", () =
   assert.deepEqual(FASES_BUILD, ["preparando", "guardando", "compilando", "verificando", "publicando"]);
 });
 
-test("terminar distingue fallo, éxito y artefacto de otra solicitud", async () => {
+test("terminar distingue fallo, éxito, fases incompletas y artefactos forjados", async () => {
   const s = crearSolicitudBuild(base({ tipo: "debug" }));
   const e = crearEjecucionBuild(s);
-  e.avanzar("compilando");
   const fallo = e.terminar({ codigo: 2, error: "falta android.jar" });
   assert.equal(fallo.fase, "fallido");
   assert.equal(fallo.codigo, 2);
@@ -174,20 +194,39 @@ test("terminar distingue fallo, éxito y artefacto de otra solicitud", async () 
   const otra = crearSolicitudBuild(base({ tipo: "debug", revisionProyecto: "r2" }));
   assert.equal(coincideArtefacto(artefacto, otra), false);
   assert.equal(coincideArtefacto({ ...artefacto, sha256: "no-es-sha" }, s), false);
+  assert.equal(coincideArtefacto({ ...artefacto }, s), false, "una copia plana no conserva el sello");
+  assert.equal(await verificarArtefactoBuild(s, { ...artefacto }, bytes), true);
+  assert.equal(await verificarArtefactoBuild(s, artefacto, new TextEncoder().encode("otra")), false);
 
-  const rechazada = crearEjecucionBuild(s);
-  assert.throws(() => rechazada.terminar({ codigo: 0 }), /no pertenece/);
-  assert.equal(rechazada.estado().terminal, false);
-  assert.equal(rechazada.estado().fase, "preparando");
-  const ok = crearEjecucionBuild(s);
-  ok.avanzar("compilando");
-  ok.avanzar("verificando");
-  ok.avanzar("publicando");
+  const temprana = crearEjecucionBuild(s);
+  assert.throws(() => temprana.terminar({ codigo: 0, artefacto }), /publicando/);
+  assert.equal(temprana.estado().terminal, false);
+  assert.equal(temprana.estado().fase, "preparando");
+
+  const avanzarHastaPublicar = (ejecucion) => {
+    for (const fase of ["guardando", "compilando", "verificando", "publicando"]) ejecucion.avanzar(fase);
+    return ejecucion;
+  };
+  const sinArtefacto = avanzarHastaPublicar(crearEjecucionBuild(s));
+  assert.throws(() => sinArtefacto.terminar({ codigo: 0 }), /no pertenece/);
+  assert.equal(sinArtefacto.estado().terminal, false);
+  const forjado = { solicitud: s.id, ruta: "/proyecto/build/app.apk", bytes: 4, sha256: esperado };
+  assert.throws(() => avanzarHastaPublicar(crearEjecucionBuild(s)).terminar({ codigo: 0, artefacto: forjado }),
+    /no pertenece/);
+  const ok = avanzarHastaPublicar(crearEjecucionBuild(s));
   const fin = ok.terminar({ codigo: 0, artefacto });
   assert.equal(fin.fase, "completado");
   assert.equal(fin.artefacto.sha256, esperado);
-  assert.throws(() => crearEjecucionBuild(s).terminar({ codigo: 0, artefacto: { ...artefacto, solicitud: otra.id } }),
-    /no pertenece/);
-  assert.throws(() => crearEjecucionBuild(s).terminar({ codigo: 0,
-    artefacto: { ...artefacto, ruta: "/proyecto/../app.apk" } }), /no pertenece/);
+  assert.throws(() => avanzarHastaPublicar(crearEjecucionBuild(s))
+    .terminar({ codigo: 0, artefacto: { ...artefacto, solicitud: otra.id } }), /no pertenece/);
+});
+
+test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI", () => {
+  const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
+  assert.match(pestana, /revisionProyecto: opciones\.revisionProyecto \|\| revisionDeProyecto\(\)/);
+  assert.match(pestana, /revisionActual\(doc\.ruta\)/);
+  const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+  assert.match(pkg.scripts.test, /node --test prueba-servicio-build\.mjs/);
+  const workflow = readFileSync(new URL("./.github/workflows/test.yml", import.meta.url), "utf8");
+  assert.match(workflow, /node --test prueba-servicio-build\.mjs/);
 });
