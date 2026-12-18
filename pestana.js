@@ -22,6 +22,7 @@ import { instalarPuenteWisp } from "./wisp-puente.js";
 import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
+import { crearSolicitudBuild, argvDeSolicitud, redactarArgv } from "./servicio-build.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -3048,20 +3049,10 @@ async function ejecutarUltimo() {
 }
 
 // La línea que se pinta en la consola no puede repetir una contraseña: el buffer de CONSOLA
-// guarda muchos caracteres y limpiar el campo del formulario no borra lo ya escrito. Se redacta
-// solo la copia que se muestra; `argv` sigue intacto para hospedador.ejecutar. Cubre tanto
-// `--storepass saludo` como `--storepass=saludo` y nombres como `--old-storepass`. El valor se
-// redacta aunque empiece por `-`: una contraseña así también es una contraseña.
-function redactarArgv(argv) {
-  return argv.map((arg, i) => {
-    const s = String(arg);
-    const igual = s.indexOf("=");
-    if (igual > 0 && /pass/i.test(s.slice(0, igual))) return s.slice(0, igual + 1) + "***";
-    const anterior = String(argv[i - 1] || "");
-    if (anterior.startsWith("-") && /pass/i.test(anterior)) return "***";
-    return s;
-  });
-}
+// guarda muchos caracteres y limpiar el campo del formulario no borra lo ya escrito. La
+// redacción vive en servicio-build.mjs y se aplica solo a la copia que se muestra; `argv` sigue
+// intacto para hospedador.ejecutar. Cubre tanto `--storepass saludo` como `--storepass=saludo`
+// y nombres como `--old-storepass`. El valor se redacta aunque empiece por `-`.
 
 // El estado de `#ultimo-codigo` es de la compilación, no de cualquier orden: C1 dice «no compilé»
 // cuando el build ni siquiera empezó y C2 evita que el `verify` posterior pise el código del
@@ -4339,12 +4330,24 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
     // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
     if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
-    const argv = ["build"];
-    if (inc) argv.push("--inc");
-    argv.push("--linker", "go", "--compiler", "go",
-      "--android-jar", ruta, "--sdk-version", String(api), "--codename", codename,
-      "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
-      "--v4=" + (v4 ? "true" : "false"));
+    // La instantánea fija proyecto, revisión, SDK, documentos, dependencias, destino y opciones;
+    // el argv sale del contrato puro y la contraseña no entra en la solicitud ni en su identidad.
+    const solicitud = crearSolicitudBuild({
+      proyecto: PROYECTO,
+      revisionProyecto: opciones.revisionProyecto || "",
+      tipo,
+      sdk: { api, codename, ruta },
+      keystore: { ruta: k.ruta, alias: k.alias },
+      incremental: Boolean(inc),
+      v4: Boolean(v4),
+      documentos: (DOCUMENTOS.lista || [])
+        .filter((doc) => doc && typeof doc.ruta === "string" && doc.ruta)
+        .map((doc) => ({ ruta: doc.ruta,
+          revision: typeof doc.revision === "string" ? doc.revision : "" })),
+      dependencias: opciones.dependencias || [],
+      destino: opciones.destino,
+    });
+    const argv = argvDeSolicitud(solicitud, { storepass: k.pass });
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
     const r = await conBloqueo(async () => {
       if (opciones.metodoExacto && !opciones.metodoExacto()) return null;

@@ -1,0 +1,325 @@
+// Contrato puro del BuildService de Studio: no toca DOM, OPFS, red ni workers.
+// Caracteriza el build actual (debug/release, --inc, v4) y prepara la extracción de
+// `compilarCon` sin cambiar el flujo visible. La contraseña del keystore no forma parte
+// de la instantánea ni de su identidad; solo llega a `argvDeSolicitud` en memoria.
+export const TIPOS_BUILD = Object.freeze(["debug", "release"]);
+export const FASES_BUILD = Object.freeze([
+  "preparando", "guardando", "compilando", "verificando", "publicando",
+]);
+export const FASES_TERMINALES = Object.freeze(["completado", "fallido", "cancelado"]);
+
+const VERSION_SOLICITUD = 1;
+const LIMITE_SALIDA = 300000;
+
+function normalizarRutaAbsoluta(valor, campo) {
+  if (typeof valor !== "string" || !valor.trim()) {
+    throw new TypeError(campo + " debe ser una ruta no vacía.");
+  }
+  const ruta = valor.trim().replace(/\/{2,}/g, "/");
+  if (!ruta.startsWith("/")) throw new TypeError(campo + " debe ser absoluta.");
+  const partes = ruta.split("/");
+  if (partes.includes("..")) throw new TypeError(campo + " no puede subir con ..");
+  return ruta.length > 1 ? ruta.replace(/\/+$/, "") : "/";
+}
+
+function textoOpcional(valor, campo) {
+  if (valor === undefined || valor === null) return "";
+  if (typeof valor !== "string") throw new TypeError(campo + " debe ser texto.");
+  return valor;
+}
+
+function normalizarSdk(valor) {
+  if (!valor || typeof valor !== "object") throw new TypeError("sdk es obligatorio.");
+  const api = String(valor.api ?? "").trim();
+  if (!/^\d+$/.test(api)) throw new TypeError("sdk.api debe ser un número de API.");
+  if (typeof valor.codename !== "string") throw new TypeError("sdk.codename debe ser texto.");
+  const ruta = normalizarRutaAbsoluta(valor.ruta, "sdk.ruta");
+  return Object.freeze({ api, codename: valor.codename, ruta });
+}
+
+function normalizarKeystore(valor) {
+  if (!valor || typeof valor !== "object") throw new TypeError("keystore es obligatorio.");
+  const ruta = normalizarRutaAbsoluta(valor.ruta, "keystore.ruta");
+  if (typeof valor.alias !== "string" || !valor.alias.trim()) {
+    throw new TypeError("keystore.alias debe ser texto no vacío.");
+  }
+  // Solo metadatos: la contraseña no se copia ni se serializa con la solicitud.
+  return Object.freeze({ ruta, alias: valor.alias.trim() });
+}
+
+function normalizarBooleano(valor, campo, porDefecto) {
+  if (valor === undefined) return porDefecto;
+  if (typeof valor !== "boolean") throw new TypeError(campo + " debe ser booleano.");
+  return valor;
+}
+
+function normalizarDocumentos(valor) {
+  if (valor === undefined) return Object.freeze([]);
+  if (!Array.isArray(valor)) throw new TypeError("documentos debe ser un arreglo.");
+  const vistos = new Set(), salida = [];
+  for (const item of valor) {
+    let ruta, revision = "";
+    if (typeof item === "string") ruta = item;
+    else if (item && typeof item === "object") {
+      ruta = item.ruta;
+      revision = textoOpcional(item.revision, "documentos.revision");
+    } else throw new TypeError("documento inválido.");
+    const normalizada = normalizarRutaAbsoluta(ruta, "documentos.ruta");
+    if (vistos.has(normalizada)) throw new TypeError("documento duplicado: " + normalizada);
+    vistos.add(normalizada);
+    salida.push(Object.freeze({ ruta: normalizada, revision }));
+  }
+  salida.sort((a, b) => (a.ruta < b.ruta ? -1 : a.ruta > b.ruta ? 1 : 0));
+  return Object.freeze(salida);
+}
+
+function copiarDato(valor, pila = new Set()) {
+  if (valor === null || typeof valor === "string" || typeof valor === "boolean") return valor;
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor)) throw new TypeError("dependencia numérica inválida.");
+    return valor;
+  }
+  if (Array.isArray(valor)) {
+    if (pila.has(valor)) throw new TypeError("dependencia circular.");
+    pila.add(valor);
+    const copia = Object.freeze(valor.map((v) => copiarDato(v, pila)));
+    pila.delete(valor);
+    return copia;
+  }
+  if (typeof valor === "object") {
+    if (pila.has(valor)) throw new TypeError("dependencia circular.");
+    pila.add(valor);
+    const claves = Object.keys(valor).sort();
+    const copia = {};
+    for (const clave of claves) {
+      const v = valor[clave];
+      if (typeof v === "function" || typeof v === "symbol" || v === undefined) {
+        throw new TypeError("dependencia no serializable en " + clave + ".");
+      }
+      copia[clave] = copiarDato(v, pila);
+    }
+    pila.delete(valor);
+    return Object.freeze(copia);
+  }
+  throw new TypeError("dependencia no serializable.");
+}
+
+function normalizarDependencias(valor) {
+  if (valor === undefined) return Object.freeze([]);
+  if (!Array.isArray(valor)) throw new TypeError("dependencias debe ser un arreglo.");
+  const copia = valor.map((d) => copiarDato(d));
+  copia.sort((a, b) => {
+    const x = JSON.stringify(a), y = JSON.stringify(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
+  return Object.freeze(copia);
+}
+
+function normalizarDestino(valor) {
+  const base = valor === undefined ? { tipo: "apk-simulator", id: "local" } : valor;
+  if (!base || typeof base !== "object") throw new TypeError("destino inválido.");
+  if (typeof base.tipo !== "string" || !base.tipo.trim()) {
+    throw new TypeError("destino.tipo debe ser texto no vacío.");
+  }
+  if (typeof base.id !== "string" || !base.id.trim()) {
+    throw new TypeError("destino.id debe ser texto no vacío.");
+  }
+  return Object.freeze({ tipo: base.tipo.trim(), id: base.id.trim() });
+}
+
+function jsonCanonico(valor) {
+  if (valor === null || typeof valor !== "object") return JSON.stringify(valor);
+  if (Array.isArray(valor)) return "[" + valor.map(jsonCanonico).join(",") + "]";
+  const claves = Object.keys(valor).sort();
+  return "{" + claves.map((k) => JSON.stringify(k) + ":" + jsonCanonico(valor[k])).join(",") + "}";
+}
+
+// FNV-1a de 64 bits para la identidad reproducible de la solicitud en memoria.
+// No es una huella criptográfica: el artefacto usa SHA-256 en `crearArtefactoBuild`.
+function identidadDe(datos) {
+  let hash = 0xcbf29ce484222325n;
+  const texto = new TextEncoder().encode(jsonCanonico(datos));
+  for (const byte of texto) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return "b1-" + hash.toString(16).padStart(16, "0");
+}
+
+function congelarSolicitud(entrada) {
+  if (!entrada || typeof entrada !== "object") throw new TypeError("Solicitud inválida.");
+  if (!TIPOS_BUILD.includes(entrada.tipo)) {
+    throw new TypeError("tipo de build inválido: " + entrada.tipo);
+  }
+  const datos = {
+    version: VERSION_SOLICITUD,
+    proyecto: normalizarRutaAbsoluta(entrada.proyecto, "proyecto"),
+    revisionProyecto: textoOpcional(entrada.revisionProyecto, "revisionProyecto"),
+    tipo: entrada.tipo,
+    sdk: normalizarSdk(entrada.sdk),
+    keystore: normalizarKeystore(entrada.keystore),
+    incremental: normalizarBooleano(entrada.incremental, "incremental", true),
+    v4: normalizarBooleano(entrada.v4, "v4", true),
+    documentos: normalizarDocumentos(entrada.documentos),
+    dependencias: normalizarDependencias(entrada.dependencias),
+    destino: normalizarDestino(entrada.destino),
+  };
+  return Object.freeze({ ...datos, id: identidadDe(datos) });
+}
+
+function exigirSolicitud(solicitud) {
+  if (!solicitud || typeof solicitud !== "object" || solicitud.version !== VERSION_SOLICITUD ||
+      typeof solicitud.id !== "string" || !/^b1-[0-9a-f]{16}$/.test(solicitud.id) ||
+      !TIPOS_BUILD.includes(solicitud.tipo)) {
+    throw new TypeError("Solicitud de build inválida.");
+  }
+  // Reconstruir y comparar impide aceptar una instantánea manipulada que reuse un id válido.
+  let reconstruida;
+  try { reconstruida = congelarSolicitud(solicitud); } catch { reconstruida = null; }
+  if (!reconstruida || reconstruida.id !== solicitud.id) {
+    throw new TypeError("Solicitud de build inválida.");
+  }
+  return reconstruida;
+}
+
+export function crearSolicitudBuild(entrada) {
+  return congelarSolicitud(entrada);
+}
+
+export function identidadSolicitud(solicitud) {
+  return exigirSolicitud(solicitud).id;
+}
+
+export function argvDeSolicitud(solicitud, credenciales = {}) {
+  const s = exigirSolicitud(solicitud);
+  if (typeof credenciales.storepass !== "string") {
+    throw new TypeError("credenciales.storepass debe ser texto.");
+  }
+  const argv = ["build"];
+  if (s.incremental) argv.push("--inc");
+  argv.push("--linker", "go", "--compiler", "go",
+    "--android-jar", s.sdk.ruta, "--sdk-version", s.sdk.api, "--codename", s.sdk.codename,
+    "--keystore", s.keystore.ruta, "--storepass", credenciales.storepass,
+    "--keyalias", s.keystore.alias, "--v4=" + (s.v4 ? "true" : "false"));
+  return argv;
+}
+
+// Copia redactada para mostrar o recordar una orden sin filtrar contraseñas. No muta `argv`.
+export function redactarArgv(argv) {
+  return argv.map((arg, i) => {
+    const s = String(arg);
+    const igual = s.indexOf("=");
+    if (igual > 0 && /pass/i.test(s.slice(0, igual))) return s.slice(0, igual + 1) + "***";
+    const anterior = String(argv[i - 1] || "");
+    // Solo un indicador con valor separado consume el argumento siguiente;
+    // `--old-storepass=valor` ya quedó redactado arriba y no debe ocultar `--out`.
+    if (anterior.startsWith("-") && anterior.indexOf("=") < 0 && /pass/i.test(anterior)) return "***";
+    return s;
+  });
+}
+
+function estadoFrozen(ejecucion) {
+  return Object.freeze({
+    solicitud: ejecucion.solicitud,
+    fase: ejecucion.fase,
+    terminal: ejecucion.terminal,
+    cancelado: ejecucion.cancelado,
+    motivoCancelacion: ejecucion.motivoCancelacion,
+    codigo: ejecucion.codigo,
+    error: ejecucion.error,
+    salida: ejecucion.salida,
+    artefacto: ejecucion.artefacto,
+  });
+}
+
+function indiceFase(fase) {
+  const i = FASES_BUILD.indexOf(fase);
+  if (i < 0) throw new TypeError("Fase de build desconocida: " + fase);
+  return i;
+}
+
+function pareceArtefactoValido(artefacto, idSolicitud) {
+  if (!artefacto || typeof artefacto !== "object" || artefacto.solicitud !== idSolicitud ||
+      typeof artefacto.ruta !== "string" || !artefacto.ruta.startsWith("/") ||
+      artefacto.ruta.split("/").includes("..")) return false;
+  return Number.isSafeInteger(artefacto.bytes) && artefacto.bytes >= 0 &&
+    typeof artefacto.sha256 === "string" && /^[0-9a-f]{64}$/.test(artefacto.sha256);
+}
+
+export function crearEjecucionBuild(solicitud, { limiteSalida = LIMITE_SALIDA } = {}) {
+  const s = exigirSolicitud(solicitud);
+  if (!Number.isSafeInteger(limiteSalida) || limiteSalida < 1) {
+    throw new TypeError("limiteSalida debe ser un entero positivo.");
+  }
+  const ejecucion = {
+    solicitud: s.id, fase: "preparando", terminal: false, cancelado: false,
+    motivoCancelacion: "", codigo: null, error: "", salida: "", artefacto: null,
+  };
+  function estado() { return estadoFrozen(ejecucion); }
+  function avanzar(fase) {
+    const siguiente = indiceFase(fase);
+    if (ejecucion.terminal) throw new Error("El build ya terminó.");
+    const actual = indiceFase(ejecucion.fase);
+    if (siguiente < actual) throw new Error("El build no puede retroceder de " + ejecucion.fase + " a " + fase + ".");
+    ejecucion.fase = fase;
+    return estado();
+  }
+  function registrarSalida(trozo) {
+    if (ejecucion.terminal) return estado();
+    const texto = ejecucion.salida + String(trozo ?? "");
+    ejecucion.salida = texto.length > limiteSalida ? texto.slice(texto.length - limiteSalida) : texto;
+    return estado();
+  }
+  function cancelar(motivo = "") {
+    if (ejecucion.terminal) return false;
+    ejecucion.cancelado = true;
+    ejecucion.terminal = true;
+    ejecucion.fase = "cancelado";
+    ejecucion.motivoCancelacion = String(motivo ?? "");
+    ejecucion.artefacto = null;
+    return true;
+  }
+  function terminar({ codigo, error = "", artefacto = null } = {}) {
+    if (ejecucion.terminal) return estado();
+    if (!Number.isSafeInteger(codigo)) throw new TypeError("codigo debe ser un entero.");
+    if (codigo === 0 && !pareceArtefactoValido(artefacto, s.id)) {
+      throw new TypeError("El artefacto no pertenece a esta solicitud de build.");
+    }
+    // Validado todo antes de mutar: un terminar rechazado deja la ejecución intacta.
+    ejecucion.codigo = codigo;
+    ejecucion.terminal = true;
+    if (codigo === 0) {
+      ejecucion.fase = "completado";
+      ejecucion.error = "";
+      ejecucion.artefacto = artefacto;
+    } else {
+      ejecucion.fase = "fallido";
+      ejecucion.error = String(error ?? "");
+      ejecucion.artefacto = null;
+    }
+    return estado();
+  }
+  function puedeContinuar() { return !ejecucion.terminal && !ejecucion.cancelado; }
+  return Object.freeze({ estado, avanzar, registrarSalida, cancelar, terminar, puedeContinuar });
+}
+
+export async function crearArtefactoBuild(solicitud, { ruta, bytes } = {}) {
+  const s = exigirSolicitud(solicitud);
+  const normalizada = normalizarRutaAbsoluta(ruta, "artefacto.ruta");
+  let datos;
+  if (bytes instanceof Uint8Array) datos = bytes;
+  else if (bytes instanceof ArrayBuffer) datos = new Uint8Array(bytes);
+  else if (ArrayBuffer.isView(bytes)) datos = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  else throw new TypeError("artefacto.bytes debe ser binario.");
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error("SHA-256 no está disponible en este entorno.");
+  const resumen = await subtle.digest("SHA-256", datos);
+  const sha256 = Array.from(new Uint8Array(resumen), (b) => b.toString(16).padStart(2, "0")).join("");
+  return Object.freeze({ solicitud: s.id, ruta: normalizada, bytes: datos.byteLength, sha256 });
+}
+
+export function coincideArtefacto(artefacto, solicitud) {
+  let s;
+  try { s = exigirSolicitud(solicitud); } catch { return false; }
+  return pareceArtefactoValido(artefacto, s.id);
+}

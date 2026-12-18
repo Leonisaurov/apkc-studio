@@ -132,6 +132,7 @@ const SHELL = [
   "./archivo-compartido.mjs", "./panel-archivo-compartido.mjs", "./archivo-compartido-studio.mjs",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js", "./workspace-comandos.mjs",
+  "./servicio-build.mjs",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
   "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
   "./apkc.wasm.gz", "./wasm-manifest.json",
