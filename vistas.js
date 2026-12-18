@@ -4,6 +4,7 @@
 
 import { buildProject, DESCRIPCIONES } from "./app.js";
 import { textoIdioma } from "./idioma.js";
+import { estadoWorkspace, hashDeVista, vistaDesdeHash, vistaWorkspace } from "./workspace-comandos.mjs";
 import {
   PROYECTO, hospedador, abrir, refrescarArbol, estaSucio,
   hayDocumentosSucios, confirmarDescartes, limpiarEstadoEditor,
@@ -42,7 +43,7 @@ export const SUPERFICIES_MOVIL = ["archivos", "crear", "pestana", "vista", "apps
 const CONSULTA_MOVIL = typeof window !== "undefined" && window.matchMedia
   ? window.matchMedia("(max-width: 760px)") : null;
 const desplazamientos = new Map();
-let vistaActual = "crear";
+let vistaActual = null;
 let superficieActual = "crear";
 // `aplicarIdioma` ya publica el cambio: el estado general se repinta sin esperar a cambiar de vista.
 if (typeof document !== "undefined" && document.addEventListener) {
@@ -56,7 +57,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
 export function aplicarSuperficieMovil(nombre) {
   if (typeof document === "undefined" || !document.documentElement) return;
   const raiz = document.documentElement;
-  superficieActual = SUPERFICIES_MOVIL.includes(nombre) ? nombre : "crear";
+  superficieActual = estadoWorkspace(vistaActual, nombre ?? null).superficieMovil;
   if (!CONSULTA_MOVIL || !CONSULTA_MOVIL.matches) {
     raiz.classList.remove("pantallas-movil");
     if (raiz.dataset.movilSuperficie) delete raiz.dataset.movilSuperficie;
@@ -78,6 +79,7 @@ export function mostrar(vista) {
   if (typeof vista !== "string") return;
   // B4: un id cualquiera que exista en el DOM (`form`, `codigo`…) no es una vista. Validar contra
   // `#vistas > .vista` mantiene el selector que gobierna la navegación y evita dejar cero activas.
+  vista = vistaWorkspace(vista);
   const secciones = [...document.querySelectorAll("#vistas > .vista")];
   if (!secciones.some((seccion) => seccion.id === vista)) vista = "crear";
   if (!secciones.some((seccion) => seccion.id === vista)) return;
@@ -120,6 +122,26 @@ export function mostrar(vista) {
   }
 }
 
+// Los clics de navegación sí merecen un paso de historial. Crear un proyecto,
+// en cambio, reemplaza su paso actual: Atrás no vuelve a un asistente ya usado.
+function navegar(vista, reemplazar = false) {
+  const destino = vistaWorkspace(vista);
+  const hash = hashDeVista(destino);
+  if (location.hash !== hash) {
+    const metodo = reemplazar || vistaDesdeHash(location.hash) === destino ? "replaceState" : "pushState";
+    try { history[metodo](history.state, "", hash); } catch (e) { /* file:// sin historial */ }
+  }
+  if (vistaActual !== destino) mostrar(destino);
+  else if (superficieActual !== destino) aplicarSuperficieMovil(destino);
+}
+
+function mostrarDesdeURL() {
+  const destino = vistaDesdeHash(location.hash);
+  // Un mismo Atrás/Adelante puede emitir ambos eventos. No volver a emitir
+  // apkc:vista ni restaurar scroll para una vista que ya quedó aplicada.
+  if (vistaActual !== destino) mostrar(destino);
+}
+
 (() => {
   // La descripción de la plantilla sale de una sola fuente (app.js): el title del selector es
   // solo una pista corta y el texto completo vive aquí y en el LEEME.txt del proyecto generado.
@@ -134,10 +156,7 @@ export function mostrar(vista) {
   mostrarDescripcion();
 
   for (const boton of document.querySelectorAll("[data-vista]")) {
-    boton.addEventListener("click", () => {
-      mostrar(boton.dataset.vista);
-      try { history.replaceState(null, "", "#" + boton.dataset.vista); } catch (e) { /* file:// sin historial */ }
-    });
+    boton.addEventListener("click", () => navegar(boton.dataset.vista));
   }
 
   // El gestor de archivos no es una sección de `#vistas`: alterna superficie sin cambiar
@@ -188,9 +207,9 @@ export function mostrar(vista) {
     });
   }
 
-  const inicial = (location.hash || "").replace(/^#/, "");
-  mostrar(inicial || "crear");
-  window.addEventListener("hashchange", () => mostrar((location.hash || "").replace(/^#/, "")));
+  mostrarDesdeURL();
+  window.addEventListener("popstate", mostrarDesdeURL);
+  window.addEventListener("hashchange", mostrarDesdeURL);
 
   // el nombre de la app en la barra de título y el package en el explorador
   const form = document.getElementById("form");
@@ -315,8 +334,7 @@ export function mostrar(vista) {
     if (!(await abrir(PROYECTO + "/AndroidManifest.xml", true))) {
       throw new Error("el proyecto se escribió pero no se pudo abrir el manifiesto");
     }
-    mostrar("pestana");
-    try { history.replaceState(null, "", "#pestana"); } catch (e) { /* */ }
+    navegar("pestana", true);
     // El editor ya está delante con el manifiesto abierto: el aviso de Inicio cuenta lo que de
     // verdad ha pasado (y no pide abrir un fichero que ya se abrió), para cuando se vuelva aquí.
     return "proyecto creado: manifiesto, layout y MainActivity, abiertos en el Editor";

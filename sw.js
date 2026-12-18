@@ -131,7 +131,7 @@ const SHELL = [
   "./android-session.mjs", "./android-superficie.mjs", "./android-reproductor.mjs", "./campo-editable.js", "./android-transporte-studio.mjs", "./previa-compartida.mjs",
   "./archivo-compartido.mjs", "./panel-archivo-compartido.mjs", "./archivo-compartido-studio.mjs",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
-  "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
+  "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js", "./workspace-comandos.mjs",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
   "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
   "./apkc.wasm.gz", "./wasm-manifest.json",
