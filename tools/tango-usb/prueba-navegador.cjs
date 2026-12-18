@@ -41,11 +41,10 @@ const assert = require("node:assert/strict");
         Object.defineProperty(obj, name, {configurable:true,get(){throw Error("Acceso inesperado: " + name);}});
       }
       const modulo = await import("./tango-usb.mjs");
-      const adaptador = modulo.crearAdaptadorTango();
-      const puente = modulo.crearTangoUsb();
-      return [Object.keys(modulo), Object.keys(adaptador), Object.keys(puente)];
+      const puente = modulo.crearTangoUsb({ verificar: () => false });
+      return [Object.keys(modulo), Object.keys(puente)];
     });
-    assert.deepEqual(result, [["crearAdaptadorTango", "crearTangoUsb"], ["vincular", "abrir"], ["seleccionar", "cerrar", "abrirInstalacion"]]);
+    assert.deepEqual(result, [["crearTangoUsb"], ["seleccionar", "preparar", "invalidarConfirmaciones", "confirmar", "cerrar"]]);
     await page.evaluate(async () => {
       let peticiones = 0;
       Object.defineProperty(navigator, "usb", {configurable:true,value:{
@@ -59,7 +58,7 @@ const assert = require("node:assert/strict");
         },
       }});
       const {crearTangoUsb} = await import("./tango-usb.mjs");
-      const puente = crearTangoUsb();
+      const puente = crearTangoUsb({verificar: () => false});
       const boton = document.querySelector("button");
       boton.addEventListener("click", async evento => {
         const {estado} = await puente.seleccionar(evento);

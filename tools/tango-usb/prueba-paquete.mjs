@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PackageManagerInstallSession } from "@yume-chan/android-bin";
+import { adaptadorInstalacionTango } from "../../tango-adaptador.mjs";
 import { readFile } from "node:fs/promises";
 
 test("el módulo local incluye un adaptador estrecho y usa la sesión real con un transporte inerte", async () => {
   const tango = await import("./dist/tango-usb.mjs");
-  assert.deepEqual(Object.keys(tango), ["crearAdaptadorTango", "crearTangoUsb"]);
-  const adaptador = tango.crearAdaptadorTango();
+  assert.deepEqual(Object.keys(tango), ["crearTangoUsb"]);
+  assert.throws(() => tango.crearTangoUsb());
+  const adaptador = adaptadorInstalacionTango({PackageManagerInstallSession});
   const llamadas = [];
   const enlace = adaptador.vincular({
     packageManager: {

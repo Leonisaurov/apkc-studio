@@ -7,6 +7,7 @@ export function crearFronteraUsb({
   crearCredencial = credencialesTangoTemporales,
 }) {
   let cerrando = null;
+  const informacion = new WeakMap();
   let gestor, usbVigente;
   const selector = crearSeleccionUsb({
     permiso() {
@@ -72,10 +73,20 @@ export function crearFronteraUsb({
           packageManager: crearPackageManager(transporte),
           cerrarTransporte: terminarTransporte,
         });
-        void transporte.disconnected.then(
-          () => { if (!invalidado) cerrarSesion(); },
-          () => { if (!invalidado) cerrarSesion(); },
-        );
+        let informarPerdida;
+        const perdida = new Promise(resolve => { informarPerdida = resolve; });
+        const etiqueta = typeof dispositivo.name === "string"
+          ? dispositivo.name.replace(/[\p{C}]/gu, "").trim().slice(0, 100)
+          : "";
+        informacion.set(vinculo.token, Object.freeze({
+          etiqueta: etiqueta || "Dispositivo Android por USB", perdida,
+        }));
+        const perder = () => {
+          if (invalidado) return;
+          informarPerdida();
+          cerrarSesion();
+        };
+        void transporte.disconnected.then(perder, perder);
         return Object.freeze({ token: vinculo.token, cerrar: cerrarSesion });
       } catch (error) {
         credencial.cerrar();
@@ -97,5 +108,6 @@ export function crearFronteraUsb({
     },
     cerrar: selector.cerrar,
     abrirInstalacion: adaptador.abrir,
+    estadoSesion: token => informacion.get(token),
   });
 }
