@@ -21,3 +21,5 @@ A2.2-b: 9659d37 corrige coexistencia y canónica inválida. Revisión independie
 Tango paquete 0e1a258eca2ea4aaad52e2a86446ccb449c1468f: lock npm y avisos de licencia. Dos npm builds coinciden (módulo SHA256 9232f87225ba841344be2c5b4e97164367731b34a260cae52ef214a5acd0b4fc); 19 pruebas Node y carga estática en Chromium sin solicitudes externas ni acceso USB/IndexedDB. El módulo incluye la sesión real de instalación y un adaptador estrecho, no el gestor WebUSB. La próxima conexión es independiente y primero se prueba con dobles inertes. Sin hardware ni cambio a producción.
 
 A2.2-b promovido a integración tras los dos workflows exactos de push 50264777530 y 50264777497; ref remoto verificado. A2.2-c sigue en Local.
+
+Selector de Tango en 775e4816563a25c75e2b602069559534596a2d0e: 23 casos Node; Chromium distinguió un clic de navegador de uno sintético con USB inerte. No enumera dispositivos, devuelve token opaco y cierra una sesión autenticada tarde tras cancelar. Falta conectar gestor WebUSB, autenticación y UI; sin hardware ni producción.
