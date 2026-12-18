@@ -2077,8 +2077,11 @@ for (const [nombre, id, pista] of [
   }
   const lienzo = lienzoFalso(100, 100);
   vistaPrevia.pintarModelo(lienzo.canvas, modelo, { ancho: 100, alto: 100 });
-  const trazos = lienzo.llamadas.filter((c) => c.nombre === "moveTo" && c.args.join(",") === "0,71.5");
-  if (trazos.length !== 1) mal(nombre + ": el EditText pinta " + trazos.length + " subrayados");
+  const trazos = lienzo.llamadas.filter((c) => c.nombre === "fillRect" &&
+    c.args[1] >= 48 && c.args[1] < 72 && c.args[3] === 1);
+  if (trazos.length !== 1 || trazos[0].args.join(",") !== "4,64,92,1") {
+    mal(nombre + ": se esperaba solo la línea Android con márgenes de 4 y 7 dp: " + JSON.stringify(trazos));
+  }
   const pistas = lienzo.llamadas.filter((c) => c.nombre === "fillText" && c.args[0] === pista);
   if (pistas.length !== 1) mal(nombre + ": la pista se pinta " + pistas.length + " veces");
 }
@@ -2411,10 +2414,10 @@ if (conDinamico.length !== 2 || conDinamico[1].texto !== "Pulsos: 1") {
 }
 
 // 6c-ter. la pista del EditText viaja aparte del texto: `apkc preview` publica `pista` con `texto`
-// vacío, el rect la propaga y el pintor la dibuja con contraste sobre el fondo del campo, a plena
-// opacidad, con un subrayado inferior de 1dp. Nunca se convierte en `texto` y el clip recorta.
+// vacío, el rect la propaga y el pintor la dibuja con contraste sobre el fondo heredado, a plena
+// opacidad, y una línea de 1dp con márgenes Android. Nunca se convierte en `texto` y el clip recorta.
 {
-  const nodo = { tipo: "EditText", id: "id/editor", idRef: "0x7f010002", pista: "Escribe una nota",
+  const nodo = { tipo: "EditText", id: "id/editor", idRef: "0x7f010002", pista: "Escribe una nota", tinteCampo: "#334455", tinteCampoActivo: "#aa4411",
     texto: "", rect: { x: 0, y: 48, ancho: 100, alto: 24 } };
   const modelo = { pantalla: { x: 0, y: 0, ancho: 100, alto: 100 }, aproximado: true, nodos: 2,
     // El fondo blanco del aparato va declarado: sin él el respaldo sería el del editor (§ cambio 3).
@@ -2427,7 +2430,7 @@ if (conDinamico.length !== 2 || conDinamico[1].texto !== "Pulsos: 1") {
   }
   if (vistaPrevia.textoDeNodo(nodo) !== "") mal("textoDeNodo confunde la pista con el texto");
   const { canvas, llamadas } = lienzoFalso(100, 100);
-  vistaPrevia.pintarModelo(canvas, modelo, { ancho: 100, alto: 100 });
+  const pintado = vistaPrevia.pintarModelo(canvas, modelo, { ancho: 100, alto: 100 });
   const pista = llamadas.findIndex((c) => c.nombre === "fillText" && c.args[0] === "Escribe una nota");
   if (pista < 0) mal("el pintor no dibuja la pista del EditText vacío");
   else {
@@ -2438,21 +2441,20 @@ if (conDinamico.length !== 2 || conDinamico[1].texto !== "Pulsos: 1") {
     const alfa = estiloAntes(llamadas, pista, "globalAlpha");
     if (alfa !== null) mal("la pista no se pinta a plena opacidad: " + alfa);
     const colorPista = estiloAntes(llamadas, pista, "fillStyle");
-    if (colorPista !== "#30323a") mal("la pista no se pinta con contraste sobre el campo: " + colorPista);
+    if (colorPista !== "#62646b") mal("la pista no usa la tinta secundaria legible sobre blanco: " + colorPista);
   }
-  const relleno = llamadas.findIndex((c, i) => c.nombre === "fillRect" &&
-    c.args.join(",") === "0,48,100,24" && estiloAntes(llamadas, i, "fillStyle") === "#ffffff");
-  if (relleno < 0) mal("el EditText sin fondo no pinta el blanco del tema");
+  const relleno = llamadas.findIndex((c) => c.nombre === "fillRect" && c.args.join(",") === "0,48,100,24");
+  if (relleno >= 0 || pintado.rects[1].campoEditable?.fondo !== "#ffffff") {
+    mal("el EditText transparente debe heredar el blanco, no pintar un rectángulo sólido");
+  }
   if (llamadas.some((c) => c.nombre === "roundRect")) mal("el EditText pinta el gris del botón");
-  const subrayado = llamadas.findIndex((c) => c.nombre === "moveTo" && c.args.join(",") === "0,71.5");
-  if (subrayado < 0) mal("el EditText no pinta el subrayado inferior de 1dp");
-  else {
-    if (estiloAntes(llamadas, subrayado, "strokeStyle") !== "#30323a") {
-      mal("el subrayado no usa el color de texto del tema: " + estiloAntes(llamadas, subrayado, "strokeStyle"));
-    }
-    if (estiloAntes(llamadas, subrayado, "lineWidth") !== 1) {
-      mal("el subrayado no mide 1dp escalada: " + estiloAntes(llamadas, subrayado, "lineWidth"));
-    }
+  const subrayado = llamadas.findIndex((c) => c.nombre === "fillRect" && c.args.join(",") === "4,64,92,1");
+  if (subrayado < 0) mal("falta el subrayado de 1dp, a 4dp de los lados y 7dp del fondo");
+  else if (estiloAntes(llamadas, subrayado, "fillStyle") !== "#334455") {
+    mal("el subrayado no usa el tinte normal declarado: " + estiloAntes(llamadas, subrayado, "fillStyle"));
+  }
+  if (pintado.rects[1].campoEditable?.raya?.activo !== "#aa4411") {
+    mal("el estado enfocado no conserva su propio tinte declarado");
   }
   if (llamadas.filter((c) => c.nombre === "clip").length < 2) {
     mal("el clip del marco ya no recorta los nodos");
@@ -4246,20 +4248,31 @@ if (modeloPrevia.raiz.hijos[1].rect.ancho !== 64) mal("modeloParaEmulador muta e
     mal("modeloParaFramebuffer reencaja sin ensanchar la pantalla");
   }
 }
-// El campo de texto sale del tema derivado del modelo: gris claro en tema oscuro (medido en
-// gestor-4.png) y blanco en el tema claro medido en Contador.apk.
+// El EditText Material de fondo predeterminado es transparente. Uno declarado por la app
+// reemplaza ese drawable (también si declara @null), y la pista contrasta con el fondo efectivo.
 {
-  const conCampo = (fondo) => {
-    const { canvas, llamadas } = lienzoFalso(360, 640);
-    vistaPrevia.pintarModelo(canvas, { pantalla: { ancho: 360, alto: 640 },
+  for (const [nombre, fondo, campo, respaldo, tinta, relleno, raya] of [
+    ["claro", "#ffffff", {}, "#ffffff", "#62646b", false, true],
+    ["oscuro", "#2c2c2c", {}, "#2c2c2c", "#bdbdbd", false, true],
+    ["declarado", "#ffffff", { fondo: "#333333", fondoCampoPropio: true },
+      "#333333", "#bdbdbd", true, false],
+    ["nulo", "#2c2c2c", { fondoCampoPropio: true }, "#2c2c2c", "#bdbdbd", false, false],
+  ]) {
+    const modelo = { pantalla: { ancho: 360, alto: 640 },
       raiz: { tipo: "LinearLayout", fondo, rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
-        { tipo: "EditText", rect: { x: 8, y: 8, ancho: 200, alto: 24 } },
-      ] } });
-    return llamadas.some((l, i) => l.tipo === "metodo" && l.nombre === "fillRect" &&
-      estiloAntes(llamadas, i, "fillStyle") === "#ededed");
-  };
-  if (!conCampo("#2c2c2c") || conCampo("#ffffff")) {
-    mal("el fondo del EditText no se deriva del tema del modelo");
+        { tipo: "EditText", pista: "Filtrar", rect: { x: 8, y: 8, ancho: 200, alto: 24 }, ...campo },
+      ] } };
+    const { canvas, llamadas } = lienzoFalso(360, 640);
+    const pintado = vistaPrevia.pintarModelo(canvas, modelo, { ancho: 360, alto: 640 });
+    const vista = pintado.rects[1].campoEditable;
+    const capa = llamadas.findIndex((c) => c.nombre === "fillRect" && c.args.join(",") === "8,8,200,24");
+    const linea = llamadas.some((c) => c.nombre === "fillRect" && c.args.join(",") === "12,24,192,1");
+    const pista = llamadas.findIndex((c) => c.nombre === "fillText" && c.args[0] === "Filtrar");
+    if (vista?.fondo !== respaldo || (capa >= 0) !== relleno || linea !== raya ||
+        (relleno && estiloAntes(llamadas, capa, "fillStyle") !== respaldo) ||
+        pista < 0 || estiloAntes(llamadas, pista, "fillStyle") !== tinta) {
+      mal(nombre + ": pintura EditText no respeta fondo, reemplazo de drawable y contraste");
+    }
   }
 }
 // Un TextView ancho pegado arriba es el título, no una franja del sistema: la cabecera debe
