@@ -939,18 +939,18 @@ for (const fichero of ["diagnostico.js", "temas.js", "historial.js", "vista-prev
   for (const m of fuente.matchAll(/getElementById\("([^"]+)"\)/g))
     if (!ids.has(m[1])) mal(`${fichero} pide #${m[1]} y el documento montado no lo tiene`);
 }
-// la tercera vista es contrato: su botón en la barra de actividad, su pestaña y su sección. Sin
-// el id, vistas.js cae a Inicio y la vista previa nunca se ve.
-const botonesVista = [...html.matchAll(/<button[^>]*data-vista="([^"]+)"/g)].map((m) => m[1]);
-for (const v of botonesVista) if (!ids.has(v)) mal(`el botón data-vista="${v}" no tiene sección con ese id`);
-if (!botonesVista.includes("vista")) mal("nav.actividad no tiene el botón de la vista previa");
-if (!/class="pestana-vista"[^>]*data-vista="vista"|data-vista="vista"[^>]*class="pestana-vista"/.test(html)) {
-  mal("la pestaña .pestana-vista de la vista previa no está en index.html");
+// La navegación global tiene un botón por ruta y una sección hermana por destino.
+// Archivos móvil, las pestañas de documento y la vista previa flotante no son rutas.
+const botonesVista = texto => [...texto.matchAll(/<button[^>]*data-vista="([^"]+)"/g)].map((m) => m[1]);
+const navActividad = /<nav class="actividad"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] || "";
+const rutasGlobales = botonesVista(html);
+if (rutasGlobales.join(",") !== "crear,pestana,vista,apps,deps" ||
+    botonesVista(navActividad).join(",") !== rutasGlobales.join(",")) {
+  mal("debe haber una acción única por ruta, dentro de nav.actividad: " + rutasGlobales.join(","));
 }
-// Dependencias es una vista de primer nivel, con botón en las dos barras y sección hermana; no
-// una pestaña del panel inferior de Compilar.
-if (botonesVista.filter((v) => v === "deps").length !== 2) {
-  mal("la vista de dependencias no tiene sus dos botones data-vista=deps: " + botonesVista.join(","));
+for (const v of rutasGlobales) if (!ids.has(v)) mal(`el botón data-vista="${v}" no tiene sección con ese id`);
+if (!ids.has("pestanas-archivo") || !ids.has("estado-pestana-cab")) {
+  mal("faltan las pestañas de documento o la cabecera de estado del editor");
 }
 if (!/<section id="deps" class="vista[^"]*">/.test(html)) {
   mal("index.html no tiene la sección de primer nivel #deps");

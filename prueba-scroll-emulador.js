@@ -176,7 +176,7 @@ try {
   if (!listo) throw new Error("sin panel: no se puede sembrar el modelo");
 
   const sembrado = await evaluar(`
-    document.querySelector('.pestana-vista[data-vista="pestana"]').click();
+    document.querySelector('nav.actividad button[data-vista="pestana"]').click();
     document.getElementById("previa-modo-emulador").click();
     const vp = await import("/vista-previa.js");
     const filas = Array.from({ length: 20 }, (_, i) => ({

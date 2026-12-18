@@ -468,7 +468,7 @@ async function casoAvisoApkVieja() {
   // La vista Pantalla con el emulador abierto es donde el aviso tiene que verse de verdad; el
   // botón que se pulsa es el de esa superficie, no el del panel plegado del editor.
   await evaluar(`
-    document.querySelector('.pestana-vista[data-vista="vista"]').click();
+    document.querySelector('nav.actividad button[data-vista="vista"]').click();
     document.getElementById("vista-usar-ultima").click();
     return true;
   `);

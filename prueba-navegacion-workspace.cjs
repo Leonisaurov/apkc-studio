@@ -35,8 +35,30 @@ async function probar(browser, url, movil) {
     await pagina.waitForFunction(() =>
       location.hash === "#pestana" && estadoPestana.ruta?.endsWith("/AndroidManifest.xml") &&
       !document.getElementById("codigo").readOnly);
+    const nav = pagina.getByRole("navigation", { name: "Vistas" });
+    assert.deepEqual(await pagina.locator("button[data-vista]").evaluateAll(botones =>
+      botones.map(b => [b.dataset.vista, !!b.closest("nav.actividad")])),
+    [["crear", true], ["pestana", true], ["vista", true], ["apps", true], ["deps", true]]);
+    assert.equal(await nav.locator('[aria-current="page"]').getAttribute("data-vista"), "pestana");
     const editor = pagina.locator("#codigo");
     const original = await editor.inputValue();
+    const paso = await pagina.evaluate(() => history.length);
+    assert.ok(await pagina.evaluate(() => window.abrir("/proyecto/res/layout/main.xml")));
+    const tabs = pagina.getByRole("tablist", { name: "Ficheros abiertos" });
+    assert.equal(await tabs.getByRole("tab").count(), 2);
+    const tabInicial = tabs.getByRole("tab", { name: /AndroidManifest.xml/ });
+    if (movil) await tabInicial.tap(); else await tabInicial.click();
+    await pagina.waitForFunction(() => estadoPestana.ruta?.endsWith("/AndroidManifest.xml") &&
+      !document.getElementById("codigo").readOnly);
+    assert.equal(await pagina.evaluate(() => history.length), paso);
+    assert.equal(await editor.inputValue(), original);
+    await editor.fill(original + "\n<!-- persistida -->\n");
+    await pagina.waitForFunction(() => hayDocumentosSucios());
+    assert.ok(await pagina.evaluate(() => window.guardar()));
+    await pagina.waitForFunction(() =>
+      document.getElementById("estado-pestana-cab").textContent === document.getElementById("estado-pestana").textContent &&
+      /guardad/i.test(document.getElementById("estado-pestana-cab").textContent));
+    assert.equal(await pagina.locator("#estado-pestana-cab").isVisible(), !movil);
     const modificado = original + "\n<!-- prueba workspace -->\n";
     await editor.fill(modificado);
     await pagina.waitForFunction(() => hayDocumentosSucios());
@@ -45,16 +67,21 @@ async function probar(browser, url, movil) {
     await pagina.evaluate(() => { rutasEmitidas.length = 0; });
     const longitud = await pagina.evaluate(() => history.length);
     const clickRuta = async vista => {
-      await pagina.locator(`button[data-vista="${vista}"]:visible`).first().click();
+      const boton = nav.locator(`button[data-vista="${vista}"]:visible`);
+      if (movil) await boton.tap(); else await boton.press("Enter");
       await pagina.waitForFunction(v => document.body.dataset.vista === v && location.hash === "#" + v, vista);
+      assert.equal(await nav.locator('[aria-current="page"]').getAttribute("data-vista"), vista);
     };
     if (movil) {
-      await pagina.locator('[data-movil="archivos"]:visible').first().click();
+      const archivos = nav.getByRole("button", { name: "Gestor de archivos" });
+      await archivos.tap();
+      assert.equal(await archivos.getAttribute("aria-pressed"), "true");
       assert.deepEqual(await pagina.evaluate(() =>
         [location.hash, document.documentElement.dataset.movilSuperficie, history.length]),
       ["#pestana", "archivos", longitud]);
       await clickRuta("pestana");
       assert.equal(await pagina.evaluate(() => document.documentElement.dataset.movilSuperficie), "pestana");
+      assert.equal(await archivos.getAttribute("aria-pressed"), "false");
     }
     await clickRuta("deps");
     await clickRuta("deps");
@@ -71,6 +98,8 @@ async function probar(browser, url, movil) {
     assert.deepEqual(await pagina.evaluate(() => rutasEmitidas),
       ["deps", "apps", "deps", "pestana", "deps", "pestana"]);
     assert.equal(await editor.inputValue(), modificado);
+    assert.equal(await tabs.getByRole("tab").count(), 2);
+    assert.equal(await tabInicial.getAttribute("aria-selected"), "true");
     assert.equal(await pagina.evaluate(() => documentoActivo() === documentoInicial && hayDocumentosSucios()), true);
     await pagina.evaluate(() => { location.hash = "#no-es-una-vista"; });
     await pagina.waitForFunction(() => document.body.dataset.vista === "crear");
@@ -79,6 +108,18 @@ async function probar(browser, url, movil) {
     const tieneCache = await pagina.evaluate(async () =>
       !!(await caches.match(new URL("workspace-comandos.mjs", location.href))));
     assert.equal(tieneCache, true, "workspace-comandos debe estar en la caché real");
+    if (!movil) {
+      await clickRuta("vista");
+      await pagina.getByRole("button", { name: "Abrir el emulador en modo teléfono" }).click();
+      await pagina.waitForFunction(() => document.documentElement.classList.contains("modo-telefono"));
+      assert.equal(await nav.isVisible(), false);
+      assert.equal(await pagina.locator(".cabecera-estado").isVisible(), false);
+      await pagina.getByRole("button", { name: "Salir del modo teléfono" }).click();
+      await pagina.waitForFunction(() => !document.documentElement.classList.contains("modo-telefono"));
+      assert.equal(await nav.isVisible(), true);
+      assert.equal(await nav.locator('[aria-current="page"]').getAttribute("data-vista"), "vista");
+      assert.equal(await pagina.evaluate(() => document.activeElement.id), "modo-telefono");
+    }
     assert.deepEqual(errores, []);
     assert.deepEqual(externas, []);
     console.log(`WORKSPACE_ROUTER_OK ${movil ? "movil" : "escritorio"} — rutas, historial, documento, caché y viewport`);

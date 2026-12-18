@@ -16,6 +16,8 @@
     taller: "Taller artesanal",
     terminal: "Terminal moderno",
     "azul-refinado": "Azul refinado",
+    claro: "Claro",
+    sistema: "Sistema",
   };
   const TERM = {
     catppuccin: "Catppuccin Mocha",
@@ -40,10 +42,23 @@
     document.documentElement.style.setProperty("--ed-fuente", px + "px/1.5 var(--mono)");
   }
 
+  const esquemaSistema = window.matchMedia?.("(prefers-color-scheme: light)");
+  let preferenciaUI = leer(CLAVE_UI, UI, "apkc");
+
+  function aplicarUI(preferencia) {
+    document.documentElement.dataset.tema = preferencia === "sistema"
+      ? (esquemaSistema?.matches ? "claro" : "apkc") : preferencia;
+  }
+
+  const cambioSistema = () => {
+    if (preferenciaUI === "sistema") aplicarUI(preferenciaUI);
+  };
+  if (esquemaSistema?.addEventListener) esquemaSistema.addEventListener("change", cambioSistema);
+  else esquemaSistema?.addListener?.(cambioSistema);
+
   function aplicar() {
-    const ui = leer(CLAVE_UI, UI, "apkc");
     const term = leer(CLAVE_TERM, TERM, "catppuccin");
-    document.documentElement.dataset.tema = ui;
+    aplicarUI(preferenciaUI);
     document.documentElement.dataset.temaConsola = term;
     let iconos = false;
     try { iconos = localStorage.getItem(CLAVE_BOTONES) === "1"; } catch (e) { /* sin preferencia */ }
@@ -60,12 +75,13 @@
     if (!selUI || !selTerm) return;
     for (const [id, nombre] of Object.entries(UI)) selUI.add(new Option(nombre, id));
     for (const [id, nombre] of Object.entries(TERM)) selTerm.add(new Option(nombre, id));
-    selUI.value = document.documentElement.dataset.tema;
+    selUI.value = preferenciaUI;
     selTerm.value = document.documentElement.dataset.temaConsola;
 
     selUI.addEventListener("change", () => {
-      document.documentElement.dataset.tema = selUI.value;
-      try { localStorage.setItem(CLAVE_UI, selUI.value); } catch (e) { /* sin persistencia */ }
+      preferenciaUI = selUI.value;
+      aplicarUI(preferenciaUI);
+      try { localStorage.setItem(CLAVE_UI, preferenciaUI); } catch (e) { /* sin persistencia */ }
     });
     selTerm.addEventListener("change", () => {
       document.documentElement.dataset.temaConsola = selTerm.value;
@@ -93,15 +109,37 @@
       });
     }
 
-    // el menú de tema se cierra al elegir o al hacer clic fuera
+    // Mantener abierto al ajustar preferencias permite recorrer las opciones con el teclado.
     const menu = document.getElementById("menu-apariencia");
     if (menu) {
-      menu.addEventListener("change", () => { menu.open = false; });
+      const resumen = menu.querySelector(":scope > summary");
+      const inicioMovil = document.getElementById("apariencia-inicio-movil");
+      if (inicioMovil) {
+        const ancla = document.createComment("Apariencia en la barra de estado");
+        menu.before(ancla);
+        const estrecha = window.matchMedia("(max-width: 760px)");
+        function ubicarMenu() {
+          if ((menu.parentNode === inicioMovil) === estrecha.matches) return;
+          const foco = menu.contains(document.activeElement) ? document.activeElement : null;
+          if (estrecha.matches) inicioMovil.append(menu);
+          else ancla.after(menu);
+          // Recolocar el mismo nodo conserva valores/eventos, pero puede perder el foco.
+          // Nunca se lo quitamos a otro control ni enfocamos una vista oculta.
+          if (foco?.getClientRects().length) foco.focus({ preventScroll: true });
+        }
+        estrecha.addEventListener("change", ubicarMenu);
+        ubicarMenu();
+      }
       document.addEventListener("pointerdown", (e) => {
         if (menu.open && !menu.contains(e.target)) menu.open = false;
       });
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") menu.open = false;
+      menu.addEventListener("keydown", (e) => {
+        if (!menu.open || e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+        // Solo maneja las teclas de este menú; otros diálogos conservan su Escape.
+        e.preventDefault();
+        e.stopPropagation();
+        menu.open = false;
+        resumen?.focus();
       });
     }
   });

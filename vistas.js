@@ -42,6 +42,8 @@ export const SUPERFICIES_MOVIL = ["archivos", "crear", "pestana", "vista", "apps
 
 const CONSULTA_MOVIL = typeof window !== "undefined" && window.matchMedia
   ? window.matchMedia("(max-width: 760px)") : null;
+const SELECTOR_VISTAS = "nav.actividad button[data-vista]";
+const SELECTOR_MOVIL = "nav.actividad button[data-movil]";
 const desplazamientos = new Map();
 let vistaActual = null;
 let superficieActual = "crear";
@@ -58,18 +60,20 @@ export function aplicarSuperficieMovil(nombre) {
   if (typeof document === "undefined" || !document.documentElement) return;
   const raiz = document.documentElement;
   superficieActual = estadoWorkspace(vistaActual, nombre ?? null).superficieMovil;
-  if (!CONSULTA_MOVIL || !CONSULTA_MOVIL.matches) {
-    raiz.classList.remove("pantallas-movil");
-    if (raiz.dataset.movilSuperficie) delete raiz.dataset.movilSuperficie;
-    return;
+  const movil = !!CONSULTA_MOVIL?.matches;
+  raiz.classList.toggle("pantallas-movil", movil);
+  if (movil) raiz.dataset.movilSuperficie = superficieActual;
+  else delete raiz.dataset.movilSuperficie;
+  for (const boton of document.querySelectorAll(SELECTOR_VISTAS)) {
+    const actual = boton.dataset.vista === vistaActual;
+    if (actual) boton.setAttribute("aria-current", "page");
+    else boton.removeAttribute("aria-current");
+    boton.classList.toggle("activo", movil ? boton.dataset.vista === superficieActual : actual);
   }
-  raiz.classList.add("pantallas-movil");
-  raiz.dataset.movilSuperficie = superficieActual;
-  for (const boton of document.querySelectorAll("[data-vista], [data-movil]")) {
-    const destino = boton.dataset.movil || boton.dataset.vista;
-    const activo = destino === superficieActual;
-    if (boton.classList.contains("pestana-vista")) boton.classList.toggle("activa", activo);
-    else boton.classList.toggle("activo", activo);
+  for (const boton of document.querySelectorAll(SELECTOR_MOVIL)) {
+    const activo = movil && boton.dataset.movil === superficieActual;
+    boton.classList.toggle("activo", activo);
+    boton.setAttribute("aria-pressed", String(activo));
   }
 }
 
@@ -87,11 +91,6 @@ export function mostrar(vista) {
   if (vistas) desplazamientos.set(vistaActual, vistas.scrollTop);
   for (const seccion of secciones) {
     seccion.classList.toggle("activa", seccion.id === vista);
-  }
-  for (const boton of document.querySelectorAll("[data-vista]")) {
-    const activo = boton.dataset.vista === vista;
-    if (boton.classList.contains("pestana-vista")) boton.classList.toggle("activa", activo);
-    else boton.classList.toggle("activo", activo);
   }
   document.body.dataset.vista = vista;
   vistaActual = vista;
@@ -155,7 +154,7 @@ function mostrarDesdeURL() {
   if (selectorPlantilla) selectorPlantilla.addEventListener("change", mostrarDescripcion);
   mostrarDescripcion();
 
-  for (const boton of document.querySelectorAll("[data-vista]")) {
+  for (const boton of document.querySelectorAll(SELECTOR_VISTAS)) {
     boton.addEventListener("click", () => navegar(boton.dataset.vista));
   }
 
@@ -165,24 +164,9 @@ function mostrarDesdeURL() {
   // (el explorador y la barra se reconstruyen) y un listener directo se perdería con ese nodo.
   document.addEventListener("click", (evento) => {
     const boton = evento.target && evento.target.closest
-      ? evento.target.closest("[data-movil]") : null;
+      ? evento.target.closest(SELECTOR_MOVIL) : null;
     if (boton) aplicarSuperficieMovil(boton.dataset.movil);
   });
-
-  // La tira de pestañas tiene desplazamiento horizontal: sin esto, Tab puede dejar el foco en
-  // «Dependencias» fuera del viewport. Al enfocarlo se desplaza solo lo justo para verlo.
-  const pestanas = document.getElementById("pestanas");
-  if (pestanas) {
-    pestanas.addEventListener("focusin", (evento) => {
-      const boton = evento.target && evento.target.closest
-        ? evento.target.closest(".pestana-vista") : null;
-      if (!boton) return;
-      const caja = boton.getBoundingClientRect();
-      const marco = pestanas.getBoundingClientRect();
-      if (caja.right > marco.right) pestanas.scrollLeft += caja.right - marco.right;
-      else if (caja.left < marco.left) pestanas.scrollLeft -= marco.left - caja.left;
-    });
-  }
 
   if (CONSULTA_MOVIL) {
     const alCambiar = () => aplicarSuperficieMovil(superficieActual);
@@ -234,7 +218,7 @@ function mostrarDesdeURL() {
     reflejar();
   }
 
-  // el estado que escribe la pestaña se ve también en la barra de pestañas
+  // El estado del editor se ve también en la cabecera de escritorio.
   const estadoPestana = document.getElementById("estado-pestana");
   const estadoCab = document.getElementById("estado-pestana-cab");
   if (estadoPestana && estadoCab) {
