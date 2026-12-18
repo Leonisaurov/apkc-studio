@@ -777,6 +777,64 @@ test("Detener durante verify cancela el build dueño y no al que espera en cola"
   }
 });
 
+test("release limpia la contraseña si falla el guardado o la solicitud, sin compilar", async () => {
+  const descriptorDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const descriptorNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const password = { value: "clave-release-secreta" };
+  const elems = new Map([
+    ["v4-compilar", { checked: true }],
+    ["inc-compilar", { checked: true }],
+    ["storepass-compilar", password],
+    ["ultimo-codigo", { textContent: "" }],
+    ["estado-pestana", { textContent: "" }],
+  ]);
+  Object.defineProperty(globalThis, "document", { configurable: true, writable: true, value: {
+    getElementById: (id) => elems.get(id) || null,
+    querySelector: () => null, querySelectorAll: () => [], createElement: () => ({ style: {}, dataset: {} }),
+    body: { dataset: { vista: "pestana" } }, addEventListener() {}, removeEventListener() {},
+  } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true,
+    value: { locks: { request: (_n, _o, tarea) => tarea() } } });
+  const h = pestana.hospedador;
+  const metodos = ["cwd", "ejecutar", "bytes", "escribir", "limpiar", "escucharSalida", "cancelar", "leer", "arbol"];
+  const originales = Object.fromEntries(metodos.map((m) => [m, h[m]]));
+  let compilaciones = 0;
+  h.ejecutar = async () => { compilaciones += 1; return { tipo: "terminado", codigo: 0, consola: "" }; };
+  h.cwd = async () => {};
+  h.bytes = async () => new Uint8Array([1]);
+  h.escribir = async () => ({ tipo: "ok" });
+  h.limpiar = async () => {};
+  h.escucharSalida = () => {};
+  h.leer = async () => ({ bytes: new Uint8Array(0) });
+  h.arbol = async () => ({ nodos: [] });
+  const docsAntes = pestana.DOCUMENTOS.lista;
+  const activaAntes = pestana.DOCUMENTOS.activa;
+  try {
+    const k = { ruta: "/sdk/release.keystore", pass: "secreto", alias: "release" };
+    const sdk = { api: 34, codename: "14", ruta: "/sdk/android.jar" };
+    // 1) guardarParaCompilar devuelve -1 (documento inactivo sucio sin texto)
+    pestana.DOCUMENTOS.lista = [{ ruta: "/proyecto/a.txt", sucio: true, soloLectura: false, texto: null }];
+    pestana.DOCUMENTOS.activa = null;
+    assert.equal(await pestana.compilarCon(k, "release", {}, sdk), null);
+    assert.equal(password.value, "", "el fallo de guardado limpia la contraseña release");
+    assert.equal(compilaciones, 0, "no se invoca el compilador si el guardado falla");
+
+    // 2) crearSolicitudBuild lanza (SDK inválido) antes de abrir el candado
+    pestana.DOCUMENTOS.lista = [];
+    password.value = "otra-clave-release";
+    await assert.rejects(pestana.compilarCon(k, "release", {}, { api: "x", codename: "14", ruta: "/sdk/a.jar" }),
+      /número de API/);
+    assert.equal(password.value, "", "el error al preparar la solicitud limpia la contraseña release");
+    assert.equal(compilaciones, 0, "no se invoca el compilador si falla la solicitud");
+  } finally {
+    pestana.DOCUMENTOS.lista = docsAntes;
+    pestana.DOCUMENTOS.activa = activaAntes;
+    for (const [m, fn] of Object.entries(originales)) h[m] = fn;
+    if (descriptorDoc) Object.defineProperty(globalThis, "document", descriptorDoc); else delete globalThis.document;
+    if (descriptorNav) Object.defineProperty(globalThis, "navigator", descriptorNav); else delete globalThis.navigator;
+  }
+});
+
 test("pestana conecta revisiones y el contrato queda encadenado a npm test y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /revisionProyecto: opciones\.revisionProyecto \|\| revisionDeProyecto\(\)/);
