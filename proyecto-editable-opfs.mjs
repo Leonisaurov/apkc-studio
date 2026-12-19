@@ -10,9 +10,9 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function error(codigo, texto) { return Object.assign(new Error(texto), {codigo}); }
 function valida(registro) {
   const identidad = validarIdentidadProyecto(registro?.identidad);
-  if (registro?.version !== 1 || !UUID.test(registro.origen) || identidad.id === registro.origen ||
+  if (registro?.version !== 1 || typeof registro.origen !== "string" || !UUID.test(registro.origen) || identidad.id === registro.origen ||
       identidad.root !== RAIZ_PROYECTOS + "/" + identidad.id ||
-      !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado)) {
+      typeof registro.huella !== "string" || !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado)) {
     throw error("EDITABLE_INVALIDO", "Registro de proyecto editable inválido.");
   }
   return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, identidad});
@@ -117,7 +117,7 @@ async function materializar(dir, raiz, entradas) {
 }
 
 export async function prepararProyectoEditable(idCopia, {
-  nombre, indexedDB = globalThis.indexedDB, storage = globalThis.navigator?.storage,
+  nombre, reemplazarReserva, indexedDB = globalThis.indexedDB, storage = globalThis.navigator?.storage,
   locks = globalThis.navigator?.locks, generarId,
 } = {}) {
   if (typeof idCopia !== "string" || !UUID.test(idCopia)) throw error("EDITABLE_ID", "Identificador de copia inválido.");
@@ -135,6 +135,12 @@ export async function prepararProyectoEditable(idCopia, {
         fila = valida(fila);
         if (fila.huella !== fuente.huella) throw error("EDITABLE_ORIGEN", "La copia de origen ya no coincide.");
       }
+      // Una elección expresa puede apartar una reserva incompleta. El UUID exacto
+      // evita que una decisión vieja reemplace un reintento o un proyecto ya listo.
+      const reintento = reemplazarReserva !== undefined;
+      if (reintento && (fila?.estado !== "pendiente" || fila.identidad.id !== reemplazarReserva)) {
+        throw error("EDITABLE_RESERVA_CAMBIO","La reserva ya cambió. No se sustituyó.");
+      }
       const opfs = await storage.getDirectory();
       const proyectos = await subdirectorio(opfs, RAIZ_PROYECTOS.slice(1));
       if (fila?.estado === "listo") {
@@ -148,13 +154,14 @@ export async function prepararProyectoEditable(idCopia, {
         identidad:fuente.identidad, huella:fuente.huella,
       })).filter(([ruta])=>ruta !== "build" && !ruta.startsWith("build/"));
 
-      const nueva = !fila;
+      const nueva = !fila || reintento;
       if (nueva) {
         const src = fuente.identidad;
         const identidad = crearIdentidadProyecto({
-          nombre:nombre === undefined ? src.nombre.slice(0,110) + " (edición)" : nombre,
+          nombre:nombre ?? fila?.identidad.nombre ?? src.nombre.slice(0,110) + " (edición)",
           package:src.package, build:src.build,
         },{generarId});
+        if (reintento && identidad.id === reemplazarReserva) throw error("EDITABLE_OCUPADO","Se necesita otro identificador.");
         fila = valida({version:1, origen:idCopia, huella:fuente.huella, estado:"pendiente", identidad});
       }
       const id = fila.identidad.id;
@@ -164,12 +171,18 @@ export async function prepararProyectoEditable(idCopia, {
             await subdirectorio(proyectos,id);
             throw error("EDITABLE_OCUPADO", "El identificador del proyecto ya tiene un directorio.");
           } catch (e) { if (e.name !== "NotFoundError") throw e; }
-          await peticion(db,"readwrite",t=>t.add(fila));
+          await peticion(db,"readwrite",t=>reintento ? t.put(fila) : t.add(fila));
         }
-        const destino = await subdirectorio(proyectos,id,{create:true});
-        await materializar(destino,fila.identidad.root,entradas);
-        await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
-        return contexto(fila.identidad);
+        try {
+          const destino = await subdirectorio(proyectos,id,{create:true});
+          await materializar(destino,fila.identidad.root,entradas);
+          await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
+          return contexto(fila.identidad);
+        } catch (causa) {
+          // La UI futura puede pedir otra confirmación contra este UUID exacto. No se
+          // debe adivinar a qué reserva se refiere un botón de reintento.
+          throw Object.assign(error(causa.codigo || causa.name, causa.message), {reserva:id});
+        }
       });
     } finally {
       copias.cerrar(); db?.close();

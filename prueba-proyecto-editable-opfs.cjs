@@ -37,7 +37,7 @@ const { chromium } = require("playwright");
     };
     const a=await abrir();
     const b=await abrir();
-    const ids = Array.from({length:12},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
+    const ids = Array.from({length:15},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
     const ruta = id => "proyectos/"+id;
     const acceso=(p, archivo, escribir)=>p.evaluate(async({archivo,escribir})=>{
       const partes=archivo.split("/");
@@ -63,9 +63,10 @@ const { chromium } = require("playwright");
         return (await copia.confirmar(t)).identidad.id;
       } finally { registro.cerrar(); }
     },id);
-    const clonar=(p,origen,id,fallo)=>p.evaluate(async({origen,id,fallo})=>{
+    const clonar=(p,origen,id,fallo,reemplazarReserva)=>p.evaluate(async({origen,id,fallo,reemplazarReserva})=>{
       const {prepararProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
       const put=IDBObjectStore.prototype.put, add=IDBObjectStore.prototype.add;
+      const writable=FileSystemFileHandle.prototype.createWritable;
       const inyectar=original=>function(...args){
         const solicitud=original.apply(this,args);
         if(this.transaction.db.name==="apkc-studio-proyectos-editables") solicitud.addEventListener("success",()=>this.transaction.abort());
@@ -73,10 +74,19 @@ const { chromium } = require("playwright");
       };
       if(fallo==="confirmar") IDBObjectStore.prototype.put=inyectar(put);
       if(fallo==="reservar") IDBObjectStore.prototype.add=inyectar(add);
-      try { return await prepararProyectoEditable(origen,{generarId:()=>id}); }
-      catch(e){return {error:e.codigo||e.name};}
-      finally { IDBObjectStore.prototype.put=put; IDBObjectStore.prototype.add=add; }
-    },{origen,id,fallo});
+      if(fallo==="escribir") FileSystemFileHandle.prototype.createWritable=async function(opciones){
+        const w=await writable.call(this,opciones);
+        if(this.name!=="AndroidManifest.xml") return w;
+        await w.abort();
+        throw new DOMException("Fallo de escritura en la prueba","QuotaExceededError");
+      };
+      try { return await prepararProyectoEditable(origen,{generarId:()=>id,reemplazarReserva}); }
+      catch(e){return {error:e.codigo||e.name,...(e.reserva?{reserva:e.reserva}:{})};}
+      finally {
+        IDBObjectStore.prototype.put=put; IDBObjectStore.prototype.add=add;
+        FileSystemFileHandle.prototype.createWritable=writable;
+      }
+    },{origen,id,fallo,reemplazarReserva});
     const contextoDe=(p,id)=>p.evaluate(async id=>{
       const {leerContextoProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
       return leerContextoProyectoEditable(id);
@@ -121,7 +131,7 @@ const { chromium } = require("playwright");
     await guardar(b,ruta(ids[5])+"/"+entrada,"destino ajeno");
     assert.deepEqual(await clonar(a,ids[1],ids[5]),{error:"EDITABLE_OCUPADO"});
     assert.equal(await texto(b,ruta(ids[5])+"/"+entrada),"destino ajeno");
-    assert.deepEqual(await clonar(b,ids[1],ids[6],"confirmar"),{error:"AbortError"});
+    assert.deepEqual(await clonar(b,ids[1],ids[6],"confirmar"),{error:"AbortError",reserva:ids[6]});
     assert.equal(await contextoDe(a,ids[6]),null);
     assert.equal(await texto(a,ruta(ids[6])+"/"+entrada),"segunda instantánea");
     await b.reload();
@@ -139,13 +149,29 @@ const { chromium } = require("playwright");
     console.log("PASS: fallo real de confirmación sigue pendiente, se retoma tras recargar; aislamiento de raíces, llaves y APK");
     await guardar(a,"proyecto/"+entrada,"tercera instantánea");
     assert.equal(await preparar(a,ids[9]),ids[9]);
-    assert.deepEqual(await clonar(a,ids[9],ids[10],"confirmar"),{error:"AbortError"});
+    assert.deepEqual(await clonar(a,ids[9],ids[10],"confirmar"),{error:"AbortError",reserva:ids[10]});
     await guardar(b,ruta(ids[10])+"/"+entrada,"cambio externo en destino pendiente");
-    assert.deepEqual(await clonar(b,ids[9],ids[11]),{error:"EDITABLE_CONFLICTO"});
+    assert.deepEqual(await clonar(b,ids[9],ids[11]),{error:"EDITABLE_CONFLICTO",reserva:ids[10]});
     assert.equal(await contextoDe(a,ids[10]),null);
     assert.equal(await texto(a,ruta(ids[10])+"/"+entrada),"cambio externo en destino pendiente");
     assert.equal(await texto(a,ruta(ids[9])+"/"+entrada),"tercera instantánea");
     console.log("PASS: una preparación pendiente con cambios externos no se monta ni se sobrescribe");
+
+    await guardar(a,"proyecto/"+entrada,"cuarta instantánea");
+    assert.equal(await preparar(a,ids[11]),ids[11]);
+    assert.deepEqual(await clonar(a,ids[11],ids[12],"escribir"),{error:"QuotaExceededError",reserva:ids[12]});
+    assert.deepEqual(await acceso(a,ruta(ids[12])+"/AndroidManifest.xml"),[]);
+    assert.deepEqual(await clonar(b,ids[11],ids[13]),{error:"EDITABLE_CONFLICTO",reserva:ids[12]});
+    assert.deepEqual(await clonar(b,ids[11],ids[13],undefined,ids[14]),{error:"EDITABLE_RESERVA_CAMBIO"});
+    assert.equal(await contextoDe(a,ids[12]),null);
+    const recuperado=await clonar(b,ids[11],ids[13],undefined,ids[12]);
+    assert.equal(recuperado.identidad.id,ids[13]);
+    assert.equal(await texto(a,ruta(ids[13])+"/"+entrada),"cuarta instantánea");
+    assert.deepEqual(await acceso(a,ruta(ids[12])+"/AndroidManifest.xml"),[]);
+    assert.equal(await contextoDe(a,ids[12]),null);
+    assert.deepEqual(await clonar(a,ids[11],ids[14],undefined,ids[12]),{error:"EDITABLE_RESERVA_CAMBIO"});
+    assert.deepEqual(await contextoDe(a,ids[13]),recuperado);
+    console.log("PASS: una escritura OPFS abortada se recupera solo con autorización explícita y en un destino nuevo");
   } finally {
     await navegador?.close();
     await new Promise(r=>servidor.close(r));
