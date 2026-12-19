@@ -6,12 +6,16 @@ const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=e
 const id=location.hash.slice(1);
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const estadoBuild=el("estado-compilar");
-let apk=null, inventario=null;
+let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0;
 let documentos, ruta, formato, trabajando=false;
 let mensaje="";
 const actual=()=>ruta && documentos?.estado(ruta);
 const sucio=()=>!!actual()?.sucio;
 const conflicto=()=>ruta && documentos?.estadoAutoguardado(ruta)?.estado==="conflicto";
+
+function cargarModuloBuild() {
+  return moduloBuild ??= import("./build-copia-opfs.mjs").catch(e=>{moduloBuild=null;throw e;});
+}
 
 function estadoUI() {
   selector.disabled=trabajando || sucio() || conflicto();
@@ -19,9 +23,10 @@ function estadoUI() {
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
-  compilar.disabled=trabajando || sucio() || conflicto() || !inventario || !sdk.value;
-  sdk.disabled=trabajando || !inventario || sdk.options.length<=1;
+  compilar.disabled=trabajando || sucio() || conflicto() || estadoSdk!=="listo" || !sdk.value;
+  sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
+  descarga.textContent=apkAnterior || sucio() || conflicto() ? "Descargar APK anterior" : "Descargar APK";
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
@@ -63,6 +68,7 @@ try {
     alCambiar(foto,e) {
       if (e.motivo==="remoto" && !sucio() && !conflicto()) {
         actualizarContenido();
+        apkAnterior=!!apk;
         mensaje="Archivo actualizado desde otra pestaña.";
       }
       estadoUI();
@@ -92,7 +98,10 @@ try {
     try {
       const r=await documentos.guardar(ruta);
       mensaje=r.ok ? "Guardado." : (r.motivo || "No se guardaron los cambios.");
-      if(r.ok) actualizarContenido();
+      if(r.ok) {
+        apkAnterior=!!apk;
+        actualizarContenido();
+      }
     } catch(e) { mensaje=e?.message || "No se guardó el archivo."; }
     finally { trabajando=false; estadoUI(); }
   }
@@ -113,35 +122,52 @@ try {
   el("compilacion").hidden=false;
   const build=el("compilacion").querySelector("details");
   build.addEventListener("toggle",async()=>{
+    if(trabajando) return;
+    const version=++versionSdk;
     if(!build.open) return;
     const api=archivos.contexto.identidad.build.compileSdk;
     if(!crossOriginIsolated) {
       estadoBuild.textContent="Abre APKC Studio desde el enlace de arriba y vuelve a abrir esta copia para poder compilar.";
       return;
     }
-    const seleccionado=sdk.value;
+    estadoSdk="cargando"; estadoUI();
+    estadoBuild.textContent="Consultando SDK instalados…";
     try {
-      const m=await (inventario ??= import("./build-copia-opfs.mjs"));
+      const m=await cargarModuloBuild();
       const fichas=await m.sdkInstaladosParaCopia(id);
+      if(version!==versionSdk)return;
+      const seleccionado=sdk.value;
       const opcionVacia=new Option("Elige un SDK instalado para API "+api,"");
       sdk.replaceChildren(opcionVacia,...fichas.map(f=>new Option(f.proveedor+" · API "+f.api+" · "+f.revision,f.id)));
       if(fichas.some(x=>x.id===seleccionado))sdk.value=seleccionado;
       else if(fichas.length===1)sdk.value=fichas[0].id;
+      estadoSdk="listo";
       estadoBuild.textContent=fichas.length ? "Se compilan solo los cambios guardados." :
         "No hay un SDK instalado para API "+api+". Instálalo en el gestor de APKC Studio.";
-    } catch(e) { inventario=null; estadoBuild.textContent=e?.message || "No se pudieron consultar los SDK."; }
+    } catch(e) {
+      if(version!==versionSdk)return;
+      estadoSdk="error";
+      estadoBuild.textContent=e?.message || "No se pudieron consultar los SDK.";
+    }
     estadoUI();
   });
-  sdk.addEventListener("change",estadoUI);
+  sdk.addEventListener("change",()=>{
+    apkAnterior=!!apk;
+    estadoUI();
+  });
   compilar.addEventListener("click",async()=>{
     if(compilar.disabled) return;
+    const elegido=sdk.value;
     trabajando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
     try {
-      const m=await inventario;
-      apk=await m.compilarCopiaDebug(id,sdk.value);
-      descarga.hidden=false;
+      const m=await cargarModuloBuild();
+      apk=await m.compilarCopiaDebug(id,elegido);
+      apkAnterior=false; descarga.hidden=false;
       estadoBuild.textContent="APK de prueba verificado.";
-    } catch(e) { estadoBuild.textContent=e?.message || "No se pudo compilar."; }
+    } catch(e) {
+      apkAnterior=!!apk;
+      estadoBuild.textContent=e?.message || "No se pudo compilar.";
+    }
     finally { trabajando=false; estadoUI(); }
   });
   descarga.addEventListener("click",async()=>{
@@ -149,12 +175,12 @@ try {
     trabajando=true;estadoUI();
     let url;
     try {
-      const m=await inventario;
+      const m=await cargarModuloBuild();
       const fichero=await m.leerApkCompiladoDeCopia(id,apk);
       url=URL.createObjectURL(fichero);
       const a=document.createElement("a");
       a.href=url;a.download=archivos.contexto.identidad.package+"-debug.apk";a.click();
-    } catch(e) { estadoBuild.textContent=e?.message || "No se pudo descargar."; }
+    } catch(e) { apk=null; descarga.hidden=true; estadoBuild.textContent=e?.message || "No se pudo descargar."; }
     finally { if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);trabajando=false;estadoUI(); }
   });
 } catch(e) { estado.textContent=e?.message || "No se pudo abrir el proyecto."; }

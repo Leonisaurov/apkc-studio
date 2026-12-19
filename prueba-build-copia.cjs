@@ -219,7 +219,25 @@ const prefijo="/apkc-studio/";
     const digest=require("node:crypto").createHash("sha256").update(bytes).digest("hex");
     assert.equal(digest,await a.evaluate(x=>globalThis.digest(x.apk),dos));
     assert.deepEqual(errores,[]);
+    await campo.fill(xml);
+    assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
+    await editor.getByRole("button",{name:"Guardar",exact:true}).click();
+    await editor.getByText("Guardado.",{exact:true}).waitFor();
+    assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
     console.log("PASS: editor real en subruta con CSP del Service Worker, guardado requerido y descarga de APK");
+    const verificadas=await a.evaluate(async({x,sha256,tamano})=>{
+      const m=await import("./build-copia-opfs.mjs");
+      const blob=await m.leerApkCompiladoDeCopia(x.id,{ruta:"/"+x.apk,sha256,bytes:tamano});
+      const anterior=await archivo(x.apk);
+      try{
+        // Simula otra publicación después de liberar el candado de descarga.
+        await archivo(x.apk,"APK posterior");
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),
+          v=>v.toString(16).padStart(2,"0")).join("");
+      }finally{await archivo(x.apk,anterior);}
+    },{x:dos,sha256:digest,tamano:bytes.length});
+    assert.equal(verificadas,digest);
+    console.log("PASS: la descarga conserva los bytes verificados aunque se publique otro APK");
     await a.evaluate(async x=>archivo(x.llave,new Uint8Array(0)),dos);
     await assert.rejects(build(b,dos.id),/Falta la clave debug/);
     assert.equal(await a.evaluate(x=>globalThis.digest(x.apk),dos),digest);

@@ -230,8 +230,11 @@ export async function leerApkCompiladoDeCopia(id,artefacto) {
   return navigator.locks.request(contexto.candado,async()=>{
     const opfs=await navigator.storage.getDirectory();
     const apk=await fichero(opfs,contexto.ultimaApk);
-    if(apk.size!==artefacto.bytes || await sha256(await apk.arrayBuffer())!==artefacto.sha256)
-      throw new Error("Otra compilación reemplazó este APK.");
-    return apk;
+    if(apk.size!==artefacto.bytes) throw new Error("Otra compilación reemplazó este APK.");
+    const bytes=await apk.arrayBuffer();
+    if(await sha256(bytes)!==artefacto.sha256) throw new Error("Otra compilación reemplazó este APK.");
+    // El archivo de OPFS puede ser reemplazado al soltar el candado. Solo se
+    // entrega un Blob inmutable de los bytes ya verificados, no el File vivo.
+    return new Blob([bytes],{type:"application/vnd.android.package-archive"});
   });
 }
