@@ -1,6 +1,7 @@
 import {dexDeMetodoEnBuild} from "./metodos-dex.mjs";
 import {actualizarRecursosEnSesion} from "./shared-emulator.mjs";
 import { crearTransporteAndroidStudio } from "./android-transporte-studio.mjs";
+import { conectarPanelCopias } from "./panel-copias-proyecto.mjs";
 import { Historial } from "./historial.js";
 import { fusionar } from "./fusion.js";
 import { esXml, resaltar } from "./editor.js";
@@ -6771,6 +6772,17 @@ if (typeof document !== "undefined") {
     en("nuevo-fichero", () => nuevoFichero());
     en("subir-ficheros-boton", () => pedirSubida(carpetaActual(), false));
     en("exportar-proyecto", exportarProyecto);
+    conectarPanelCopias({
+      fs: hospedador, generacionActual: generacionProyectoExacto, descargar: descargarBytes,
+      datosGuardados(texto, nombre) {
+        const ajustes = ajustesDelManifiesto(texto);
+        return {
+          nombre: nombre || ajustes.package,
+          build: { compileSdk: Number(plataformaSdk.api), minSdk: Number(ajustes.minSdk || 21),
+            targetSdk: Number(ajustes.targetSdk || plataformaSdk.api), runtimeSdk: null },
+        };
+      },
+    });
     en("importar-proyecto", () => {
       const entrada = document.getElementById("importar-archivo");
       if (!entrada) { nota("este navegador no expone el selector de archivos"); return; }

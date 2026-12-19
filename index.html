@@ -444,6 +444,7 @@
                 <button id="nuevo-fichero" type="button" role="menuitem">Nuevo fichero…</button>
                 <button id="subir-ficheros-boton" type="button" role="menuitem">Subir archivos…</button>
                 <button id="exportar-proyecto" type="button" role="menuitem">Exportar proyecto (.zip)</button>
+                <button id="abrir-copias-proyecto" type="button" role="menuitem">Copias guardadas…</button>
                 <button id="importar-proyecto" type="button" role="menuitem">Importar proyecto (.zip)…</button>
                 <a id="descargar-fichero" role="menuitem" href="#" download hidden>Descargar el fichero</a>
                 <button id="abrir-historial" type="button" role="menuitem">Historial…</button>
@@ -1545,6 +1546,23 @@
        aria-controls="previa-flotante-canvas" title="Arrastra para redimensionar; Mayús y flechas cambian la opacidad"
        data-i18n-aria="flotante.esquina" data-i18n-title="flotante.redimensionar"></div>
 </div>
+
+<dialog id="copias-proyecto" class="dialogo-sdk copias-proyecto" aria-labelledby="copias-proyecto-titulo">
+  <h2 id="copias-proyecto-titulo">Copias de proyecto</h2>
+  <p>Se copia la versión guardada. No se guardan tus cambios pendientes ni se reemplaza el proyecto abierto.</p>
+  <label for="copias-nombre">Nombre de la copia (opcional)</label>
+  <input id="copias-nombre" type="text" maxlength="120" autocomplete="off">
+  <p id="copias-detalle" hidden></p>
+  <div class="copias-acciones">
+    <button id="copias-revisar" type="button">Revisar copia</button>
+    <button id="copias-confirmar" class="primario" type="button" disabled>Guardar copia</button>
+  </div>
+  <p id="copias-estado" role="status" aria-live="polite"></p>
+  <h3>Copias guardadas</h3>
+  <p id="copias-vacio">Todavía no hay copias guardadas.</p>
+  <ul id="copias-lista"></ul>
+  <div class="copias-acciones"><button id="copias-cerrar" type="button">Cerrar</button></div>
+</dialog>
 
 <dialog id="dialogo-clave" class="dialogo-sdk" aria-labelledby="dialogo-clave-titulo">
   <div id="clave-paso-form">

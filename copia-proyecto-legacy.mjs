@@ -153,7 +153,8 @@ export function crearCopiaProyectoLegacy({
       const g = generacion();
       const foto = await inspeccionarProyectoLegacy(fs);
       if (g !== generacion()) throw error("LEGACY_CAMBIO", "El proyecto cambió antes de mostrar la confirmación.");
-      const propuesta = crearIdentidadProyectoLegacy(comprobarDatosGuardados(foto.manifiesto, datos),
+      const propuesta = crearIdentidadProyectoLegacy(comprobarDatosGuardados(foto.manifiesto,
+        typeof datos === "function" ? datos(foto.manifiesto) : datos),
         { generarId, ahora }).identidad;
       const clave = claveDe({ generacion:g, huella:foto.huella });
       const previo = await registro.obtener(clave);
