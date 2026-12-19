@@ -94,7 +94,7 @@ jobs:
           done
 
       - name: Dots diagnosis only - real SDK and repeated builds with Emulator visible
-        if: github.ref_name == 'work/dots/A3.3-c3-memoria-runner-143-stable'
+        if: github.ref_name == 'work/dots/A3.3-c3-memoria-runner-143-tier'
         timeout-minutes: 9
         shell: bash
         env:
@@ -113,6 +113,13 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP/chromium-143"
           CHROME="$RUNNER_TEMP/chromium-143/chrome-linux64/chrome"
           "$CHROME" --version | grep -F "143.0.7499.192"
+          export CHROME_ORIGINAL="$CHROME"
+          cat > "$RUNNER_TEMP/chrome-143-sin-tier" <<'FIN_CHROME'
+          #!/usr/bin/env bash
+          exec "$CHROME_ORIGINAL" --js-flags=--no-wasm-tier-up "$@"
+          FIN_CHROME
+          chmod +x "$RUNNER_TEMP/chrome-143-sin-tier"
+          CHROME="$RUNNER_TEMP/chrome-143-sin-tier"
           "$CHROME" --version
           head -n 3 /proc/meminfo
           if [[ -r /sys/fs/cgroup/memory.max ]]; then cat /sys/fs/cgroup/memory.max; fi
