@@ -80,6 +80,7 @@ export async function abrirRegistroCopias({ indexedDB = globalThis.indexedDB } =
   return Object.freeze({
     obtener: clave => leer(tabla => tabla.get(clave)),
     listar: () => leer(tabla => tabla.getAll()),
+    porProyecto: id => leer(tabla => tabla.index("proyecto").get(id)),
     reservar(registro) {
       const r = registroValido(registro);
       if (r.estado !== "pendiente") throw error("REGISTRO_INVALIDO", "Solo se pueden reservar copias pendientes.");
@@ -103,6 +104,16 @@ export async function abrirRegistroCopias({ indexedDB = globalThis.indexedDB } =
     },
     cerrar: () => db.close(),
   });
+}
+
+// Consulta de una sola identidad, sin recuperar reservas o validar copias ajenas.
+export async function obtenerCopiaLista(registro, id) {
+  const valor = await registro.porProyecto(id);
+  const r = valor ? registroValido(valor) : null;
+  if (!r || r.estado !== "lista" || r.identidad.id !== id) {
+    throw error("COPIA_NO_REGISTRADA", "No hay una copia lista con ese identificador.");
+  }
+  return r;
 }
 
 function comprobarDatosGuardados(xml, datos) {

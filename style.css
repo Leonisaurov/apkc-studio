@@ -4388,3 +4388,10 @@ html.modo-telefono #previa-flotante { display: none !important; }
 .copias-proyecto li { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: .5rem; padding-block: .45rem; border-block-start: 1px solid var(--borde2); }
 .copias-proyecto li span { min-inline-size: 0; overflow-wrap: anywhere; }
+
+.copias-proyecto .copias-acciones a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding-inline: .5rem;
+}

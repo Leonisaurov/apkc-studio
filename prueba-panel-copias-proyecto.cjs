@@ -77,14 +77,72 @@ const { chromium } = require("playwright");
     assert.match(fichero.suggestedFilename(),/\.zip$/);
     const zip=await fichero.path();
     assert.equal(execFileSync("unzip",["-p",zip,"AndroidManifest.xml"],{encoding:"utf8"}),original);
+    const [consulta]=await Promise.all([
+      contexto.waitForEvent("page"), pagina.getByRole("link",{name:"Ver Mi copia de prueba en otra pestaña"}).click(),
+    ]);
+    const verificada = p => p.getByText(/archivos? verificados?\./).waitFor({state:"visible"});
+    await verificada(consulta);
+    assert.equal(await consulta.locator("#contenido").textContent(), original);
+    assert.equal(await consulta.evaluate(()=>window.opener), null);
+    assert.equal(consulta.workers().length, 0);
+    const id1 = new URL(consulta.url()).hash.slice(1);
+    assert.equal(await consulta.locator("h1").textContent(), "Mi copia de prueba");
+
+    // Una segunda foto con un archivo propio; el borrador ni siquiera sale de su pestaña.
+    const comentario = "Este archivo solo está en la segunda copia";
+    await pagina.evaluate(async texto=>{
+      const raiz=await navigator.storage.getDirectory();
+      const proyecto=await raiz.getDirectoryHandle("proyecto");
+      const nota=await proyecto.getFileHandle("notas.txt",{create:true});
+      const w=await nota.createWritable();
+      await w.write(texto); await w.close();
+    },comentario);
+    await pagina.locator("#copias-nombre").fill("Segunda copia");
+    await pagina.locator("#copias-revisar").click();
+    await pagina.locator("#copias-detalle").filter({hasText:/Segunda copia.*archivos/}).waitFor({state:"visible"});
+    await pagina.locator("#copias-confirmar").click();
+    const [segunda]=await Promise.all([
+      contexto.waitForEvent("page"), pagina.getByRole("link",{name:"Ver Segunda copia en otra pestaña"}).click(),
+    ]);
+    await verificada(segunda);
+    assert.equal(await consulta.locator('option[value="notas.txt"]').count(),0);
+    await segunda.locator("#archivos").selectOption("notas.txt");
+    assert.equal(await segunda.locator("#contenido").textContent(),comentario);
+    // Un acceso por enlace roto no monta el proyecto anterior ni expone archivos.
+    const desconocida=await contexto.newPage();
+    await desconocida.goto(url+"consulta-copia.html#cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+    await desconocida.getByText("No hay una copia lista con ese identificador.").waitFor();
+    assert.equal(await desconocida.locator("#vista").isVisible(),false);
+
+    await contexto.setOffline(true);
+    await segunda.reload();
+    await verificada(segunda);
+    await segunda.locator("#archivos").selectOption("notas.txt");
+    assert.equal(await segunda.locator("#contenido").textContent(),comentario);
+    const inicio = await abrir();
+    assert.equal(await inicio.locator("#crear-proyecto").count(),1);
+    await contexto.setOffline(false);
+    // Los bytes alterados no llegan al visor, aunque esa copia siga registrada.
+    await pagina.evaluate(async id=>{
+      const raiz=await navigator.storage.getDirectory();
+      const proyectos=await raiz.getDirectoryHandle("proyectos");
+      const copia=await proyectos.getDirectoryHandle(id);
+      const archivo=await copia.getFileHandle("AndroidManifest.xml");
+      const cambio=await archivo.createWritable();
+      await cambio.write("no mostrar"); await cambio.close();
+    },id1);
+    await consulta.reload();
+    await consulta.getByText(/La copia guardada falta o cambió/).waitFor();
+    assert.equal(await consulta.locator("#vista").isVisible(),false);
     await pagina.locator("#copias-cerrar").click();
     assert.equal(await codigo.inputValue(),borrador);
+    console.log("PASS: dos copias aisladas, consulta offline, texto verificado y enlace inválido sin editor montado");
     const otra=await abrir();
     await otra.evaluate(()=>{location.hash="#pestana"});
     await otra.locator("#menu-editor > summary").click();
     await otra.locator("#abrir-copias-proyecto").click();
     await otra.getByRole("button",{name:"Descargar ZIP de Mi copia de prueba"}).waitFor({state:"visible"});
-    assert.equal(await otra.locator("#copias-lista li").count(),1);
+    assert.equal(await otra.locator("#copias-lista li").count(),2);
     assert.deepEqual(errores,[]);
     console.log("PASS: Archivo → Copias guardadas en móvil, Escape devuelve foco, ZIP exacto y borrador intacto");
     console.log("PASS: otra pestaña encuentra la misma copia desde la interfaz");

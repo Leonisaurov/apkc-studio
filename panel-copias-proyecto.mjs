@@ -46,7 +46,16 @@ export function conectarPanelCopias({ fs, generacionActual, datosGuardados, desc
           estado.textContent = "Descarga lista.";
         });
       });
-      item.append(etiqueta, boton);
+      const acciones = doc.createElement("div");
+      acciones.className = "copias-acciones";
+      const consultar = doc.createElement("a");
+      consultar.href = "./consulta-copia.html#" + modelo.id;
+      consultar.target = "_blank";
+      consultar.rel = "noopener";
+      consultar.textContent = "Ver en otra pestaña";
+      consultar.setAttribute("aria-label", "Ver " + modelo.nombre + " en otra pestaña");
+      acciones.append(consultar, boton);
+      item.append(etiqueta, acciones);
       lista.append(item);
     }
   }

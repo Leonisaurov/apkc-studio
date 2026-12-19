@@ -143,7 +143,7 @@ const MIME = {
 // importa y sus datos. El wasm, `wasm_exec.js` y el jar tienen rutas propias más abajo y no pasan
 // por esta lista.
 const FICHEROS_SERVIBLES = new Set([
-  "index.html", "style.css", "manifest.webmanifest", "main.js", "temas.js", "offline.js",
+  "index.html", "consulta-copia.html", "consulta-copia.mjs", "consulta-copia.css", "style.css", "manifest.webmanifest", "main.js", "temas.js", "offline.js",
   "app.js", "pestana.js", "vistas.js", "workspace-comandos.mjs", "servicio-build.mjs", "guardado-compilacion.mjs", "catalogo-sdk.mjs", "gestor-sdk.mjs",
   "documentos-proyecto.mjs", "documentos-adaptador.mjs", "documentos-editor.mjs", "documentos-pestana.mjs",
   "almacen-proyectos.mjs", "migracion-proyectos.mjs", "copia-proyecto-legacy.mjs", "panel-copias-proyecto.mjs",
@@ -192,6 +192,7 @@ function ficheroServible(rel) {
 const SHELL = [
   "./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./main.js", "./temas.js", "./offline.js",
+  "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
@@ -331,19 +332,21 @@ self.addEventListener("fetch", (evento) => {
     return;
   }
 
+  const consulta = peticion.mode === "navigate" && url.pathname === "/consulta-copia.html";
+
   // Red primero para todo, wasm incluido: la pestaña tiene que ver lo que acaba de construir.
   // Si la red falla, la copia cacheada (instalada o guardada en una carga anterior) responde.
   evento.respondWith(
     fetch(peticion).then((respuesta) => {
       if (respuesta && respuesta.ok) {
         const copia = respuesta.clone();
-        const clave = peticion.mode === "navigate" ? "./index.html" : peticion;
+        const clave = consulta ? "./consulta-copia.html" : peticion.mode === "navigate" ? "./index.html" : peticion;
         caches.open(CACHE).then((cache) => cache.put(clave, copia)).catch(() => {});
       }
       return conCabeceras(respuesta);
     }).catch(() => caches.match(peticion, { ignoreSearch: true })
-      .then((cacheada) => cacheada || caches.match("./index.html"))
-      .then((respuesta) => conCabeceras(respuesta)))
+      .then((cacheada) => cacheada || caches.match(consulta ? "./consulta-copia.html" : "./index.html"))
+      .then((respuesta) => respuesta ? conCabeceras(respuesta) : Response.error()))
   );
 });
 `;

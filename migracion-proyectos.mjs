@@ -58,9 +58,10 @@ function comprobarAlmacen(almacen) {
   }
 }
 
-function comprobarFs(fs, { requiereAtomico = false } = {}) {
+function comprobarFs(fs, { requiereAtomico = false, soloLectura = false } = {}) {
   if (!fs || typeof fs !== "object") throw new TypeError("fs debe ser un adaptador de FS.");
-  const metodos = ["refrescar", "arbol", "leer", "escribir", "limpiar"];
+  const metodos = ["refrescar", "arbol", "leer"];
+  if (!soloLectura) metodos.push("escribir", "limpiar");
   if (requiereAtomico) metodos.push("renombrarAtomico");
   for (const metodo of metodos) {
     if (typeof fs[metodo] !== "function") {
@@ -405,7 +406,7 @@ export async function inspeccionarProyectoLegacy(fs) {
 // Lee solo el subárbol registrado: no toma el contenido nuevo de /proyecto. La huella
 // de la copia se verifica en los mismos bytes que recibiría el empaquetador.
 export async function leerCopiaVerificada({ fs, identidad, huella } = {}) {
-  comprobarFs(fs);
+  comprobarFs(fs, { soloLectura:true });
   const actual = validarIdentidadProyecto(identidad);
   if (actual.root !== RAIZ_PROYECTOS + "/" + actual.id ||
       typeof huella !== "string" || !/^[a-f0-9]{64}$/.test(huella)) {
@@ -414,7 +415,7 @@ export async function leerCopiaVerificada({ fs, identidad, huella } = {}) {
   const foto = await tomarSnapshot(fs, actual.root, "No se pudo leer la copia guardada");
   if (!foto.existeRaiz || !foto.raizEsDirectorio || foto.huella !== huella ||
       !foto.entradas.some(e => !e.dir && e.ruta === RUTA_MANIFIESTO)) {
-    throw errorMigracion("COPIA_CAMBIO", "La copia guardada falta o cambió. No se exportó ningún archivo.");
+    throw errorMigracion("COPIA_CAMBIO", "La copia guardada falta o cambió. No se puede verificar.");
   }
   return foto.entradas.map(e => e.dir ? [e.ruta + "/", new Uint8Array(0)] : [e.ruta, e.datos]);
 }

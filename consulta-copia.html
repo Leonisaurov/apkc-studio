@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copia guardada · APKC Studio</title>
+<link rel="stylesheet" href="./consulta-copia.css">
+<script type="module" src="./consulta-copia.mjs"></script>
+</head>
+<body>
+<main>
+  <a href="./">APKC Studio</a>
+  <p class="insignia">Solo lectura</p>
+  <h1 id="titulo">Copia guardada</h1>
+  <p id="paquete"></p>
+  <p id="estado" role="status">Verificando la copia…</p>
+  <section id="vista" aria-label="Archivos de la copia" hidden>
+    <label for="archivos">Archivo</label>
+    <select id="archivos"></select>
+    <p id="archivo-aviso" role="status"></p>
+    <pre id="contenido" tabindex="0" aria-label="Contenido del archivo"></pre>
+  </section>
+</main>
+</body>
+</html>
