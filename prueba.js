@@ -9127,6 +9127,267 @@ public final class R {
     }
   }
 
+  // 17. fs-fragmento OPFS: el lector usa instantánea sin handle exclusivo, cerrar un lector
+  //     no pisa el reemplazo, varios escritores comparten handle y O_TRUNC, y el rollback de
+  //     rename restaura el destino previo sin truncarlo si falla.
+  {
+    const codificar = (texto) => new TextEncoder().encode(texto);
+    const decodificar = (bytes) => new TextDecoder().decode(bytes);
+    const crearOpfsExclusivo = () => {
+      const crearFichero = (nombre, bytes = new Uint8Array(0)) => {
+        const estado = { bytes: new Uint8Array(bytes), handle: null };
+        const nodo = {
+          kind: "file", name: nombre,
+          bloqueado: () => !!estado.handle,
+          async getFile() {
+            return {
+              name: nombre, size: estado.bytes.length, lastModified: Date.now(),
+              arrayBuffer: async () => estado.bytes.slice().buffer,
+            };
+          },
+          async createSyncAccessHandle() {
+            if (estado.handle) {
+              throw Object.assign(new Error("NoModificationAllowedError"), {
+                name: "NoModificationAllowedError",
+              });
+            }
+            estado.handle = {
+              getSize: () => estado.bytes.length,
+              read: (buf, { at = 0 } = {}) => {
+                buf.set(estado.bytes.subarray(at, at + buf.length));
+                return buf.length;
+              },
+              write: (buf, { at = 0 } = {}) => {
+                const salida = new Uint8Array(Math.max(estado.bytes.length, at + buf.length));
+                salida.set(estado.bytes); salida.set(buf, at); estado.bytes = salida;
+                return buf.length;
+              },
+              truncate: (largo) => { estado.bytes = estado.bytes.slice(0, largo); },
+              flush: () => {},
+              close: () => { estado.handle = null; },
+            };
+            return estado.handle;
+          },
+        };
+        return nodo;
+      };
+      const crearCarpeta = (nombre) => {
+        const hijos = new Map();
+        const prohibidos = new Set();
+        return {
+          kind: "directory", name: nombre, hijos, prohibidos,
+          async getDirectoryHandle(n, { create } = {}) {
+            const h = hijos.get(n);
+            if (h && h.kind === "directory") return h;
+            if (h) throw Object.assign(new Error("TypeMismatchError"), { name: "TypeMismatchError" });
+            if (!create) throw Object.assign(new Error("NotFoundError"), { name: "NotFoundError" });
+            const d = crearCarpeta(n); hijos.set(n, d); return d;
+          },
+          async getFileHandle(n, { create } = {}) {
+            const h = hijos.get(n);
+            if (h && h.kind === "file") return h;
+            if (h) throw Object.assign(new Error("TypeMismatchError"), { name: "TypeMismatchError" });
+            if (!create) throw Object.assign(new Error("NotFoundError"), { name: "NotFoundError" });
+            const f = crearFichero(n); hijos.set(n, f); return f;
+          },
+          async removeEntry(n) {
+            if (prohibidos.has(n)) {
+              throw Object.assign(new Error("NoModificationAllowedError"), {
+                name: "NoModificationAllowedError",
+              });
+            }
+            if (!hijos.has(n)) throw Object.assign(new Error("NotFoundError"), { name: "NotFoundError" });
+            hijos.delete(n);
+          },
+          async *entries() { for (const [n, h] of hijos) yield [n, h]; },
+        };
+      };
+      const raizFalsa = crearCarpeta("/");
+      raizFalsa.nuevoArchivo = (ruta, texto, opciones = {}) => {
+        const partes = ruta.split("/").filter(Boolean);
+        const nombre = partes.pop();
+        let d = raizFalsa;
+        for (const p of partes) {
+          if (!d.hijos.has(p)) {
+            const sub = crearCarpeta(p);
+            d.hijos.set(p, sub);
+          }
+          d = d.hijos.get(p);
+        }
+        const f = crearFichero(nombre, codificar(texto));
+        if (opciones.getFileFallaPrimero) {
+          const original = f.getFile.bind(f);
+          let fallos = 1;
+          f.getFile = async () => {
+            if (fallos-- > 0) {
+              throw Object.assign(new Error("No se puede leer"), { name: "NotAllowedError" });
+            }
+            return original();
+          };
+        }
+        d.hijos.set(nombre, f);
+        return f;
+      };
+      return raizFalsa;
+    };
+    const ejecutar = (sistema, op, ...args) => new Promise((ok, falla) =>
+      sistema.fs[op](...args, (e, r) => e ? falla(e) : ok(r)));
+    const textoDeDisco = async (raiz, ruta) => {
+      const partes = ruta.split("/").filter(Boolean);
+      const nombre = partes.pop();
+      let d = raiz;
+      for (const p of partes) d = d.hijos.get(p);
+      const f = d && d.hijos.get(nombre);
+      return f ? decodificar(await (await f.getFile()).arrayBuffer().then((b) => new Uint8Array(b))) : null;
+    };
+    const raiz = crearOpfsExclusivo();
+    const sistema = crearFs(raiz);
+    const fsMod = await import("./fs-fragmento.js");
+    const escribirReal = async (ruta, texto) => {
+      const fd = await ejecutar(sistema, "open", ruta, fsMod.N.O_CREAT | fsMod.N.O_WRONLY, 0o644);
+      const bytes = codificar(texto);
+      await ejecutar(sistema, "write", fd, bytes, 0, bytes.length, 0);
+      await ejecutar(sistema, "close", fd);
+    };
+    await ejecutar(sistema, "mkdir", "/build", 0o755);
+    await escribirReal("/build/app.apk", "viejo");
+    await escribirReal("/build/tmp.apk", "nuevo");
+    const build = raiz.hijos.get("build");
+    const lector = await ejecutar(sistema, "open", "/build/app.apk", 0, 0);
+    const appFich = build.hijos.get("app.apk");
+    if (appFich.bloqueado()) mal("un lector abrió el handle exclusivo de OPFS");
+    const buf0 = new Uint8Array(32);
+    const n0 = await ejecutar(sistema, "read", lector, buf0, 0, buf0.length, 0);
+    if (decodificar(buf0.subarray(0, n0)) !== "viejo") mal("el lector no leyó la versión inicial");
+    await ejecutar(sistema, "rename", "/build/tmp.apk", "/build/app.apk");
+    if (await textoDeDisco(raiz, "/build/app.apk") !== "nuevo") mal("rename no reemplazó app.apk");
+    const n1 = await ejecutar(sistema, "read", lector, buf0, 0, buf0.length, 0);
+    if (decodificar(buf0.subarray(0, n1)) !== "viejo") mal("el descriptor lector cambió tras el rename");
+    await ejecutar(sistema, "close", lector);
+    if (await textoDeDisco(raiz, "/build/app.apk") !== "nuevo") {
+      mal("cerrar el lector repuso los bytes anteriores del APK");
+    }
+
+    // Escritor exclusivo real + error con código Go y sin truncar el destino.
+    await escribirReal("/build/tmp.apk", "siguiente");
+    const escritor = await ejecutar(sistema, "open", "/build/app.apk", fsMod.N.O_WRONLY, 0);
+    let falloRename = null;
+    try { await ejecutar(sistema, "rename", "/build/tmp.apk", "/build/app.apk"); }
+    catch (e) { falloRename = e; }
+    if (!falloRename || typeof falloRename.code !== "string" || !falloRename.code) {
+      mal("rename con destino bloqueado no devolvió código POSIX para Go: " + JSON.stringify(falloRename));
+    }
+    if (await textoDeDisco(raiz, "/build/app.apk") !== "nuevo") {
+      mal("un rename fallido truncó o cambió el APK previo");
+    }
+    await ejecutar(sistema, "close", escritor);
+    await ejecutar(sistema, "rename", "/build/tmp.apk", "/build/app.apk");
+    if (await textoDeDisco(raiz, "/build/app.apk") !== "siguiente") {
+      mal("tras liberar el escritor, rename no publicó los bytes nuevos");
+    }
+
+    // Varios descriptores de escritura comparten handle; O_TRUNC trunca y el último cierre
+    // publica el estado final y libera el handle.
+    await escribirReal("/build/multi.txt", "123456");
+    const w1 = await ejecutar(sistema, "open", "/build/multi.txt", fsMod.N.O_WRONLY, 0);
+    const w2 = await ejecutar(sistema, "open", "/build/multi.txt",
+      fsMod.N.O_RDWR | fsMod.N.O_TRUNC, 0);
+    const trozo = codificar("xy");
+    await ejecutar(sistema, "write", w2, trozo, 0, trozo.length, 0);
+    await ejecutar(sistema, "close", w1);
+    if (await textoDeDisco(raiz, "/build/multi.txt") !== "xy") {
+      mal("cerrar el primer escritor no espejó O_TRUNC/xy");
+    }
+    if (!build.hijos.get("multi.txt").bloqueado()) mal("se cerró el handle con otro escritor vivo");
+    await ejecutar(sistema, "write", w2, codificar("z"), 0, 1, 2);
+    await ejecutar(sistema, "close", w2);
+    if (await textoDeDisco(raiz, "/build/multi.txt") !== "xyz") mal("el último escritor no publicó xyz");
+    if (build.hijos.get("multi.txt").bloqueado()) mal("el último escritor no cerró el handle exclusivo");
+
+    // Rollback: si falla el borrado del origen, se restaura el destino previo (sin truncarlo).
+    await escribirReal("/build/tmp.apk", "definitivo");
+    build.prohibidos.add("tmp.apk");
+    let falloRollback = null;
+    try { await ejecutar(sistema, "rename", "/build/tmp.apk", "/build/app.apk"); }
+    catch (e) { falloRollback = e; }
+    build.prohibidos.delete("tmp.apk");
+    if (!falloRollback || typeof falloRollback.code !== "string") {
+      mal("rename fallido sin código Go en rollback: " + JSON.stringify(falloRollback));
+    }
+    if (await textoDeDisco(raiz, "/build/app.apk") !== "siguiente") {
+      mal("el rollback no restauró el APK previo: " + await textoDeDisco(raiz, "/build/app.apk"));
+    }
+    if (await textoDeDisco(raiz, "/build/tmp.apk") !== "definitivo") {
+      mal("el rollback no conservó el temporal de origen");
+    }
+    await escribirReal("/build/creado.txt", "ok");
+    if (await textoDeDisco(raiz, "/build/creado.txt") !== "ok") {
+      mal("O_CREAT/O_WRONLY no creó el fichero");
+    }
+    const leer = async (ruta) => {
+      const fd = await ejecutar(sistema, "open", ruta, fsMod.N.O_RDONLY, 0);
+      try {
+        const buf = new Uint8Array(256);
+        const n = await ejecutar(sistema, "read", fd, buf, 0, buf.length, 0);
+        return decodificar(buf.subarray(0, n));
+      } finally { await ejecutar(sistema, "close", fd); }
+    };
+
+    // O_CREAT|O_EXCL sobre un fichero que solo existe en OPFS da EEXIST, y O_CREAT de solo
+    // lectura sobre ese fichero conserva sus bytes (no lo trunca al cerrar).
+    raiz.nuevoArchivo("/build/solo-disco.txt", "ORIGINAL");
+    let falloExcl = null;
+    try {
+      await ejecutar(sistema, "open", "/build/solo-disco.txt",
+        fsMod.N.O_CREAT | fsMod.N.O_EXCL | fsMod.N.O_RDONLY, 0);
+    } catch (e) { falloExcl = e; }
+    if (!falloExcl || falloExcl.code !== "EEXIST") {
+      mal("O_CREAT|O_EXCL no dio EEXIST para un fichero solo en OPFS: " + JSON.stringify(falloExcl));
+    }
+    if (await textoDeDisco(raiz, "/build/solo-disco.txt") !== "ORIGINAL") {
+      mal("O_CREAT|O_EXCL alteró el fichero que ya existía en OPFS");
+    }
+    const lectorDisco = await ejecutar(sistema, "open", "/build/solo-disco.txt",
+      fsMod.N.O_CREAT | fsMod.N.O_RDONLY, 0);
+    const bufDisco = new Uint8Array(64);
+    const nDisco = await ejecutar(sistema, "read", lectorDisco, bufDisco, 0, bufDisco.length, 0);
+    if (decodificar(bufDisco.subarray(0, nDisco)) !== "ORIGINAL") {
+      mal("O_CREAT|O_RDONLY no descubrió los bytes existentes en OPFS");
+    }
+    await ejecutar(sistema, "close", lectorDisco);
+    if (await textoDeDisco(raiz, "/build/solo-disco.txt") !== "ORIGINAL") {
+      mal("O_CREAT|O_RDONLY truncó el fichero existente al cerrar");
+    }
+
+    // Rollback: un destino que existe en disco pero no se puede respaldar (getFile falla) no
+    // se toca ni se borra; el rename falla cerrado con código POSIX.
+    raiz.nuevoArchivo("/build/bloqueado.txt", "INTACTO", { getFileFallaPrimero: true });
+    await escribirReal("/build/origen.txt", "A");
+    let falloRespaldo = null;
+    try { await ejecutar(sistema, "rename", "/build/origen.txt", "/build/bloqueado.txt"); }
+    catch (e) { falloRespaldo = e; }
+    if (!falloRespaldo || typeof falloRespaldo.code !== "string") {
+      mal("rename sin respaldo legible no devolvió código Go: " + JSON.stringify(falloRespaldo));
+    }
+    if (await textoDeDisco(raiz, "/build/bloqueado.txt") !== "INTACTO") {
+      mal("el rollback borró o cambió un destino cuyo respaldo no se pudo leer");
+    }
+    if (await textoDeDisco(raiz, "/build/origen.txt") !== "A") {
+      mal("el rename fallido no conservó el origen");
+    }
+    const leidoOrigen = await leer("/build/origen.txt");
+    if (leidoOrigen !== "A") mal("el rename fallido perdió el origen en memoria: " + leidoOrigen);
+
+    // rename(a, a) es un no-op, no borra el fichero.
+    await escribirReal("/build/mismo.txt", "M");
+    await ejecutar(sistema, "rename", "/build/mismo.txt", "/build/mismo.txt");
+    if (await textoDeDisco(raiz, "/build/mismo.txt") !== "M") {
+      mal("rename(a, a) borró el fichero");
+    }
+    if (await leer("/build/mismo.txt") !== "M") mal("rename(a, a) perdió el nodo en memoria");
+    console.log("fs-fragmento OPFS: lector sin handle, rename/rollback y escritores en verde");
+  }
+
   console.log("omitidos (no aplica, declarados): " + omitidos);
   console.log(fallos ? `PRUEBA FALLA: ${fallos} problemas` : "prueba: todo en orden");
   process.exit(fallos ? 1 : 0);

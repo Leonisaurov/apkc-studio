@@ -308,6 +308,7 @@ const CONFLICTO = { doc: null, datos: null };
 // El buffer, el guardado y los conflictos siguen siendo de `DOCUMENTOS` en c2.
 let DOCS = null;
 let CIERRE_DOCS = null;
+let guardandoParaCompilar = 0;
 // Decodificador exacto para el texto editable: conserva el BOM inicial (U+FEFF) para que
 // guardar reescriba los mismos bytes; los decodificadores de presentación siguen igual.
 const DECODIFICADOR_TEXTO_EXACTO = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -792,6 +793,13 @@ async function exportarProyecto() {
   // El zip se lee del espejo de OPFS, así que exportar con pestañas sucias sacaba un proyecto
   // sin los cambios del editor. Se avisa y se guardan primero; si el guardado falla o se cancela,
   // no se exporta nada.
+  const docEnConflicto = DOCUMENTOS.lista.find((doc) =>
+    doc && doc.conflicto && !doc.soloLectura);
+  if (docEnConflicto) {
+    nota("no se exportó: hay un conflicto sin resolver en " + relativa(docEnConflicto.ruta) +
+      "; elige una versión o descarta el conflicto antes de continuar");
+    return;
+  }
   const haySucios = hayDocumentosSucios();
   if (haySucios) {
     const confirmar = typeof window === "undefined" || typeof window.confirm !== "function" ||
@@ -2600,6 +2608,29 @@ function avisarManifiestoInvalido(ruta) {
   return motivo;
 }
 
+// Copia el remoto actual al conflicto del documento cuando la revalidación bajo el candado
+// descubre que otra ventana guardó antes de escribir. No toca el borrador local.
+async function marcarConflictoDesdeRemoto(doc, revisionRemota, nuestroOpcional) {
+  try {
+    await hospedador.refrescar(doc.ruta);
+    const bytes = await hospedador.bytes(doc.ruta);
+    if (!bytes) return false;
+    const suyo = DECODIFICADOR_TEXTO_EXACTO.decode(bytes);
+    const activo = DOCUMENTOS.activa === doc.ruta;
+    const nuestro = typeof nuestroOpcional === "string"
+      ? nuestroOpcional : (activo ? EDITOR.texto() : doc.texto);
+    const base = doc.base === undefined || doc.base === null ? null : doc.base;
+    doc.conflicto = { base, suyo, nuestro,
+      revision: revisionRemota || revisionActual(doc.ruta) };
+    if (activo) mostrarConflicto(doc, doc.conflicto);
+    renderPestanas();
+    return true;
+  } catch (e) {
+    falloSilencioso("marcar el conflicto de " + doc.ruta, e);
+    return false;
+  }
+}
+
 async function guardar() {
   // F1: con una pestaña a medio abrir, el textarea todavía no es suyo. Escribir ahora guardaría
   // el buffer anterior en la ruta nueva; el motivo va a la barra, que es donde se mira.
@@ -2626,6 +2657,13 @@ async function guardar() {
     nuevo = true;
   }
   if (!doc.hist) doc.hist = Historial.crear(doc.ruta, EDITOR.texto());
+  // Un conflicto sin resolver no se guarda por accidente: primero hay que elegir una versión
+  // (Mantener mía, Usar remota o Insertar marcas) o descartarlo explícitamente.
+  if (doc.conflicto) {
+    nota("no se guardó " + relativa(doc.ruta) +
+      ": hay un conflicto sin resolver; elige una versión o descarta el conflicto antes de guardar");
+    return false;
+  }
   volcarHistorial();
   const ruta = doc.ruta;
   const guardado = EDITOR.texto();
@@ -2652,7 +2690,17 @@ async function guardar() {
         }
       }
       const revisionGuardada = revisionActual(ruta);
-      if (anterior && revisionGuardada && anterior !== revisionGuardada &&
+      if (guardandoParaCompilar > 0) {
+        // Guardado automático previo a compilar/exportar: si la revisión remota cambió bajo el
+        // candado, se falla cerrado sin diálogo de sobrescritura y se expone el conflicto.
+        const esperada = anterior === undefined ? null : anterior;
+        if (revisionGuardada !== null && revisionGuardada !== undefined &&
+            esperada !== revisionGuardada) {
+          await marcarConflictoDesdeRemoto(doc, revisionGuardada, guardado);
+          throw new Error("la revisión remota cambió antes de escribir; conserva tu borrador " +
+            "y resuelve el conflicto");
+        }
+      } else if (anterior && revisionGuardada && anterior !== revisionGuardada &&
           !window.confirm("Otra ventana guardó " + relativa(ruta) + ". ¿Sobrescribir?")) {
         sobrescribir = false;
         return;
@@ -2708,28 +2756,36 @@ async function guardar() {
 // Antes de compilar se guardan todos los documentos sucios —lo que hace un IDE al construir— y si
 // uno no se puede guardar no se compila a medias: se devuelve -1 y el motivo ya está en la barra.
 async function guardarParaCompilar() {
-  return guardarDocumentosParaCompilar({
-    documentos: DOCUMENTOS.lista,
-    esActivo: (ruta) => DOCUMENTOS.activa === ruta,
-    estadoSucio: estadoPestana.sucio,
-    hayDocumentoActivo: () => !!documentoActivo(),
-    guardarActivo: guardar,
-    rutaDeManifiesto,
-    pareceManifiesto,
-    avisarManifiestoInvalido,
-    nuevaRevision,
-    conBloqueo,
-    escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
-    guardarRevision: (ruta, revision) => localStorage.setItem(claveRevision(ruta), revision),
-    publicar,
-    nota,
-    relativa,
-    despuesDeGuardar: () => {
-      renderPestanas();
-      renderHistorial();
-      actualizarAccionesFichero();
-    },
-  });
+  guardandoParaCompilar += 1;
+  try {
+    return await guardarDocumentosParaCompilar({
+      documentos: DOCUMENTOS.lista,
+      esActivo: (ruta) => DOCUMENTOS.activa === ruta,
+      estadoSucio: estadoPestana.sucio,
+      hayDocumentoActivo: () => !!documentoActivo(),
+      guardarActivo: guardar,
+      rutaDeManifiesto,
+      pareceManifiesto,
+      avisarManifiestoInvalido,
+      nuevaRevision,
+      conBloqueo,
+      escribir: (ruta, bytes) => hospedador.escribir(ruta, bytes),
+      guardarRevision: (ruta, revision) => localStorage.setItem(claveRevision(ruta), revision),
+      revisionActual,
+      marcarConflictoRevision: (doc, revisionRemota) =>
+        marcarConflictoDesdeRemoto(doc, revisionRemota),
+      publicar,
+      nota,
+      relativa,
+      despuesDeGuardar: () => {
+        renderPestanas();
+        renderHistorial();
+        actualizarAccionesFichero();
+      },
+    });
+  } finally {
+    guardandoParaCompilar = Math.max(0, guardandoParaCompilar - 1);
+  }
 }
 
 // El nombre por defecto sale del package que la persona escribió en Inicio, y cualquier ruta
