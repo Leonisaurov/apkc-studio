@@ -132,7 +132,7 @@ async function target() {
         let lista = false;
         for (let i = 0; i < 100; i++) {
           try {
-            if (await evaluar2("typeof abrir === 'function' && !!document.getElementById('codigo')")) {
+            if (await evaluar2("typeof abrir === 'function' && !!document.getElementById('codigo') && document.body.dataset.vista === 'pestana'")) {
               lista = true;
               break;
             }
@@ -613,6 +613,69 @@ async function target() {
   comprueba("se puede elegir la versión remota del conflicto",
     resuelto.texto === "remoto B\n" && resuelto.aviso === false, JSON.stringify(resuelto));
   segunda.ws.close();
+
+  // A3.3-c2: BOM por la ruta real del editor (abrir/editar/guardar/reabrir), sin autosave del
+  // store sobre el buffer legacy y con cierre explícito de la caché para cambio de proyecto.
+  const bom = await evaluar(`(async () => {
+    const ruta = "/proyecto/res/bom.txt";
+    const bytes = new Uint8Array([0xEF, 0xBB, 0xBF, ...new TextEncoder().encode("hola bom\\n")]);
+    await hospedador.escribir(ruta, bytes);
+    await hospedador.refrescar("/proyecto/res");
+    const abierta = await abrir(ruta);
+    const codigo = document.getElementById("codigo").value;
+    const sinBom = await hospedador.texto(ruta);
+    const puente = documentosEditorActual();
+    const autoAntes = puente?.estadoAutoguardado(ruta)?.estado;
+    const area = document.getElementById("codigo");
+    area.value = "\\uFEFFhola bom editado\\n";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((ok) => setTimeout(ok, 1200));
+    const bytesSinGuardar = await hospedador.bytes(ruta);
+    const textoEnDisco = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytesSinGuardar);
+    const autoTrasEspera = documentosEditorActual()?.foto()?.documentos
+      ?.find((d) => d.ruta === ruta)?.autoguardado?.estado;
+    const sucio = estaSucio();
+    await guardar();
+    const guardadoBytes = await hospedador.bytes(ruta);
+    const prefijo = Array.from(guardadoBytes.slice(0, 3));
+    const textoGuardado = new TextDecoder("utf-8", { ignoreBOM: true }).decode(guardadoBytes);
+    const cacheTrasGuardar = documentosEditorActual()?.estado(ruta) ?? null;
+    await cerrarDocumento(ruta);
+    await abrir(ruta);
+    const codigoReabierto = document.getElementById("codigo").value;
+    const estadoReabierto = documentosEditorActual()?.estado(ruta)?.texto;
+    const r = await cerrarDocumentosDeProyecto();
+    const durante = documentosEditorActual();
+    await new Promise((ok) => setTimeout(ok, 100));
+    const bytesTrasCierre = await hospedador.bytes(ruta);
+    const textoTrasCierre = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytesTrasCierre);
+    return {
+      abierta, codigo, sinBom, autoAntes, textoEnDisco, autoTrasEspera, sucio,
+      prefijo, textoGuardado, cacheTrasGuardar, codigoReabierto, estadoReabierto,
+      okCierre: r && r.ok, cerrado: r && r.cerrado, durante: durante === null, textoTrasCierre,
+    };
+  })()`);
+  comprueba("el editor conserva el BOM al abrir, editar, guardar y reabrir por la ruta real",
+    bom.abierta === true && bom.codigo === "\uFEFFhola bom\n" &&
+    bom.prefijo.join(",") === "239,187,191" &&
+    bom.textoGuardado === "\uFEFFhola bom editado\n" &&
+    bom.codigoReabierto === "\uFEFFhola bom editado\n" &&
+    bom.estadoReabierto === "\uFEFFhola bom editado\n",
+    JSON.stringify(bom).slice(0, 300));
+  comprueba("el store no activa autosave sobre el buffer legacy ni escribe sin Ctrl+S",
+    bom.autoAntes === "inactivo" && bom.textoEnDisco === "\uFEFFhola bom\n" &&
+    bom.autoTrasEspera === "inactivo" && bom.sucio === true &&
+    bom.cacheTrasGuardar === null,
+    JSON.stringify({ autoAntes: bom.autoAntes, textoEnDisco: bom.textoEnDisco,
+      autoTrasEspera: bom.autoTrasEspera, sucio: bom.sucio,
+      cacheTrasGuardar: bom.cacheTrasGuardar }));
+  comprueba("hospedador.texto sigue sin conservar el BOM (solo el camino editable lo garantiza)",
+    bom.sinBom === "hola bom\n", JSON.stringify(bom.sinBom));
+  comprueba("cerrarDocumentosDeProyecto cierra la caché sin escrituras posteriores",
+    bom.okCierre === true && bom.cerrado === true && bom.durante === true &&
+    bom.textoTrasCierre === "\uFEFFhola bom editado\n",
+    JSON.stringify({ ok: bom.okCierre, cerrado: bom.cerrado, durante: bom.durante,
+      texto: bom.textoTrasCierre }).slice(0, 220));
 
   // plantilla Contador: se crea desde el formulario y deja el layout y la actividad que el
   // compilador del subconjunto ya sabe leer (campo, anónima y concatenación)

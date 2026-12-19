@@ -468,6 +468,7 @@ export function crearFs(carpeta) {
       const hijos = [...raiz.entries()].filter(([k]) => k === de || k.startsWith(de + "/"));
       const creados = [];    // destinos ya escritos en disco
       const borrados = [];   // { origen, bytes } de los ficheros ya quitados del disco
+      const datos = new Map(); // bytes reales de cada fichero (los descubiertos se leen de OPFS)
       // ORDEN ESTRICTO: (1) escribir TODOS los destinos, (2) borrar los orígenes y su
       // directorio, (3) mover la memoria. Si (2) falla a mitad, se restaura cada origen desde
       // sus bytes ANTES de retirar los destinos: dejar el fichero borrado y el espejo retirado
@@ -475,14 +476,24 @@ export function crearFs(carpeta) {
       try {
         for (const [k, v] of hijos) {
           if (v.dir) continue;
+          let bytes = v.data;
+          // Un nodo descubierto tras `recargar`/`sincronizar` tiene `data` vacía a propósito:
+          // los bytes viven en OPFS y se cargan al leer. Renombrar sin leerlos copiaba un
+          // destino vacío y borraba el origen (pérdida de datos). Se leen antes de espejar.
+          if (v.descubierto) {
+            const fh = await ficheroOPFS(k, false);
+            if (!fh) throw new Error("ENOENT " + k);
+            bytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+          }
+          datos.set(k, bytes);
           const nuevo = hasta + k.slice(de.length);
-          await escribirBytesOPFS(nuevo, v.data);
+          await escribirBytesOPFS(nuevo, bytes);
           creados.push(nuevo);
         }
         for (const [k, v] of hijos) {
           if (v.dir) continue;
           await borrarOPFS(k);
-          borrados.push({ origen: k, bytes: v.data });
+          borrados.push({ origen: k, bytes: datos.get(k) });
         }
         if (n.dir) await borrarOPFS(de + "/");
       } catch (e) {
@@ -491,7 +502,7 @@ export function crearFs(carpeta) {
         let restaurados = 0;
         for (const { origen, bytes } of borrados) {
           try { await escribirBytesOPFS(origen, bytes); restaurados++; }
-          catch (e2) { /* no se retira su destino: al menos ahí siguen los bytes */ }
+          catch (e2) { /* no se retira el destino: al menos ahí siguen los bytes */ }
         }
         if (restaurados === borrados.length) {
           for (const nuevo of creados) {
@@ -506,7 +517,13 @@ export function crearFs(carpeta) {
         const nuevo = hasta + k.slice(de.length);
         raiz.set(nuevo, v);
         v.calle = nuevo;
-        if (!v.dir) v.acceso = null;
+        if (!v.dir) {
+          if (v.descubierto) {
+            v.data = datos.get(k);
+            v.descubierto = false;
+          }
+          v.acceso = null;
+        }
       }
       llamar(cb)(null);
     },

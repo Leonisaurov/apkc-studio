@@ -30,6 +30,7 @@ import { guardarDocumentosParaCompilar } from "./guardado-compilacion.mjs";
 import { PLATAFORMAS_SDK, JARS_VERIFICADOS, CATALOGO_SDK, crearSeleccionSdk,
   capturarSdkParaBuild, crearRegistroSeleccionesSdk, inventariarSdk } from "./catalogo-sdk.mjs";
 import { crearGestorSdk } from "./gestor-sdk.mjs";
+import { crearPuenteDocumentos } from "./documentos-pestana.mjs";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -303,6 +304,13 @@ const estadoPestana = { ruta: null, nodo: null };
 // conservan su texto hasta que se guarden o se cierren.
 const DOCUMENTOS = { lista: [], activa: null };
 const CONFLICTO = { doc: null, datos: null };
+// Caché de lectura del editor (A3.3-c2): instancia del puente DocumentStore y cierre en curso.
+// El buffer, el guardado y los conflictos siguen siendo de `DOCUMENTOS` en c2.
+let DOCS = null;
+let CIERRE_DOCS = null;
+// Decodificador exacto para el texto editable: conserva el BOM inicial (U+FEFF) para que
+// guardar reescriba los mismos bytes; los decodificadores de presentación siguen igual.
+const DECODIFICADOR_TEXTO_EXACTO = new TextDecoder("utf-8", { ignoreBOM: true });
 const PERSISTENCIA = "apkc-studio/editor-v1";
 // una activación lenta no puede pisar a la pestaña que se pulsó después
 let activacion = 0;
@@ -930,6 +938,14 @@ async function importarProyecto(archivo) {
       if (!window.confirm("Importar «" + archivo.name + "» reemplaza el proyecto actual (" +
           ficheros.length + " ficheros)" + (sucios ? " y hay cambios sin guardar" : "") +
           ". Exporta antes si quieres conservarlo. ¿Seguir?")) return;
+      let cierre = await cerrarDocumentosDeProyecto({ vaciar: true });
+      if (!cierre || cierre.ok !== true) {
+        cierre = await cerrarDocumentosDeProyecto({ vaciar: false });
+      }
+      if (!cierre || cierre.ok !== true) {
+        throw new Error("no se pudo cerrar el editor antes de importar: " +
+          ((cierre && cierre.motivo) || "cierre fallido"));
+      }
       // la copia se lee antes de limpiar: es la única versión del árbol viejo que quedará
       const previo = await copiaDelProyecto();
       let resultado = null;
@@ -1060,6 +1076,86 @@ function revisionDeProyecto() {
 function nuevaRevision() {
   return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 }
+
+// Puente de documentos del editor: caché de lectura del DocumentStore con candado y BOM exacto.
+// Se crea de forma perezosa y nunca durante un cierre de proyecto en curso (mientras `CIERRE_DOCS`
+// esté pendiente las entradas nuevas no se enrutan a la instancia vieja ni crean otra).
+function puenteDocumentos() {
+  if (CIERRE_DOCS) return null;
+  if (DOCS) return DOCS;
+  DOCS = crearPuenteDocumentos({
+    proyectoId: PROYECTO,
+    ventanaId: VENTANA,
+    fs: hospedador,
+    revisiones: {
+      leer: (ruta) => revisionActual(ruta),
+      guardar: (ruta, revision) => {
+        try { localStorage.setItem(claveRevision(ruta), revision); }
+        catch (e) { /* sin revisión */ }
+      },
+    },
+    crearCanal: () => null,
+  });
+  return DOCS;
+}
+
+function documentosEditorActual() { return DOCS; }
+function documentosEditorCerrando() { return !!CIERRE_DOCS; }
+
+// Cierre explícito para cambio/reemplazo de proyecto. `DOCS` se suelta antes de esperar para que
+// ninguna entrada nueva use la instancia vieja; si el cierre falla el puente ya la neutraliza
+// (cierre forzado + desconexión) y se devuelve el fallo.
+function cerrarDocumentosDeProyecto(opciones = {}) {
+  const vaciar = !opciones || opciones.vaciar !== false;
+  if (CIERRE_DOCS) return CIERRE_DOCS;
+  const actual = DOCS;
+  DOCS = null;
+  if (!actual) return Promise.resolve(Object.freeze({ ok: true, cerrado: true }));
+  const ejecucion = (async () => {
+    let resultado;
+    try {
+      resultado = await actual.cerrarTodo({ vaciar });
+    } catch (e) {
+      resultado = Object.freeze({
+        ok: false, estado: "error",
+        motivo: "no se pudo cerrar el editor: " + (e && e.message ? e.message : e),
+      });
+    }
+    if (!resultado || resultado.ok !== true) {
+      try { actual.desconectar(); } catch (e) { /* ya neutralizada */ }
+      return resultado && typeof resultado === "object"
+        ? resultado
+        : Object.freeze({ ok: false, estado: "error", motivo: "cierre no completado" });
+    }
+    return resultado;
+  })();
+  let promesa;
+  promesa = ejecucion.then(
+    (resultado) => { if (CIERRE_DOCS === promesa) CIERRE_DOCS = null; return resultado; },
+    (error) => { if (CIERRE_DOCS === promesa) CIERRE_DOCS = null; throw error; },
+  );
+  CIERRE_DOCS = promesa;
+  return promesa;
+}
+
+// La caché de lectura nunca debe tumbar el flujo del editor legacy: sus fallos se registran.
+async function cerrarCacheDocumento(ruta) {
+  if (!DOCS) return null;
+  try { return await DOCS.cerrarBuffer(ruta, { forzar: true }); }
+  catch (e) { falloSilencioso("cerrar la caché de " + ruta, e); return null; }
+}
+
+async function quitarCacheBajo(ruta) {
+  if (!DOCS) return null;
+  try { return await DOCS.quitarBajo(ruta); }
+  catch (e) { falloSilencioso("quitar la caché bajo " + ruta, e); return null; }
+}
+
+async function remapearCache(origen, destino) {
+  if (!DOCS) return null;
+  try { return await DOCS.remapear(origen, destino); }
+  catch (e) { falloSilencioso("remapear la caché de " + origen, e); return null; }
+}
 // Aviso local (misma ventana) de que el proyecto cambió: lo consume la caché de recursos del
 // autocompletado y del linter de XML (`recursos-proyecto.js`). Va por el DOM porque
 // BroadcastChannel no entrega a quien publica, y un `Ctrl+S` en `res/values` tiene que invalidar
@@ -1153,7 +1249,7 @@ async function recargarDocumentoRemoto(doc, revision) {
     await hospedador.refrescar(doc.ruta);
     const bytes = await hospedador.bytes(doc.ruta);
     if (!bytes) return;
-    const suyo = new TextDecoder().decode(bytes);
+    const suyo = DECODIFICADOR_TEXTO_EXACTO.decode(bytes);
     const rev = revision || revisionActual(doc.ruta);
     const activo = DOCUMENTOS.activa === doc.ruta;
     const nuestro = activo ? EDITOR.texto() : doc.texto;
@@ -1219,6 +1315,7 @@ async function recargarDocumentoRemoto(doc, revision) {
 }
 
 async function aplicarBorradoRemoto(ruta) {
+  await quitarCacheBajo(ruta);
   const conservar = [];
   for (const doc of DOCUMENTOS.lista) {
     if (!(doc.ruta === ruta || doc.ruta.startsWith(ruta + "/"))) {
@@ -1266,6 +1363,7 @@ async function recibirRemotoDirecto(msg) {
   // lo que otra ventana cambió también invalida la caché de recursos de esta
   avisarCambioDeProyecto(msg);
   if (msg.tipo === "guardado") {
+    await cerrarCacheDocumento(msg.ruta);
     const doc = documentoDe(msg.ruta);
     if (doc) await recargarDocumentoRemoto(doc, msg.revision);
     await hospedador.refrescar(PROYECTO)
@@ -1279,13 +1377,14 @@ async function recibirRemotoDirecto(msg) {
         .catch((e) => falloSilencioso("refrescar el origen de un renombrado remoto", e));
       await hospedador.refrescar(msg.destino)
         .catch((e) => falloSilencioso("refrescar el destino de un renombrado remoto", e));
-      remapearDocumentos(msg.origen, msg.destino);
+      await remapearDocumentos(msg.origen, msg.destino);
       remapearAbiertos(msg.origen, msg.destino);
       revelarRuta(estadoPestana.ruta);
     } else if (msg.accion === "borrar") {
       await aplicarBorradoRemoto(msg.ruta);
     } else if (msg.accion === "subir" || msg.accion === "crear" || msg.accion === "deps") {
       for (const ruta of msg.rutas || []) {
+        await cerrarCacheDocumento(ruta);
         await hospedador.refrescar(ruta)
           .catch((e) => falloSilencioso("refrescar " + ruta + " tras un cambio de otra ventana", e));
         const doc = documentoDe(ruta);
@@ -1299,6 +1398,7 @@ async function recibirRemotoDirecto(msg) {
     return;
   }
   if (msg.tipo === "proyecto") {
+    await cerrarDocumentosDeProyecto({ vaciar: false });
     artefactoVivo = null;
     await hospedador.refrescar(PROYECTO)
       .catch((e) => falloSilencioso("refrescar el espejo tras crear un proyecto en otra ventana", e));
@@ -1602,7 +1702,8 @@ function limpiarSinDocumento() {
   guardarPersistencia();
 }
 
-function quitarDocumento(doc) {
+async function quitarDocumento(doc) {
+  await cerrarCacheDocumento(doc.ruta);
   const i = DOCUMENTOS.lista.indexOf(doc);
   if (i >= 0) DOCUMENTOS.lista.splice(i, 1);
   if (DOCUMENTOS.activa !== doc.ruta) {
@@ -1754,8 +1855,10 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
   revelarRuta(ruta);
   ocultarVisor();
 
-  // Los documentos del visor se releen siempre: su `texto` es vacío y la clasificación se repite
-  // al recargar la pestaña, igual que la de cualquier fichero limpio.
+  // Un cierre de proyecto en curso no se enruta a la instancia vieja ni cae a una lectura
+  // legacy sobre /proyecto mientras se reemplaza el árbol.
+  if (CIERRE_DOCS) return false;
+
   if (doc.texto === null || doc.soloLectura) {
     // una pestaña limpia inactiva puede tener una versión vieja en el espejo del worker; solo
     // se invalida si otra ventana publicó una revisión distinta (no en el flujo local de subida)
@@ -1764,23 +1867,86 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
       await hospedador.refrescar(ruta)
         .catch((e) => falloSilencioso("refrescar " + ruta + " antes de releerlo", e));
     }
-    let bytes;
-    try {
-      bytes = await conCarga("Abriendo " + relativa(ruta) + "…", () => hospedador.bytes(ruta));
-    } catch (e) {
+    let bytes = null;
+    let clase = null;
+    let lecturaLegacy = false;
+    if (!doc.soloLectura) {
+      const preliminar = clasificar(ruta, null);
+      if (preliminar.tipo !== "texto") {
+        // Raster/SVG por extensión: el visor los lee directamente una sola vez.
+        lecturaLegacy = true;
+      } else {
+        const puente = puenteDocumentos();
+        if (CIERRE_DOCS) return false;
+        if (!puente) return false;
+        let estado = null;
+        let errorPuente = null;
+        try {
+          estado = await conCarga("Abriendo " + relativa(ruta) + "…",
+            () => puente.abrirBuffer({ ruta }));
+        } catch (e) { errorPuente = e; }
+        if (turno !== activacion) return false;
+        if (CIERRE_DOCS) {
+          if (estado) {
+            try { await puente.cerrarBuffer(ruta, { forzar: true }); }
+            catch (e) { /* el cierre de proyecto neutraliza la instancia */ }
+          }
+          return false;
+        }
+        if (estado) {
+          // El store validó UTF-8 y conserva el BOM; reconstruir los bytes desde el texto da
+          // los mismos bytes para clasificar sin releer el disco.
+          bytes = new TextEncoder().encode(estado.texto);
+          clase = clasificar(ruta, bytes);
+          if (clase.tipo !== "texto") {
+            try { await puente.cerrarBuffer(ruta, { forzar: true }); }
+            catch (e) { falloSilencioso("cerrar la caché de " + ruta, e); }
+            if (turno !== activacion) return false;
+          } else {
+            doc.texto = estado.texto;
+            doc.base = doc.texto;
+            // La revisión legacy (localStorage/BroadcastChannel) no es la del store: se conserva
+            // la del protocolo existente para no desincronizar a las demás ventanas.
+            doc.revision = revisionActual(ruta) || doc.revision || null;
+            doc.soloLectura = false;
+            doc.visor = null;
+          }
+        } else {
+          // UTF-8 inválido o fallo del puente: una sola lectura de bytes para clasificar y, si
+          // aplica, conservar el comportamiento legacy del editor.
+          falloSilencioso("abrir el buffer de " + ruta + " en el DocumentStore", errorPuente);
+          lecturaLegacy = true;
+        }
+      }
+    } else {
+      lecturaLegacy = true;
+    }
+
+    if (doc.texto === null && lecturaLegacy) {
+      try {
+        bytes = await conCarga("Abriendo " + relativa(ruta) + "…",
+          () => hospedador.bytes(ruta));
+      } catch (e) {
+        if (turno !== activacion) return false;
+        nota("no se pudo abrir " + ruta + ": " + (e && e.message ? e.message : e));
+        return await quitarDocumento(doc);
+      }
       if (turno !== activacion) return false;
-      nota("no se pudo abrir " + ruta + ": " + (e && e.message ? e.message : e));
-      return await quitarDocumento(doc);
+      if (!bytes) {
+        nota("no existe " + ruta);
+        return await quitarDocumento(doc);
+      }
+      // La clasificación decide ANTES del veto NUL: un PNG tiene NUL y antes se cerraba aquí;
+      // ahora abre en el visor. El NUL sigue rechazando lo que ningún visor entiende.
+      clase = clasificar(ruta, bytes);
+      if (clase.tipo === "texto") {
+        doc.texto = DECODIFICADOR_TEXTO_EXACTO.decode(bytes);
+        doc.base = doc.texto;
+        doc.revision = revisionActual(ruta) || doc.revision || null;
+      }
     }
-    if (turno !== activacion) return false;
-    if (!bytes) {
-      nota("no existe " + ruta);
-      return await quitarDocumento(doc);
-    }
-    // La clasificación decide ANTES del veto NUL: un PNG tiene NUL y antes se cerraba aquí;
-    // ahora abre en el visor. El NUL sigue rechazando lo que ningún visor entiende.
-    const clase = clasificar(ruta, bytes);
-    if (clase.tipo !== "texto") {
+
+    if (doc.texto === null) {
       if (clase.tipo === "binario") {
         nota(ruta + " parece un binario; el editor solo abre texto");
         return await quitarDocumento(doc);
@@ -1799,9 +1965,12 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
       guardarPersistencia();
       return true;
     }
-    doc.texto = new TextDecoder().decode(bytes);
-    doc.base = doc.texto;
-    doc.revision = revisionActual(ruta) || doc.revision || null;
+  }
+
+  if (DOCS && !CIERRE_DOCS) {
+    try { await DOCS.activarBuffer(ruta); }
+    catch (e) { falloSilencioso("activar la caché de " + ruta, e); }
+    if (turno !== activacion) return false;
   }
 
   await asegurarHistorial(doc, doc.texto);
@@ -1846,6 +2015,7 @@ async function cerrarDocumento(ruta) {
     else guardarEnMemoria();
   }
   if (doc.sucio && !confirmarDescartes()) return;
+  await cerrarCacheDocumento(ruta);
   const i = DOCUMENTOS.lista.indexOf(doc);
   DOCUMENTOS.lista.splice(i, 1);
   if (DOCUMENTOS.activa === ruta) {
@@ -1860,7 +2030,8 @@ async function cerrarDocumento(ruta) {
   }
 }
 
-function remapearDocumentos(origen, destino) {
+async function remapearDocumentos(origen, destino) {
+  await remapearCache(origen, destino);
   for (const doc of DOCUMENTOS.lista) {
     const viejo = doc.ruta;
     if (doc.ruta === origen) doc.ruta = destino;
@@ -1883,6 +2054,7 @@ function remapearDocumentos(origen, destino) {
 }
 
 async function quitarDocumentosBajo(ruta) {
+  await quitarCacheBajo(ruta);
   const indiceActiva = DOCUMENTOS.lista.findIndex((doc) => doc.ruta === DOCUMENTOS.activa);
   for (const doc of DOCUMENTOS.lista) {
     if (doc.ruta === ruta || doc.ruta.startsWith(ruta + "/")) {
@@ -2038,7 +2210,7 @@ async function renombrarRuta(ruta) {
   const r = await conBloqueo(() => hospedador.renombrar(ruta, destino));
   if (r.tipo === "error") { nota("no se pudo renombrar: " + r.error); return; }
   publicar({ tipo: "mutacion", accion: "renombrar", origen: ruta, destino: destino });
-  remapearDocumentos(ruta, destino);
+  await remapearDocumentos(ruta, destino);
   remapearAbiertos(ruta, destino);
   revelarRuta(estadoPestana.ruta);
   actualizarAccionesFichero();
@@ -2129,7 +2301,7 @@ async function moverRuta(origen, carpeta) {
   const r = await conBloqueo(() => hospedador.renombrar(origen, destino));
   if (r.tipo === "error") { nota("no se pudo mover: " + r.error); return; }
   publicar({ tipo: "mutacion", accion: "mover", origen: origen, destino: destino });
-  remapearDocumentos(origen, destino);
+  await remapearDocumentos(origen, destino);
   remapearAbiertos(origen, destino);
   revelarRuta(estadoPestana.ruta);
   actualizarAccionesFichero();
@@ -2303,6 +2475,7 @@ async function refrescarArbol() {
 // de una pestaña limpia no se lee hasta que se activa, así restaurar diez ficheros no lee diez.
 async function abrir(ruta, yaConfirmado) {
   if (!ruta) return false;
+  if (CIERRE_DOCS) return false;
   if (documentoDe(ruta)) return activarDocumento(ruta);
   DOCUMENTOS.lista.push({ ruta, texto: null, sucio: false, cursor: null, scroll: null });
   renderPestanas();
@@ -2505,6 +2678,7 @@ async function guardar() {
   }
   doc.revision = revision;
   doc.base = guardado;
+  await cerrarCacheDocumento(ruta);
   // si se siguió escribiendo o se cambió de pestaña mientras el worker guardaba, el documento
   // solo queda limpio si el texto en memoria sigue siendo el que se escribió
   const actual = documentoDe(ruta);
@@ -6013,6 +6187,7 @@ export {
   actualizarEstadoClave, abrirDialogoClave, generarClaveRelease, redactarArgv,
   mensajeNoCompile,
   exportarProyecto, importarProyecto, descargarBytes,
+  documentosEditorActual, documentosEditorCerrando, cerrarDocumentosDeProyecto,
   leerAjustes, guardarAjustes, irALinea, saltarALinea, detener, enlazarSalidas,
   decirEstadoDepuracion, abrirBusqueda, cerrarBusqueda, buscarSiguiente,
   reemplazarUno, reemplazarTodos, irALineaDesdeCuadro, leerZip,
@@ -6044,6 +6219,7 @@ if (typeof window !== "undefined") {
     seleccionarDescriptorSdkProyecto, restaurarSeleccionSdkProyecto,
     decirEstadoClave, actualizarEstadoClave, abrirDialogoClave, generarClaveRelease,
     exportarProyecto, importarProyecto, descargarBytes,
+    documentosEditorActual, documentosEditorCerrando, cerrarDocumentosDeProyecto,
     leerAjustes, guardarAjustes, irALinea, saltarALinea, detener, enlazarSalidas,
     decirEstadoDepuracion, abrirBusqueda, cerrarBusqueda, buscarSiguiente,
     reemplazarUno, reemplazarTodos, irALineaDesdeCuadro, leerZip,
