@@ -269,6 +269,15 @@ async function conPlazo(promesa, ms, paso) {
         console.log("PASS: el segundo APK incluye la versión remota y pasa verificación v1/v2");
         const total = Number(process.env.STUDIO_TOTAL_BUILDS || 2);
         assert.ok(Number.isInteger(total) && total>=2 && total<=12,"STUDIO_TOTAL_BUILDS debe ser 2–12");
+        if (process.env.STUDIO_PREVIA_VISIBLE === "1") {
+          await page.locator("#previa-modo-emulador").click();
+          await page.waitForFunction(async () => {
+            const {PREVIA_PANEL} = await import("./pestana.js");
+            return PREVIA_PANEL.modeloCrudo()?.paquete === "com.mi.app" &&
+              PREVIA_PANEL.apkDePrevia() === "build/app.apk";
+          }, null, {timeout:30000});
+          console.log("DIAG: emulador visible durante las compilaciones");
+        }
         for (let i=3;i<=total;i++) {
           const version="reintento-estres-"+i;
           const m=(await codigo.inputValue()).replace(/android:versionName="[^"]*"/,
