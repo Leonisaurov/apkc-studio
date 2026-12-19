@@ -92,3 +92,32 @@ jobs:
             prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs prueba-documentos-editor.cjs; do
             SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
+
+      - name: Dots diagnosis only - real SDK and repeated builds with Emulator visible
+        if: github.ref_name == 'work/dots/A3.3-c3-memoria-runner'
+        timeout-minutes: 9
+        shell: bash
+        env:
+          STUDIO_CONFLICT_GATE: build
+          STUDIO_REINTENTO: '1'
+          STUDIO_TOTAL_BUILDS: '8'
+          STUDIO_PREVIA_VISIBLE: '1'
+          DEBUG: pw:browser
+        run: |
+          export CHROME NODE_PATH
+          CHROME="$(command -v google-chrome)"
+          NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          "$CHROME" --version
+          head -n 3 /proc/meminfo
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then cat /sys/fs/cgroup/memory.max; fi
+          aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          test -x "$aapt2"
+          "$aapt2" version
+          zip="$RUNNER_TEMP/studio-google-api34.zip"
+          jar="$RUNNER_TEMP/studio-google-api34.jar"
+          curl -fSsL --proto '=https' --max-time 120 --retry 2 -o "$zip"             https://dl.google.com/android/repository/platform-34-ext7_r03.zip
+          jar_entry="$(unzip -Z1 "$zip" | awk '/^[a-zA-Z0-9_-]+\/android.jar$/{print}')"
+          test "$(printf '%s' "$jar_entry" | grep -c .)" -eq 1
+          unzip -p "$zip" "$jar_entry" > "$jar"
+          printf '%s  %s\n' 6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad "$jar" | sha256sum -c
+          node studio/prueba-editor-exportacion.cjs "$RUNNER_TEMP/apkc-studio" "$jar" "$aapt2"
