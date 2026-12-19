@@ -1,4 +1,5 @@
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
+import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { crearDocumentosEditor } from "./documentos-editor.mjs";
 
 const el = id => document.getElementById(id);
@@ -61,6 +62,7 @@ async function abrir(rutaNueva) {
     ruta=rutaNueva;
     actualizarContenido();
     mensaje=formato.editable ? "" : "Este archivo mezcla finales de línea y se muestra en solo lectura.";
+    return true;
   } catch(e) { mensaje=e?.message || "No se pudo abrir el archivo."; }
   finally { trabajando=false; estadoUI(); }
 }
@@ -92,7 +94,8 @@ try {
   selector.replaceChildren(opciones);
   if(lista.includes("AndroidManifest.xml")) selector.value="AndroidManifest.xml";
   el("vista").hidden=false;
-  await abrir(archivos.ruta(selector.value));
+  // Un archivo inicial ausente o ilegible no convierte el proyecto en reciente.
+  if(await abrir(archivos.ruta(selector.value))) void registrarAperturaProyectoEditable(id).catch(()=>{});
 
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
   texto.addEventListener("input",()=>{

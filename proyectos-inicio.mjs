@@ -1,5 +1,5 @@
 import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip,
-  crearProyectoEditablePlantilla, duplicarProyectoEditable, PLANTILLAS_EDITABLES } from "./proyecto-editable-opfs.mjs";
+  crearProyectoEditablePlantilla, duplicarProyectoEditable, PLANTILLAS_EDITABLES, CANAL_PROYECTOS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
@@ -10,7 +10,7 @@ if(seccion) {
   const dialogo=document.getElementById("renombrar-proyecto-editable"), form=dialogo.querySelector("form");
   const entrada=form.elements.nombre, cancelar=form.querySelector("[data-cancelar]");
   const guardar=form.querySelector('[type="submit"]'), alerta=form.querySelector('[role="alert"]');
-  const canal=typeof BroadcastChannel==="function" ? new BroadcastChannel("apkc-studio:proyectos-editables-v1") : null;
+  const canal=typeof BroadcastChannel==="function" ? new BroadcastChannel(CANAL_PROYECTOS_EDITABLES) : null;
   let revision=0, huella=null, mensaje="inicio.proyectosBuscando", errorClave=null;
   let seleccion=null, guardando=false, botones=new Map();
   const dialogoCopia=document.getElementById("duplicar-proyecto-editable"), formCopia=dialogoCopia.querySelector("form");
@@ -82,6 +82,10 @@ if(seccion) {
       const firma=JSON.stringify(proyectos);
       if(firma!==huella) {
         const lote=document.createDocumentFragment(), controles=new Map();
+        const foco=document.activeElement;
+        const focoAnterior=[...botones].find(([,grupo])=>
+          foco===grupo[0] || foco===grupo[2] || foco===grupo[3]);
+        const indiceFoco=focoAnterior?.[1].indexOf(foco);
         for(const {id,nombre,paquete} of proyectos) {
           const li=document.createElement("li");
           const a=document.createElement("a");
@@ -107,11 +111,12 @@ if(seccion) {
           const acciones=document.createElement("div");
           acciones.className="acciones-proyecto-editable";
           acciones.append(editar,copiar);
-          controles.set(id,[editar,nombre,copiar]);
+          controles.set(id,[editar,nombre,copiar,a]);
           li.append(a,app,acciones); lote.append(li);
         }
         botones=controles;
         lista.replaceChildren(lote);
+        if(focoAnterior) controles.get(focoAnterior[0])?.[indiceFoco]?.focus({preventScroll:true});
         huella=firma;
       }
       mensaje=proyectos.length ? "" : "inicio.proyectosVacio";

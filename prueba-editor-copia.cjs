@@ -37,7 +37,7 @@ const { chromium } = require("playwright");
       return p;
     };
     const a=await abrir();
-    await a.getByText("Las copias que abras para editar aparecerán aquí.",{exact:true}).waitFor();
+    await a.getByText("Aquí aparecerán los proyectos que crees, importes o prepares para editar.",{exact:true}).waitFor();
     const b=await abrir();
     const ids = Array.from({length:3},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
     const ruta = id => "proyectos/"+id;
@@ -172,7 +172,7 @@ const { chromium } = require("playwright");
     await a.getByRole("heading",{name:"Editable projects",exact:true}).waitFor();
     await a.evaluate(()=>import("./idioma.js").then(m=>m.aplicarIdioma("es")));
     // Registros sin publicar o con directorio ausente no se ofrecen en Inicio.
-    await a.evaluate(async()=>{
+    const pendientes=await a.evaluate(async()=>{
       const db=await new Promise((ok,no)=>{
         const r=indexedDB.open("apkc-studio-proyectos-editables",1);
         r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
@@ -187,13 +187,14 @@ const { chromium } = require("playwright");
           const s=t.objectStore("proyectos"), r=s.getAll();
           r.onsuccess=()=>{
             for(const estado of ["pendiente","listo"]){
-              const id=pendientes[estado], registro={...r.result[0],origen:crypto.randomUUID(),estado,
+              const id=pendientes[estado], registro={...r.result[0],origen:crypto.randomUUID(),estado,ordenApertura:0,
                 identidad:{...r.result[0].identidad,id,root:"/proyectos/"+id,nombre:"No ofrecer"}};
               s.add(registro);
             }
           };
           t.oncomplete=ok;t.onabort=()=>no(t.error);
         });
+        return pendientes;
       }finally {db.close();}
     });
     const fuera=["build/app.apk","sdk/android.jar","llaves/debug.jks",".git/config",
@@ -598,6 +599,95 @@ const { chromium } = require("playwright");
     await inicio.getByRole("link",{name:"Duplicado offline",exact:true}).waitFor();
     await editorCopia.close();await origenEditor.close();
     console.log("PASS: duplicación offline desde Inicio conserva fuentes guardadas y configuración; cancelación limpia, raíces independientes y legacy intacto");
+    // La recencia deriva de un archivo realmente abierto, no de crear,
+    // renombrar, listar, abrir una instantánea o entrar a una raíz inválida.
+    const listaInicio=inicio.locator("li > a");
+    const orden=()=>listaInicio.evaluateAll(as=>as.map(b=>b.hash.slice(1)));
+    const primera=async esperado=>a.waitForFunction(id=>
+      document.querySelector("#proyectos-editables-inicio li > a")?.hash==="#"+id,esperado);
+    const estadoOrden=p=>p.evaluate(async()=>{
+      const db=await new Promise((ok,no)=>{
+        const r=indexedDB.open("apkc-studio-proyectos-editables",1);
+        r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
+      });
+      try {
+        return await new Promise((ok,no)=>{
+          const r=db.transaction("proyectos").objectStore("proyectos").getAll();
+          r.onsuccess=()=>ok(Object.fromEntries(r.result.map(x=>[x.identidad.id,x.ordenApertura||0])));
+          r.onerror=()=>no(r.error);
+        });
+      }finally{db.close();}
+    });
+    await primera(idCopia);
+    // Crear dos nuevos proyectos, renombrar uno y releer Inicio no les da
+    // prioridad hasta que el usuario los abre de verdad.
+    const sinVisitar=await a.evaluate(async()=>{
+      const {crearProyectoEditablePlantilla,renombrarProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
+      const crear=(nombre)=>crearProyectoEditablePlantilla({nombre,paquete:"com.ejemplo.pendiente",plantilla:"hola",api:34});
+      const z=await crear("Zeta sin abrir"), b=await crear("Beta sin abrir");
+      await renombrarProyectoEditable(b.identidad.id,"Alfa sin abrir",b.identidad.nombre);
+      return {alfa:b.identidad.id,zeta:z.identidad.id};
+    });
+    await a.reload();await inicioEn(a);await primera(idCopia);
+    const antesRecientes=await estadoOrden(a);
+    assert.equal(antesRecientes[sinVisitar.alfa],0);
+    assert.equal(antesRecientes[sinVisitar.zeta],0);
+    assert.ok(antesRecientes[idCopia]>antesRecientes[idA]);
+    const ordenAntes=await orden();
+    const vacios=ordenAntes.filter(id=>!antesRecientes[id]);
+    assert.ok(vacios.length>=2);
+    const nombresVacios=await listaInicio.evaluateAll((as,ids)=>
+      as.filter(b=>ids.includes(b.hash.slice(1))).map(b=>b.textContent),vacios);
+    assert.deepEqual(nombresVacios,[...nombresVacios].sort(new Intl.Collator("es",{numeric:true,sensitivity:"base"}).compare));
+    assert.ok(ordenAntes.slice(-vacios.length).every(id=>!antesRecientes[id]));
+
+    const {pendiente}=pendientes;
+    const rechazado=await contexto.newPage();
+    await rechazado.goto(new URL("editor-copia.html#"+pendiente,url).href);
+    await rechazado.locator("#estado").filter({hasText:"No hay un proyecto editable listo"}).waitFor();
+    await rechazado.close();
+    // Un proyecto listo cuyo OPFS sí existe pero no contiene archivos editables.
+    const vacio=await a.evaluate(async()=>{
+      const {crearProyectoEditablePlantilla}=await import("./proyecto-editable-opfs.mjs");
+      const datos=await crearProyectoEditablePlantilla({nombre:"Raíz sin archivos",paquete:"com.ejemplo.vacio",plantilla:"hola",api:34});
+      const proyectos=await (await navigator.storage.getDirectory()).getDirectoryHandle("proyectos");
+      const dir=await proyectos.getDirectoryHandle(datos.identidad.id);
+      const nombres=[];for await(const k of dir.keys()) nombres.push(k);
+      for(const k of nombres) await dir.removeEntry(k,{recursive:true});
+      return datos.identidad.id;
+    });
+    const sinArchivos=await contexto.newPage();
+    await sinArchivos.goto(new URL("editor-copia.html#"+vacio,url).href);
+    await sinArchivos.locator("#estado").filter({hasText:"No quedaron archivos editables"}).waitFor();
+    await sinArchivos.close();
+    const despuesRechazos=await estadoOrden(a);
+    assert.equal(despuesRechazos[pendiente],0);
+    assert.equal(despuesRechazos[vacio],0);
+    for(const [id,orden] of Object.entries(antesRecientes)) assert.equal(despuesRechazos[id],orden);
+
+    // La pestaña Inicio no gana ni pierde foco como consecuencia del orden.
+    const desdeOtra=await contexto.newPage();
+    await a.bringToFront();
+    const fCopia=inicio.getByRole("button",{name:"Duplicar proyecto: Duplicado offline",exact:true});
+    await fCopia.focus();
+    await desdeOtra.goto(new URL("editor-copia.html#"+idA,url).href);
+    await desdeOtra.locator("#texto:visible").waitFor();
+    await primera(idA);
+    assert.equal(await fCopia.evaluate(e=>document.activeElement===e),true);
+    const recienteA=await estadoOrden(a);
+    assert.ok(recienteA[idA]>recienteA[idCopia]);
+    const rB=await retomar("Copia 1 (edición)",idB);
+    await a.bringToFront();
+    await primera(idB);
+    await rB.close(); await desdeOtra.close();
+    const recienteB=await estadoOrden(a);
+    assert.ok(recienteB[idB]>recienteB[idA]);
+    await a.reload(); await inicioEn(a);
+    await primera(idB);
+    assert.deepEqual(await estadoOrden(a),recienteB);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+rel),aa[rel]);
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: proyectos recientes ordenados solo tras abrir un archivo; recarga offline, dos pestañas, foco y legacy intactos");
     await otra.reload();
     await elegir(otra,rel);
     assert.equal(await campo(otra).inputValue(),"otra copia\n");

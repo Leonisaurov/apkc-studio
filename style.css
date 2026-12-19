@@ -4398,6 +4398,7 @@ html.modo-telefono #previa-flotante { display: none !important; }
 
 #proyectos-editables-inicio { max-inline-size:620px; margin-block:1rem 1.5rem; }
 #proyectos-editables-inicio h2 { font-size:1rem; margin:0; }
+#proyectos-editables-inicio .proyectos-orden { margin:.3rem 0; color:var(--texto-medio); font-size:.875rem; }
 #proyectos-editables-inicio [role="status"] { margin:.35rem 0; color:var(--texto-medio); }
 #proyectos-editables-inicio [role="status"]:empty { display:none; }
 #proyectos-editables-inicio ul { display:grid; gap:.5rem; list-style:none; padding:0; margin:.5rem 0; }

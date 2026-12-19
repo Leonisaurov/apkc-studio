@@ -10,6 +10,8 @@ import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
 import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
+export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
+const ordenValido = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function error(codigo, texto) { return Object.assign(new Error(texto), {codigo}); }
 function valida(registro) {
@@ -19,7 +21,7 @@ function valida(registro) {
       typeof registro.huella !== "string" || !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado)) {
     throw error("EDITABLE_INVALIDO", "Registro de proyecto editable inválido.");
   }
-  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, identidad});
+  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, ordenApertura:ordenValido(registro.ordenApertura), identidad});
 }
 
 async function abrirRegistro(idb) {
@@ -244,11 +246,56 @@ export async function listarProyectosEditables({
     const {id,nombre,package:paquete}=r.identidad;
     try { await subdirectorio(raiz,id); }
     catch(e) { if(e.name==="NotFoundError" || e.codigo==="EDITABLE_CONFLICTO") continue; throw e; }
-    listos.push({id,nombre,paquete});
+    listos.push({id,nombre,paquete,ordenApertura:r.ordenApertura});
   }
   const ordenar=new Intl.Collator("es",{numeric:true,sensitivity:"base"});
-  return listos.sort((a,b)=>ordenar.compare(a.nombre,b.nombre) ||
-    ordenar.compare(a.paquete,b.paquete) || a.id.localeCompare(b.id));
+  return listos.sort((a,b)=>b.ordenApertura-a.ordenApertura || ordenar.compare(a.nombre,b.nombre) ||
+    ordenar.compare(a.paquete,b.paquete) || a.id.localeCompare(b.id))
+    .map(({id,nombre,paquete})=>({id,nombre,paquete}));
+}
+
+// Después de abrir el primer archivo correctamente, damos a esta raíz el
+// siguiente ordinal. IDB serializa los escritores incluso entre raíces y
+// pestañas; los empates de reloj y los cambios de hora no alteran el orden.
+export async function registrarAperturaProyectoEditable(id) {
+  const visto=await leerContextoProyectoEditable(id);
+  if(!visto || !navigator.locks?.request) return false;
+  const publicado=await navigator.locks.request(visto.candado,async()=>{
+    const actual=await leerContextoProyectoEditable(id);
+    if(!actual || actual.rutas.raiz!==visto.rutas.raiz) return false;
+    const db=await abrirRegistro(indexedDB);
+    try {
+      return await new Promise((ok,no)=>{
+        const tx=db.transaction(TABLA,"readwrite",{durability:"strict"});
+        const tabla=tx.objectStore(TABLA), leer=tabla.getAll();
+        let cambio=false;
+        tx.oncomplete=()=>ok(cambio);
+        tx.onabort=()=>no(tx.error || error("EDITABLE_ABORTADO","No se registró la apertura."));
+        leer.onsuccess=()=>{
+          let origen, maximo=0;
+          for(const fila of leer.result) {
+            let r;
+            try { r=valida(fila); } catch { continue; }
+            if(r.estado!=="listo")continue;
+            maximo=Math.max(maximo,r.ordenApertura);
+            if(r.identidad.id===id && r.identidad.root===actual.rutas.raiz) origen=fila;
+          }
+          if(origen && maximo<Number.MAX_SAFE_INTEGER) {
+            tabla.put({...origen,ordenApertura:maximo+1});
+            cambio=true;
+          }
+        };
+      });
+    } finally { db.close(); }
+  });
+  if(publicado && typeof BroadcastChannel==="function") {
+    // La notificación es solo una mejora de sincronización; no revierte IDB.
+    try {
+      const canal=new BroadcastChannel(CANAL_PROYECTOS_EDITABLES);
+      try { canal.postMessage("actualizar"); } finally { canal.close(); }
+    } catch { /* la próxima visita a Inicio relee el índice */ }
+  }
+  return publicado;
 }
 
 // Compara y actualiza el nombre dentro de la misma transacción.
