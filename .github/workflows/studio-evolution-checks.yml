@@ -93,3 +93,18 @@ jobs:
             prueba-manifiesto-y-cambio-proyecto.cjs prueba-migracion-proyecto-opfs.cjs prueba-copia-proyecto-legacy.cjs prueba-panel-copias-proyecto.cjs prueba-proyecto-editable-opfs.cjs prueba-editor-copia.cjs; do
             SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
+      - name: Verify isolated debug builds and APKs in Chromium
+        shell: bash
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          export CHROME="$(command -v google-chrome)"
+          export AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          export APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$AAPT2" && test -x "$APKSIGNER"
+          export GOOGLE_JAR_34="$RUNNER_TEMP/studio-google34.jar"
+          curl --proto '=https' --fail --silent --show-error --retry 2 \
+            --output "$RUNNER_TEMP/studio-google34.zip" \
+            https://dl.google.com/android/repository/platform-34-ext7_r03.zip
+          unzip -p "$RUNNER_TEMP/studio-google34.zip" "*/android.jar" > "$GOOGLE_JAR_34"
+          echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $GOOGLE_JAR_34" | sha256sum -c -
+          node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
