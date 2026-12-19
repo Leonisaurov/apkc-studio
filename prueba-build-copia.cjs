@@ -346,7 +346,16 @@ const prefijo="/apkc-studio/";
       await e.addInitScript(()=>{
         const Original=window.Worker;
         globalThis.modelosPrueba=[];
+        globalThis.demorado=false;
+        globalThis.demorando=false;
         window.Worker=class extends Original {
+          postMessage(m,...args) {
+            if(m?.tipo==="android-sesion-abrir" && globalThis.demorando) {
+              globalThis.demorado=true;
+              return; // sesión en vuelo hasta que el usuario cierre el Worker
+            }
+            return super.postMessage(m,...args);
+          }
           constructor(...args) {
             super(...args);
             this.addEventListener("message",({data})=>{
@@ -360,7 +369,17 @@ const prefijo="/apkc-studio/";
       await e.getByText("Compilar APK de prueba",{exact:true}).click();
       await e.getByRole("button",{name:"Probar APK anterior",exact:true}).click();
       const dialogo=e.getByRole("dialog");
-      await dialogo.getByRole("button",{name:"Abrir APK",exact:true}).click();
+      const abrir=dialogo.getByRole("button",{name:"Abrir APK",exact:true});
+      if(copia===uno){
+        await e.evaluate(()=>{globalThis.demorando=true;});
+        await abrir.click();
+        await e.waitForFunction(()=>globalThis.demorado);
+        await e.keyboard.press("Escape");
+        await dialogo.waitFor({state:"hidden"});
+        await e.evaluate(()=>{globalThis.demorando=false;});
+        await e.getByRole("button",{name:"Probar APK anterior",exact:true}).click();
+      }
+      await abrir.click();
       await dialogo.getByText("Android en ejecución",{exact:true}).waitFor({timeout:120000});
       const modelo=await e.evaluate(async()=>{
         const {modeloDeSalida}=await import("./vista-previa.js");
@@ -384,6 +403,6 @@ const prefijo="/apkc-studio/";
       await e.close();
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
-    console.log("PASS: el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real, cierre y limpieza");
+    console.log("PASS: el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real, cancelación durante apertura y limpieza");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -55,6 +55,7 @@ abrirlo para recuperar el nuevo.
 Se monta el mismo componente de Emulator, con el pintor y la geometría
 compartidos. El hospedador recibe un directorio temporal que solo contiene
 `app.apk`. Al cerrar se termina su trabajador y se retira el montaje; no
-comparte sesión ni estado con el emulador del proyecto original. Es la
+comparte sesión ni estado con el emulador del proyecto original. Un cierre
+forzoso del navegador puede dejar un montaje temporal que no se reutiliza. Es la
 ejecución de prueba del componente, no una instalación en un dispositivo.
 No da acceso al SDK, a las fuentes, a las claves ni al puente de compartir.
