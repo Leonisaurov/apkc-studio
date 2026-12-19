@@ -4406,17 +4406,20 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #proyectos-editables-inicio a { min-block-size:44px; display:flex; align-items:center; }
 #proyectos-editables-inicio small { padding-block:.25rem; color:var(--texto-medio); }
 
-#proyectos-editables-inicio li > button { min-block-size:44px; margin-inline-start:auto; }
-#renombrar-proyecto-editable { box-sizing:border-box; inline-size:min(28rem, calc(100% - 2rem)); }
-#renombrar-proyecto-editable h3 { margin-block:0 .75rem; }
-#renombrar-proyecto-editable label { display:grid; gap:.35rem; }
-#renombrar-proyecto-editable input { box-sizing:border-box; inline-size:100%; }
-#renombrar-proyecto-editable [role="alert"] { color:var(--texto); margin-block:.5rem; }
-#renombrar-proyecto-editable [role="alert"]:empty { display:none; }
-#renombrar-proyecto-editable .acciones { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-block-start:.75rem; }
+#proyectos-editables-inicio .acciones-proyecto-editable { display:flex; flex-wrap:wrap; gap:.4rem; margin-inline-start:auto; }
+#proyectos-editables-inicio .acciones-proyecto-editable button { min-block-size:44px; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) { box-sizing:border-box; inline-size:min(28rem, calc(100% - 2rem)); }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) h3 { margin-block:0 .75rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) label { display:grid; gap:.35rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) input { box-sizing:border-box; inline-size:100%; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) [role="alert"] { color:var(--texto); margin-block:.5rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) [role="alert"]:empty { display:none; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) .acciones { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-block-start:.75rem; }
 #importar-zip-editable, #crear-plantilla-editable { margin-block:.4rem; min-block-size:44px; }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) { box-sizing:border-box; inline-size:min(30rem,calc(100% - 2rem)); }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) label { display:grid; gap:.3rem; margin-block:.75rem; }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) :is(input,select) { min-inline-size:0; inline-size:100%; box-sizing:border-box; }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) [role="alert"]:empty,
 :is(#importar-proyecto-editable,#crear-proyecto-editable) [role="status"]:empty { display:none; }
+
+#duplicar-proyecto-editable [role="status"]:empty { display:none; }

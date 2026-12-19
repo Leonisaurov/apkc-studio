@@ -503,6 +503,101 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
     console.log("PASS: Hola mundo y Contador se crean, abren y exportan offline; mismo paquete, raíces distintas y legacy intacto");
+    // Inicio duplica una revisión guardada de una pestaña de edición,
+    // sin copiar su borrador ni consultar la red o el compilador.
+    const origenEditor=await retomar(nuevoNombre,idA);
+    await campo(origenEditor).fill("borrador privado del origen");
+    const inventarioCopia=p=>p.evaluate(async()=>{
+      const raiz=await (await navigator.storage.getDirectory()).getDirectoryHandle("proyectos");
+      const entradas=[];
+      for await(const nombre of raiz.keys()) entradas.push(nombre);
+      return entradas.sort();
+    });
+    const antesCopia=await inventarioCopia(a);
+    const filasAntes=await inicio.getByRole("link").count();
+    const dCopia=a.getByRole("dialog",{name:"Duplicar proyecto",exact:true});
+    const botonCopia=inicio.getByRole("button",{name:"Duplicar proyecto: "+nuevoNombre,exact:true});
+    const copiar=dCopia.getByRole("button",{name:"Duplicar",exact:true});
+    const abrirCopia=async(nombre)=>{
+      await a.bringToFront();
+      if(process.env.APKC_PRUEBA_TACTIL)await botonCopia.tap();else await botonCopia.click();
+      const campoNombre=dCopia.getByLabel("Nombre del proyecto");
+      assert.equal(await campoNombre.inputValue(),nuevoNombre+" (copia)");
+      await campoNombre.fill(nombre);
+    };
+    await abrirCopia("   ");
+    await copiar.click();
+    await dCopia.getByRole("alert").filter({hasText:"Escribe un nombre válido"}).waitFor();
+    assert.deepEqual(await inventarioCopia(a),antesCopia);
+    await dCopia.getByRole("button",{name:"Cancelar",exact:true}).click();
+
+    // Abortar ya con un archivo realmente escrito, desde el propio diálogo.
+    await a.evaluate(()=>{
+      const proto=FileSystemFileHandle.prototype, original=proto.createWritable;
+      proto.createWritable=async function(...args) {
+        const w=await original.apply(this,args);
+        if(this.name!=="AndroidManifest.xml")return w;
+        return {write:w.write.bind(w),abort:w.abort.bind(w),close:async()=>{
+          await w.close();
+          window.copiaYaEscrita=true;
+          await new Promise(r=>{window.reanudarCopia=r;});
+        }};
+      };
+      window.restaurarCopia=()=>{proto.createWritable=original;};
+    });
+    await abrirCopia("No publicar copia");
+    await copiar.click();
+    await a.waitForFunction(()=>window.copiaYaEscrita);
+    assert.equal((await inventarioCopia(a)).length,antesCopia.length+1);
+    assert.equal(await inicio.getByRole("link").count(),filasAntes);
+    await dCopia.getByRole("button",{name:"Cancelar",exact:true}).click();
+    await a.evaluate(()=>{window.restaurarCopia();window.reanudarCopia();});
+    await dCopia.waitFor({state:"hidden"});
+    assert.deepEqual(await inventarioCopia(a),antesCopia);
+    assert.equal(await inicio.getByRole("link").count(),filasAntes);
+    assert.equal(await inicio.getByRole("link",{name:"No publicar copia",exact:true}).count(),0);
+
+    await origenEditor.evaluate(async id=>{
+      let listo;
+      const adquirido=new Promise(r=>listo=r);
+      window.candadoCopia=navigator.locks.request("apkc-studio:/proyectos/"+id,()=>
+        new Promise(r=>{window.liberarCopia=r;listo();}));
+      await adquirido;
+    },idA);
+    await abrirCopia("Duplicado offline");
+    await copiar.click();
+    await a.waitForFunction(async id=>(await navigator.locks.query()).pending
+      .some(l=>l.name==="apkc-studio:/proyectos/"+id),idA);
+    assert.deepEqual(await inventarioCopia(a),antesCopia);
+    await origenEditor.evaluate(async()=>{window.liberarCopia();await window.candadoCopia;});
+
+    const enlaceCopia=inicio.getByRole("link",{name:"Duplicado offline",exact:true});
+    await enlaceCopia.waitFor();
+    const idCopia=(await enlaceCopia.getAttribute("href")).split("#")[1];
+    assert.notEqual(idCopia,idA);
+    const registroCopia=await leerRegistro(a,idCopia);
+    assert.equal(registroCopia.identidad.package,despues.identidad.package);
+    assert.deepEqual(registroCopia.identidad.build,despues.identidad.build);
+    assert.equal(await enlaceCopia.evaluate(e=>e===document.activeElement),true);
+    assert.equal(await inicio.getByRole("link").count(),filasAntes+1);
+    const editorCopia=await retomar("Duplicado offline",idCopia);
+    assert.equal(await campo(editorCopia).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    for(const [k,bytes] of Object.entries(aa)) assert.deepEqual(await acceso(a,ruta(idCopia)+"/"+k),bytes,k);
+    for(const f of fuera) assert.equal(await acceso(a,ruta(idCopia)+"/"+f),null,f);
+    assert.equal(await acceso(a,"llaves/"+idCopia+"/debug.jks"),null);
+    assert.equal(await acceso(a,"estado-proyectos/"+idCopia+"/ultimo.apk"),null);
+    assert.equal(editorCopia.workers().length,0);
+    await campo(editorCopia).fill("cambio solo en el duplicado\n");
+    await guardarVista(editorCopia);
+    assert.equal(await campo(origenEditor).inputValue(),"borrador privado del origen");
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+rel),aa[rel]);
+    assert.notDeepEqual(await acceso(a,ruta(idCopia)+"/"+rel),aa[rel]);
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    await a.reload();await inicioEn(a);
+    await inicio.getByRole("link",{name:"Duplicado offline",exact:true}).waitFor();
+    await editorCopia.close();await origenEditor.close();
+    console.log("PASS: duplicación offline desde Inicio conserva fuentes guardadas y configuración; cancelación limpia, raíces independientes y legacy intacto");
     await otra.reload();
     await elegir(otra,rel);
     assert.equal(await campo(otra).inputValue(),"otra copia\n");

@@ -7,7 +7,7 @@ import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
 
 import { buildProject } from "./app.js";
 import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
-import { leerProyectoZip, validarManifiestoFuentes } from "./zip-fuentes.mjs";
+import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -44,12 +44,17 @@ async function abrirRegistro(idb) {
 }
 
 // Confirmar estrictamente la transacción, no el evento success de la petición.
-function peticion(db, modo, ejecutar) {
+function peticion(db, modo, ejecutar, signal) {
   return new Promise((resolve,reject)=>{
+    signal?.throwIfAborted();
     const tx = modo === "readwrite" ? db.transaction(TABLA,modo,{durability:"strict"}) : db.transaction(TABLA,modo);
     let p;
-    tx.oncomplete = () => resolve(p.result ?? null);
-    tx.onabort = () => reject(tx.error || new DOMException("No se confirmó el proyecto editable.", "AbortError"));
+    const abortar=()=>{try { tx.abort(); } catch { /* la transacción ya se confirmó */ }};
+    signal?.addEventListener("abort",abortar,{once:true});
+    const soltar=()=>signal?.removeEventListener("abort",abortar);
+    tx.oncomplete = () => { soltar(); resolve(p.result ?? null); };
+    tx.onabort = () => { soltar(); reject(signal?.reason || tx.error ||
+      new DOMException("No se confirmó el proyecto editable.", "AbortError")); };
     try { p = ejecutar(tx.objectStore(TABLA)); } catch (e) { reject(e); tx.abort(); }
   });
 }
@@ -326,13 +331,77 @@ export async function crearProyectoEditablePlantilla({nombre,paquete,plantilla,a
     codificador.encode(JSON.stringify(registros)),signal);
 }
 
+// Captura el árbol guardado con el mismo candado que usa el editor. Solo
+// sale del candado con bytes propios y metadatos de una única revisión.
+export async function capturarFuentesGuardadas(id,signal) {
+  const locks=navigator.locks;
+  if(!locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
+  signal?.throwIfAborted();
+  const inicial=await leerContextoProyectoEditable(id);
+  const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
+  if(!inicial) throw ausente();
+  const captura=await locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
+    signal?.throwIfAborted();
+    const actual=await leerContextoProyectoEditable(id);
+    if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
+    const opfs = await navigator.storage.getDirectory();
+    const dir = await (await opfs.getDirectoryHandle(RAIZ_PROYECTOS.slice(1))).getDirectoryHandle(id);
+    const pendientes = [[dir,""]], archivos = [];
+    let suma = 0, nodos = 0;
+    while (pendientes.length) {
+      const [padre,prefijo] = pendientes.pop();
+      for await (const entrada of padre.values()) {
+        signal?.throwIfAborted();
+        if (++nodos > MAX_NODOS) throw new Error("El proyecto supera el límite de 9 999 entradas para el ZIP.");
+        if (excluirFuenteZip(entrada.name,!prefijo)) continue;
+        const ruta = prefijo + entrada.name + (entrada.kind === "directory" ? "/" : "");
+        if (!rutaDeFuentesZip(ruta))
+          throw new Error("El proyecto contiene una ruta que no se puede exportar.");
+        if (entrada.kind === "directory") {
+          archivos.push([ruta,new Uint8Array()]);
+          pendientes.push([entrada,ruta]);
+        } else {
+          const f = await entrada.getFile();
+          suma += f.size;
+          if (suma > MAX_BYTES) throw new Error("El proyecto supera 32 MiB de fuentes y recursos para el ZIP.");
+          archivos.push([ruta,new Uint8Array(await f.arrayBuffer())]);
+        }
+      }
+    }
+    if (!archivos.some(([ruta])=>ruta === "AndroidManifest.xml"))
+      throw new Error("Falta AndroidManifest.xml; el proyecto no se puede importar desde un ZIP.");
+    signal?.throwIfAborted();
+    return {identidad:actual.identidad,entradas:archivos};
+  });
+  captura.entradas.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
+  return captura;
+}
+
+export async function duplicarProyectoEditable(id,{nombre,signal}={}) {
+  if(typeof nombre!=="string") throw new TypeError("Se necesita un nombre.");
+  const {identidad:origen,entradas}=await capturarFuentesGuardadas(id,signal);
+  const identidad=crearIdentidadProyecto({nombre,package:origen.package,build:origen.build});
+  // Huella de rutas y bytes sin serializar los binarios completos.
+  // El candado del origen ya se soltó antes de reservar el destino.
+  const huellas=[];
+  for(const [ruta,bytes] of entradas) {
+    signal?.throwIfAborted();
+    huellas.push([ruta,await sha256(bytes)]);
+  }
+  return registrarProyectoNuevo(identidad,entradas,new TextEncoder().encode(JSON.stringify(huellas)),signal);
+}
+
+async function sha256(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+    b=>b.toString(16).padStart(2,"0")).join("");
+}
+
 // Cada nuevo proyecto reserva su procedencia y su UUID. La raíz legacy nunca
 // se abre, ni siquiera ante un error de escritura o cancelación.
 async function registrarProyectoNuevo(identidad,entradas,fuente,signal) {
   if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   const origen=crypto.randomUUID();
-  const huella=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",fuente)),
-    b=>b.toString(16).padStart(2,"0")).join("");
+  const huella=await sha256(fuente);
   const listo=contexto(identidad), id=identidad.id;
   signal?.throwIfAborted();
   return navigator.locks.request(listo.candado,async()=>{
@@ -357,7 +426,7 @@ async function registrarProyectoNuevo(identidad,entradas,fuente,signal) {
       directorio=true;
       await materializar(destino,identidad.root,entradas,signal);
       signal?.throwIfAborted();
-      await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
+      await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}),signal);
       return listo;
     } catch(causa) {
       // Solo se limpia el directorio recién reservado aquí. Ante cierre abrupto

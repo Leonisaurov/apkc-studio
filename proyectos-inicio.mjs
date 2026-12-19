@@ -1,5 +1,5 @@
 import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip,
-  crearProyectoEditablePlantilla, PLANTILLAS_EDITABLES } from "./proyecto-editable-opfs.mjs";
+  crearProyectoEditablePlantilla, duplicarProyectoEditable, PLANTILLAS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
@@ -13,12 +13,62 @@ if(seccion) {
   const canal=typeof BroadcastChannel==="function" ? new BroadcastChannel("apkc-studio:proyectos-editables-v1") : null;
   let revision=0, huella=null, mensaje="inicio.proyectosBuscando", errorClave=null;
   let seleccion=null, guardando=false, botones=new Map();
+  const dialogoCopia=document.getElementById("duplicar-proyecto-editable"), formCopia=dialogoCopia.querySelector("form");
+  const nombreCopia=formCopia.elements.nombre, cancelarCopia=formCopia.querySelector("[data-cancelar]");
+  const duplicar=formCopia.querySelector('[type="submit"]'), alertaCopia=formCopia.querySelector('[role="alert"]');
+  const estadoCopia=formCopia.querySelector('[role="status"]');
+  let origenCopia, operacionCopia;
+  function abrirCopia(id,nombre) {
+    if(dialogoCopia.open)return;
+    const sufijo=textoIdioma("inicio.sufijoCopia");
+    const prefijo=nombre.slice(0,120-sufijo.length).replace(/[\uD800-\uDBFF]$/u,"");
+    origenCopia=id; nombreCopia.value=prefijo+sufijo;
+    alertaCopia.textContent="";
+    dialogoCopia.showModal(); nombreCopia.select();
+  }
+  function abortarCopia() {
+    if(!operacionCopia) {dialogoCopia.close();return;}
+    operacionCopia.abort();
+    estadoCopia.textContent=textoIdioma("inicio.cancelandoCopia");
+    cancelarCopia.disabled=true;
+  }
+  cancelarCopia.addEventListener("click",abortarCopia);
+  dialogoCopia.addEventListener("cancel",e=>{e.preventDefault();abortarCopia();});
+  nombreCopia.addEventListener("input",()=>{alertaCopia.textContent="";});
+  formCopia.addEventListener("submit",async e=>{
+    e.preventDefault();
+    if(operacionCopia || !origenCopia)return;
+    const nombre=nombreCopia.value.trim();
+    if(!nombre || nombre.length>120 || /[\x00-\x1f\x7f]/.test(nombre)) {
+      alertaCopia.textContent=textoIdioma("inicio.renombrarInvalido"); return;
+    }
+    operacionCopia=new AbortController();
+    nombreCopia.readOnly=duplicar.disabled=true;
+    alertaCopia.textContent="";estadoCopia.textContent=textoIdioma("inicio.duplicando");
+    try {
+      const {identidad}=await duplicarProyectoEditable(origenCopia,{nombre,signal:operacionCopia.signal});
+      dialogoCopia.close();
+      canal?.postMessage("actualizar");
+      await actualizar();
+      if(mensaje!=="inicio.proyectosError") mensaje="inicio.duplicado";
+      pintarEstado();
+      lista.querySelector('a[href="./editor-copia.html#'+identidad.id+'"]')?.focus();
+    } catch(e) {
+      if(e.name==="AbortError") dialogoCopia.close();
+      else alertaCopia.textContent=textoIdioma("inicio.duplicarError");
+    } finally {
+      operacionCopia=null;nombreCopia.readOnly=duplicar.disabled=cancelarCopia.disabled=false;
+      estadoCopia.textContent="";
+    }
+  });
   function pintarEstado() {
     estado.textContent=mensaje ? textoIdioma(mensaje) : "";
     alerta.textContent=errorClave ? textoIdioma(errorClave) : "";
-    for(const [boton,nombre] of botones.values()) {
-      boton.textContent=textoIdioma("inicio.renombrarProyecto");
-      boton.setAttribute("aria-label",boton.textContent+": "+nombre);
+    for(const [editar,nombre,copiar] of botones.values()) {
+      for(const [boton,clave] of [[editar,"inicio.renombrarProyecto"],[copiar,"inicio.duplicarProyecto"]]) {
+        boton.textContent=textoIdioma(clave);
+        boton.setAttribute("aria-label",boton.textContent+": "+nombre);
+      }
     }
   }
   estado.removeAttribute("data-i18n");
@@ -51,8 +101,14 @@ if(seccion) {
             dialogo.showModal();
             entrada.select();
           });
-          controles.set(id,[editar,nombre]);
-          li.append(a,app,editar); lote.append(li);
+          const copiar=document.createElement("button");
+          copiar.type="button";
+          copiar.addEventListener("click",()=>abrirCopia(id,nombre));
+          const acciones=document.createElement("div");
+          acciones.className="acciones-proyecto-editable";
+          acciones.append(editar,copiar);
+          controles.set(id,[editar,nombre,copiar]);
+          li.append(a,app,acciones); lote.append(li);
         }
         botones=controles;
         lista.replaceChildren(lote);
