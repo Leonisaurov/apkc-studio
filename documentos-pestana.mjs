@@ -1,9 +1,11 @@
-// Puente de documentos de la pestaña (A3.3-c2): caché de lectura para el editor.
+// Puente de documentos de la pestaña (A3.3-c2/c3): fachada del DocumentStore para el editor.
 //
-// En c2 el editor sigue siendo el único dueño del buffer, del guardado, de la fusión y de los
-// conflictos (canal global legacy). El store/fachada solo actúa como caché de documentos limpios
-// abiertos desde disco: nunca recibe `cambiarTexto` ni `recibirRemoto`, así que su autoguardado
-// no se programa y no hay un segundo motor de escritura/conflicto.
+// En c3 el store/fachada es dueño del texto, guardado verificado, autosave con debounce y
+// conflictos de los documentos abiertos, con canal y candados namespaced por proyecto;
+// `DOCUMENTOS` queda como proyección de UI (pestañas, historial legacy, cursor/visor).
+// `cambiarTexto` refleja de inmediato la edición local en memoria; el adaptador recibe/emite
+// los avisos remotos y la fachada notifica `alCambiar`. El llamador puede desactivar el canal o
+// usar temporizadores propios inyectando `crearCanal`/`programar`/`cancelar`.
 //
 // La fachada se crea de forma perezosa. Las operaciones sobre rutas se serializan en una cola
 // única para que una activación, un cierre, una recarga remota o un guardado no se pisen entre

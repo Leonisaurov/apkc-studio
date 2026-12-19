@@ -304,8 +304,9 @@ const estadoPestana = { ruta: null, nodo: null };
 // conservan su texto hasta que se guarden o se cierren.
 const DOCUMENTOS = { lista: [], activa: null };
 const CONFLICTO = { doc: null, datos: null };
-// Caché de lectura del editor (A3.3-c2): instancia del puente DocumentStore y cierre en curso.
-// El buffer, el guardado y los conflictos siguen siendo de `DOCUMENTOS` en c2.
+// Puente del DocumentStore (A3.3-c3): instancia y cierre en curso. En c3 el store es dueño del
+// texto, guardado, autosave y conflictos de los documentos abiertos; `DOCUMENTOS` es la
+// proyección de UI (pestañas, historial legacy, cursor/visor) que se sincroniza con el store.
 let DOCS = null;
 let CIERRE_DOCS = null;
 let guardandoParaCompilar = 0;
