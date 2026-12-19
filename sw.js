@@ -119,7 +119,7 @@ function compararVersiones(a, b) {
 const SHELL = [
   "./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./main.js", "./temas.js", "./offline.js",
-  "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css",
+  "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",

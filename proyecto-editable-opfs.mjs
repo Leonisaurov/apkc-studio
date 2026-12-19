@@ -1,0 +1,197 @@
+// Materialización de un proyecto independiente, sin arrancar ni reconfigurar el editor actual.
+// La copia fuente y /proyecto nunca son destinos, ni siquiera ante un reintento.
+import { abrirRegistroCopias, obtenerCopiaLista } from "./copia-proyecto-legacy.mjs";
+import { crearIdentidadProyecto, rutasProyecto, RAIZ_PROYECTOS, validarIdentidadProyecto } from "./almacen-proyectos.mjs";
+import { leerCopiaVerificada } from "./migracion-proyectos.mjs";
+import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
+
+const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function error(codigo, texto) { return Object.assign(new Error(texto), {codigo}); }
+function valida(registro) {
+  const identidad = validarIdentidadProyecto(registro?.identidad);
+  if (registro?.version !== 1 || !UUID.test(registro.origen) || identidad.id === registro.origen ||
+      identidad.root !== RAIZ_PROYECTOS + "/" + identidad.id ||
+      !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado)) {
+    throw error("EDITABLE_INVALIDO", "Registro de proyecto editable inválido.");
+  }
+  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, identidad});
+}
+
+async function abrirRegistro(idb) {
+  return new Promise((resolve, reject) => {
+    const r = idb.open(DB, 1);
+    let bloqueado = false;
+    r.onblocked = () => { bloqueado = true; reject(error("EDITABLE_OCUPADO", "Otra pestaña está actualizando proyectos.")); };
+    r.onerror = () => reject(r.error);
+    r.onupgradeneeded = () => {
+      if (bloqueado) { r.transaction.abort(); return; }
+      const tabla = r.result.createObjectStore(TABLA,{keyPath:"origen"});
+      tabla.createIndex("proyecto","identidad.id",{unique:true});
+    };
+    r.onsuccess = () => {
+      if (bloqueado) r.result.close();
+      else {
+        r.result.onversionchange = () => r.result.close();
+        resolve(r.result);
+      }
+    };
+  });
+}
+
+// Confirmar estrictamente la transacción, no el evento success de la petición.
+function peticion(db, modo, ejecutar) {
+  return new Promise((resolve,reject)=>{
+    const tx = modo === "readwrite" ? db.transaction(TABLA,modo,{durability:"strict"}) : db.transaction(TABLA,modo);
+    let p;
+    tx.oncomplete = () => resolve(p.result ?? null);
+    tx.onabort = () => reject(tx.error || new DOMException("No se confirmó el proyecto editable.", "AbortError"));
+    try { p = ejecutar(tx.objectStore(TABLA)); } catch (e) { reject(e); tx.abort(); }
+  });
+}
+
+function contexto(identidad) {
+  const rutas = rutasProyecto(identidad);
+  const id = identidad.id, raiz = rutas.raiz, estado = "/estado-proyectos/" + id;
+  return Object.freeze({
+    identidad, rutas,
+    candado: "apkc-studio:" + raiz,
+    generacion: "apkc-studio:generacion-proyecto-v1:" + id,
+    documento: raiz,
+    ajustesSdk: "apkc-studio:sdk:" + id,
+    ultimaApk: estado + "/ultimo.apk",
+    ultimaApkMeta: estado + "/ultimo.json",
+  });
+}
+
+async function subdirectorio(padre, nombre, opciones) {
+  try { return await padre.getDirectoryHandle(nombre, opciones); }
+  catch (e) {
+    if (e.name === "TypeMismatchError") throw error("EDITABLE_CONFLICTO", "La ruta del proyecto está ocupada por un archivo.");
+    throw e;
+  }
+}
+
+function iguales(a,b) {
+  return a.length === b.length && a.every((v,i)=>v===b[i]);
+}
+
+// Se verifica el subárbol completo por entrada, no solo el manifiesto. En una reserva retomada
+// se conservan archivos completos previos. Ningún archivo distinto se trunca o se sobreescribe.
+async function materializar(dir, raiz, entradas) {
+  const esperado = new Map(entradas.map(([k,v])=>[k.endsWith("/")? k.slice(0,-1):k,{dir:k.endsWith("/"),bytes:v}]));
+  const leer = abrirLecturaDeProyecto(raiz,dir);
+  async function verificar(completa) {
+    await leer.refrescar(raiz);
+    const actuales = leer.arbol().nodos.slice(1);
+    if (completa && actuales.length !== esperado.size) throw error("EDITABLE_CAMBIO","La copia editable no quedó completa.");
+    const presentes = new Set();
+    for (const n of actuales) {
+      const rel = n.ruta.slice(raiz.length+1), e = esperado.get(rel);
+      if (!e || e.dir !== n.dir || (!n.dir && !iguales(new Uint8Array((await leer.leer(n.ruta)).bytes),e.bytes))) {
+        throw error("EDITABLE_CONFLICTO","El destino contiene datos distintos. No se sobrescribieron.");
+      }
+      presentes.add(rel);
+    }
+    return presentes;
+  }
+  const presentes = await verificar(false);
+  for (const [ruta,e] of esperado) {
+    if (presentes.has(ruta)) continue;
+    const segmentos = ruta.split("/");
+    let padre = dir;
+    for (const s of segmentos.slice(0,-1)) padre = await subdirectorio(padre,s,{create:true});
+    const nombre = segmentos.at(-1);
+    if (e.dir) { await subdirectorio(padre,nombre,{create:true}); continue; }
+    // No abrir escritura si apareció otro archivo desde la última comprobación.
+    try {
+      await padre.getFileHandle(nombre);
+      throw error("EDITABLE_CONFLICTO","Apareció un archivo en el destino. No se sobrescribió.");
+    } catch (e) { if (e.name !== "NotFoundError") throw e; }
+    const f = await padre.getFileHandle(nombre,{create:true});
+    const w = await f.createWritable();
+    try { await w.write(e.bytes); await w.close(); }
+    catch (e) { try { await w.abort(); } catch { /* cierre o aborto ya procesado */ } throw e; }
+  }
+  await verificar(true);
+}
+
+export async function prepararProyectoEditable(idCopia, {
+  nombre, indexedDB = globalThis.indexedDB, storage = globalThis.navigator?.storage,
+  locks = globalThis.navigator?.locks, generarId,
+} = {}) {
+  if (typeof idCopia !== "string" || !UUID.test(idCopia)) throw error("EDITABLE_ID", "Identificador de copia inválido.");
+  if (!locks?.request || !storage?.getDirectory || !indexedDB) throw error("EDITABLE_NAVEGADOR", "Este navegador no puede preparar un proyecto separado.");
+  // Dos pestañas que abren la misma instantánea reutilizan el mismo destino. Copias distintas
+  // no comparten candado. Esta operación no usa el candado (ni el árbol) del proyecto legacy.
+  return locks.request("apkc-studio:crear-editable:" + idCopia, async()=>{
+    const copias = await abrirRegistroCopias({indexedDB});
+    let db;
+    try {
+      const fuente = await obtenerCopiaLista(copias,idCopia);
+      db = await abrirRegistro(indexedDB);
+      let fila = await peticion(db,"readonly",t=>t.get(idCopia));
+      if (fila) {
+        fila = valida(fila);
+        if (fila.huella !== fuente.huella) throw error("EDITABLE_ORIGEN", "La copia de origen ya no coincide.");
+      }
+      const opfs = await storage.getDirectory();
+      const proyectos = await subdirectorio(opfs, RAIZ_PROYECTOS.slice(1));
+      if (fila?.estado === "listo") {
+        // Un proyecto listo puede haber sido editado; nunca se compara ni se reescribe.
+        await subdirectorio(proyectos,fila.identidad.id);
+        return contexto(fila.identidad);
+      }
+      const origen = await subdirectorio(proyectos,idCopia);
+      const entradas = (await leerCopiaVerificada({
+        fs:abrirLecturaDeProyecto(fuente.identidad.root,origen),
+        identidad:fuente.identidad, huella:fuente.huella,
+      })).filter(([ruta])=>ruta !== "build" && !ruta.startsWith("build/"));
+
+      const nueva = !fila;
+      if (nueva) {
+        const src = fuente.identidad;
+        const identidad = crearIdentidadProyecto({
+          nombre:nombre === undefined ? src.nombre.slice(0,110) + " (edición)" : nombre,
+          package:src.package, build:src.build,
+        },{generarId});
+        fila = valida({version:1, origen:idCopia, huella:fuente.huella, estado:"pendiente", identidad});
+      }
+      const id = fila.identidad.id;
+      return await locks.request("apkc-studio:" + fila.identidad.root, async()=>{
+        if (nueva) {
+          try {
+            await subdirectorio(proyectos,id);
+            throw error("EDITABLE_OCUPADO", "El identificador del proyecto ya tiene un directorio.");
+          } catch (e) { if (e.name !== "NotFoundError") throw e; }
+          await peticion(db,"readwrite",t=>t.add(fila));
+        }
+        const destino = await subdirectorio(proyectos,id,{create:true});
+        await materializar(destino,fila.identidad.root,entradas);
+        await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
+        return contexto(fila.identidad);
+      });
+    } finally {
+      copias.cerrar(); db?.close();
+    }
+  });
+}
+
+export async function leerContextoProyectoEditable(id,{
+  indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
+}={}) {
+  if (typeof id!=="string" || !UUID.test(id) || !indexedDB || !storage?.getDirectory) return null;
+  const db = await abrirRegistro(indexedDB);
+  try {
+    const fila = await peticion(db,"readonly",t=>t.index("proyecto").get(id));
+    if (!fila) return null;
+    const r = valida(fila);
+    if (r.estado!=="listo" || r.identidad.id!==id) return null;
+    const opfs = await storage.getDirectory();
+    try {
+      const proyectos = await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1));
+      await subdirectorio(proyectos,id);
+    } catch (e) { if (e.name==="NotFoundError") return null; throw e; }
+    return contexto(r.identidad);
+  } finally { db.close(); }
+}
