@@ -298,6 +298,63 @@ async function conPlazo(promesa, ms, paso) {
         console.log("PASS: elegir la versión remota permite continuar y el ZIP la incluye");
       }
     }
+    if (process.env.STUDIO_INTENCION) {
+      assert.ok(jar && aapt2, "La intención requiere compilar un APK real");
+      assert.equal(await page.evaluate(()=>window.__previewsVerificados),0);
+      const modo = process.env.STUDIO_INTENCION || "manual";
+      assert.ok(["manual","respuesta","apagado"].includes(modo));
+      const dosCuadros = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const abrirManual = () => page.evaluate(async () => {
+        const {PREVIA_PANEL, hospedador} = await import("./pestana.js");
+        const apk = await hospedador.bytes("/proyecto/build/app.apk");
+        await PREVIA_PANEL.abrirApkSoltada(new File([apk], "prueba-manual.apk"));
+        return {ruta:PREVIA_PANEL.apkDePrevia(), sesion:PREVIA_PANEL.idSesion()};
+      });
+      if (modo === "respuesta") {
+        await page.evaluate(async () => {
+          const h = (await import("./pestana.js")).hospedador;
+          const preview = h.previewBuildPropio.bind(h);
+          h.previewBuildPropio = async (...args) => {
+            const resultado = await preview(...args);
+            return new Promise(resolver => {
+              window.__liberarPrevia = () => resolver(resultado);
+            });
+          };
+        });
+        await page.locator("#previa-modo-emulador").click();
+        await page.waitForFunction(() => typeof window.__liberarPrevia === "function",null,{timeout:30000});
+        const abierta = await abrirManual();
+        assert.match(abierta.ruta,/previa-soltada/);
+        await page.evaluate(() => window.__liberarPrevia());
+        await page.waitForFunction(async () => !(await navigator.locks.query()).held.some(
+          lock => lock.name === "apkc-studio:/proyecto"));
+        assert.deepEqual(await page.evaluate(async () => {
+          const p = (await import("./pestana.js")).PREVIA_PANEL;
+          return {ruta:p.apkDePrevia(),sesion:p.idSesion()};
+        }), abierta, "La respuesta tardía no pisa ni la ruta ni la sesión manual");
+      } else if (modo === "manual") {
+        const abierta = await abrirManual();
+        assert.match(abierta.ruta,/previa-soltada/);
+        await page.locator("#previa-modo-emulador").click();
+        await dosCuadros();
+        assert.equal(await page.evaluate(() => window.__previewsVerificados),0);
+        assert.deepEqual(await page.evaluate(async () => {
+          const p = (await import("./pestana.js")).PREVIA_PANEL;
+          return {ruta:p.apkDePrevia(),sesion:p.idSesion()};
+        }), abierta, "El APK seleccionado gana antes de mostrar el panel");
+      } else {
+        await page.evaluate(() => {
+          document.getElementById("previa-modo-emulador").click();
+          document.getElementById("previa-energia").click();
+        });
+        await dosCuadros();
+        assert.equal(await page.evaluate(() => window.__previewsVerificados),0);
+        assert.equal(await page.evaluate(async () =>
+          (await import("./pestana.js")).PREVIA_PANEL.aceptaVistaAutomatica()), false);
+      }
+      console.log("PASS: intención explícita del emulador (" + modo + ")");
+    }
     if (process.env.STUDIO_PREVIA_DEMANDA === "1") {
       assert.equal(await page.evaluate(()=>window.__previewsVerificados),0,"editar XML no ejecuta el preview");
       if (process.env.STUDIO_PREVIA_DESTINO_CAMBIO === "1") {
