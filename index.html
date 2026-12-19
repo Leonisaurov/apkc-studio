@@ -1738,6 +1738,20 @@
   </div>
 </dialog>
 
+<dialog id="renombrar-proyecto-editable" class="dialogo-sdk" aria-labelledby="renombrar-proyecto-titulo">
+  <form>
+    <h3 id="renombrar-proyecto-titulo" data-i18n="inicio.renombrarProyecto">Renombrar proyecto</h3>
+    <label><span data-i18n="inicio.nombreProyecto">Nombre del proyecto</span>
+      <input name="nombre" required maxlength="120" autocomplete="off">
+    </label>
+    <p role="alert"></p>
+    <div class="acciones">
+      <button type="button" data-cancelar data-i18n="inicio.renombrarCancelar">Cancelar</button>
+      <button type="submit" data-i18n="inicio.renombrarGuardar">Guardar nombre</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="paleta" class="paleta" hidden role="dialog" aria-modal="true" aria-label="Paleta de comandos">
   <div class="paleta-caja">
     <input id="paleta-buscar" type="search" placeholder="Escribe un comando…" autocomplete="off"

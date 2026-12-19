@@ -286,6 +286,69 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     console.log("PASS: ZIP offline de dos proyectos, bytes exactos y candado; el importador lo acepta sin reemplazar el original");
     await reabiertaA.close();await reabiertaB.close();
+    const inicioEn=async p=>{
+      await p.bringToFront();
+      await p.waitForFunction(()=>document.body.dataset.vista==="pestana");
+      await p.locator('button[data-vista="crear"]:visible').first().click();
+      return p.locator("#proyectos-editables-inicio");
+    };
+    const segundoInicio=await contexto.newPage();
+    await segundoInicio.goto(url);
+    const listaB=await inicioEn(segundoInicio);
+    const nombreAnterior="Copia 0 (edición)", nuevoNombre="Mapa • edición dos";
+    const botonRenombrar=(l,n)=>l.getByRole("button",{name:"Renombrar proyecto: "+n,exact:true});
+    const abrirDialogo=async(p,l)=>{
+      await p.bringToFront();
+      const ctl=botonRenombrar(l,nombreAnterior);
+      if(process.env.APKC_PRUEBA_TACTIL)await ctl.tap();else await ctl.click();
+      const d=p.getByRole("dialog",{name:"Renombrar proyecto",exact:true});
+      const nombre=d.getByRole("textbox",{name:"Nombre del proyecto"});
+      assert.equal(await nombre.inputValue(),nombreAnterior);
+      return {d,nombre,guardar:d.getByRole("button",{name:"Guardar nombre",exact:true})};
+    };
+    function leerRegistro(p,id) {
+      return p.evaluate(async(id)=>{
+        const {leerContextoProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
+        return await leerContextoProyectoEditable(id);
+      },id);
+    }
+    const antes=await leerRegistro(a,idA), antesOtra=await leerRegistro(a,idB);
+    // En la segunda pestaña queda abierto un formulario con un nombre obsoleto.
+    const anterior=await abrirDialogo(segundoInicio,listaB);
+    const actual=await abrirDialogo(a,inicio);
+    await actual.nombre.fill("   ");
+    await actual.guardar.click();
+    await actual.d.getByRole("alert").filter({hasText:"Escribe un nombre válido"}).waitFor();
+    assert.deepEqual(await leerRegistro(a,idA),antes);
+    await actual.nombre.fill(nuevoNombre);
+    await actual.guardar.click();
+    await actual.d.waitFor({state:"hidden"});
+    await inicio.getByRole("link",{name:nuevoNombre,exact:true}).waitFor();
+    assert.equal(await botonRenombrar(inicio,nuevoNombre).evaluate(e=>e===document.activeElement),true);
+    const despues=await leerRegistro(a,idA);
+    assert.equal(despues.identidad.nombre,nuevoNombre);
+    assert.deepEqual({...despues,identidad:{...despues.identidad,
+      nombre:antes.identidad.nombre,actualizadoEn:antes.identidad.actualizadoEn}},antes);
+    assert.deepEqual(await leerRegistro(a,idB),antesOtra);
+    await segundoInicio.bringToFront();
+    await anterior.nombre.fill("No sobrescribir");
+    await anterior.guardar.click();
+    await anterior.d.getByRole("alert").filter({hasText:"Otra pestaña cambió el nombre"}).waitFor();
+    assert.deepEqual(await leerRegistro(segundoInicio,idA),despues);
+    await anterior.d.getByRole("button",{name:"Cancelar",exact:true}).click();
+    assert.equal(await listaB.getByRole("link",{name:nuevoNombre,exact:true}).getAttribute("href"),
+      "./editor-copia.html#"+idA);
+    await a.reload();
+    await inicioEn(a);
+    const renombrada=await retomar(nuevoNombre,idA);
+    await renombrada.getByRole("heading",{name:nuevoNombre,exact:true}).waitFor();
+    assert.equal(await campo(renombrada).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    assert.equal(await texto(a,ruta(ids[0])+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    assert.equal(await texto(a,"llaves/"+idA+"/debug.jks"),"llave intacta");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    await renombrada.close();await segundoInicio.close();
+    console.log("PASS: renombrar offline en Inicio conserva identidad y archivos; otra pestaña no sobrescribe un nombre nuevo");
     console.log("PASS: Inicio offline abre dos proyectos editables por UUID y omite instantáneas, pendientes y raíces ausentes");
     await otra.reload();
     await elegir(otra,rel);

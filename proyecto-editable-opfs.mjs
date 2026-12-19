@@ -1,7 +1,7 @@
 // Materialización de un proyecto independiente, sin arrancar ni reconfigurar el editor actual.
 // La copia fuente y /proyecto nunca son destinos, ni siquiera ante un reintento.
 import { abrirRegistroCopias, obtenerCopiaLista } from "./copia-proyecto-legacy.mjs";
-import { crearIdentidadProyecto, rutasProyecto, RAIZ_PROYECTOS, validarIdentidadProyecto } from "./almacen-proyectos.mjs";
+import { crearIdentidadProyecto, rutasProyecto, RAIZ_PROYECTOS, validarIdentidadProyecto, actualizarIdentidadProyecto } from "./almacen-proyectos.mjs";
 import { leerCopiaVerificada } from "./migracion-proyectos.mjs";
 import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
 
@@ -237,4 +237,39 @@ export async function listarProyectosEditables({
   const ordenar=new Intl.Collator("es",{numeric:true,sensitivity:"base"});
   return listos.sort((a,b)=>ordenar.compare(a.nombre,b.nombre) ||
     ordenar.compare(a.paquete,b.paquete) || a.id.localeCompare(b.id));
+}
+
+// Compara y actualiza el nombre dentro de la misma transacción.
+export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
+  if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
+  const inicial=await leerContextoProyectoEditable(id);
+  const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
+  if (!inicial) throw ausente();
+  return navigator.locks.request(inicial.candado,async()=>{
+    if (!await leerContextoProyectoEditable(id)) throw ausente();
+    const db=await abrirRegistro(indexedDB);
+    try {
+      return await new Promise((ok,no)=>{
+        const tx=db.transaction(TABLA,"readwrite",{durability:"strict"});
+        const tabla=tx.objectStore(TABLA);
+        const leer=tabla.index("proyecto").get(id);
+        let identidad, fallo;
+        tx.oncomplete=()=>ok(identidad);
+        tx.onabort=()=>no(fallo || tx.error || error("EDITABLE_ABORTADO","No se guardó el nombre."));
+        leer.onsuccess=()=>{
+          try {
+            if (!leer.result) throw ausente();
+            const r=valida(leer.result);
+            if (r.estado!=="listo" || r.identidad.root!==inicial.rutas.raiz) throw ausente();
+            if (r.identidad.nombre!==nombreEsperado)
+              throw error("EDITABLE_NOMBRE_CAMBIO","Otra pestaña cambió el nombre.");
+            if (typeof nombre!=="string") throw new TypeError("Se necesita un nombre.");
+            identidad=actualizarIdentidadProyecto(r.identidad,{nombre});
+            if (identidad.nombre===r.identidad.nombre) { identidad=r.identidad; return; }
+            tabla.put({...leer.result,identidad});
+          } catch(e) { fallo=e;tx.abort(); }
+        };
+      });
+    } finally { db.close(); }
+  });
 }

@@ -4405,3 +4405,12 @@ html.modo-telefono #previa-flotante { display: none !important; }
   gap:0 .7rem; border-block-end:1px solid var(--borde); padding-inline:.45rem; overflow-wrap:anywhere; }
 #proyectos-editables-inicio a { min-block-size:44px; display:flex; align-items:center; }
 #proyectos-editables-inicio small { padding-block:.25rem; color:var(--texto-medio); }
+
+#proyectos-editables-inicio li > button { min-block-size:44px; margin-inline-start:auto; }
+#renombrar-proyecto-editable { box-sizing:border-box; inline-size:min(28rem, calc(100% - 2rem)); }
+#renombrar-proyecto-editable h3 { margin-block:0 .75rem; }
+#renombrar-proyecto-editable label { display:grid; gap:.35rem; }
+#renombrar-proyecto-editable input { box-sizing:border-box; inline-size:100%; }
+#renombrar-proyecto-editable [role="alert"] { color:var(--texto); margin-block:.5rem; }
+#renombrar-proyecto-editable [role="alert"]:empty { display:none; }
+#renombrar-proyecto-editable .acciones { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-block-start:.75rem; }

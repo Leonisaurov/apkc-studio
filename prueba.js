@@ -959,12 +959,13 @@ const fuenteVistas = fs.readFileSync(path.join(__dirname, "vistas.js"), "utf8");
 if (!/NOMBRES\s*=\s*\{[^}]*deps:\s*"Dependencias"/.test(fuenteVistas)) {
   mal("vistas.js no registra el nombre «Dependencias» para la vista deps");
 }
-for (const m of html.matchAll(/<input[^>]*name="([^"]+)"/g))
+// estado() recibe el formulario de creación, no los diálogos de otros flujos.
+const inicio = html.match(/<form id="form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? "";
+for (const m of inicio.matchAll(/<input[^>]*name="([^"]+)"/g))
   if (!new RegExp(`"(f\\.get|f\\.has)\\(\"${m[1]}\"`).test(js) && !js.includes(`"${m[1]}"`))
     mal(`el formulario tiene ${m[1]} y estado() no lo lee`);
 
 // Niveles verificados: el SDK de compilación debe corresponder a la API elegida.
-const inicio = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>"));
 for (const id of ["api-version", "sdk-version", "codename"])
   if (!inicio.includes(`id="${id}"`)) mal(`#${id} no está en el formulario de Inicio`);
 if (![27, 28, 29, 30, 31, 32, 33].every(api => inicio.includes(`<option value="${api}">`)) ||
