@@ -60,7 +60,7 @@ async function conPlazo(promesa, ms, paso) {
     await page.locator("#crear-proyecto").click();
     await page.waitForFunction(()=>location.hash==="#pestana" &&
       estadoPestana.ruta?.endsWith("/AndroidManifest.xml") && !document.querySelector("#codigo").readOnly);
-    if (process.env.STUDIO_PREVIA_DEMANDA === "1") {
+    if (process.env.STUDIO_PREVIA_DEMANDA === "1" || process.env.STUDIO_INTENCION) {
       await page.evaluate(async()=>{
         const m=await import("./pestana.js");
         const h=m.hospedador;
