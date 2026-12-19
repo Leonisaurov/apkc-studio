@@ -208,3 +208,33 @@ export async function leerContextoProyectoEditable(id,{
     return contexto(r.identidad);
   } finally { db.close(); }
 }
+
+// Inicio solo publica nombres y enlaces. No vuelve a copiar ni activa raíces.
+export async function listarProyectosEditables({
+  indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
+}={}) {
+  if (!indexedDB || !storage?.getDirectory)
+    throw error("EDITABLE_NAVEGADOR","Este navegador no permite consultar proyectos guardados.");
+  const db=await abrirRegistro(indexedDB);
+  let filas;
+  try { filas=await peticion(db,"readonly",t=>t.getAll()); }
+  finally { db.close(); }
+  if (!filas.length) return [];
+  const opfs=await storage.getDirectory();
+  let raiz;
+  try { raiz=await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1)); }
+  catch(e) { if(e.name==="NotFoundError") return []; throw e; }
+  const listos=[];
+  for(const fila of filas) {
+    let r;
+    try { r=valida(fila); } catch { continue; } // Una fila inválida no oculta otras copias.
+    if(r.estado!=="listo") continue;
+    const {id,nombre,package:paquete}=r.identidad;
+    try { await subdirectorio(raiz,id); }
+    catch(e) { if(e.name==="NotFoundError" || e.codigo==="EDITABLE_CONFLICTO") continue; throw e; }
+    listos.push({id,nombre,paquete});
+  }
+  const ordenar=new Intl.Collator("es",{numeric:true,sensitivity:"base"});
+  return listos.sort((a,b)=>ordenar.compare(a.nombre,b.nombre) ||
+    ordenar.compare(a.paquete,b.paquete) || a.id.localeCompare(b.id));
+}

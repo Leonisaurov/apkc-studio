@@ -13,6 +13,7 @@ import "./diagnostico.js";
 import "./paleta.js";
 import "./idioma.js";
 import "./offline.js";
+import "./proyectos-inicio.mjs";
 import "./reparar.js";
 
 // Un solo punto de tabulación para la consola. El mismo clic existente selecciona

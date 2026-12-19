@@ -4395,3 +4395,13 @@ html.modo-telefono #previa-flotante { display: none !important; }
   min-block-size: 44px;
   padding-inline: .5rem;
 }
+
+#proyectos-editables-inicio { max-inline-size:620px; margin-block:1rem 1.5rem; }
+#proyectos-editables-inicio h2 { font-size:1rem; margin:0; }
+#proyectos-editables-inicio [role="status"] { margin:.35rem 0; color:var(--texto-medio); }
+#proyectos-editables-inicio [role="status"]:empty { display:none; }
+#proyectos-editables-inicio ul { display:grid; gap:.5rem; list-style:none; padding:0; margin:.5rem 0; }
+#proyectos-editables-inicio li { min-inline-size:0; display:flex; align-items:center; flex-wrap:wrap;
+  gap:0 .7rem; border-block-end:1px solid var(--borde); padding-inline:.45rem; overflow-wrap:anywhere; }
+#proyectos-editables-inicio a { min-block-size:44px; display:flex; align-items:center; }
+#proyectos-editables-inicio small { padding-block:.25rem; color:var(--texto-medio); }

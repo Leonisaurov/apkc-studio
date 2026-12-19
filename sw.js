@@ -118,7 +118,7 @@ function compararVersiones(a, b) {
 // `fs-fragmento.js`). Al añadir un módulo nuevo, actualizar SHELL en los dos ficheros.
 const SHELL = [
   "./", "./index.html", "./style.css", "./manifest.webmanifest",
-  "./main.js", "./temas.js", "./offline.js",
+  "./main.js", "./proyectos-inicio.mjs", "./temas.js", "./offline.js",
   "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
   "./editor-copia.html", "./editor-copia.mjs", "./editor-copia-opfs.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",

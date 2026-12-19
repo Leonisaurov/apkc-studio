@@ -36,6 +36,7 @@ const { chromium } = require("playwright");
       return p;
     };
     const a=await abrir();
+    await a.getByText("Las copias que abras para editar aparecerán aquí.",{exact:true}).waitFor();
     const b=await abrir();
     const ids = Array.from({length:3},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
     const ruta = id => "proyectos/"+id;
@@ -59,7 +60,7 @@ const { chromium } = require("playwright");
       const registro=await abrirRegistroCopias();
       try {
         const copia=crearCopiaProyectoLegacy({fs:hospedador,registro,generacionActual:()=>"fixture",generarId:()=>id});
-        const t=await copia.preparar({nombre:"Copia",build:{minSdk:21,targetSdk:34,compileSdk:34}});
+        const t=await copia.preparar({nombre:"Copia "+id.at(-1),build:{minSdk:21,targetSdk:34,compileSdk:34}});
         return (await copia.confirmar(t)).identidad.id;
       } finally { registro.cerrar(); }
     },id);
@@ -161,7 +162,59 @@ const { chromium } = require("playwright");
     assert.deepEqual(rechazadas,[true,true,true]);
     assert.match(await estado(vista).textContent(),/Guardado manual/);
 
+    await a.bringToFront();
+    await a.evaluate(()=>import("./idioma.js").then(m=>m.aplicarIdioma("en")));
+    await a.getByRole("heading",{name:"Editable projects",exact:true}).waitFor();
+    await a.evaluate(()=>import("./idioma.js").then(m=>m.aplicarIdioma("es")));
+    // Registros sin publicar o con directorio ausente no se ofrecen en Inicio.
+    await a.evaluate(async()=>{
+      const db=await new Promise((ok,no)=>{
+        const r=indexedDB.open("apkc-studio-proyectos-editables",1);
+        r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
+      });
+      try {
+        const pendientes={pendiente:crypto.randomUUID(),listo:crypto.randomUUID()};
+        const opfs=await navigator.storage.getDirectory();
+        const raiz=await opfs.getDirectoryHandle("proyectos");
+        await raiz.getDirectoryHandle(pendientes.pendiente,{create:true});
+        await new Promise((ok,no)=>{
+          const t=db.transaction("proyectos","readwrite");
+          const s=t.objectStore("proyectos"), r=s.getAll();
+          r.onsuccess=()=>{
+            for(const estado of ["pendiente","listo"]){
+              const id=pendientes[estado], registro={...r.result[0],origen:crypto.randomUUID(),estado,
+                identidad:{...r.result[0].identidad,id,root:"/proyectos/"+id,nombre:"No ofrecer"}};
+              s.add(registro);
+            }
+          };
+          t.oncomplete=ok;t.onabort=()=>no(t.error);
+        });
+      }finally {db.close();}
+    });
     await contexto.setOffline(true);
+    await a.reload();
+    await a.bringToFront();
+    // El shell conserva la apertura automática del proyecto legacy al recargar.
+    // Volver a Inicio debe ofrecer las dos copias sin activar ninguna.
+    await a.waitForFunction(()=>document.body.dataset.vista==="pestana");
+    await a.locator('button[data-vista="crear"]:visible').first().click();
+    const inicio=a.locator("#proyectos-editables-inicio");
+    await inicio.getByRole("link",{name:"Copia 0 (edición)",exact:true}).waitFor();
+    assert.equal(await inicio.getByRole("link").count(),2);
+    const retomar=async(nombre,id)=>{
+      await a.bringToFront();
+      const enlace=inicio.getByRole("link",{name:nombre,exact:true});
+      assert.equal(await enlace.getAttribute("href"),"./editor-copia.html#"+id);
+      const [p]=await Promise.all([a.waitForEvent("popup"),enlace.click()]);
+      await elegir(p,rel);
+      assert.equal(new URL(p.url()).hash,"#"+id);
+      return p;
+    };
+    const reabiertaA=await retomar("Copia 0 (edición)",idA), reabiertaB=await retomar("Copia 1 (edición)",idB);
+    assert.equal(await campo(reabiertaA).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    assert.equal(await campo(reabiertaB).inputValue(),"otra copia\n");
+    await reabiertaA.close();await reabiertaB.close();
+    console.log("PASS: Inicio offline abre dos proyectos editables por UUID y omite instantáneas, pendientes y raíces ausentes");
     await otra.reload();
     await elegir(otra,rel);
     assert.equal(await campo(otra).inputValue(),"otra copia\n");
