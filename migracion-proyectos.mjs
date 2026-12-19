@@ -13,7 +13,7 @@
 //   la copia apartada byte a byte contra el destino y la restaura si cambió durante el proceso;
 //   solo borra la copia cuando coincide.
 // - Toda lectura de árbol o bytes se hace después de `refrescar` la ruta, para no confiar en la
-//   copia en memoria del worker; la verificación posterior a escribir se relee desde disco.
+//   copia en memoria del worker; se releen origen y destino antes de registrar el proyecto.
 // - Un destino existente con contenido distinto, una raíz solapada o un id ya registrado con otra
 //   identidad falla cerrado sin sobrescribir. Si falla la escritura, cuota o verificación, se
 //   revierte solo el destino nuevo si su contenido releído del disco sigue siendo exactamente el
@@ -447,6 +447,27 @@ export async function migrarProyectoLegacy(entrada) {
           causa,
         });
     }
+  }
+
+  // Verificar solo el destino acreditaría una copia fiel, pero no que el proyecto original
+  // siga siendo el que se copió. Aun con el candado, el OPFS puede cambiar desde otro cliente
+  // que no use nuestro protocolo. Revalidar también cuando el destino ya existía; ese
+  // directorio no es nuestro y nunca se borra al rechazar el registro.
+  try {
+    const actual = await tomarSnapshot(fs, ORIGEN_LEGACY_PROYECTO,
+      "No se pudo volver a leer el proyecto original");
+    if (!actual.existeRaiz || !actual.raizEsDirectorio) throw new Error("Ya no existe /proyecto.");
+    const diferencia = compararSnapshots(origen, actual);
+    if (diferencia) throw new Error(diferencia);
+  } catch (e) {
+    const reversion = escribio
+      ? await revertirDestino(fs, identidadValida.root, origen)
+      : { restaurado: false, motivo: "el destino existente no se toca" };
+    throw errorMigracion("LEGACY_CAMBIO",
+      "No se registró la copia de /proyecto: " + e.message + (reversion.restaurado
+        ? "; se retiró solo la copia temporal."
+        : "; no se retiró ningún destino (" + reversion.motivo + ")."),
+      { root: identidadValida.root, origen: ORIGEN_LEGACY_PROYECTO, restaurado: reversion.restaurado });
   }
 
   if (!existente) {

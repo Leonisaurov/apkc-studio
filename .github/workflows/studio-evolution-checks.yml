@@ -90,6 +90,6 @@ jobs:
             prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
             prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
             prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs prueba-documentos-editor.cjs \
-            prueba-manifiesto-y-cambio-proyecto.cjs; do
+            prueba-manifiesto-y-cambio-proyecto.cjs prueba-migracion-proyecto-opfs.cjs; do
             SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done

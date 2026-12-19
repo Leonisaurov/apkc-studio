@@ -694,3 +694,50 @@ test("la migración conserva bytes binarios, coincide con ZIP STORE y rechaza CR
   malo[hallado] ^= 0xff;
   await assert.rejects(leerZip(malo), /CRC/);
 });
+
+test("no registra una copia si otro escritor cambia el legacy durante la migración", async () => {
+  const fs = crearFsFalso();
+  const almacen = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id:ID_A, package:"com.ejemplo.a", nombre:"Ejemplo A",
+  }, { ahora: () => T0 });
+  const nueva = MANIFIESTO_A.replace("<application/>", '<application android:label="Nueva"/>');
+  fs.setAlterarEscritura((ruta, bytes) => {
+    if (ruta === ROOT_A + "/src/Main.java") {
+      fs.ponerDisco("/proyecto/AndroidManifest.xml", enc(nueva));
+    }
+    return bytes;
+  });
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad)),
+    (e) => e.codigo === "LEGACY_CAMBIO" && e.restaurado === true);
+  assert.equal(almacen.listar().length, 0);
+  assert.equal(fs.existeDisco(ROOT_A), false);
+  assert.equal(dec(fs.leerDisco("/proyecto/AndroidManifest.xml")), nueva);
+  fs.setAlterarEscritura(null);
+  assert.equal((await migrarProyectoLegacy(opcionesMigracion(fs, almacen, identidad))).estado, "migrado");
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/AndroidManifest.xml")), nueva);
+});
+
+test("releer el origen no borra un destino previo ni registra si falla la lectura", async () => {
+  const fs = crearFsFalso();
+  const previo = crearAlmacenProyectos({ ahora: () => T0 });
+  prepararLegacy(fs);
+  const identidad = crearIdentidadProyecto({
+    id:ID_A, package:"com.ejemplo.a", nombre:"Ejemplo A",
+  }, { ahora: () => T0 });
+  await migrarProyectoLegacy(opcionesMigracion(fs, previo, identidad));
+  const vacio = crearAlmacenProyectos({ ahora: () => T0 });
+  let cuenta = 0;
+  const conFallo = {...fs,refrescar(ruta) {
+    if (ruta === "/proyecto" && ++cuenta === 2)
+      return Promise.resolve({tipo:"error",error:"Lectura transitoria"});
+    return fs.refrescar(ruta);
+  }};
+  fs.eventos.length = 0;
+  await assert.rejects(migrarProyectoLegacy(opcionesMigracion(conFallo, vacio, identidad)),
+    (e) => e.codigo === "LEGACY_CAMBIO" && e.restaurado === false && /Lectura transitoria/.test(e.message));
+  assert.equal(vacio.listar().length, 0);
+  assert.equal(dec(fs.leerDisco(ROOT_A + "/AndroidManifest.xml")), MANIFIESTO_A);
+  assert.equal(fs.eventos.some(([accion]) => accion === "limpiar" || accion === "escribir"), false);
+});
