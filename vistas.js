@@ -8,7 +8,7 @@ import { estadoWorkspace, hashDeVista, vistaDesdeHash, vistaWorkspace } from "./
 import {
   PROYECTO, hospedador, abrir, refrescarArbol, estaSucio,
   hayDocumentosSucios, confirmarDescartes, limpiarEstadoEditor,
-  conBloqueo, publicar, PREVIA_PANEL, decidirImportacion,
+  cerrarDocumentosDeProyecto, conBloqueo, publicar, PREVIA_PANEL, decidirImportacion,
 } from "./pestana.js";
 
 // Cinco vistas: Inicio, Editor, Pantalla (la vista previa a página completa), Dependencias y
@@ -280,6 +280,18 @@ function mostrarDesdeURL() {
       png = b;
       p.files["AndroidManifest.xml"] = p.files["AndroidManifest.xml"]
         .replace("<application ", '<application android:icon="@drawable/icono" ');
+    }
+
+    // El cierre explícito del editor va fuera del candado del proyecto (evita anidar
+    // proyecto→documento dentro de `conBloqueo` en sentido inverso). Tras la confirmación de
+    // descarte, si el cierre normal falla se intenta el cierre forzado antes de abortar.
+    let cierre = await cerrarDocumentosDeProyecto({ vaciar: true });
+    if (!cierre || cierre.ok !== true) {
+      cierre = await cerrarDocumentosDeProyecto({ vaciar: false });
+    }
+    if (!cierre || cierre.ok !== true) {
+      return "no se creó: no se pudo cerrar el editor (" +
+        ((cierre && cierre.motivo) || "cierre fallido") + ")";
     }
 
     const cancelado = await conBloqueo(async () => {

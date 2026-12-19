@@ -144,7 +144,9 @@ const MIME = {
 // por esta lista.
 const FICHEROS_SERVIBLES = new Set([
   "index.html", "style.css", "manifest.webmanifest", "main.js", "temas.js", "offline.js",
-  "app.js", "pestana.js", "vistas.js", "workspace-comandos.mjs", "servicio-build.mjs", "guardado-compilacion.mjs", "catalogo-sdk.mjs", "gestor-sdk.mjs", "diagnostico.js", "diagnostico-vivo.js",
+  "app.js", "pestana.js", "vistas.js", "workspace-comandos.mjs", "servicio-build.mjs", "guardado-compilacion.mjs", "catalogo-sdk.mjs", "gestor-sdk.mjs",
+  "documentos-proyecto.mjs", "documentos-adaptador.mjs", "documentos-editor.mjs", "documentos-pestana.mjs",
+  "diagnostico.js", "diagnostico-vivo.js",
   "consola.js", "registro-sesion.js", "editor.js", "autocompletado.js", "autocompletado-datos.js", "xml-editor.js",
   "recursos-proyecto.js", "busqueda.js", "ajustes.js", "historial.js", "fusion.js", "proyecto.js",
   "vista-previa.js", "vista-xml.js", "layout-editor.js", "previa-panel.js", "shared-emulator.mjs", "locale-app.js", "menu-app.js", "metodos-dex.mjs", "deps.js",
@@ -201,6 +203,7 @@ const SHELL = [
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js", "./workspace-comandos.mjs",
   "./servicio-build.mjs", "./guardado-compilacion.mjs", "./catalogo-sdk.mjs", "./gestor-sdk.mjs",
+  "./documentos-proyecto.mjs", "./documentos-adaptador.mjs", "./documentos-editor.mjs", "./documentos-pestana.mjs",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
   "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
   "./apkc.wasm.gz", "./wasm-manifest.json",
