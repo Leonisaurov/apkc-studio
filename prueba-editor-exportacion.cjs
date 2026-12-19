@@ -60,6 +60,15 @@ async function conPlazo(promesa, ms, paso) {
     await page.locator("#crear-proyecto").click();
     await page.waitForFunction(()=>location.hash==="#pestana" &&
       estadoPestana.ruta?.endsWith("/AndroidManifest.xml") && !document.querySelector("#codigo").readOnly);
+    if (process.env.STUDIO_PREVIA_DEMANDA === "1") {
+      await page.evaluate(async()=>{
+        const m=await import("./pestana.js");
+        const h=m.hospedador;
+        window.__previewsVerificados=0;
+        const original=h.previewBuildPropio.bind(h);
+        h.previewBuildPropio=(...args)=>{window.__previewsVerificados++; return original(...args);};
+      });
+    }
     const codigo=page.locator("#codigo");
     const original=await codigo.inputValue();
     assert.match(original,/<manifest/);
@@ -287,6 +296,35 @@ async function conPlazo(promesa, ms, paso) {
         assert.deepEqual(execFileSync("unzip",["-p",resuelto,"AndroidManifest.xml"]),
           Buffer.from(remoto,"utf8"));
         console.log("PASS: elegir la versión remota permite continuar y el ZIP la incluye");
+      }
+    }
+    if (process.env.STUDIO_PREVIA_DEMANDA === "1") {
+      assert.equal(await page.evaluate(()=>window.__previewsVerificados),0,"editar XML no ejecuta el preview");
+      if (process.env.STUDIO_PREVIA_DESTINO_CAMBIO === "1") {
+        await nueva.evaluate(async()=>{
+          const m=await import("./pestana.js");
+          const r=await navigator.locks.request("apkc-studio:/proyecto",()=>m.hospedador.escribir(
+            "/proyecto/build/app.apk",new Uint8Array([9,8,7,6])));
+          if(r?.tipo==="error")throw Error(r.error);
+        });
+      }
+      if (process.env.STUDIO_PREVIA_MOVIL === "1") {
+        await page.setViewportSize({width:390,height:844});
+        await page.evaluate(()=>{ location.hash="#vista"; });
+        await page.waitForFunction(()=>document.body.dataset.vista==="vista");
+      } else await page.locator("#previa-modo-emulador").click();
+      if (process.env.STUDIO_PREVIA_DESTINO_CAMBIO === "1") {
+        await page.waitForFunction(()=>/build\/app\.apk cambió/.test(
+          document.querySelector("#estado-pestana")?.textContent||""));
+        assert.equal(await page.evaluate(()=>window.__previewsVerificados),0);
+        console.log("PASS: el APK reemplazado por otra pestaña no abre en el emulador");
+      } else {
+      await page.waitForFunction(async()=>{
+        const m=await import("./pestana.js");
+        return window.__previewsVerificados===1 && m.PREVIA_PANEL.modeloCrudo()?.paquete==="com.mi.app";
+      },null,{timeout:30000});
+      assert.equal(await page.evaluate(async()=>(await import("./pestana.js")).PREVIA_PANEL.apkDePrevia()),"build/app.apk");
+      console.log("PASS: Emulador abre el último APK exactamente una vez");
       }
     }
     assert.deepEqual(errores,[]);
