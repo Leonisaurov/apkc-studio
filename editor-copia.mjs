@@ -6,10 +6,12 @@ const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=e
 const id=location.hash.slice(1);
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
+const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, ruta, formato, trabajando=false;
 let mensaje="";
+let mensajeZip="Incluye las fuentes y recursos guardados, sin APK, SDK ni claves.";
 const actual=()=>ruta && documentos?.estado(ruta);
 const sucio=()=>!!actual()?.sucio;
 const conflicto=()=>ruta && documentos?.estadoAutoguardado(ruta)?.estado==="conflicto";
@@ -27,6 +29,9 @@ function estadoUI() {
   compilar.disabled=trabajando || sucio() || conflicto() || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
+  exportar.disabled=trabajando || sucio() || conflicto();
+  estadoExportar.textContent=sucio() || conflicto()
+    ? "Guarda o descarta el borrador para exportar el proyecto." : mensajeZip;
   emulador.hidden=!apk;
   emulador.disabled=trabajando || !crossOriginIsolated;
   emulador.textContent=apkAnterior || sucio() || conflicto() ? "Probar APK anterior" : "Probar APK";
@@ -122,6 +127,27 @@ try {
   });
   addEventListener("beforeunload",e=>{if(sucio()||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
+
+  el("exportacion").hidden=false;
+  exportar.addEventListener("click",async()=>{
+    if (exportar.disabled) return;
+    trabajando=true;
+    mensajeZip="Preparando ZIP…";
+    estadoUI();
+    let url;
+    try {
+      const m=await import("./exportar-copia-opfs.mjs");
+      const {nombre,bytes}=await m.exportarCopiaGuardada(id);
+      url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+      const a=document.createElement("a");
+      a.href=url;a.download=nombre;a.click();
+      mensajeZip="ZIP del proyecto guardado listo.";
+    } catch(e) { mensajeZip=e?.message || "No se pudo exportar el ZIP."; }
+    finally {
+      if(url) setTimeout(()=>URL.revokeObjectURL(url),30000);
+      trabajando=false;estadoUI();
+    }
+  });
 
   el("compilacion").hidden=false;
   const build=el("compilacion").querySelector("details");

@@ -9,7 +9,7 @@ test("El servidor local y ambos service workers incluyen los módulos del editor
   const shell=servidor.match(/const SHELL = \[([\s\S]*?)\];/)[1];
   const publicado=leer("sw.js");
   const montajes=["editor-copia.html","editor-copia.mjs","build-copia-opfs.mjs",
-    "emulador-copia.mjs","hospedador-copia.mjs","apk-copia-registro.mjs",
+    "exportar-copia-opfs.mjs","emulador-copia.mjs","hospedador-copia.mjs","apk-copia-registro.mjs",
     "android-session.mjs","android-superficie.mjs","android-transporte-studio.mjs"];
   for(const nombre of montajes) {
     assert.ok(rutas.includes(JSON.stringify(nombre)),nombre+" no se sirve en desarrollo");

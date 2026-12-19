@@ -25,6 +25,10 @@
     <label for="texto" class="solo-lectores">Contenido del archivo</label>
     <textarea id="texto" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
   </section>
+  <section id="exportacion" aria-label="Copia del código fuente" hidden>
+    <p class="acciones-copia"><button id="exportar-copia" type="button" disabled>Exportar proyecto guardado (.zip)</button></p>
+    <p id="estado-exportar" role="status">Incluye las fuentes y recursos guardados, sin APK, SDK ni claves.</p>
+  </section>
   <section id="compilacion" aria-label="Compilación de prueba" hidden>
     <details>
       <summary>Compilar APK de prueba</summary>

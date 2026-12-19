@@ -120,7 +120,7 @@ const SHELL = [
   "./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./main.js", "./proyectos-inicio.mjs", "./temas.js", "./offline.js",
   "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
-  "./editor-copia.html", "./editor-copia.mjs", "./editor-copia-opfs.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs",
+  "./editor-copia.html", "./editor-copia.mjs", "./editor-copia-opfs.mjs", "./exportar-copia-opfs.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",

@@ -26,7 +26,8 @@ const { chromium } = require("playwright");
   let navegador;
   try {
     navegador = await chromium.launch({executablePath:process.env.CHROME});
-    const contexto = await navegador.newContext();
+    const contexto = await navegador.newContext(process.env.APKC_PRUEBA_TACTIL ?
+      {viewport:{width:390,height:720},hasTouch:true,isMobile:true} : {});
     const url = "http://127.0.0.1:"+servidor.address().port+prefijo;
     await contexto.route("**/*",r=>r.request().url().startsWith(url) ? r.continue() : r.abort());
     const abrir = async()=>{
@@ -106,6 +107,8 @@ const { chromium } = require("playwright");
     await campo(vista).fill("edición A\nsegunda\n");
     await vista.getByText("Cambios sin guardar.",{exact:true}).waitFor();
     assert.equal(await selector(vista).isDisabled(),true);
+    assert.equal(await vista.locator("#exportar-copia").isDisabled(),true);
+    await vista.getByText("Guarda o descarta el borrador para exportar el proyecto.").waitFor();
     // Debe quedar sin tocar aunque transcurra el debounce del DocumentStore.
     await new Promise(r=>setTimeout(r,900));
     assert.equal(await texto(a,ruta(idA)+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
@@ -126,6 +129,7 @@ const { chromium } = require("playwright");
     await mismo.getByText(/Otra pestaña cambió este archivo/).waitFor();
     assert.equal(await campo(mismo).inputValue(),"borrador de la segunda pestaña\nsegunda\n");
     assert.equal(await mismo.locator("#guardar").isDisabled(),true);
+    assert.equal(await mismo.locator("#exportar-copia").isDisabled(),true);
     await mismo.getByRole("button",{name:"Descartar mi borrador"}).click();
     await mismo.waitForFunction(()=>document.querySelector("#texto").value.startsWith("cambio de la primera pestaña"));
     await mismo.reload();
@@ -191,6 +195,10 @@ const { chromium } = require("playwright");
         });
       }finally {db.close();}
     });
+    const fuera=["build/app.apk","sdk/android.jar","llaves/debug.jks",".git/config",
+      ".env.local","res/raw/test.PK8","res/raw/oculto.apk","local.properties"];
+    for (const f of fuera) await guardar(a,ruta(idA)+"/"+f,"archivo ajeno al ZIP");
+    await guardar(a,"llaves/"+idA+"/debug.jks","llave intacta");
     await contexto.setOffline(true);
     await a.reload();
     await a.bringToFront();
@@ -213,6 +221,70 @@ const { chromium } = require("playwright");
     const reabiertaA=await retomar("Copia 0 (edición)",idA), reabiertaB=await retomar("Copia 1 (edición)",idB);
     assert.equal(await campo(reabiertaA).inputValue(),"cambio de la primera pestaña\nsegunda\n");
     assert.equal(await campo(reabiertaB).inputValue(),"otra copia\n");
+    // El escritor cooperativo mantiene el candado entre dos escrituras. La
+    // exportación debe esperar, y después capturar las dos en la misma revisión.
+    await vista.evaluate(async id=>{
+      let aviso;
+      const adquirido=new Promise(r=>aviso=r);
+      window.pruebaCandadoZip=navigator.locks.request("apkc-studio:/proyectos/"+id,async()=>{
+        let d=await (await navigator.storage.getDirectory()).getDirectoryHandle("proyectos");
+        d=await (await (await d.getDirectoryHandle(id)).getDirectoryHandle("res")).getDirectoryHandle("raw");
+        const escribir=async(n,s)=>{
+          const w=await (await d.getFileHandle(n,{create:true})).createWritable();
+          await w.write(s);await w.close();
+        };
+        await escribir("revision1.txt","nueva");
+        await new Promise(r=>{window.liberarZip=r; aviso();});
+        await escribir("revision2.txt","nueva");
+      });
+      await adquirido;
+    },idA);
+    const pulsarExportar=p=>{
+      const boton=p.getByRole("button",{name:"Exportar proyecto guardado (.zip)",exact:true});
+      return process.env.APKC_PRUEBA_TACTIL ? boton.tap() : boton.click();
+    };
+    const pendienteA=reabiertaA.waitForEvent("download");
+    await pulsarExportar(reabiertaA);
+    await reabiertaA.waitForFunction(async id=>(await navigator.locks.query()).pending
+      .some(l=>l.name==="apkc-studio:/proyectos/"+id),idA);
+    // Otra copia puede exportarse mientras A sigue bloqueada.
+    const [archivoB]=await Promise.all([reabiertaB.waitForEvent("download"),pulsarExportar(reabiertaB)]);
+    await vista.evaluate(async()=>{window.liberarZip();await window.pruebaCandadoZip;});
+    const archivoA=await pendienteA;
+    assert.equal(archivoA.suggestedFilename(),"com.ejemplo.app.zip");
+    const revisar=async(p,archivo)=>{
+      const bytes=await readFile(await archivo.path());
+      return p.evaluate(async bytes=>{
+        const {normalizarEntradas,leerZip}=await import("./proyecto.js");
+        return Object.fromEntries(normalizarEntradas(await leerZip(Uint8Array.from(bytes)))
+          .filter(e=>!e.dir).map(e=>[e.ruta,[...e.datos]]));
+      },[...bytes]);
+    };
+    const aa=await revisar(reabiertaA,archivoA), bb=await revisar(reabiertaB,archivoB);
+    for(const [zip,nota] of [[aa,"\ufeffcambio de la primera pestaña\r\nsegunda\r\n"],[bb,"otra copia\n"]]){
+      assert.deepEqual(zip[rel],[...Buffer.from(nota)]);
+      assert.deepEqual(zip["AndroidManifest.xml"],[...Buffer.from(xml)]);
+      assert.deepEqual(zip["res/raw/binario.dat"],[0,255,24,82]);
+      assert.deepEqual(zip["res/raw/lineas-mixtas.txt"],[...Buffer.from("a\r\nb\nc\n")]);
+      for(const f of fuera) assert.equal(zip[f],undefined,f);
+    }
+    assert.equal(Buffer.from(aa["res/raw/revision1.txt"]).toString(),"nueva");
+    assert.equal(Buffer.from(aa["res/raw/revision2.txt"]).toString(),"nueva");
+    assert.equal(bb["res/raw/revision1.txt"],undefined);
+    assert.equal(await texto(a,"llaves/"+idA+"/debug.jks"),"llave intacta");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    assert.equal(await texto(a,ruta(ids[0])+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
+    // Usar el flujo original y cancelar en su puerta de confirmación.
+    const confirmar=a.waitForEvent("dialog");
+    const importar=a.evaluate(async bytes=>{
+      const {importarProyecto}=await import("./pestana.js");
+      await importarProyecto(new File([Uint8Array.from(bytes)],"copia.zip",{type:"application/zip"}));
+    },[...await readFile(await archivoA.path())]);
+    const aviso=await confirmar;
+    assert.match(aviso.message(),/reemplaza el proyecto actual \(6 ficheros\)/);
+    await aviso.dismiss(); await importar;
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: ZIP offline de dos proyectos, bytes exactos y candado; el importador lo acepta sin reemplazar el original");
     await reabiertaA.close();await reabiertaB.close();
     console.log("PASS: Inicio offline abre dos proyectos editables por UUID y omite instantáneas, pendientes y raíces ausentes");
     await otra.reload();
