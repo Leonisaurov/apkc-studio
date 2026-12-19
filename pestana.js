@@ -304,11 +304,15 @@ const estadoPestana = { ruta: null, nodo: null };
 // conservan su texto hasta que se guarden o se cierren.
 const DOCUMENTOS = { lista: [], activa: null };
 const CONFLICTO = { doc: null, datos: null };
-// Caché de lectura del editor (A3.3-c2): instancia del puente DocumentStore y cierre en curso.
-// El buffer, el guardado y los conflictos siguen siendo de `DOCUMENTOS` en c2.
+// Puente del DocumentStore (A3.3-c3): instancia y cierre en curso. En c3 el store es dueño del
+// texto, guardado, autosave y conflictos de los documentos abiertos; `DOCUMENTOS` es la
+// proyección de UI (pestañas, historial legacy, cursor/visor) que se sincroniza con el store.
 let DOCS = null;
 let CIERRE_DOCS = null;
 let guardandoParaCompilar = 0;
+let sincronizacionStoreEnCurso = false;
+let sincronizacionStoreOtra = false;
+const resolviendoConflictoStore = new Set();
 // Decodificador exacto para el texto editable: conserva el BOM inicial (U+FEFF) para que
 // guardar reescriba los mismos bytes; los decodificadores de presentación siguen igual.
 const DECODIFICADOR_TEXTO_EXACTO = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -388,6 +392,7 @@ const EDITOR = {
       EDITOR.sincronizar();
       actualizarCursor();
       marcarSucio(true);
+      reflejarEdicionEnStore(documentoActivo());
       programarHistorial();
     });
     area.addEventListener("scroll", EDITOR.sincronizar);
@@ -795,12 +800,16 @@ async function exportarProyecto() {
   // no se exporta nada.
   const docEnConflicto = DOCUMENTOS.lista.find((doc) =>
     doc && doc.conflicto && !doc.soloLectura);
-  if (docEnConflicto) {
-    nota("no se exportó: hay un conflicto sin resolver en " + relativa(docEnConflicto.ruta) +
+  const fotoStore = DOCS && DOCS.iniciada() && !CIERRE_DOCS ? DOCS.foto() : null;
+  const conflictoStore = fotoStore && fotoStore.conflictos && fotoStore.conflictos[0];
+  if (docEnConflicto || conflictoStore) {
+    const rutaConflicto = docEnConflicto ? docEnConflicto.ruta : conflictoStore;
+    nota("no se exportó: hay un conflicto sin resolver en " + relativa(rutaConflicto) +
       "; elige una versión o descarta el conflicto antes de continuar");
     return;
   }
-  const haySucios = hayDocumentosSucios();
+  const haySucios = hayDocumentosSucios() ||
+    !!(fotoStore && fotoStore.documentos.some((doc) => doc.sucio));
   if (haySucios) {
     const confirmar = typeof window === "undefined" || typeof window.confirm !== "function" ||
       window.confirm("Hay cambios sin guardar. ¿Guardarlos antes de exportar?");
@@ -1095,6 +1104,12 @@ function puenteDocumentos() {
     proyectoId: PROYECTO,
     ventanaId: VENTANA,
     fs: hospedador,
+    validarGuardado(ruta, bytes) {
+      if (!rutaDeManifiesto(ruta)) return null;
+      const texto = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+      return pareceManifiesto(texto) ? null
+        : "AndroidManifest.xml debe comenzar con <manifest>; el borrador no se ha guardado";
+    },
     revisiones: {
       leer: (ruta) => revisionActual(ruta),
       guardar: (ruta, revision) => {
@@ -1102,7 +1117,7 @@ function puenteDocumentos() {
         catch (e) { /* sin revisión */ }
       },
     },
-    crearCanal: () => null,
+    alCambiar: alCambiarDocumentosStore,
   });
   return DOCS;
 }
@@ -1163,6 +1178,428 @@ async function remapearCache(origen, destino) {
   if (!DOCS) return null;
   try { return await DOCS.remapear(origen, destino); }
   catch (e) { falloSilencioso("remapear la caché de " + origen, e); return null; }
+}
+
+// Documento gestionado por el DocumentStore en esta ventana (c3-b1). Si el puente no existe,
+// está cerrando o la ruta no está abierta en el store, el documento sigue por la vía legacy
+// (compatibilidad con pruebas puras y con docs fabricados a mano).
+function docDelStore(ruta) {
+  if (CIERRE_DOCS || !DOCS || !DOCS.iniciada()) return null;
+  try { return DOCS.estado(ruta); }
+  catch (e) { return null; }
+}
+
+function documentosStorePendientesBajo(ruta) {
+  if (CIERRE_DOCS || !DOCS || !DOCS.iniciada()) return [];
+  const prefijo = String(ruta || "");
+  const pendientes = [];
+  for (const doc of DOCUMENTOS.lista) {
+    if (!doc || !(doc.ruta === prefijo || doc.ruta.startsWith(prefijo + "/"))) continue;
+    if (!docDelStore(doc.ruta)) continue;
+    let auto = null;
+    try { auto = DOCS.estadoAutoguardado(doc.ruta); } catch (e) { auto = null; }
+    if (doc.sucio || doc.conflicto || (auto && ["conflicto", "guardando", "error"].includes(auto.estado))) {
+      pendientes.push(doc.ruta);
+    }
+  }
+  return pendientes;
+}
+
+// Refleja en la UI el conflicto detectado por el store al guardar. Conserva el borrador local
+// y muestra el remoto fresco leído bajo el candado del adaptador.
+async function marcarConflictoStoreEnUI(resultado, textoLocalOpcional) {
+  const ruta = resultado && resultado.ruta;
+  if (!ruta) return false;
+  const doc = documentoDe(ruta);
+  if (!doc) return false;
+  let info = null;
+  try { info = await DOCS.conflicto(ruta); }
+  catch (e) { falloSilencioso("leer el conflicto del DocumentStore de " + ruta, e); }
+  const remoto = info && info.remoto;
+  const local = typeof textoLocalOpcional === "string"
+    ? textoLocalOpcional
+    : (info && typeof info.local === "string" ? info.local
+      : (DOCUMENTOS.activa === ruta ? EDITOR.texto() : doc.texto));
+  const revision = (remoto && remoto.revision) ||
+    (resultado && resultado.remoto && resultado.remoto.revision) || null;
+  doc.conflicto = {
+    base: doc.base === undefined || doc.base === null ? null : doc.base,
+    suyo: remoto ? remoto.texto
+      : (resultado && resultado.remoto && typeof resultado.remoto.texto === "string"
+        ? resultado.remoto.texto : (typeof doc.base === "string" ? doc.base : "")),
+    nuestro: typeof local === "string" ? local : "",
+    revision,
+    store: true,
+    motivoStore: (resultado && resultado.motivo) || (info && info.motivo) || "conflicto",
+  };
+  if (DOCUMENTOS.activa === ruta) mostrarConflicto(doc, doc.conflicto);
+  else nota("otra ventana guardó " + relativa(ruta) + "; hay conflicto");
+  renderPestanas();
+  return true;
+}
+
+// Guardado manual de un documento gestionado por el DocumentStore: se relee el remoto actual
+// bajo el candado (base fresca), se fija el texto local y se escribe con la verificación del
+// adaptador. Si el remoto cambió de forma incompatible, devuelve conflicto sin sobrescribir.
+async function guardarEnDocumentStore(doc, ruta, texto) {
+  const puente = DOCS;
+  if (!puente) return { ok: false, motivo: "el DocumentStore no está iniciado" };
+  if (!puente.estado(ruta)) return { ok: false, motivo: "el documento no está abierto en el DocumentStore" };
+  const cambio = await puente.cambiarTexto(ruta, texto);
+  if (!cambio) return { ok: false, motivo: "no se pudo preparar el buffer del DocumentStore" };
+  const resultado = await puente.guardar(ruta);
+  if (!resultado || resultado.ok !== true) {
+    if (resultado && resultado.estado === "conflicto") {
+      await marcarConflictoStoreEnUI(resultado, texto);
+    }
+    return {
+      ok: false, estado: resultado && resultado.estado,
+      motivo: (resultado && (resultado.motivo || resultado.error)) || "guardado rechazado",
+    };
+  }
+  return {
+    ok: true,
+    texto: typeof resultado.texto === "string" ? resultado.texto : texto,
+  };
+}
+
+// Flush de documentos store-sucio antes de compilar/exportar usando la compuerta de la fachada
+// (`puerta()`): falla cerrada ante conflicto/error/pendiente y verifica bytes bajo candado.
+async function prepararDocumentosStoreParaCompilar() {
+  if (CIERRE_DOCS || !DOCS || !DOCS.iniciada()) return { guardados: 0, fallo: null };
+  const puente = DOCS;
+  const docs = DOCUMENTOS.lista.filter((doc) =>
+    doc && doc.sucio && !doc.soloLectura && docDelStore(doc.ruta));
+  let guardados = 0;
+  for (const doc of docs) {
+    if (doc.conflicto) {
+      return { guardados, fallo: Object.freeze({
+        ok: false, estado: "conflicto", ruta: doc.ruta, motivo: "conflicto pendiente",
+      }) };
+    }
+    const texto = DOCUMENTOS.activa === doc.ruta ? EDITOR.texto() : doc.texto;
+    if (typeof texto !== "string") {
+      return { guardados, fallo: Object.freeze({
+        ok: false, estado: "error", ruta: doc.ruta,
+        motivo: "el editor no tiene el texto de " + relativa(doc.ruta),
+      }) };
+    }
+    if (rutaDeManifiesto(doc.ruta) && !pareceManifiesto(texto)) {
+      avisarManifiestoInvalido(doc.ruta);
+      return { guardados, fallo: Object.freeze({
+        ok: false, estado: "error", ruta: doc.ruta, motivo: "manifiesto inválido",
+      }) };
+    }
+    if (!puente.estado(doc.ruta)) {
+      return { guardados, fallo: Object.freeze({
+        ok: false, estado: "error", ruta: doc.ruta, motivo: "el documento no está abierto en el DocumentStore",
+      }) };
+    }
+    const cambio = await puente.cambiarTexto(doc.ruta, texto);
+    if (!cambio) {
+      return { guardados, fallo: Object.freeze({
+        ok: false, estado: "error", ruta: doc.ruta, motivo: "no se pudo preparar el buffer",
+      }) };
+    }
+  }
+  const compuerta = await puente.puerta();
+  if (!compuerta || compuerta.ok !== true) {
+    return { guardados, fallo: compuerta || Object.freeze({
+      ok: false, estado: "error", motivo: "la compuerta de guardado falló",
+    }) };
+  }
+  for (const doc of docs) {
+    const estado = puente.estado(doc.ruta);
+    const textoFinal = estado && typeof estado.guardado === "string"
+      ? estado.guardado
+      : (DOCUMENTOS.activa === doc.ruta ? EDITOR.texto() : doc.texto);
+    const revision = nuevaRevision();
+    try { localStorage.setItem(claveRevision(doc.ruta), revision); } catch (e) { /* sin revisión */ }
+    doc.revision = revision;
+    doc.base = textoFinal;
+    doc.sucio = false;
+    doc.texto = null;
+    doc.conflicto = null;
+    if (DOCUMENTOS.activa === doc.ruta) {
+      if (EDITOR.texto() !== textoFinal) EDITOR.poner(textoFinal);
+      marcarSucio(false);
+    }
+    publicar({ tipo: "guardado", ruta: doc.ruta, revision, store: true });
+    guardados += 1;
+  }
+  if (guardados) {
+    renderPestanas();
+    renderHistorial();
+    actualizarAccionesFichero();
+    guardarPersistencia();
+  }
+  return { guardados, fallo: null };
+}
+
+async function marcarFalloPreparacionStoreEnUI(fallo) {
+  if (!fallo) return;
+  if (fallo.estado === "conflicto" && fallo.ruta) {
+    await marcarConflictoStoreEnUI(fallo);
+  } else if (fallo.ruta) {
+    nota("no se pudo guardar " + relativa(fallo.ruta) + " antes de compilar o exportar: " +
+      (fallo.motivo || "fallo del DocumentStore"));
+    return;
+  }
+  nota("no se pudo continuar: hay un conflicto sin resolver" +
+    (fallo.ruta ? " en " + relativa(fallo.ruta) : "") +
+    "; elige una versión o descarta el conflicto antes de continuar");
+}
+
+function textoConMarcasConflicto(nuestro, suyo) {
+  return "<<<<<<< esta ventana\n" + nuestro +
+    (nuestro.endsWith("\n") ? "" : "\n") + "=======\n" + suyo +
+    (suyo.endsWith("\n") ? "" : "\n") + ">>>>>>> otra ventana\n";
+}
+
+// Refleja de inmediato en el DocumentStore el texto editado en el textarea (sin esperar al
+// guardado). La fachada/adaptador es quien decide después si un remoto fusiona o entra en
+// conflicto contra ese buffer local.
+function actualizarEstadoAutoguardadoVisible() {
+  const doc = documentoActivo();
+  if (!doc || !docDelStore(doc.ruta)) return;
+  let auto = null;
+  try {
+    auto = DOCS.estadoAutoguardado(doc.ruta);
+    const ultimo = DOCS.estadoAutoguardado();
+    if (auto.estado === "pendiente" && ultimo.estado === "error" && ultimo.ruta === doc.ruta) auto = ultimo;
+  } catch (e) { return; }
+  const marca = document.getElementById("marca-sucio");
+  if (!marca) return;
+  const etiquetas = {
+    pendiente: "cambios sin guardar (autoguardado pendiente)",
+    guardando: "guardando cambios",
+    guardado: "cambios guardados",
+    conflicto: "conflicto sin resolver",
+    error: "error al guardar",
+    inactivo: "sin cambios",
+  };
+  const etiqueta = (etiquetas[auto && auto.estado] || "sin cambios") +
+    (auto && auto.estado === "error" && auto.motivo ? ": " + auto.motivo : "");
+  marca.title = etiqueta;
+  marca.setAttribute("aria-label", etiqueta);
+}
+
+function reflejarEdicionEnStore(doc) {
+  if (!doc || doc.soloLectura || CIERRE_DOCS) return;
+  if (!docDelStore(doc.ruta)) return;
+  const texto = EDITOR.texto();
+  try {
+    const estado = DOCS.cambiarTexto(doc.ruta, texto);
+    if (!estado) return;
+    if (doc.conflicto && doc.conflicto.store) doc.conflicto.nuestro = texto;
+    actualizarEstadoAutoguardadoVisible();
+  } catch (e) {
+    falloSilencioso("reflejar la edición de " + doc.ruta + " en el DocumentStore", e);
+  }
+}
+
+// `alCambiar` de la fachada es síncrono: las consultas de conflicto se hacen en una cola aparte
+// y nunca se vuelven a llamar a sí mismas por `cambiarTexto` (que es la propia edición local).
+function alCambiarDocumentosStore(foto, evento) {
+  if (!foto || !evento) return;
+  if (evento.motivo === "cambiarTexto") return;
+  programarSincronizacionStore();
+}
+
+function programarSincronizacionStore() {
+  if (CIERRE_DOCS) return;
+  if (sincronizacionStoreEnCurso) { sincronizacionStoreOtra = true; return; }
+  sincronizacionStoreEnCurso = true;
+  (async () => {
+    try {
+      do {
+        sincronizacionStoreOtra = false;
+        await ejecutarSincronizacionStore();
+      } while (sincronizacionStoreOtra && !CIERRE_DOCS);
+    } finally {
+      sincronizacionStoreEnCurso = false;
+    }
+  })().catch((e) => {
+    sincronizacionStoreEnCurso = false;
+    falloSilencioso("sincronizar la proyección del DocumentStore", e);
+  });
+}
+
+async function ejecutarSincronizacionStore() {
+  if (CIERRE_DOCS || !DOCS || !DOCS.iniciada()) return;
+  const puente = DOCS;
+  const docs = [...DOCUMENTOS.lista];
+  for (const doc of docs) {
+    if (!doc || CIERRE_DOCS || DOCS !== puente) return;
+    if (resolviendoConflictoStore.has(doc.ruta)) continue;
+    const estado = docDelStore(doc.ruta);
+    if (!estado) continue;
+    if (doc.conflicto && !doc.conflicto.store) continue;
+    const auto = puente.estadoAutoguardado(doc.ruta);
+    if (auto && auto.estado === "conflicto") {
+      let info = null;
+      try { info = await puente.conflicto(doc.ruta); }
+      catch (e) { falloSilencioso("leer el conflicto del DocumentStore de " + doc.ruta, e); continue; }
+      if (CIERRE_DOCS || DOCS !== puente || resolviendoConflictoStore.has(doc.ruta)) continue;
+      const estadoAhora = docDelStore(doc.ruta);
+      if (!estadoAhora || !info || !info.remoto) continue;
+      const datos = {
+        base: estadoAhora.guardado,
+        suyo: info.remoto.texto,
+        nuestro: estadoAhora.texto,
+        revision: info.remoto.revision,
+        store: true,
+        motivoStore: info.motivo || auto.motivo || "conflicto",
+      };
+      doc.conflicto = datos;
+      doc.sucio = estadoAhora.sucio;
+      if (DOCUMENTOS.activa === doc.ruta) {
+        if (cargandoDocumento) continue;
+        if (EDITOR.texto() !== estadoAhora.texto) EDITOR.poner(estadoAhora.texto);
+        mostrarConflicto(doc, datos);
+        marcarSucio(true);
+      } else {
+        doc.texto = estadoAhora.texto;
+        nota("otra ventana guardó " + relativa(doc.ruta) + "; hay conflicto");
+      }
+      renderPestanas();
+      actualizarEstadoAutoguardadoVisible();
+      continue;
+    }
+    if (doc.conflicto && doc.conflicto.store) {
+      doc.conflicto = null;
+      if (DOCUMENTOS.activa === doc.ruta) ocultarConflicto();
+      renderPestanas();
+    }
+    const activo = DOCUMENTOS.activa === doc.ruta;
+    const textoStore = estado.texto;
+    if (activo) {
+      if (cargandoDocumento) continue;
+      const enEditor = EDITOR.texto();
+      doc.base = estado.guardado;
+      doc.revision = revisionActual(doc.ruta) || doc.revision || null;
+      if (enEditor !== textoStore) {
+        EDITOR.poner(textoStore);
+        await asegurarHistorial(doc, textoStore);
+        if (DOCUMENTOS.activa !== doc.ruta) continue;
+        renderHistorial();
+        actualizarAccionesFichero();
+      }
+      doc.sucio = estado.sucio;
+      if (!estado.sucio) doc.texto = null;
+      marcarSucio(estado.sucio);
+      actualizarEstadoAutoguardadoVisible();
+    } else {
+      doc.base = estado.guardado;
+      if (estado.sucio) {
+        if (doc.texto !== textoStore || !doc.sucio) {
+          doc.texto = textoStore;
+          doc.sucio = true;
+          await asegurarHistorial(doc, textoStore);
+          renderPestanas();
+        }
+      } else if (doc.sucio || doc.texto !== null) {
+        doc.sucio = false;
+        doc.texto = null;
+        renderPestanas();
+      }
+    }
+  }
+}
+
+// Resolución explícita de un conflicto del store desde los botones de la UI. Se usa la
+// revisión que el usuario vio; si el remoto avanzó, el adaptador devuelve conflicto fresco y se
+// vuelve a mostrar sin aplicar la decisión vieja.
+async function resolverConflictoStoreUI(doc, datos, modo) {
+  if (!doc || !datos || !datos.store) return;
+  const ruta = doc.ruta;
+  if (resolviendoConflictoStore.has(ruta)) return;
+  if (typeof datos.revision !== "string" || !datos.revision) {
+    nota("no se pudo resolver el conflicto de " + relativa(ruta) + ": falta la revisión mostrada");
+    return;
+  }
+  resolviendoConflictoStore.add(ruta);
+  try {
+    const localActual = DOCUMENTOS.activa === ruta
+      ? EDITOR.texto() : (typeof doc.texto === "string" ? doc.texto : datos.nuestro);
+    if (modo === "mio") datos.nuestro = localActual;
+    const textoFinal = modo === "remoto" ? datos.suyo
+      : modo === "mio" ? localActual
+      : textoConMarcasConflicto(localActual, datos.suyo);
+    const resultado = await DOCS.resolverConflicto(ruta, textoFinal, datos.revision);
+    if (resultado && resultado.ok === true) {
+      doc.conflicto = null;
+      const estado = DOCS.estado(ruta);
+      const textoAplicado = estado && typeof estado.texto === "string" ? estado.texto
+        : (typeof resultado.texto === "string" ? resultado.texto : textoFinal);
+      const sucio = estado ? estado.sucio : (resultado.estado !== "limpio");
+      doc.base = estado ? estado.guardado : datos.suyo;
+      doc.revision = revisionActual(ruta) || doc.revision || null;
+      doc.sucio = sucio;
+      if (DOCUMENTOS.activa === ruta) {
+        if (EDITOR.texto() !== textoAplicado) EDITOR.poner(textoAplicado);
+        marcarSucio(sucio);
+        ocultarConflicto();
+        await asegurarHistorial(doc, textoAplicado);
+        renderHistorial();
+      } else if (sucio) {
+        doc.texto = textoAplicado;
+      } else {
+        doc.texto = null;
+      }
+      renderPestanas();
+      actualizarAccionesFichero();
+      guardarPersistencia();
+      actualizarEstadoAutoguardadoVisible();
+      nota("conflicto de " + relativa(ruta) + " resuelto");
+    } else if (resultado && resultado.estado === "conflicto" && resultado.remoto) {
+      datos.suyo = resultado.remoto.texto;
+      datos.revision = resultado.remoto.revision;
+      doc.conflicto = datos;
+      if (DOCUMENTOS.activa === ruta) mostrarConflicto(doc, datos);
+      renderPestanas();
+      nota("la revisión remota cambió; decide de nuevo con el conflicto actualizado");
+    } else {
+      nota("no se pudo resolver el conflicto de " + relativa(ruta) + ": " +
+        ((resultado && (resultado.motivo || resultado.error)) || "error"));
+    }
+  } finally {
+    resolviendoConflictoStore.delete(ruta);
+  }
+}
+
+async function guardarManifiestoDesdeAjustes(ruta, texto, doc) {
+  if (!docDelStore(ruta) || !DOCS) return null;
+  const revision = nuevaRevision();
+  const guardadoStore = await guardarEnDocumentStore(doc, ruta, texto);
+  if (!guardadoStore.ok) {
+    return { manejado: true, ok: false, motivo: guardadoStore.motivo };
+  }
+  const textoFinal = guardadoStore.texto;
+  try { localStorage.setItem(claveRevision(ruta), revision); } catch (e) { /* sin revisión */ }
+  doc.revision = revision;
+  doc.base = textoFinal;
+  doc.texto = textoFinal;
+  doc.sucio = false;
+  doc.conflicto = null;
+  if (DOCUMENTOS.activa === ruta) {
+    if (EDITOR.texto() !== textoFinal) EDITOR.poner(textoFinal);
+    marcarSucio(false);
+  }
+  if (!doc.hist) doc.hist = Historial.crear(ruta, textoFinal);
+  try {
+    const id = Historial.agregar(doc.hist, textoFinal, {
+      seleccion: [...doc.seleccion || [0, 0]], scroll: [...doc.scroll || [0, 0]],
+    });
+    if (id) Historial.guardar(VENTANA, doc.hist).catch((e) =>
+      falloSilencioso("guardar el historial de " + ruta, e));
+  } catch (e) { falloSilencioso("agregar el historial de " + ruta, e); }
+  renderPestanas();
+  renderHistorial();
+  actualizarAccionesFichero();
+  guardarPersistencia();
+  publicar({ tipo: "guardado", ruta, revision, store: true });
+  return { manejado: true, ok: true };
 }
 // Aviso local (misma ventana) de que el proyecto cambió: lo consume la caché de recursos del
 // autocompletado y del linter de XML (`recursos-proyecto.js`). Va por el DOM porque
@@ -1247,6 +1684,7 @@ function insertarMarcasConflicto(doc) {
     EDITOR.poner(marcas);
     marcarSucio(true);
   }
+  reflejarEdicionEnStore(doc);
   ocultarConflicto();
   renderHistorial();
   nota("marcas de conflicto insertadas; edita y guarda");
@@ -1371,6 +1809,23 @@ async function recibirRemotoDirecto(msg) {
   // lo que otra ventana cambió también invalida la caché de recursos de esta
   avisarCambioDeProyecto(msg);
   if (msg.tipo === "guardado") {
+    const enStore = docDelStore(msg.ruta);
+    if (enStore) {
+      // Si el aviso viene de un guardado que pasó por el DocumentStore, el canal namespaced del
+      // adaptador ya aplica el remoto (y fusiona/entra en conflicto con el buffer local): aquí
+      // solo se refresca el árbol. Un guardado externo/legacy sobre una ruta del store (p. ej.
+      // ajustes viejos) recarga la base si el documento está limpio.
+      if (msg.store !== true && !enStore.sucio) {
+        try {
+          await DOCS.abrirBuffer({ ruta: msg.ruta });
+          programarSincronizacionStore();
+        } catch (e) { falloSilencioso("releer la ruta del store tras un guardado legacy", e); }
+      }
+      await hospedador.refrescar(PROYECTO)
+        .catch((e) => falloSilencioso("refrescar el espejo tras un guardado de otra ventana", e));
+      await refrescarArbol();
+      return;
+    }
     await cerrarCacheDocumento(msg.ruta);
     const doc = documentoDe(msg.ruta);
     if (doc) await recargarDocumentoRemoto(doc, msg.revision);
@@ -1518,6 +1973,7 @@ function renderPestanas() {
   if (activa && typeof activa.scrollIntoView === "function") {
     activa.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  actualizarEstadoAutoguardadoVisible();
 }
 
 function pintarMarcaSucio() {
@@ -1608,6 +2064,7 @@ function aplicarNodoHistorial(nodo) {
   }
   marcarSucio(true);
   doc.texto = texto;
+  reflejarEdicionEnStore(doc);
   renderHistorial();
   Historial.guardar(VENTANA, doc.hist)
     .catch((e) => falloSilencioso("guardar el historial de " + doc.ruta, e));
@@ -2039,6 +2496,21 @@ async function cerrarDocumento(ruta) {
 }
 
 async function remapearDocumentos(origen, destino) {
+  const storePendientes = [];
+  if (!CIERRE_DOCS && DOCS && DOCS.iniciada()) {
+    for (const ruta of DOCS.pestanas()) {
+      if (!(ruta === origen || ruta.startsWith(origen + "/"))) continue;
+      try {
+        const estado = DOCS.estado(ruta);
+        const auto = DOCS.estadoAutoguardado(ruta);
+        if (estado && (estado.sucio || (auto && auto.estado === "conflicto"))) {
+          storePendientes.push({
+            vieja: ruta, nueva: destino + ruta.slice(origen.length), texto: estado.texto,
+          });
+        }
+      } catch (e) { /* se conserva la ruta vieja si no se puede leer */ }
+    }
+  }
   await remapearCache(origen, destino);
   for (const doc of DOCUMENTOS.lista) {
     const viejo = doc.ruta;
@@ -2055,6 +2527,16 @@ async function remapearDocumentos(origen, destino) {
   Historial.renombrarBajo(VENTANA, origen, destino)
     .then(() => Promise.all(historiasAbiertas.map((hist) => Historial.guardar(VENTANA, hist))))
     .catch((e) => falloSilencioso("renombrar el historial bajo " + origen, e));
+  // Los borradores store-pendientes bajo la ruta renombrada se trasladan a la ruta nueva:
+  // se cierra la entrada vieja (ya preservada por el puente) y se abre la nueva con el texto
+  // local como cambios sobre el contenido remoto actual.
+  for (const pendiente of storePendientes) {
+    try {
+      await DOCS?.cerrarBuffer?.(pendiente.vieja, { forzar: true });
+      const abierto = await DOCS?.abrirBuffer?.({ ruta: pendiente.nueva });
+      if (abierto && DOCS?.iniciada?.()) await DOCS.cambiarTexto(pendiente.nueva, pendiente.texto);
+    } catch (e) { falloSilencioso("migrar el borrador del store de " + pendiente.vieja, e); }
+  }
   renderPestanas();
   renderHistorial();
   actualizarAccionesFichero();
@@ -2206,6 +2688,11 @@ function conectarMenu(fila, nodo) {
 }
 
 async function renombrarRuta(ruta) {
+  const pendientes = documentosStorePendientesBajo(ruta);
+  if (pendientes.length) {
+    nota("guarda o resuelve el conflicto de " + relativa(pendientes[0]) + " antes de renombrar");
+    return;
+  }
   const nombre = ruta.split("/").pop();
   const nuevo = prompt("Nuevo nombre de " + nombre, nombre);
   if (!nuevo || nuevo === nombre) return;
@@ -2227,6 +2714,11 @@ async function renombrarRuta(ruta) {
 }
 
 async function borrarRuta(ruta) {
+  const pendientes = documentosStorePendientesBajo(ruta);
+  if (pendientes.length) {
+    nota("guarda o resuelve el conflicto de " + relativa(pendientes[0]) + " antes de borrar");
+    return;
+  }
   if (!window.confirm("¿Borrar " + relativa(ruta) + "?")) return;
   const r = await conBloqueo(() => hospedador.limpiar(ruta));
   if (r.tipo === "error") { nota("no se pudo borrar: " + r.error); return; }
@@ -2296,6 +2788,11 @@ async function pedirCarpetaDestino() {
 
 async function moverRuta(origen, carpeta) {
   if (!origen || !carpeta) return;
+  const pendientes = documentosStorePendientesBajo(origen);
+  if (pendientes.length) {
+    nota("guarda o resuelve el conflicto de " + relativa(pendientes[0]) + " antes de mover");
+    return;
+  }
   carpeta = normalizarRuta(carpeta);
   // el arrastre no puede sacar nada del árbol que se ve
   if (!origen.startsWith(PROYECTO + "/")) return;
@@ -2679,41 +3176,60 @@ async function guardar() {
   // abierto ninguna otra ventana puede escribir este proyecto; cancelar solo suelta el bloqueo.
   // Lo mismo vale para el «Ya existe» del buffer que todavía no tiene pestaña.
   let sobrescribir = true;
-  try {
-    await conBloqueo(async () => {
-      if (nuevo) {
-        const previo = await hospedador.leer(ruta);
-        if (previo && previo.bytes &&
-            !window.confirm("Ya existe " + relativa(ruta) + ". ¿Reemplazarlo?")) {
+  let textoFinal = guardado;
+  if (!nuevo && docDelStore(ruta)) {
+    // Rama DocumentStore (c3-b1): el guardado pasa por la fachada/adaptador, que relee bajo
+    // candado, verifica bytes y detecta conflicto sin pisar el remoto. La caché queda abierta.
+    try {
+      const guardadoStore = await guardarEnDocumentStore(doc, ruta, guardado);
+      if (!guardadoStore.ok) {
+        nota("no se pudo guardar " + ruta + ": " + guardadoStore.motivo);
+        return false;
+      }
+      textoFinal = guardadoStore.texto;
+      guardadoStore.texto = textoFinal;
+      try { localStorage.setItem(claveRevision(ruta), revision); } catch (e) { /* sin revisión */ }
+    } catch (e) {
+      nota("no se pudo guardar " + ruta + ": " + (e && e.message ? e.message : e));
+      return false;
+    }
+  } else {
+    try {
+      await conBloqueo(async () => {
+        if (nuevo) {
+          const previo = await hospedador.leer(ruta);
+          if (previo && previo.bytes &&
+              !window.confirm("Ya existe " + relativa(ruta) + ". ¿Reemplazarlo?")) {
+            sobrescribir = false;
+            return;
+          }
+        }
+        const revisionGuardada = revisionActual(ruta);
+        if (guardandoParaCompilar > 0) {
+          // Guardado automático previo a compilar/exportar: si la revisión remota cambió bajo el
+          // candado, se falla cerrado sin diálogo de sobrescritura y se expone el conflicto.
+          const esperada = anterior === undefined ? null : anterior;
+          if (revisionGuardada !== null && revisionGuardada !== undefined &&
+              esperada !== revisionGuardada) {
+            await marcarConflictoDesdeRemoto(doc, revisionGuardada, guardado);
+            throw new Error("la revisión remota cambió antes de escribir; conserva tu borrador " +
+              "y resuelve el conflicto");
+          }
+        } else if (anterior && revisionGuardada && anterior !== revisionGuardada &&
+            !window.confirm("Otra ventana guardó " + relativa(ruta) + ". ¿Sobrescribir?")) {
           sobrescribir = false;
           return;
         }
-      }
-      const revisionGuardada = revisionActual(ruta);
-      if (guardandoParaCompilar > 0) {
-        // Guardado automático previo a compilar/exportar: si la revisión remota cambió bajo el
-        // candado, se falla cerrado sin diálogo de sobrescritura y se expone el conflicto.
-        const esperada = anterior === undefined ? null : anterior;
-        if (revisionGuardada !== null && revisionGuardada !== undefined &&
-            esperada !== revisionGuardada) {
-          await marcarConflictoDesdeRemoto(doc, revisionGuardada, guardado);
-          throw new Error("la revisión remota cambió antes de escribir; conserva tu borrador " +
-            "y resuelve el conflicto");
-        }
-      } else if (anterior && revisionGuardada && anterior !== revisionGuardada &&
-          !window.confirm("Otra ventana guardó " + relativa(ruta) + ". ¿Sobrescribir?")) {
-        sobrescribir = false;
-        return;
-      }
-      const escrito = await hospedador.escribir(ruta, new TextEncoder().encode(guardado));
-      if (escrito && escrito.tipo === "error") throw new Error(escrito.error);
-      try { localStorage.setItem(claveRevision(ruta), revision); } catch (e) { /* sin revisión */ }
-    });
-  } catch (e) {
-    nota("no se pudo guardar " + ruta + ": " + (e && e.message ? e.message : e));
-    return false;
+        const escrito = await hospedador.escribir(ruta, new TextEncoder().encode(guardado));
+        if (escrito && escrito.tipo === "error") throw new Error(escrito.error);
+        try { localStorage.setItem(claveRevision(ruta), revision); } catch (e) { /* sin revisión */ }
+      });
+    } catch (e) {
+      nota("no se pudo guardar " + ruta + ": " + (e && e.message ? e.message : e));
+      return false;
+    }
+    if (!sobrescribir) return false;
   }
-  if (!sobrescribir) return false;
   // el buffer sin pestaña se registra solo cuando el guardado procede: cancelar el «Ya existe»
   // no deja una pestaña a medio abrir de un fichero que no se escribió
   if (nuevo) {
@@ -2725,25 +3241,34 @@ async function guardar() {
     volcarHistorial();
   }
   doc.revision = revision;
-  doc.base = guardado;
-  await cerrarCacheDocumento(ruta);
+  doc.base = textoFinal;
+  if (!docDelStore(ruta)) await cerrarCacheDocumento(ruta);
   // si se siguió escribiendo o se cambió de pestaña mientras el worker guardaba, el documento
   // solo queda limpio si el texto en memoria sigue siendo el que se escribió
   const actual = documentoDe(ruta);
   if (actual) {
     const texto = DOCUMENTOS.activa === ruta ? EDITOR.texto() : actual.texto;
     if (texto === guardado) {
+      if (textoFinal !== guardado && DOCUMENTOS.activa === ruta) EDITOR.poner(textoFinal);
       actual.sucio = false;
       if (DOCUMENTOS.activa === ruta) actual.texto = null;
+    } else if (DOCUMENTOS.activa === ruta && texto === textoFinal) {
+      actual.sucio = false;
+      actual.texto = null;
     }
-    if (DOCUMENTOS.activa === ruta) marcarSucio(!!actual.sucio);
+    if (DOCUMENTOS.activa === ruta) {
+      marcarSucio(!!actual.sucio);
+      actualizarEstadoAutoguardadoVisible();
+    }
   }
   renderPestanas();
   renderHistorial();
   actualizarAccionesFichero();
   Historial.guardar(VENTANA, doc.hist)
     .catch((e) => falloSilencioso("guardar el historial de " + doc.ruta, e));
-  publicar({ tipo: "guardado", ruta, revision });
+  const avisoGuardado = { tipo: "guardado", ruta, revision };
+  if (docDelStore(ruta)) avisoGuardado.store = true;
+  publicar(avisoGuardado);
   nota("guardado en " + ruta);
   await refrescarArbol();
   guardarPersistencia();
@@ -2758,8 +3283,13 @@ async function guardar() {
 async function guardarParaCompilar() {
   guardandoParaCompilar += 1;
   try {
-    return await guardarDocumentosParaCompilar({
-      documentos: DOCUMENTOS.lista,
+    const store = await prepararDocumentosStoreParaCompilar();
+    if (store.fallo) {
+      await marcarFalloPreparacionStoreEnUI(store.fallo);
+      return -1;
+    }
+    const legado = await guardarDocumentosParaCompilar({
+      documentos: DOCUMENTOS.lista.filter((doc) => !docDelStore(doc.ruta)),
       esActivo: (ruta) => DOCUMENTOS.activa === ruta,
       estadoSucio: estadoPestana.sucio,
       hayDocumentoActivo: () => !!documentoActivo(),
@@ -2783,6 +3313,8 @@ async function guardarParaCompilar() {
         actualizarAccionesFichero();
       },
     });
+    if (legado < 0) return -1;
+    return store.guardados + legado;
   } finally {
     guardandoParaCompilar = Math.max(0, guardandoParaCompilar - 1);
   }
@@ -4947,6 +5479,52 @@ function firmaDeHotswap() {
 // El intérprete acepta solo el cuerpo seleccionado y no instala el nuevo APK.
 // La recarga automática convencional tiene su propia ruta de recursos.
 let artefactoVivo = null;
+let vistaBuildPendiente = null;
+let turnoVistaBuild = false;
+let ejecutandoVistaBuild = false;
+
+function superficieEmuladorDisponible() {
+  if (typeof document === "undefined" || document.hidden) return false;
+  const vista = document.body?.dataset?.vista;
+  if (vista === "vista") return Boolean(document.getElementById("vista")?.getClientRects?.().length);
+  if (vista !== "pestana") return false;
+  const estado = PREVIA_PANEL.estado();
+  const panel = document.getElementById("previa-render");
+  return Boolean(estado.visible && estado.modo === "render" && !panel?.hidden && panel?.getClientRects?.().length);
+}
+
+function programarVistaBuildPendiente() {
+  if (turnoVistaBuild || ejecutandoVistaBuild || !vistaBuildPendiente) return;
+  turnoVistaBuild = true;
+  const despues = typeof requestAnimationFrame === "function" ? requestAnimationFrame : queueMicrotask;
+  despues(async () => {
+    turnoVistaBuild = false;
+    const pendiente = vistaBuildPendiente;
+    if (!pendiente || !superficieEmuladorDisponible()) return;
+    if (generacionProyectoExacto() !== pendiente.generacion) {
+      vistaBuildPendiente = null;
+      return;
+    }
+    vistaBuildPendiente = null;
+    ejecutandoVistaBuild = true;
+    try {
+      await conArtefactoVerificado(pendiente.sha, async () => {
+        // Otra compilación, apertura o navegación pudo ganar mientras esperábamos el candado.
+        if (vistaBuildPendiente || generacionProyectoExacto() !== pendiente.generacion) return;
+        if (!superficieEmuladorDisponible()) {
+          vistaBuildPendiente = pendiente;
+          return;
+        }
+        await previsualizarLoCompilado();
+      }, "la vista previa", { refrescar: true });
+    } catch (error) {
+      falloSilencioso("abrir la vista previa del build", error);
+    } finally {
+      ejecutandoVistaBuild = false;
+      if (superficieEmuladorDisponible()) programarVistaBuildPendiente();
+    }
+  });
+}
 let metodoExactoOcupado = false, autorizaMetodoExacto = false;
 const CLAVE_GENERACION_PROYECTO = "apkc-studio:generacion-proyecto-v1";
 function generacionProyectoExacto() {
@@ -4955,6 +5533,7 @@ function generacionProyectoExacto() {
 }
 function revocarArtefactoProyecto() {
   artefactoVivo = null;
+  vistaBuildPendiente = null;
   try { localStorage.setItem(CLAVE_GENERACION_PROYECTO, crypto.randomUUID()); }
   catch { /* sin almacenamiento local no se arma el modo exacto */ }
 }
@@ -5117,11 +5696,18 @@ async function intercambiarTrasCompilar() {
 // Ejecuta preview/swap solo si `build/app.apk` sigue siendo exactamente el artefacto que se
 // verificó y selló, con el candado del consumidor tomado. Si otro build lo reemplazó, omite
 // únicamente esta acción y nunca procesa el APK ajeno.
-async function conArtefactoVerificado(shaEsperado, accion, etiqueta) {
+async function conArtefactoVerificado(shaEsperado, accion, etiqueta, { refrescar = false } = {}) {
   return ejecutarAccionSobreArtefacto({
     shaEsperado,
     conBloqueo,
-    leerActual: () => hospedador.bytes(PROYECTO + "/build/app.apk"),
+    leerActual: async () => {
+      const ruta = PROYECTO + "/build/app.apk";
+      if (refrescar) {
+        const respuesta = await hospedador.refrescar(ruta);
+        if (!respuesta || respuesta.tipo !== "refrescado") return null;
+      }
+      return hospedador.bytes(ruta);
+    },
     huella: huellaBytes,
     accion,
     alOmitir: (causa) => nota(causa === "ausente"
@@ -5299,10 +5885,17 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
                 }
                 // El preview/swap corre fuera del candado de compilación, con su propia
                 // comprobación de huella bajo candado: usa A o se omite; nunca procesa B.
+                const generacionPrevia = generacionProyectoExacto();
                 accionTrasPublicar = () => {
                   const casillaHotswap = document.getElementById("hotswap-compilar");
                   if (casillaHotswap && casillaHotswap.checked) return intercambiarTrasCompilar();
-                  return previsualizarLoCompilado();
+                  // Mantener la edición de layout ligera: el APK ya está firmado, verificado
+                  // y disponible. Construir su modelo solo al mostrar el emulador.
+                  if (generacionPrevia && generacionProyectoExacto() === generacionPrevia) {
+                    vistaBuildPendiente = { sha: shaArtefacto, generacion: generacionPrevia };
+                    programarVistaBuildPendiente();
+                  }
+                  return null;
                 };
               }
             }
@@ -5429,6 +6022,7 @@ const { leerAjustes, guardarAjustes } = crearAjustes({
   hospedador, rutaManifiesto: PROYECTO + "/AndroidManifest.xml", conBloqueo,
   claveRevision, revisionActual, nuevaRevision, documentoDe, DOCUMENTOS, EDITOR, renderPestanas,
   refrescarArbol, publicar, nota, ajustesDelManifiesto, conAjustes,
+  guardarEnStore: guardarManifiestoDesdeAjustes,
 });
 
 // --- arranque ----------------------------------------------------------------------------
@@ -5868,6 +6462,9 @@ if (typeof document !== "undefined") {
     // pestañas, explorador, subida y persistencia, que es lo que la página necesita para editar.
     try {
       PREVIA_PANEL.iniciar();
+      for (const evento of ["apkc:vista", "apkc:superficie-emulador", "visibilitychange"]) {
+        document.addEventListener(evento, programarVistaBuildPendiente);
+      }
     } catch (err) {
       mostrarFallo(err);
     }
@@ -6059,13 +6656,22 @@ if (typeof document !== "undefined") {
     });
     en("cerrar-panel", cerrarPanel);
     en("abrir-historial", () => mostrarPanel("historial"));
-    en("conflicto-mio", () => mantenerVersionPropia(CONFLICTO.doc));
-    en("conflicto-remoto", () => {
+    const resolverConflictoUI = (modo) => {
       const doc = CONFLICTO.doc;
       const datos = doc && doc.conflicto ? doc.conflicto : CONFLICTO.datos;
-      if (doc && datos) aplicarVersionRemota(doc, datos);
-    });
-    en("conflicto-marcas", () => insertarMarcasConflicto(CONFLICTO.doc));
+      if (!doc || !datos) return;
+      if (datos.store) {
+        resolverConflictoStoreUI(doc, datos, modo).catch((e) =>
+          falloSilencioso("resolver el conflicto de " + doc.ruta, e));
+        return;
+      }
+      if (modo === "mio") mantenerVersionPropia(doc);
+      else if (modo === "remoto") aplicarVersionRemota(doc, datos);
+      else insertarMarcasConflicto(doc);
+    };
+    en("conflicto-mio", () => resolverConflictoUI("mio"));
+    en("conflicto-remoto", () => resolverConflictoUI("remoto"));
+    en("conflicto-marcas", () => resolverConflictoUI("marcas"));
     en("historial-deshacer", deshacer);
     en("historial-rehacer", rehacer);
     en("historial-limpiar", limpiarHistorial);

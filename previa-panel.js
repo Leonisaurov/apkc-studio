@@ -1604,6 +1604,7 @@ export function crearPreviaPanel({
     sincronizarPanelConFlotante();
     // la capa del registro vuelve con el panel: si estaba oculta, su caja era cero y se coloca ahora
     if (visible && modo === "render") aplicarModoFlotante("panel", false);
+    if (typeof document !== "undefined") document.dispatchEvent(new Event("apkc:superficie-emulador"));
     if (!visible && !vistaActiva()) return;
     if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }
@@ -1633,6 +1634,7 @@ export function crearPreviaPanel({
     // coloca ahora que el emulador se ve; si ya tenía posición, solo se reacota a la ventana
     if (modo === "render") aplicarModoFlotante("panel", false);
     if (persistir) guardarClave(CLAVE_MODO, modo);
+    if (typeof document !== "undefined") document.dispatchEvent(new Event("apkc:superficie-emulador"));
     if (!visible && !vistaActiva()) return;
     if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }

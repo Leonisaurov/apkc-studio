@@ -19,6 +19,7 @@ const magicoWasm = (b) => b && b.length > 7 && b[0] === 0 && b[1] === 0x61 && b[
 let sistema = null;            // { fs, montar, extraer, lista, ... } — se asigna AL FINAL del init
 let arranque = null;           // la promesa del init en curso: ver iniciar()
 let bytesModule = null;        // los bytes del wasm, una sola bajada; la instancia no se reutiliza
+const instanciarWasm = crearInstanciadorWasm();
 let recuperadoPorTrozos = false; // avisa a la página si la copia cacheada estaba incompleta
 let errorWasmExec = null;      // el motivo por el que no se pudo cargar wasm_exec.js
 // El contrato del núcleo WISP es el mismo que congeló la página (wisp.js): el worker solo anuncia
@@ -268,7 +269,7 @@ async function usarSesion(id, argv) {
       limpiarTimeouts(go);
     };
     // `bytesModule` ya está cargado: `ejecutar` lo baja antes de llamar aquí.
-    const { instance } = await WebAssembly.instantiate(bytesModule.slice(0), go.importObject);
+    const instance = await instanciarWasm(bytesModule, go.importObject);
     instanciasWasm += 1;
     instanciasSesion += 1;
     globalThis.apkcSesion = {
@@ -558,8 +559,8 @@ async function ejecutar(argv, env, idSesion, catalogo) {
   // entrega el paso nuevo. Los bytes ya están cargados aquí arriba.
   if (idSesion) return usarSesion(idSesion, argv);
 
-  // Sin sesión, la instancia se crea CADA VEZ: un binario de Go en wasm no puede volver a correrse
-  // sobre la misma instancia después de salir, así que lo que se guarda son los bytes.
+  // Sin sesión se crea una instancia Go nueva en cada comando, pero se conserva su módulo
+  // compilado: repetir build/verify en Chromium no debería volver a compilar los 27 MB de Wasm.
   const go = new Go();
   go.argv = ["apkc", ...argv];
   go.env = { HOME: "/home/usuario", ANDROID_HOME: "/android", JAVA_HOME: "/jvm", ...(env || {}) };
@@ -576,7 +577,7 @@ async function ejecutar(argv, env, idSesion, catalogo) {
     }
     go._resolveExitPromise();
   };
-  const { instance } = await WebAssembly.instantiate(bytesModule.slice(0), go.importObject);
+  const instance = await instanciarWasm(bytesModule, go.importObject);
   instanciasWasm += 1;
   // El binario del fork registra apkcWisp en globalThis de este worker. La página no puede verlo:
   // se lo anuncia por mensaje para que instale el puente, y se lo retira cuando el wasm termina.
@@ -897,3 +898,22 @@ self.onmessage = async (evento) => {
 };
 
 postMessage({ tipo: "listo" });
+
+// La instancia no se reutiliza: solo se comparte código compilado. La verificación y
+// recuperación de los bytes queda a cargo del cargador (bytesModule); este cache se
+// invalida al recibir otro ArrayBuffer, o si compilar el actual falla.
+export function crearInstanciadorWasm(wasm = WebAssembly) {
+  let entrada = null;
+  return async (bytes, importObject) => {
+    if (!entrada || entrada.bytes !== bytes) {
+      const actual = { bytes, modulo: null };
+      actual.modulo = Promise.resolve().then(() => wasm.compile(bytes)).catch((error) => {
+        if (entrada === actual) entrada = null;
+        throw error;
+      });
+      entrada = actual;
+    }
+    const modulo = await entrada.modulo;
+    return wasm.instantiate(modulo, importObject);
+  };
+}

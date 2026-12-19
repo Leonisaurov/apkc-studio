@@ -301,7 +301,7 @@ test("revalidación con la misma revisión permite guardar normalmente", async (
 test("pestana delega el guardado y el módulo está en shell, npm y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /import \{ guardarDocumentosParaCompilar \} from "\.\/guardado-compilacion\.mjs"/);
-  assert.match(pestana, /return await guardarDocumentosParaCompilar\(\{/);
+  assert.match(pestana, /guardarDocumentosParaCompilar\(\{/);
   assert.match(pestana, /esActivo: \(ruta\) => DOCUMENTOS\.activa === ruta,/);
   assert.match(pestana, /guardarActivo: guardar,/);
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
