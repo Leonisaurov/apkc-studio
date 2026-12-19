@@ -125,6 +125,58 @@ const { chromium } = require("playwright");
         linea.includes("versionName='" + version + "'")),"El APK debe contener el valor escrito en el editor");
       console.log("PASS: compilar desde la interfaz guarda el manifiesto y aapt2 verifica el cambio dentro del APK");
     }
+    if (process.env.STUDIO_CONFLICT_GATE === "1") {
+      const ruta = "/proyecto/AndroidManifest.xml";
+      const abrir = (p, ruta) => p.evaluate(async r =>
+        (await import("./pestana.js")).abrir(r), ruta);
+      await nueva.evaluate(() => { location.hash="#pestana"; });
+      // Esperar a que se restaure la pestaña antes de abrir y editar.
+      await nueva.waitForFunction(() => estadoPestana.ruta?.endsWith("/AndroidManifest.xml") &&
+        !document.querySelector("#codigo").readOnly);
+      await abrir(nueva,ruta);
+      const originalA = await codigo.inputValue();
+      assert.equal(await nueva.locator("#codigo").inputValue(),originalA);
+      const local = originalA.replace(/<manifest\b/,'<manifest android:sharedUserLabel="@string/local_a"');
+      const remoto = originalA.replace(/<manifest\b/,'<manifest android:sharedUserLabel="@string/remoto_b"');
+      assert.notEqual(local,remoto);
+      await codigo.fill(local);
+      await nueva.locator("#codigo").fill(remoto);
+      await nueva.locator("#guardar-fichero").click();
+      await page.locator("#conflicto-aviso").waitFor({state:"visible"});
+      assert.equal(await codigo.inputValue(),local,"El conflicto debe conservar el borrador");
+      await abrir(page,"/proyecto/res/layout/main.xml");
+      await page.waitForFunction(() => estadoPestana.ruta === "/proyecto/res/layout/main.xml");
+      const antes = descargas;
+      // Invocar exactamente la acción de Archivo y esperar su promesa, sin sleeps ni relojes falsos.
+      const confirmaciones = [];
+      const confirma = d=>{ confirmaciones.push(d.message()); return d.accept(); };
+      page.on("dialog",confirma);
+      try {
+        await page.evaluate(async () => {
+          window.__exportacionesConflicto=0;
+          const click=HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click=function(){
+            if (this.download && this.href.startsWith("blob:")) window.__exportacionesConflicto++;
+            return click.call(this);
+          };
+          try { await (await import("./pestana.js")).exportarProyecto(); }
+          finally { HTMLAnchorElement.prototype.click=click; }
+        });
+      } finally { page.off("dialog",confirma); }
+      const resultado = await nueva.evaluate(async r => {
+        const {hospedador}=await import("./pestana.js");
+        await hospedador.refrescar(r);
+        return hospedador.texto(r);
+      },ruta);
+      const intentos = await page.evaluate(()=>window.__exportacionesConflicto);
+      assert.ok(intentos===0 && resultado===remoto,
+        JSON.stringify({intentos, descargas:descargas-antes, remotoIntacto:resultado===remoto,
+          remotoReemplazadoConLocal:resultado===local, confirmaciones}));
+      await abrir(page,ruta);
+      assert.equal(await codigo.inputValue(),local,"Bloquear exportación conserva el borrador local");
+      await page.locator("#conflicto-aviso").waitFor({state:"visible"});
+      console.log("PASS: exportar bloquea el conflicto en pestaña inactiva sin escribir ni descargar");
+    }
     assert.deepEqual(errores,[]);
     console.log("PASS: cancelar no escribe ni descarga; aceptar exporta los bytes guardados y segunda pestaña los recupera");
   } finally {
