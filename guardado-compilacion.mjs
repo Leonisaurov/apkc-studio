@@ -6,8 +6,21 @@ export async function guardarDocumentosParaCompilar(adaptador) {
     documentos, esActivo, estadoSucio, hayDocumentoActivo,
     guardarActivo, rutaDeManifiesto, pareceManifiesto, avisarManifiestoInvalido,
     nuevaRevision, conBloqueo, escribir, guardarRevision, publicar, nota, relativa,
+    revisionActual, marcarConflictoRevision,
     despuesDeGuardar = () => {},
   } = adaptador || {};
+  // Un conflicto sin resolver bloquea todo el guardado previo (compilar/exportar): no se
+  // escribe ninguna versión ni se sustituye el remoto por el borrador local. La UI debe usar
+  // una acción explícita (mantener mía, usar remota, insertar marcas) y reintentar.
+  const enConflicto = (documentos || []).filter((doc) =>
+    doc && doc.conflicto && !doc.soloLectura);
+  if (enConflicto.length) {
+    const doc = enConflicto[0];
+    nota("no se guardó " + relativa(doc.ruta) +
+      " antes de compilar o exportar: hay un conflicto sin resolver; elige una versión o " +
+      "descarta el conflicto antes de continuar");
+    return -1;
+  }
   const sucios = (documentos || []).filter((doc) => doc.sucio && !doc.soloLectura);
   if (!sucios.length) {
     // buffer sin pestaña: la compatibilidad con `estadoPestana.ruta` puesto a mano
@@ -38,6 +51,21 @@ export async function guardarDocumentosParaCompilar(adaptador) {
     const revision = nuevaRevision();
     try {
       await conBloqueo(async () => {
+        // Revalidación bajo el candado: si otra ventana cambió la revisión entre la lectura
+        // del documento y este guardado, no se pisa; se expone el conflicto y se falla cerrado.
+        if (typeof revisionActual === "function") {
+          const revisionGuardada = revisionActual(doc.ruta);
+          const esperada = doc.revision === undefined ? null : doc.revision;
+          if (revisionGuardada !== null && revisionGuardada !== undefined &&
+              esperada !== revisionGuardada) {
+            if (typeof marcarConflictoRevision === "function") {
+              try { await marcarConflictoRevision(doc, revisionGuardada); }
+              catch (e) { /* se mantiene el fallo cerrado */ }
+            }
+            throw new Error("la revisión remota cambió antes de escribir; conserva tu " +
+              "borrador y resuelve el conflicto");
+          }
+        }
         const escrito = await escribir(doc.ruta, new TextEncoder().encode(texto));
         if (escrito && escrito.tipo === "error") throw new Error(escrito.error);
         try { guardarRevision(doc.ruta, revision); } catch (e) { /* sin revisión */ }
