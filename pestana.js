@@ -4947,6 +4947,70 @@ function firmaDeHotswap() {
 // El intérprete acepta solo el cuerpo seleccionado y no instala el nuevo APK.
 // La recarga automática convencional tiene su propia ruta de recursos.
 let artefactoVivo = null;
+let vistaBuildPendiente = null;
+let turnoVistaBuild = false;
+let ejecutandoVistaBuild = false;
+
+function superficieEmuladorDisponible() {
+  if (typeof document === "undefined" || document.hidden) return false;
+  const telefono = document.documentElement?.dataset?.telSuperficie;
+  if (telefono === "panel") return Boolean(document.getElementById("previa-render")?.getClientRects?.().length);
+  const vista = telefono === "vista" ? "vista" : document.body?.dataset?.vista;
+  if (vista === "vista") return Boolean(document.getElementById("vista")?.getClientRects?.().length);
+  if (vista !== "pestana") return false;
+  const estado = PREVIA_PANEL.estado();
+  const panel = document.getElementById("previa-render");
+  return Boolean(estado.visible && estado.modo === "render" && !panel?.hidden && panel?.getClientRects?.().length);
+}
+
+function puedeAbrirVistaBuild({ generacion, intencion }) {
+  return generacionProyectoExacto() === generacion &&
+    PREVIA_PANEL.intencionEmulador() === intencion && PREVIA_PANEL.aceptaVistaAutomatica();
+}
+
+function programarVistaBuildPendiente() {
+  if (turnoVistaBuild || ejecutandoVistaBuild || !vistaBuildPendiente) return;
+  turnoVistaBuild = true;
+  const despues = typeof requestAnimationFrame === "function" ? requestAnimationFrame : queueMicrotask;
+  despues(async () => {
+    turnoVistaBuild = false;
+    const pendiente = vistaBuildPendiente;
+    if (!pendiente) return;
+    if (!puedeAbrirVistaBuild(pendiente)) {
+      vistaBuildPendiente = null;
+      return;
+    }
+    if (!superficieEmuladorDisponible()) return;
+    vistaBuildPendiente = null;
+    ejecutandoVistaBuild = true;
+    try {
+      await conArtefactoVerificado(pendiente.sha, async () => {
+        // Otra compilación, apertura o navegación pudo ganar mientras esperábamos el candado.
+        const vigente = () => !vistaBuildPendiente && puedeAbrirVistaBuild(pendiente);
+        if (!vigente()) return;
+        if (!superficieEmuladorDisponible()) {
+          vistaBuildPendiente = pendiente;
+          return;
+        }
+        let esperaVisibilidad = false;
+        const encolar = () => {
+          if (!vigente()) return false;
+          esperaVisibilidad = !superficieEmuladorDisponible();
+          return !esperaVisibilidad;
+        };
+        await previsualizarLoCompilado({
+          vigente, encolar, avisar: PREVIA_PANEL.avisarVistaAutomatica,
+        });
+        if (esperaVisibilidad && vigente()) vistaBuildPendiente = pendiente;
+      }, "la vista previa", { refrescar: true });
+    } catch (error) {
+      falloSilencioso("abrir la vista previa del build", error);
+    } finally {
+      ejecutandoVistaBuild = false;
+      if (superficieEmuladorDisponible()) programarVistaBuildPendiente();
+    }
+  });
+}
 let metodoExactoOcupado = false, autorizaMetodoExacto = false;
 const CLAVE_GENERACION_PROYECTO = "apkc-studio:generacion-proyecto-v1";
 function generacionProyectoExacto() {
@@ -4955,6 +5019,7 @@ function generacionProyectoExacto() {
 }
 function revocarArtefactoProyecto() {
   artefactoVivo = null;
+  vistaBuildPendiente = null;
   try { localStorage.setItem(CLAVE_GENERACION_PROYECTO, crypto.randomUUID()); }
   catch { /* sin almacenamiento local no se arma el modo exacto */ }
 }
@@ -5117,11 +5182,18 @@ async function intercambiarTrasCompilar() {
 // Ejecuta preview/swap solo si `build/app.apk` sigue siendo exactamente el artefacto que se
 // verificó y selló, con el candado del consumidor tomado. Si otro build lo reemplazó, omite
 // únicamente esta acción y nunca procesa el APK ajeno.
-async function conArtefactoVerificado(shaEsperado, accion, etiqueta) {
+async function conArtefactoVerificado(shaEsperado, accion, etiqueta, { refrescar = false } = {}) {
   return ejecutarAccionSobreArtefacto({
     shaEsperado,
     conBloqueo,
-    leerActual: () => hospedador.bytes(PROYECTO + "/build/app.apk"),
+    leerActual: async () => {
+      const ruta = PROYECTO + "/build/app.apk";
+      if (refrescar) {
+        const respuesta = await hospedador.refrescar(ruta);
+        if (!respuesta || respuesta.tipo !== "refrescado") return null;
+      }
+      return hospedador.bytes(ruta);
+    },
     huella: huellaBytes,
     accion,
     alOmitir: (causa) => nota(causa === "ausente"
@@ -5141,6 +5213,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
   // La rama `debug` no toca el campo, igual que antes.
   let ejecucion = null;
   let capturaBuild = null;
+  const intencion = opciones.intencionEmulador ?? PREVIA_PANEL.intencionEmulador();
   try {
     const v4 = document.getElementById("v4-compilar").checked;
     const { api, codename } = p;
@@ -5299,10 +5372,17 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
                 }
                 // El preview/swap corre fuera del candado de compilación, con su propia
                 // comprobación de huella bajo candado: usa A o se omite; nunca procesa B.
+                const generacionPrevia = generacionProyectoExacto();
                 accionTrasPublicar = () => {
+                  const pendiente = { sha: shaArtefacto, generacion: generacionPrevia, intencion };
                   const casillaHotswap = document.getElementById("hotswap-compilar");
                   if (casillaHotswap && casillaHotswap.checked) return intercambiarTrasCompilar();
-                  return previsualizarLoCompilado({ avisar: PREVIA_PANEL.avisarVistaAutomatica });
+                  if (!generacionPrevia || !puedeAbrirVistaBuild(pendiente)) return null;
+                  // Mantener la edición de layout ligera: el APK ya está firmado, verificado
+                  // y disponible. Construir su modelo solo al mostrar el emulador.
+                  vistaBuildPendiente = pendiente;
+                  programarVistaBuildPendiente();
+                  return null;
                 };
               }
             }
@@ -5334,9 +5414,12 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
 // línea de JSON con el modelo de su primera pantalla. Va por `hospedador.ejecutar` y no por
 // `correr()` a propósito: no es una orden de la persona, así que no pisa `#ultimo-codigo` ni la
 // consola, y si falla se queda en un mensaje del panel sin tocar el resultado del build.
-async function previsualizarLoCompilado({ avisar = mensajeVistaPrevia } = {}) {
+async function previsualizarLoCompilado({
+  vigente = () => true, encolar = vigente, avisar = mensajeVistaPrevia,
+} = {}) {
   try {
     const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
+    if (!encolar()) return null;
     if (!apk || !apk.length) {
       avisar("No hay build/app.apk que previsualizar: compila el proyecto primero.");
       return null;
@@ -5345,9 +5428,11 @@ async function previsualizarLoCompilado({ avisar = mensajeVistaPrevia } = {}) {
     const generacion = generacionProyectoExacto();
     const valido = generacion && navigator.locks?.request && crypto.subtle && crypto.randomUUID;
     const sha = valido ? await huellaBytes(apk) : null, token = valido ? crypto.randomUUID() : null;
+    if (!encolar()) return null;
     const r = sha && token
       ? await hospedador.previewBuildPropio(sha, token)
       : await hospedador.ejecutar(["preview", "build/app.apk"]);
+    if (!vigente()) return null;
     const modelo = modeloDeSalida(r && r.consola);
     if (!modelo) {
       const lineas = String((r && (r.error || r.consola)) || "").trim().split("\n").filter(Boolean);
@@ -5357,18 +5442,21 @@ async function previsualizarLoCompilado({ avisar = mensajeVistaPrevia } = {}) {
     }
     let huella = null;
     try { huella = await huellaCodigoYManifiesto(await leerZip(apk)); } catch (e) { /* la vista no depende de la huella */ }
+    if (!vigente()) return null;
     const pintado = PREVIA_PANEL.pintarBuildVerificado(modelo, sha);
     artefactoVivo = huella && pintado && generacionProyectoExacto() === generacion
       ? { sesion:PREVIA_PANEL.idSesion(), huella, sha, token, paquete:modelo.paquete, generacion } : null;
     PREVIA_PANEL.refrescarControlesAndroid();
     return pintado;
   } catch (e) {
+    if (!vigente()) return null;
     avisar("no se pudo leer la vista previa: " + (e && e.message ? e.message : e));
     return null;
   }
 }
 
 async function compilarDebug() {
+  const intencionEmulador = PREVIA_PANEL.intencionEmulador();
   // C1: jar o clave que faltan son «no compilé», no el código del build anterior
   const p = plataformaSdk;
   if (!(await asegurarJarDelProyecto(p))) {
@@ -5378,10 +5466,11 @@ async function compilarDebug() {
   const k = await asegurarDebugKeystore();
   if (!k) { noCompile("no hay clave de depuración"); return null; }
   nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
-  return compilarCon(k, "debug", { exigirSdkVerificado: true }, p);
+  return compilarCon(k, "debug", { exigirSdkVerificado: true, intencionEmulador }, p);
 }
 
 async function compilarDelTodo() {
+  const intencionEmulador = PREVIA_PANEL.intencionEmulador();
   const p = plataformaSdk;
   if (!(await asegurarJarDelProyecto(p))) {
     noCompile(sdkAnteriorNoVerificado.has(p.api) ? apiNoVerificada(p) : "falta el android.jar de API " + p.api);
@@ -5391,7 +5480,7 @@ async function compilarDelTodo() {
   if (detalle) detalle.open = true;
   const k = await prepararKeystore(KEYSTORES.compilar);
   if (!k) { noCompile("no hay keystore de release con el que firmar"); return null; }
-  return compilarCon(k, "release", { exigirSdkVerificado: true }, p);
+  return compilarCon(k, "release", { exigirSdkVerificado: true, intencionEmulador }, p);
 }
 
 // Verificar lo que se compiló aquí, con el lector de firmas del propio binario: la vuelta al apk se
@@ -5868,6 +5957,9 @@ if (typeof document !== "undefined") {
     // pestañas, explorador, subida y persistencia, que es lo que la página necesita para editar.
     try {
       PREVIA_PANEL.iniciar();
+      for (const evento of ["apkc:vista", "apkc:superficie-emulador", "visibilitychange", "fullscreenchange"]) {
+        document.addEventListener(evento, programarVistaBuildPendiente);
+      }
     } catch (err) {
       mostrarFallo(err);
     }
