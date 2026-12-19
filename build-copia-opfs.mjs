@@ -145,11 +145,16 @@ export async function compilarCopiaDebug(id, descriptorId) {
 
       const llaves=await carpeta(opfs,rutas.llavesPrivadas,true);
       const llavesTemporales=await carpeta(staging,rutas.llavesPrivadas,true);
-      const existente=await fichero(llaves,"/"+JKS).catch(e=>{
-        if(e.name==="NotFoundError")return null;
-        throw e;
-      });
+      const opcional=e=>{if(e.name==="NotFoundError")return null;throw e;};
+      const anterior=await fichero(llaves,"/"+JKS).catch(opcional);
+      const existente=anterior?.size ? anterior : null;
       if (existente) await escribir(llavesTemporales,JKS,existente);
+      else {
+        // Un primer createFile puede haber dejado cero bytes tras un cierre. No
+        // rota una firma si alguna vez se publicó un APK útil para esta copia.
+        const ultima=await fichero(opfs,contexto.ultimaApk).catch(opcional);
+        if (ultima?.size) throw new Error("Falta la clave debug de la última APK. No se cambió su firma.");
+      }
 
       work=workerCompilacion();
       await work.enviar({tipo:"raiz",raiz:staging});

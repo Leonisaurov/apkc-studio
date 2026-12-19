@@ -100,6 +100,9 @@ jobs:
           export CHROME="$(command -v google-chrome)"
           export AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
           export APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$AAPT2" || ! -x "$APKSIGNER" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
           test -x "$AAPT2" && test -x "$APKSIGNER"
           export GOOGLE_JAR_34="$RUNNER_TEMP/studio-google34.jar"
           curl --proto '=https' --fail --silent --show-error --retry 2 \

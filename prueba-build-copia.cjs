@@ -90,6 +90,8 @@ const {chromium}=require("playwright");
       } finally { registro.cerrar(); }
       for(const p of ["sdk/ultimo.apk","sdk/ultimo.json","sdk/debug.keystore","proyecto/build/app.apk"])
         await archivo(p,"CENTINELA "+p);
+      // Simula el archivo reservado pero vacío de una primera escritura interrumpida.
+      await archivo(copies[1].llave,new Uint8Array(0));
       globalThis.digest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await archivo(p))),v=>v.toString(16).padStart(2,"0")).join("");
       return {copies,legacy:await digest("proyecto/AndroidManifest.xml"),
         fuentes:await Promise.all(copies.map(x=>digest("proyectos/"+x.fuente+"/AndroidManifest.xml")))};
@@ -163,13 +165,18 @@ const {chromium}=require("playwright");
       if(cambio===original)throw Error("El fixture no cambió el nombre en el manifiesto.");
       await archivo(ruta,cambio);
     },dos);
-    const rehecho=await build(b,dos.id);
+    const [rehecho,otraPestana]=await Promise.all([build(a,dos.id),build(b,dos.id)]);
     assert.notEqual(rehecho.sha256,res[1].sha256);
     assert.notEqual(rehecho.solicitud,res[1].solicitud);
+    assert.equal(otraPestana.solicitud,rehecho.solicitud);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.llave))),[uno,dos]),
       despues.result.map(x=>x.key));
-    assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.apk))),[uno,dos]),
-      [res[0].sha256,rehecho.sha256]);
-    console.log("PASS: recompilar una copia conserva su clave y no toca el APK de la otra");
+    const apks=await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.apk))),[uno,dos]);
+    assert.equal(apks[0],res[0].sha256);
+    assert.ok([rehecho.sha256,otraPestana.sha256].includes(apks[1]));
+    await a.evaluate(async x=>archivo(x.llave,new Uint8Array(0)),dos);
+    await assert.rejects(build(b,dos.id),/Falta la clave debug/);
+    assert.equal(await a.evaluate(x=>digest(x.apk),dos),apks[1]);
+    console.log("PASS: dos pestañas recompilan la misma copia con una sola clave y no rotan la firma si falta esa clave");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

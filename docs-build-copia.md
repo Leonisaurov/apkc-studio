@@ -26,4 +26,6 @@ La prueba de Chromium registra dos copias a través del flujo normal; compila
 simultáneamente con un solo SDK canónico y verifica paquete, minSdk, targetSdk
 y firma de ambos APK con aapt2 y apksigner (en local, puede contrastar la firma
 con APKC nativo). También prueba fuente inválida, un JAR corrupto del mismo
-tamaño y recompilación conservando la clave.
+tamaño y recompilaciones simultáneas de la misma copia, y ausencia de clave antes y
+después de la primera compilación exitosa. La página del editor conserva su CSP
+actual; al conectar el botón habrá que probar el trabajador con la CSP real.
