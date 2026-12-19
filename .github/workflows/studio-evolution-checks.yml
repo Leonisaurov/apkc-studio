@@ -111,3 +111,28 @@ jobs:
           unzip -p "$RUNNER_TEMP/studio-google34.zip" "*/android.jar" > "$GOOGLE_JAR_34"
           echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $GOOGLE_JAR_34" | sha256sum -c -
           node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          # Rebuild the catalog-pinned partial AOSP JAR from the same sources
+          # as APKC Web. Keep both JARs in RUNNER_TEMP, never in Pages.
+          aosp="$RUNNER_TEMP/studio-aosp34"
+          mkdir -p "$aosp/in" "$aosp/out"
+          base=https://android.googlesource.com/platform
+          tag=android-14.0.0_r75
+          aosp_file() {
+            curl --proto '=https' --fail --silent --show-error --retry 2 "$base/$1/+/refs/tags/$tag/$2?format=TEXT" \
+              | base64 -d > "$aosp/in/$3"
+          }
+          aosp_file frameworks/base core/api/current.txt current.txt
+          aosp_file libcore api/current.txt libcore-current.txt
+          for f in public-final.xml attrs.xml attrs_manifest.xml; do
+            aosp_file frameworks/base "core/res/res/values/$f" "$f"
+          done
+          aosp_file frameworks/base NOTICE NOTICE-frameworks-base
+          aosp_file libcore NOTICE NOTICE-libcore
+          aosp_file frameworks/base core/res/NOTICE NOTICE-core-res
+          curl --proto '=https' --fail --silent --show-error --retry 2 \
+            https://www.apache.org/licenses/LICENSE-2.0.txt -o "$aosp/in/LICENSE"
+          go -C web/tools/androidjar run . -in "$aosp/in" -out "$aosp/out" -api 34 \
+            -tag "$tag" -notice "$aosp/in/NOTICE-frameworks-base" -license "$aosp/in/LICENSE"
+          export APKC_JAR_34="$aosp/out/android-stub-34.jar"
+          echo "930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204  $APKC_JAR_34" | sha256sum -c -
+          node studio/prueba-sdk-copia.cjs "$RUNNER_TEMP/apkc-studio"

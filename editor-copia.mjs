@@ -154,6 +154,22 @@ try {
 
   el("compilacion").hidden=false;
   const build=el("compilacion").querySelector("details");
+  const claveSdk=archivos.contexto.ajustesSdk;
+  let sdkEnEstaPestana;
+  let soloEnEstaPestana=false;
+  function leerPreferenciaSdk() {
+    if(soloEnEstaPestana)return sdkEnEstaPestana;
+    try { return localStorage.getItem(claveSdk); }
+    catch { return sdkEnEstaPestana??null; }
+  }
+  function guardarPreferenciaSdk(seleccion) {
+    sdkEnEstaPestana=seleccion;
+    try {
+      if(seleccion) localStorage.setItem(claveSdk,seleccion);
+      else localStorage.removeItem(claveSdk);
+      soloEnEstaPestana=false;return true;
+    } catch { soloEnEstaPestana=true;return false; }
+  }
   build.addEventListener("toggle",async()=>{
     if(compilando) return;
     const version=++versionSdk;
@@ -189,15 +205,20 @@ try {
     estadoBuild.textContent="Consultando SDK instalados…";
     try {
       const m=await cargarModuloBuild();
-      const fichas=await m.sdkInstaladosParaCopia(id);
+      const preferido=leerPreferenciaSdk();
+      const fichas=await m.sdkInstaladosParaCopia(id,{verificarId:preferido});
       if(version!==versionSdk)return;
-      const seleccionado=sdk.value;
       const opcionVacia=new Option("Elige un SDK instalado para API "+api,"");
       sdk.replaceChildren(opcionVacia,...fichas.map(f=>new Option(f.proveedor+" · API "+f.api+" · "+f.revision,f.id)));
-      if(fichas.some(x=>x.id===seleccionado))sdk.value=seleccionado;
-      else if(fichas.length===1)sdk.value=fichas[0].id;
+      const recuperado=preferido!==null && fichas.some(x=>x.id===preferido);
+      if(recuperado)sdk.value=preferido;
+      else if(preferido===null && fichas.length===1)sdk.value=fichas[0].id;
       estadoSdk="listo";
-      estadoBuild.textContent=fichas.length ? "Se compilan solo los cambios guardados." :
+      if(preferido!==null && !recuperado) {
+        estadoBuild.textContent=fichas.length
+          ? "El SDK guardado no está disponible. Elige otro SDK para este proyecto."
+          : "El SDK guardado no está disponible. Instala un SDK de API "+api+" en el gestor de APKC Studio.";
+      } else estadoBuild.textContent=fichas.length ? "Se compilan solo los cambios guardados." :
         "No hay un SDK instalado para API "+api+". Instálalo en el gestor de APKC Studio.";
     } catch(e) {
       if(version!==versionSdk)return;
@@ -207,6 +228,10 @@ try {
     estadoUI();
   });
   sdk.addEventListener("change",()=>{
+    if(estadoSdk!=="listo" || trabajando)return;
+    const guardado=guardarPreferenciaSdk(sdk.value || null);
+    estadoBuild.textContent=!guardado ? "La selección solo se conserva en esta pestaña." :
+      (sdk.value ? "SDK recordado para este proyecto." : "Se quitó la preferencia de SDK.");
     apkAnterior=!!apk;
     estadoUI();
   });

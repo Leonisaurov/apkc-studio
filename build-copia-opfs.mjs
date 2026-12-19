@@ -166,7 +166,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
 
 // Muestra solo SDK instalados para la API del proyecto; la compilación siempre
 // relee y verifica la huella, incluso si este inventario lo encontró.
-export async function sdkInstaladosParaCopia(id) {
+export async function sdkInstaladosParaCopia(id,{verificarId=null}={}) {
   const contexto=await leerContextoProyectoEditable(id);
   if (!contexto) return [];
   const opfs=await navigator.storage.getDirectory();
@@ -175,7 +175,11 @@ export async function sdkInstaladosParaCopia(id) {
   for (const ficha of compatibles) {
     try {
       const jar=await fichero(opfs,CATALOGO_SDK.rutaCanonica(ficha));
-      if (jar.size===ficha.bytes) instalados.push(ficha);
+      if (jar.size!==ficha.bytes)continue;
+      // Una preferencia restaurada no se habilita por tamaño solamente. Las
+      // demás opciones se verifican al compilar, como antes.
+      if (ficha.id===verificarId && await sha256(await jar.arrayBuffer())!==ficha.sha256)continue;
+      instalados.push(ficha);
     } catch(e) { if (e.name!=="NotFoundError") throw e; }
   }
   return instalados;
