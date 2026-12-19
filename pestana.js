@@ -308,7 +308,7 @@ const CONFLICTO = { doc: null, datos: null };
 // El buffer, el guardado y los conflictos siguen siendo de `DOCUMENTOS` en c2.
 let DOCS = null;
 let CIERRE_DOCS = null;
-let guardandoParaCompilar = false;
+let guardandoParaCompilar = 0;
 // Decodificador exacto para el texto editable: conserva el BOM inicial (U+FEFF) para que
 // guardar reescriba los mismos bytes; los decodificadores de presentación siguen igual.
 const DECODIFICADOR_TEXTO_EXACTO = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -793,6 +793,13 @@ async function exportarProyecto() {
   // El zip se lee del espejo de OPFS, así que exportar con pestañas sucias sacaba un proyecto
   // sin los cambios del editor. Se avisa y se guardan primero; si el guardado falla o se cancela,
   // no se exporta nada.
+  const docEnConflicto = DOCUMENTOS.lista.find((doc) =>
+    doc && doc.conflicto && !doc.soloLectura);
+  if (docEnConflicto) {
+    nota("no se exportó: hay un conflicto sin resolver en " + relativa(docEnConflicto.ruta) +
+      "; elige una versión o descarta el conflicto antes de continuar");
+    return;
+  }
   const haySucios = hayDocumentosSucios();
   if (haySucios) {
     const confirmar = typeof window === "undefined" || typeof window.confirm !== "function" ||
@@ -2683,7 +2690,7 @@ async function guardar() {
         }
       }
       const revisionGuardada = revisionActual(ruta);
-      if (guardandoParaCompilar) {
+      if (guardandoParaCompilar > 0) {
         // Guardado automático previo a compilar/exportar: si la revisión remota cambió bajo el
         // candado, se falla cerrado sin diálogo de sobrescritura y se expone el conflicto.
         const esperada = anterior === undefined ? null : anterior;
@@ -2749,7 +2756,7 @@ async function guardar() {
 // Antes de compilar se guardan todos los documentos sucios —lo que hace un IDE al construir— y si
 // uno no se puede guardar no se compila a medias: se devuelve -1 y el motivo ya está en la barra.
 async function guardarParaCompilar() {
-  guardandoParaCompilar = true;
+  guardandoParaCompilar += 1;
   try {
     return await guardarDocumentosParaCompilar({
       documentos: DOCUMENTOS.lista,
@@ -2777,7 +2784,7 @@ async function guardarParaCompilar() {
       },
     });
   } finally {
-    guardandoParaCompilar = false;
+    guardandoParaCompilar = Math.max(0, guardandoParaCompilar - 1);
   }
 }
 
