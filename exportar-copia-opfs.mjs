@@ -1,22 +1,9 @@
 // Exporta fuentes guardadas de una raíz registrada. No lee el DocumentStore,
 // el árbol legacy ni los otros almacenes, y no inicia el compilador.
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
-import { nombreDeZip, rutaSegura, zipDelArbol } from "./proyecto.js";
+import { nombreDeZip, zipDelArbol } from "./proyecto.js";
 
-const MAX_BYTES = 32 * 1024 * 1024;
-const MAX_NODOS = 10000;
-const MAX_RUTA_BYTES = 1024;
-const RESERVADOS = new Set([
-  "build", "sdk", "llaves", "estado-proyectos", "compilaciones-temporales", "emuladores-temporales",
-]);
-const PRIVADOS = new Set([".git", ".gradle", ".apkc", "local.properties", "keystore.properties", "android.jar"]);
-const CODIFICADOR = new TextEncoder();
-
-function excluir(nombre, enRaiz) {
-  const n = nombre.toLowerCase();
-  return (enRaiz && RESERVADOS.has(n)) || PRIVADOS.has(n) || /^\.env(?:\.|$)/.test(n) ||
-    /\.(?:apk|aab|apks|jks|keystore|p12|pfx|key|pk8)$/.test(n);
-}
+import { excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
 export async function exportarCopiaGuardada(id) {
   const locks = navigator.locks;
@@ -31,10 +18,10 @@ export async function exportarCopiaGuardada(id) {
     while (pendientes.length) {
       const [padre,prefijo] = pendientes.pop();
       for await (const entrada of padre.values()) {
-        if (++nodos > MAX_NODOS) throw new Error("El proyecto supera el límite de 10 000 entradas para el ZIP.");
-        if (excluir(entrada.name,!prefijo)) continue;
+        if (++nodos > MAX_NODOS) throw new Error("El proyecto supera el límite de 9 999 entradas para el ZIP.");
+        if (excluirFuenteZip(entrada.name,!prefijo)) continue;
         const ruta = prefijo + entrada.name + (entrada.kind === "directory" ? "/" : "");
-        if (!rutaSegura(ruta) || /[\x00-\x1f\x7f]/.test(ruta) || CODIFICADOR.encode(ruta).length > MAX_RUTA_BYTES)
+        if (!rutaDeFuentesZip(ruta))
           throw new Error("El proyecto contiene una ruta que no se puede exportar.");
         if (entrada.kind === "directory") {
           archivos.push([ruta,""]);

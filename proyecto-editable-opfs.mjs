@@ -5,6 +5,8 @@ import { crearIdentidadProyecto, rutasProyecto, RAIZ_PROYECTOS, validarIdentidad
 import { leerCopiaVerificada } from "./migracion-proyectos.mjs";
 import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
 
+import { leerProyectoZip } from "./zip-fuentes.mjs";
+
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function error(codigo, texto) { return Object.assign(new Error(texto), {codigo}); }
@@ -78,7 +80,8 @@ function iguales(a,b) {
 
 // Se verifica el subárbol completo por entrada, no solo el manifiesto. En una reserva retomada
 // se conservan archivos completos previos. Ningún archivo distinto se trunca o se sobreescribe.
-async function materializar(dir, raiz, entradas) {
+async function materializar(dir, raiz, entradas, signal) {
+  signal?.throwIfAborted();
   const esperado = new Map(entradas.map(([k,v])=>[k.endsWith("/")? k.slice(0,-1):k,{dir:k.endsWith("/"),bytes:v}]));
   const leer = abrirLecturaDeProyecto(raiz,dir);
   async function verificar(completa) {
@@ -87,6 +90,7 @@ async function materializar(dir, raiz, entradas) {
     if (completa && actuales.length !== esperado.size) throw error("EDITABLE_CAMBIO","La copia editable no quedó completa.");
     const presentes = new Set();
     for (const n of actuales) {
+      signal?.throwIfAborted();
       const rel = n.ruta.slice(raiz.length+1), e = esperado.get(rel);
       if (!e || e.dir !== n.dir || (!n.dir && !iguales(new Uint8Array((await leer.leer(n.ruta)).bytes),e.bytes))) {
         throw error("EDITABLE_CONFLICTO","El destino contiene datos distintos. No se sobrescribieron.");
@@ -97,6 +101,7 @@ async function materializar(dir, raiz, entradas) {
   }
   const presentes = await verificar(false);
   for (const [ruta,e] of esperado) {
+    signal?.throwIfAborted();
     if (presentes.has(ruta)) continue;
     const segmentos = ruta.split("/");
     let padre = dir;
@@ -270,6 +275,55 @@ export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
           } catch(e) { fallo=e;tx.abort(); }
         };
       });
+    } finally { db.close(); }
+  });
+}
+
+// Cada importación reserva dos UUID independientes: la procedencia de esta
+// importación (clave del registro) y el proyecto. Ni ZIP ni package eligen rutas.
+export async function importarProyectoEditableZip(archivo,{nombre,api,signal}={}) {
+  if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
+  const {fuente,entradas, ...datos}=await leerProyectoZip(archivo,api,signal);
+  const identidad=crearIdentidadProyecto({...datos,nombre});
+  const origen=crypto.randomUUID();
+  const huella=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",fuente)),
+    b=>b.toString(16).padStart(2,"0")).join("");
+  const listo=contexto(identidad), id=identidad.id;
+  signal?.throwIfAborted();
+  return navigator.locks.request(listo.candado,async()=>{
+    signal?.throwIfAborted();
+    const opfs=await navigator.storage.getDirectory();
+    const proyectos=await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1),{create:true});
+    // Comprobar hasta colisiones con un archivo, no solo con un directorio.
+    try {
+      await subdirectorio(proyectos,id);
+      throw error("EDITABLE_OCUPADO","El identificador ya tiene un directorio.");
+    } catch(e) { if(e.name!=="NotFoundError")throw e; }
+
+    const db=await abrirRegistro(indexedDB);
+    const fila=valida({version:1,origen,huella,estado:"pendiente",identidad});
+    let reserva=false, directorio=false;
+    try {
+      signal?.throwIfAborted();
+      await peticion(db,"readwrite",t=>t.add(fila));
+      reserva=true;
+      signal?.throwIfAborted();
+      const destino=await subdirectorio(proyectos,id,{create:true});
+      directorio=true;
+      await materializar(destino,identidad.root,entradas,signal);
+      signal?.throwIfAborted();
+      await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
+      return listo;
+    } catch(causa) {
+      // Solo se limpia el directorio recién reservado aquí. Ante cierre abrupto
+      // o una limpieza fallida, el registro pendiente no se ofrece en Inicio.
+      if(reserva) {
+        try {
+          if(directorio) await proyectos.removeEntry(id,{recursive:true});
+          await peticion(db,"readwrite",t=>t.delete(origen));
+        } catch { /* conserva la reserva no publicada */ }
+      }
+      throw causa;
     } finally { db.close(); }
   });
 }

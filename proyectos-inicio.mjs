@@ -1,4 +1,5 @@
-import { listarProyectosEditables, renombrarProyectoEditable } from "./proyecto-editable-opfs.mjs";
+import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip } from "./proyecto-editable-opfs.mjs";
+import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
 
@@ -92,6 +93,66 @@ if(seccion) {
       pintarEstado();
     } finally {
       guardando=false;entrada.readOnly=false;guardar.disabled=cancelar.disabled=false;
+    }
+  });
+  const lanzarImportacion=document.getElementById("importar-zip-editable");
+  const dialogoZip=document.getElementById("importar-proyecto-editable");
+  const formZip=dialogoZip.querySelector("form");
+  const archivoZip=document.getElementById("archivo-zip-editable");
+  const nombreZip=document.getElementById("nombre-zip-editable");
+  const apiZip=document.getElementById("api-zip-editable");
+  const errorZip=formZip.querySelector('[role="alert"]'), estadoZip=formZip.querySelector('[role="status"]');
+  const cancelarZip=formZip.querySelector("[data-cancelar]"), importar=formZip.querySelector('[type="submit"]');
+  let importacion=null;
+  function opcionesZip() {
+    const valor=apiZip.value;
+    apiZip.replaceChildren(new Option(textoIdioma("inicio.eligeApiZip"),""),
+      ...Object.values(PLATAFORMAS_SDK).filter(p=>CATALOGO_SDK.porApi(p.api).length)
+        .map(p=>new Option("API "+p.api+" · Android "+p.codename,p.api)));
+    apiZip.value=valor;
+  }
+  opcionesZip();
+  document.addEventListener("apkc:idioma",opcionesZip);
+  lanzarImportacion.addEventListener("click",()=>{
+    if(dialogoZip.open)return;
+    formZip.reset();errorZip.textContent=estadoZip.textContent="";
+    dialogoZip.showModal();
+  });
+  archivoZip.addEventListener("change",()=>{
+    if(!nombreZip.value && archivoZip.files[0])
+      nombreZip.value=archivoZip.files[0].name.replace(/\\.zip$/i,"").slice(0,120);
+  });
+  function cancelarImportacion() {
+    if(!importacion) {dialogoZip.close();return;}
+    importacion.abort();
+    cancelarZip.disabled=true;
+    estadoZip.textContent=textoIdioma("inicio.cancelandoZip");
+  }
+  cancelarZip.addEventListener("click",cancelarImportacion);
+  dialogoZip.addEventListener("cancel",e=>{e.preventDefault();cancelarImportacion();});
+  formZip.addEventListener("submit",async e=>{
+    e.preventDefault();
+    if(importacion || !archivoZip.files[0])return;
+    importacion=new AbortController();
+    archivoZip.disabled=nombreZip.disabled=apiZip.disabled=importar.disabled=true;
+    errorZip.textContent="";
+    estadoZip.textContent=textoIdioma("inicio.importandoZip");
+    try {
+      await importarProyectoEditableZip(archivoZip.files[0],{
+        nombre:nombreZip.value,api:Number(apiZip.value),signal:importacion.signal,
+      });
+      dialogoZip.close();
+      canal?.postMessage("actualizar");
+      await actualizar();
+      if(mensaje!=="inicio.proyectosError") mensaje="inicio.importadoZip";
+      pintarEstado();
+    } catch(e) {
+      if(e.name==="AbortError") dialogoZip.close();
+      else errorZip.textContent=e.message || textoIdioma("inicio.proyectosError");
+    } finally {
+      estadoZip.textContent="";
+      importacion=null;
+      archivoZip.disabled=nombreZip.disabled=apiZip.disabled=importar.disabled=cancelarZip.disabled=false;
     }
   });
   canal?.addEventListener("message",e=>{if(e.data==="actualizar")void actualizar();});

@@ -207,7 +207,8 @@ export async function inflarConTope(bytes, tope, nombre) {
 }
 
 // Devuelve [{ ruta, dir, datos }]. Los directorios llevan datos null.
-export async function leerZip(bytes) {
+export async function leerZip(bytes, {maxTotal=MAX_TOTAL, maxEntradas=0xfffe}={}) {
+  const limiteTotal=Math.min(MAX_TOTAL,maxTotal);
   const vista = dato(bytes);
   const eocd = buscaEocd(vista);
   if (eocd === EOCD_AUSENTE) throw new Error("no es un zip: falta el fin del directorio central");
@@ -223,6 +224,7 @@ export async function leerZip(bytes) {
   if (total === 0xffff || tamCentral === CENTINELA_ZIP64 || inicioCentral === CENTINELA_ZIP64) {
     throw new Error(MOTIVO_ZIP64);
   }
+  if (total > maxEntradas) throw new Error("el ZIP contiene demasiadas entradas");
   const salida = [];
   let totalDescomprimido = 0;
   let at = inicioCentral;
@@ -265,11 +267,12 @@ export async function leerZip(bytes) {
     if (crudo.length !== comprimido) throw new Error("el zip está truncado: " + nombre);
 
     let datos;
+    if (totalDescomprimido+tamano > limiteTotal) throw new Error("el zip importado pasaría la cota total de memoria");
     if (metodo === 0) datos = crudo;
     else if (metodo === 8) {
       // el tope es el menor entre la cota de una entrada y lo que le queda al conjunto: así el
       // total nunca se pasa ni un byte, aunque el central directory diga otra cosa
-      const restante = Math.min(MAX_ENTRADA, MAX_TOTAL - totalDescomprimido);
+      const restante = Math.min(MAX_ENTRADA, limiteTotal - totalDescomprimido);
       datos = await inflarConTope(crudo, restante, nombre);
     } else throw new Error("método de compresión no soportado (" + metodo + "): " + nombre);
 
@@ -278,7 +281,7 @@ export async function leerZip(bytes) {
     }
     if (crc32(datos) !== crc) throw new Error("el CRC de " + nombre + " no cuadra");
     totalDescomprimido += datos.length;
-    if (totalDescomprimido > MAX_TOTAL) throw new Error("el zip importado pasaría la cota total de memoria");
+    if (totalDescomprimido > limiteTotal) throw new Error("el zip importado pasaría la cota total de memoria");
 
     salida.push({ ruta: nombre, dir: false, datos });
   }

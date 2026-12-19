@@ -65,7 +65,8 @@ const { chromium } = require("playwright");
         return (await copia.confirmar(t)).identidad.id;
       } finally { registro.cerrar(); }
     },id);
-    const xml='<manifest package="com.ejemplo.app"><application/></manifest>';
+    const xml='<manifest package="com.ejemplo.app" xmlns:a="http://schemas.android.com/apk/res/android">'+
+      '<uses-sdk a:minSdkVersion="21" a:targetSdkVersion="34"/><application/></manifest>';
     const rel="res/raw/nota.txt", marcador="/sdk/estado-prueba.txt";
     await guardar(a,"proyecto/AndroidManifest.xml",xml);
     await guardar(a,"proyecto/"+rel,"\ufeffprimera\r\nsegunda\r\n");
@@ -348,6 +349,82 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,"llaves/"+idA+"/debug.jks"),"llave intacta");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     await renombrada.close();await segundoInicio.close();
+    await a.bringToFront();
+    await inicio.getByRole("button",{name:"Importar ZIP como proyecto nuevo",exact:true}).click();
+    const imp=a.getByRole("dialog",{name:"Importar ZIP como proyecto nuevo"});
+    const cargar=buffer=>imp.locator('input[type="file"]').setInputFiles({
+      name:"proyecto.zip",mimeType:"application/zip",buffer});
+    const botonImportar=imp.getByRole("button",{name:"Importar",exact:true});
+    await cargar(Buffer.from("esto no es un ZIP"));
+    await imp.getByLabel("API de compilación").selectOption("34");
+    await botonImportar.click();
+    await imp.getByRole("alert").filter({hasText:"no es un zip"}).waitFor();
+    const bytesZip=await readFile(await archivoA.path());
+    await cargar(bytesZip);
+    await imp.getByLabel("Nombre del proyecto").fill("Importado offline");
+    await imp.getByLabel("API de compilación").selectOption("33");
+    await botonImportar.click();
+    await imp.getByRole("alert").filter({hasText:"cubra targetSdkVersion"}).waitFor();
+    assert.equal(await inicio.getByRole("link").count(),2);
+    await imp.getByLabel("API de compilación").selectOption("34");
+    await botonImportar.click();
+    await imp.waitFor({state:"hidden"});
+    const reimportada=inicio.getByRole("link",{name:"Importado offline",exact:true});
+    const nuevoId=(await reimportada.getAttribute("href")).split("#")[1];
+    assert.notEqual(nuevoId,idA);
+    assert.notEqual(nuevoId,idB);
+    const recibo=await leerRegistro(a,nuevoId);
+    assert.equal(recibo.identidad.package,"com.ejemplo.app");
+    const nuevo=await retomar("Importado offline",nuevoId);
+    assert.equal(await campo(nuevo).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    for (const [rel,bytes] of Object.entries(aa))
+      assert.deepEqual(await acceso(a,ruta(nuevoId)+"/"+rel),bytes);
+    assert.equal(await acceso(a,"llaves/"+nuevoId+"/debug.jks"),null);
+    await nuevo.close();
+    const pruebaAborto=await vista.evaluate(async ({datos,manifiesto})=>{
+      const {importarProyectoEditableZip,listarProyectosEditables}=await import("./proyecto-editable-opfs.mjs");
+      const {zipDelArbol}=await import("./proyecto.js");
+      const opfs=await navigator.storage.getDirectory();
+      const proyectos=await opfs.getDirectoryHandle("proyectos");
+      const inventario=async()=>{
+        const lista=[];for await(const h of proyectos.keys())lista.push(h);
+        return lista.sort().join("|");
+      };
+      const antes=await inventario();
+      const fichero=new File([Uint8Array.from(datos)],"cancelar.zip");
+      const ctrl=new AbortController();
+      const original=FileSystemFileHandle.prototype.createWritable;
+      let escrito=false, motivo;
+      FileSystemFileHandle.prototype.createWritable=async function(...args) {
+        const real=await original.apply(this,args);
+        if(this.name!=="AndroidManifest.xml")return real;
+        return {write:real.write.bind(real),abort:real.abort.bind(real),close:async()=>{
+          await real.close();escrito=true;ctrl.abort();
+        }};
+      };
+      try {await importarProyectoEditableZip(fichero,{nombre:"No publicar",api:34,signal:ctrl.signal});}
+      catch(e){motivo=e.name}
+      finally{FileSystemFileHandle.prototype.createWritable=original;}
+      if(!escrito || motivo!=="AbortError" || (await inventario())!==antes)
+        throw new Error("La cancelación no retiró solo su carpeta parcial.");
+      if((await listarProyectosEditables()).some(p=>p.nombre==="No publicar"))
+        throw new Error("Se publicó la importación interrumpida.");
+      const privada=new File([zipDelArbol([
+        ["AndroidManifest.xml",manifiesto],["res/raw/dato.bin",new Uint8Array([5,4,3])],
+        ["llaves/debug.jks","clave"],["sdk/android.jar","sdk"],["res/raw/aplicacion.apk","apk"]
+      ])],"privada.zip");
+      const privado=await importarProyectoEditableZip(privada,{nombre:"Sin artefactos",api:34});
+      return privado.identidad.id;
+    },{datos:[...bytesZip],manifiesto:xml});
+    assert.deepEqual(await acceso(a,ruta(pruebaAborto)+"/res/raw/dato.bin"),[5,4,3]);
+    for(const privado of ["llaves/debug.jks","sdk/android.jar","res/raw/aplicacion.apk"])
+      assert.equal(await acceso(a,ruta(pruebaAborto)+"/"+privado),null);
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,ruta(idA)+"/"+rel),"\ufeffcambio de la primera pestaña\r\nsegunda\r\n");
+    await a.reload();await inicioEn(a);
+    await inicio.getByRole("link",{name:"Importado offline",exact:true}).waitFor();
+    console.log("PASS: ZIP reimportado offline como nuevo proyecto; mismo paquete, bytes exactos, inválidos y cancelación no publicados");
+
     console.log("PASS: renombrar offline en Inicio conserva identidad y archivos; otra pestaña no sobrescribe un nombre nuevo");
     console.log("PASS: Inicio offline abre dos proyectos editables por UUID y omite instantáneas, pendientes y raíces ausentes");
     await otra.reload();
