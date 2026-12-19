@@ -75,6 +75,14 @@ export function montarDialogoUsb({ contenedor, control }) {
         elegir.focus();
         return;
       }
+      void r.perdida.then(() => {
+        if (actual !== revision || !["esperar", "confirmar"].includes(estadoActual)) return;
+        revision = {};
+        propuesta = null;
+        control.cerrar();
+        mostrarEstado("elegir","El dispositivo se desconectó. Vuelve a conectarlo y elígelo de nuevo.");
+        elegir.focus();
+      });
       const pin = await control.preparar(artefacto);
       if (actual !== revision) return;
       propuesta = pin;

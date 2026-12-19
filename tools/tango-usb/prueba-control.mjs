@@ -30,7 +30,9 @@ function fixture({verificar=()=>true, commit, read}={}) {
 test("elegir no instala: exige segundo gesto, envía exactamente el Blob confirmado y una vez",async()=>{
   const {c,log}=fixture();
   const e=click();
-  assert.deepEqual(await c.seleccionar(e),{estado:"seleccionado",dispositivo:"Android fixture"});
+  const { perdida, ...seleccion } = await c.seleccionar(e);
+  assert.deepEqual(seleccion,{estado:"seleccionado",dispositivo:"Android fixture"});
+  assert.equal(typeof perdida.then, "function");
   const p=await c.preparar(build());
   assert.equal((await c.confirmar(e,p)).estado,"requiere-gesto");
   assert.equal((await c.confirmar({type:"click",isTrusted:false},p)).estado,"requiere-gesto");

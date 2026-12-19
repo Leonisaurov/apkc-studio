@@ -8,7 +8,7 @@ const assert=require("node:assert/strict");
   const stats=window.stats={elegir:0,confirmar:0,cerrar:0};
   const pin={dispositivo:"Android de prueba",paquete:"app.fixture.usb",sha256:"a".repeat(64)};
   const control={
-    async seleccionar(e){if(!e.isTrusted)throw Error();stats.elegir++;if(window.esperar)await window.esperar.promise;return {estado:"seleccionado"};},
+    async seleccionar(e){if(!e.isTrusted)throw Error();stats.elegir++;if(window.esperar)await window.esperar.promise;window.perdida=Promise.withResolvers();return {estado:"seleccionado",perdida:window.perdida.promise};},
     async preparar(){return pin;},
     async confirmar(e,p){if(e.isTrusted&&p===pin)stats.confirmar++;if(window.commitPendiente)await window.commitPendiente.promise;return {estado:window.resultadoCommit||"no-confirmado"};},
     cerrar(){stats.cerrar++;},
@@ -52,6 +52,17 @@ const assert=require("node:assert/strict");
     assert.equal(await boton("Instalar APK").isVisible(),false);
     await boton("Cerrar").click();
     assert.equal(await page.evaluate(()=>document.activeElement.id),"abrir");
+    await abrir();await boton("Elegir dispositivo").click();
+    await boton("Instalar APK").waitFor();
+    const antes=await page.evaluate(()=>stats.confirmar);
+    await page.evaluate(()=>window.perdida.resolve());
+    await dialog.getByText(/El dispositivo se desconectó/).waitFor();
+    assert.equal(await boton("Instalar APK").isVisible(),false);
+    assert.equal(await page.evaluate(()=>document.activeElement.textContent),"Elegir dispositivo");
+    assert.equal(await page.evaluate(()=>stats.confirmar),antes);
+    await boton("Elegir dispositivo").click();
+    await boton("Instalar APK").waitFor();
+    await boton("Cancelar").click();
     for (const salir of [()=>page.keyboard.press("Escape"),()=>boton("Dejar de esperar").click()]) {
       await page.evaluate(()=>{window.commitPendiente=Promise.withResolvers();window.resultadoCommit="instalado";});
       await abrir();await boton("Elegir dispositivo").click();

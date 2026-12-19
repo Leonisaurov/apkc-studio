@@ -34,7 +34,7 @@ export function crearControlInstalacionUsb({ conexion, verificar, activacion }) 
       const actual = usb.elegir(salida.token, info.etiqueta);
       seleccion = actual;
       void info.perdida.then(() => { if (seleccion === actual) cerrar(); });
-      return Object.freeze({ estado: "seleccionado", dispositivo: info.etiqueta });
+      return Object.freeze({ estado: "seleccionado", dispositivo: info.etiqueta, perdida: info.perdida });
     },
     preparar(apkVerificada) {
       if (instalando) throw new Error("Ya hay una instalación en curso.");
