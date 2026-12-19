@@ -6910,6 +6910,7 @@ export function crearPreviaPanel({
     pintarBuildVerificado,
     intencionEmulador: () => intencionEmulador,
     aceptaVistaAutomatica: () => !apagado,
+    avisarVistaAutomatica: mensajeEmulador,
     refrescarControlesAndroid() { for (const avisar of cambiosControlCompartido) avisar(); },
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
     modeloVivo: () => modeloVivo,
