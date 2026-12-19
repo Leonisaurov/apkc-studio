@@ -34,10 +34,17 @@
       <select id="sdk-copia"></select>
       <p class="acciones-copia">
         <button id="compilar-copia" type="button" disabled>Compilar</button>
+        <button id="abrir-emulador" type="button" hidden>Probar APK</button>
         <button id="descargar-apk" type="button" hidden>Descargar APK</button>
       </p>
     </details>
   </section>
+  <dialog id="ventana-android" aria-labelledby="titulo-emulador">
+    <h2 id="titulo-emulador">Emulador de esta copia</h2>
+    <p id="estado-emulador" role="status"></p>
+    <div id="montaje-emulador"></div>
+    <p class="acciones-copia"><button id="cerrar-emulador" type="button" autofocus>Volver al editor</button></p>
+  </dialog>
 </main>
 </body>
 </html>

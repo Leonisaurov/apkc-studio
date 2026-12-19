@@ -5,6 +5,7 @@ const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
 const id=location.hash.slice(1);
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
+const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, ruta, formato, trabajando=false;
@@ -26,6 +27,9 @@ function estadoUI() {
   compilar.disabled=trabajando || sucio() || conflicto() || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
+  emulador.hidden=!apk;
+  emulador.disabled=trabajando || !crossOriginIsolated;
+  emulador.textContent=apkAnterior || sucio() || conflicto() ? "Probar APK anterior" : "Probar APK";
   descarga.textContent=apkAnterior || sucio() || conflicto() ? "Descargar APK anterior" : "Descargar APK";
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
@@ -192,6 +196,34 @@ try {
       estadoBuild.textContent=e?.message || "No se pudo compilar.";
     }
     finally { compilando=false; trabajando=false; estadoUI(); }
+  });
+  let montaje=null, revisionAndroid=0;
+  function cerrarEmulador() {
+    ++revisionAndroid;
+    const anterior=montaje;
+    montaje=null;
+    if(anterior) void anterior.dispose().catch(()=>{});
+  }
+  ventanaAndroid.addEventListener("close",()=>{if(!ventanaAndroid.open)cerrarEmulador();});
+  el("cerrar-emulador").addEventListener("click",()=>{cerrarEmulador();ventanaAndroid.close();});
+  addEventListener("pagehide",()=>{cerrarEmulador();if(ventanaAndroid.open)ventanaAndroid.close();});
+  document.addEventListener("visibilitychange",()=>montaje?.visible(!document.hidden));
+  emulador.addEventListener("click",async()=>{
+    if(trabajando || !apk || ventanaAndroid.open || emulador.disabled)return;
+    const referencia=apk, turno=++revisionAndroid;
+    const aviso=el("estado-emulador");
+    aviso.textContent="Preparando el emulador…";
+    ventanaAndroid.showModal();
+    try {
+      const {montarEmuladorCopia}=await import("./emulador-copia.mjs");
+      if(turno!==revisionAndroid || !ventanaAndroid.open)return;
+      montaje=montarEmuladorCopia(el("montaje-emulador"),id,archivos.contexto.identidad.package,()=>referencia);
+      montaje.visible(!document.hidden);
+      aviso.textContent="Se probará el APK guardado, no los cambios posteriores.";
+    } catch {
+      if(turno===revisionAndroid && ventanaAndroid.open)
+        aviso.textContent="No se pudo cargar el emulador. Cierra esta vista y vuelve a intentarlo.";
+    }
   });
   descarga.addEventListener("click",async()=>{
     if(trabajando || !apk) return;

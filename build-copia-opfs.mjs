@@ -1,3 +1,4 @@
+import { abrirHospedadorCopia } from "./hospedador-copia.mjs";
 // Compilación debug de una copia registrada. El worker recibe solo el mango de
 // una carpeta de trabajo, nunca el OPFS del origen ni el del proyecto original.
 import { CATALOGO_SDK, crearSeleccionSdk } from "./catalogo-sdk.mjs";
@@ -64,48 +65,6 @@ async function copiarFuentes(origen,destino) {
   }
   entradas.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
   return sha256(new TextEncoder().encode(JSON.stringify(entradas)));
-}
-
-let politicaWorker;
-function workerCompilacion() {
-  const ruta = new URL("./hospedador.js",import.meta.url).href;
-  if (globalThis.trustedTypes) {
-    // Nombre que permiten tanto el editor como la CSP del Service Worker. Este
-    // documento independiente no monta tt.js ni expone esta política a otros módulos.
-    politicaWorker ??= trustedTypes.createPolicy("apkc-studio",{
-      createScriptURL(entrada) {
-        if (entrada!==ruta) throw new TypeError("Trabajador ajeno a esta aplicación.");
-        return ruta;
-      },
-    });
-  }
-  const worker = new Worker(politicaWorker ? politicaWorker.createScriptURL(ruta) : ruta,{type:"module"});
-  let id=0, pendiente=null;
-  function resolver(error,m) {
-    if (!pendiente) return;
-    const tarea=pendiente;
-    pendiente=null;
-    clearTimeout(tarea.timer);
-    if (error) tarea.reject(error); else tarea.resolve(m);
-  }
-  worker.onmessage=({data:m})=>{
-    if (!pendiente || m?.id!==pendiente.id || m.tipo==="salida") return;
-    resolver(m.tipo==="error" ? new Error("Falló el trabajador de compilación.") : null,m);
-  };
-  worker.onerror=()=>resolver(new Error("Falló el trabajador de compilación."));
-  worker.onmessageerror=()=>resolver(new Error("No se pudo leer la respuesta del trabajador."));
-  return {
-    enviar(m) {
-      if (pendiente) throw new Error("Ya hay un comando en curso.");
-      return new Promise((resolve,reject)=>{
-        const actual=++id;
-        pendiente={id:actual,resolve,reject,timer:setTimeout(()=>
-          resolver(new Error("La compilación excedió el tiempo de espera.")),120000)};
-        try { worker.postMessage({...m,id:actual}); } catch(e) { resolver(e); }
-      });
-    },
-    cerrar() { worker.terminate(); },
-  };
 }
 
 export async function compilarCopiaDebug(id, descriptorId) {
@@ -179,7 +138,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
         if (ultima?.size || await existeApkPublicado(contexto)) throw new Error("Falta la clave debug de la última APK. No se cambió su firma.");
       }
 
-      work=workerCompilacion();
+      work=abrirHospedadorCopia();
       await work.enviar({tipo:"raiz",raiz:staging});
       await work.enviar({tipo:"cwd",ruta:rutas.raiz});
       const correr=argv=>work.enviar({tipo:"ejecutar",argv});

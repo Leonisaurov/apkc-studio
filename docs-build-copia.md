@@ -43,3 +43,18 @@ real del editor con la CSP del Service Worker, y que se descarga el mismo APK
 cuyos bytes quedaron verificados. También recarga sin red, aborta la transacción
 que iba a sustituir un APK y comprueba que tanto sus bytes como el registro anterior
 siguen accesibles. No se habilita una política TrustedHTML ni se modifica la firma.
+
+## Probar el APK guardado en Android
+
+Junto a la descarga, **Probar APK** abre el panel del emulador de esa copia.
+**Abrir APK** inicia la sesión; no recompila, aunque haya cambios más recientes.
+Se comprueban de nuevo la identidad de la publicación y su huella. Si otra
+pestaña publicó un APK distinto, cierra el panel de compilación y vuelve a
+abrirlo para recuperar el nuevo.
+
+Se monta el mismo componente de Emulator, con el pintor y la geometría
+compartidos. El hospedador recibe un directorio temporal que solo contiene
+`app.apk`. Al cerrar se termina su trabajador y se retira el montaje; no
+comparte sesión ni estado con el emulador del proyecto original. Es la
+ejecución de prueba del componente, no una instalación en un dispositivo.
+No da acceso al SDK, a las fuentes, a las claves ni al puente de compartir.

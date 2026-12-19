@@ -71,7 +71,7 @@ const prefijo="/apkc-studio/";
           const pkg="com.copia."+app;
           if(app==="dos")await root.removeEntry("proyecto",{recursive:true});
           const minSdk=app==="uno"?21:23, targetSdk=app==="uno"?33:34;
-          const {files}=buildProject({name:"Copia "+app,package:pkg,minsdk:String(minSdk),targetsdk:String(targetSdk),button:true});
+          const {files}=buildProject({name:"Copia "+app,package:pkg,template:"contador",minsdk:String(minSdk),targetsdk:String(targetSdk),button:true});
           for(const [p,v] of Object.entries(files))await archivo("proyecto/"+p,v);
           let lectura;
           const fs={
@@ -338,5 +338,52 @@ const prefijo="/apkc-studio/";
     await assert.rejects(build(b,dos.id),/Falta la clave debug/);
     assert.equal(await a.evaluate(x=>globalThis.huellaApk(x.id),dos),digest);
     console.log("PASS: dos pestañas recompilan la misma copia con una sola clave y no rotan la firma si falta esa clave");
+    await editor.close();
+    for(const copia of [uno,dos]){
+      const e=await context.newPage();
+      const erroresEmu=[];
+      e.on("pageerror",error=>erroresEmu.push(error.message));
+      await e.addInitScript(()=>{
+        const Original=window.Worker;
+        globalThis.modelosPrueba=[];
+        window.Worker=class extends Original {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("message",({data})=>{
+              if(data.tipo==="android-sesion-v1" && typeof data.consola==="string")
+                globalThis.modelosPrueba.push(data.consola);
+            });
+          }
+        };
+      });
+      await e.goto(url+"editor-copia.html#"+copia.id);
+      await e.getByText("Compilar APK de prueba",{exact:true}).click();
+      await e.getByRole("button",{name:"Probar APK anterior",exact:true}).click();
+      const dialogo=e.getByRole("dialog");
+      await dialogo.getByRole("button",{name:"Abrir APK",exact:true}).click();
+      await dialogo.getByText("Android en ejecución",{exact:true}).waitFor({timeout:120000});
+      const modelo=await e.evaluate(async()=>{
+        const {modeloDeSalida}=await import("./vista-previa.js");
+        return modeloDeSalida(globalThis.modelosPrueba.at(-1));
+      });
+      assert.equal(modelo.paquete,copia.pkg);
+      assert.match(JSON.stringify(modelo),/Pulsos: 0/);
+      const lienzo=dialogo.locator("canvas");
+      const caja=await lienzo.boundingBox();
+      await lienzo.click({position:{x:caja.width/2,y:caja.height*332/640}});
+      await e.waitForFunction(()=>/Pulsos: 1/.test(globalThis.modelosPrueba.at(-1)||""),null,{timeout:20000});
+      await dialogo.getByRole("button",{name:"Volver al editor",exact:true}).click();
+      await dialogo.waitFor({state:"hidden"});
+      await e.waitForFunction(async()=>{
+        const root=await navigator.storage.getDirectory();
+        const base=await root.getDirectoryHandle("emuladores-temporales");
+        for await(const _ of base.keys())return false;
+        return true;
+      });
+      assert.deepEqual(erroresEmu,[]);
+      await e.close();
+    }
+    assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
+    console.log("PASS: el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real, cierre y limpieza");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

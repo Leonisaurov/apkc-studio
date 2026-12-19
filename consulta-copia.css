@@ -17,3 +17,11 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 .editor-copia { box-sizing:border-box; inline-size:100%; min-block-size:45vh;
   font: .95rem/1.5 ui-monospace, monospace; padding:.75rem; resize:vertical; }
 .solo-lectores { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
+
+#ventana-android { max-inline-size:min(30rem, 88vw); max-block-size:90dvh; }
+#ventana-android::backdrop { background:rgb(0 0 0 / .55); }
+#ventana-android h2 { margin:0; font-size:1.2rem; }
+#montaje-emulador section > div { display:flex; flex-wrap:wrap; gap:.45rem; }
+#montaje-emulador button { min-block-size:44px; font:inherit; }
+#montaje-emulador canvas:not([hidden]) { display:block; max-inline-size:100%;
+  inline-size:min(300px, 36dvh); aspect-ratio:9 / 16; block-size:auto; margin: .7rem auto; }
