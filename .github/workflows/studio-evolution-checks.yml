@@ -94,7 +94,7 @@ jobs:
           done
 
       - name: Dots diagnosis only - real SDK and repeated builds with Emulator visible
-        if: github.ref_name == 'work/dots/A3.3-c3-memoria-runner'
+        if: github.ref_name == 'work/dots/A3.3-c3-memoria-runner-143'
         timeout-minutes: 9
         shell: bash
         env:
@@ -107,6 +107,11 @@ jobs:
           export CHROME NODE_PATH
           CHROME="$(command -v google-chrome)"
           NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          archive="$RUNNER_TEMP/chromium-143.zip"
+          curl -fSsL --proto '=https' --max-time 140 --retry 2 -o "$archive" https://storage.googleapis.com/chrome-for-testing-public/143.0.7499.4/linux64/chrome-headless-shell-linux64.zip
+          printf '%s  %s\n' a9a525cb3832d59a810f78f8ba6c5ed3592a6a488984627f5d827c2a365c8a5a "$archive" | sha256sum -c
+          unzip -q "$archive" -d "$RUNNER_TEMP/chromium-143"
+          CHROME="$RUNNER_TEMP/chromium-143/chrome-headless-shell-linux64/chrome-headless-shell"
           "$CHROME" --version
           head -n 3 /proc/meminfo
           if [[ -r /sys/fs/cgroup/memory.max ]]; then cat /sys/fs/cgroup/memory.max; fi
