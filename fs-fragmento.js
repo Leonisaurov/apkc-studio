@@ -43,8 +43,9 @@ export function crearFs(carpeta) {
       dir: esDir, data: esDir ? null : new Uint8Array(0), mode: esDir ? MODO_DIR : MODO_FICHERO,
       mtimeMs: ahora, atimeMs: ahora, ctimeMs: ahora, uid: 1000, gid: 1000, acceso: null,
       // Un mismo nodo puede tener varios fd abiertos. El handle exclusivo es del nodo, no del fd:
-      // se cuenta cuántos fd lo usan para no cerrarlo cuando todavía queda uno escribiendo.
-      abiertos: 0,
+      // se cuenta cuántos descriptores de escritura quedan para no cerrarlo mientras uno escribe.
+      // Los lectores no abren handle exclusivo: usan una instantánea con getFile().
+      abiertos: 0, escritores: 0,
     };
     raiz.set(calle, n);
     return n;
@@ -59,6 +60,24 @@ export function crearFs(carpeta) {
   }          // testing.T.TempDir lo pide; sin él fallan los tests por el hospedador
 
   const err = (code, calle) => Object.assign(new Error(code + ": " + code + ", " + calle), { code, path: calle });
+  // Convierte los DOMException de OPFS en errores con código POSIX compatible con Go sin
+  // ocultar el nombre/mensaje real del navegador (queda en cause y en el mensaje).
+  function mapearErrorOPFS(e, calle) {
+    if (e && typeof e.code === "string" && /^[A-Z0-9]+$/.test(e.code)) return e;
+    const nombre = (e && e.name) || "";
+    const codigos = {
+      NotFoundError: "ENOENT", NotAllowedError: "EACCES", SecurityError: "EACCES",
+      NoModificationAllowedError: "EBUSY", InvalidStateError: "EBUSY",
+      QuotaExceededError: "ENOSPC", TypeMismatchError: "EISDIR", AbortError: "EINTR",
+    };
+    const code = codigos[nombre] || "EIO";
+    const salida = err(code, calle);
+    salida.cause = e;
+    salida.name = nombre || "OPFSError";
+    salida.message = code + ": " + code + ", " + calle + " (" + nombre +
+      (e && e.message ? ": " + e.message : "") + ")";
+    return salida;
+  }
   const limpiar = (calle) => { const p = calle.replace(/\/+$/, ""); return p === "" ? "/" : p; };
 
   let cwd = "/";
@@ -120,38 +139,60 @@ export function crearFs(carpeta) {
     } catch (e) { return null; }
   }
 
-  // un acceso sincrónico por fichero abierto: es lo que permite escribir en una posición
-  // concreta, que es lo que Go hace (read/write con pos explícita)
+  // Un acceso sincrónico por fichero abierto: solo el escritor toma el handle exclusivo.
+  // Un lector de un nodo descubierto lee una instantánea con getFile() (sin handle exclusivo),
+  // para no bloquear rename/escrituras de otra pestaña ni retener el archivo abierto.
   async function asegurarAcceso(n, a, paraEscribir) {
-    if (n.acceso || n.dir) return;
-    const fh = await ficheroOPFS(a, paraEscribir);
-    if (!fh) return;
-    // createSyncAccessHandle() es ASÍNCRONA (lo que es sincrónico son sus métodos:
-    // read, write, getSize, flush). Guardar la promesa sin aguardarla dejaba el acceso
-    // inservible: las escrituras se tragaban en el try/catch y el fichero nunca se espejaba
-    try { n.acceso = await fh.createSyncAccessHandle(); } catch (e) { n.acceso = null; }
-    // Solo un nodo DESCUBIERTO en OPFS necesita traer los bytes del disco: su `data` está vacía.
-    // La memoria manda para cualquiera que ya tenga contenido en esta ventana, aunque el handle
-    // exclusivo haya fallado antes y se haya conseguido después (B5: al cerrar se sobrescribía lo
-    // escrito aquí con la copia vieja del disco y la pérdida era silenciosa). `sinCargar` sigue
-    // significando «nació en esta ventana» y nunca se rellena desde el disco.
-    if (n.sinCargar === true || n.descubierto !== true) return;
-    if (!n.acceso) {
-      // el acceso exclusivo puede estar en otra pestaña; la lectura no tiene por qué perderse
+    if (n.dir) return;
+    if (!paraEscribir) {
+      if (n.acceso || n.sinCargar === true || n.descubierto !== true) return;
+      let fh;
+      try { fh = await ficheroOPFS(a, false); }
+      catch (e) { throw mapearErrorOPFS(e, a); }
+      if (!fh) throw err("ENOENT", a);
       try {
         const copia = await fh.getFile();
         n.data = new Uint8Array(await copia.arrayBuffer());
         n.descubierto = false;
-      } catch (e) { /* se queda descubierto: se reintentará al volver a abrir */ }
+      } catch (e) { throw mapearErrorOPFS(e, a); }
       return;
     }
+    if (n.acceso) return;
+    let fh;
+    try { fh = await ficheroOPFS(a, true); }
+    catch (e) { throw mapearErrorOPFS(e, a); }
+    if (!fh) throw err("EACCES", a);
+    // createSyncAccessHandle() es ASÍNCRONA (lo que es sincrónico son sus métodos:
+    // read, write, getSize, flush). Guardar la promesa sin aguardarla dejaba el acceso
+    // inservible: las escrituras se tragaban en el try/catch y el fichero nunca se espejaba.
+    // Si el navegador lo rechaza (p. ej. otro escritor tiene el handle), se propaga un error
+    // con código Go y no se finge acceso exclusivo.
+    try { n.acceso = await fh.createSyncAccessHandle(); }
+    catch (e) { n.acceso = null; throw mapearErrorOPFS(e, a); }
+    // Solo un nodo DESCUBIERTO en OPFS necesita traer los bytes del disco: su `data` está vacía.
+    // La memoria manda para cualquiera que ya tenga contenido en esta ventana (B5). `sinCargar`
+    // sigue significando «nació en esta ventana» y nunca se rellena desde el disco.
+    if (n.sinCargar === true || n.descubierto !== true) return;
     const largo = n.acceso.getSize();
     if (largo > 0) {
       const buf = new Uint8Array(largo);
       n.acceso.read(buf, { at: 0 });
       n.data = buf;
+    } else {
+      n.data = new Uint8Array(0);
     }
     n.descubierto = false;
+  }
+
+  // Devuelve los bytes reales de un nodo (los descubiertos viven en OPFS) sin abrir handle
+  // exclusivo: getFile() da una instantánea legible aunque otro descriptor esté abierto.
+  async function bytesDeNodoOPFS(n, ruta) {
+    if (n.dir) return null;
+    if (n.sinCargar === true || !n.descubierto) return n.data;
+    const fh = await ficheroOPFS(ruta, false);
+    if (!fh) return n.data;
+    const copia = await fh.getFile();
+    return new Uint8Array(await copia.arrayBuffer());
   }
 
   // Espeja el contenido COMPLETO del nodo en su handle y lo hace visible en OPFS. La memoria
@@ -164,22 +205,56 @@ export function crearFs(carpeta) {
       n.acceso.write(n.data, { at: 0 });
       n.acceso.truncate(n.data.length);
       n.acceso.flush();
+      n.errorEspejo = null;
       return true;
-    } catch (e) { return false; }
+    } catch (e) { n.errorEspejo = e; return false; }
   }
 
-  // Escribir bytes en una ruta de OPFS abriendo y cerrando el handle exclusivo. La usa `rename`
-  // tanto para espejar el destino como para RESTAURAR el origen si el borrado falla a mitad.
+  function escribirEnHandleOPFS(sh, bytes) {
+    sh.write(bytes, { at: 0 });
+    sh.truncate(bytes.length);
+    sh.flush();
+  }
+
+  // Escribir con acceso exclusivo temporal, por ejemplo para restaurar un origen del rename.
   async function escribirBytesOPFS(a, bytes) {
-    const fh = await ficheroOPFS(a, true);
+    let fh;
+    try { fh = await ficheroOPFS(a, true); }
+    catch (e) { throw mapearErrorOPFS(e, a); }
+    if (!fh) throw err("EACCES", a);
     let sh = null;
     try {
-      sh = await fh.createSyncAccessHandle();
-      sh.write(bytes, { at: 0 });
-      sh.truncate(bytes.length);
-      sh.flush();
+      try { sh = await fh.createSyncAccessHandle(); }
+      catch (e) { throw mapearErrorOPFS(e, a); }
+      escribirEnHandleOPFS(sh, bytes);
+    } catch (e) {
+      throw mapearErrorOPFS(e, a);
     } finally {
       if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
+    }
+  }
+
+  // Solo NotFound permite crear. El respaldo se toma después de adquirir el handle: el
+  // espejo local puede estar atrasado y otro escritor pudo guardar tras el getFileHandle.
+  async function abrirDestinoRename(a) {
+    const tramos = tramosDe(a);
+    const nombre = tramos.pop();
+    let fh, existia = true, sh;
+    try {
+      try { fh = await (await directorio(tramos, false)).getFileHandle(nombre); }
+      catch (e) {
+        if (e?.name !== "NotFoundError") throw e;
+        existia = false;
+        fh = await (await directorio(tramos, true)).getFileHandle(nombre, { create: true });
+      }
+      sh = await fh.createSyncAccessHandle();
+      // Si apareció contenido entre el ENOENT y el handle, hay que restaurarlo y no borrar.
+      const previo = existia || sh.getSize() > 0
+        ? new Uint8Array(await (await fh.getFile()).arrayBuffer()) : null;
+      return { ruta: a, sh, previo };
+    } catch (e) {
+      if (sh) { try { sh.close(); } catch (e2) { /* ya cerrado */ } }
+      throw mapearErrorOPFS(e, a);
     }
   }
 
@@ -239,31 +314,58 @@ export function crearFs(carpeta) {
         const mal = caminoAbierto(a);
         if (mal.error) return void r(mal.error);
         let n = raiz.get(a);
-        if (n && (flags & N.O_EXCL) && (flags & N.O_CREAT)) return void r(err("EEXIST", a));
+        if (n && (flags & N.O_CREAT) && (flags & N.O_EXCL)) return void r(err("EEXIST", a));
+        let creadoAhora = false;
         if (!n) {
-          if (!(flags & N.O_CREAT)) {
-            // puede estar en OPFS y no en la memoria (otra sesión, u otra pestaña)
+          // Puede estar en OPFS y no en la memoria (otra sesión u otra pestaña): se consulta
+          // siempre el disco antes de crear. Un O_CREAT sobre un fichero existente no puede
+          // sustituirlo por vacío, y O_CREAT|O_EXCL debe dar EEXIST aunque solo viva en OPFS.
+          let fh = null;
+          try {
             const dh = await directorio(tramosDe(a).slice(0, -1), false);
-            let fh = null;
-            try { fh = await dh.getFileHandle(tramosDe(a).pop()); } catch (e) { /* no está */ }
-            if (!fh) return void r(err("ENOENT", a));
+            fh = await dh.getFileHandle(tramosDe(a).pop());
+          } catch (e) { fh = null; }
+          if (fh) {
+            if ((flags & N.O_CREAT) && (flags & N.O_EXCL)) return void r(err("EEXIST", a));
             n = nuevoNodo(a, false, await fechaDeDisco(fh));
             // lo descubrimos ahora: los bytes siguen en el disco y `asegurarAcceso` los trae
             n.descubierto = true;
           } else {
+            if (!(flags & N.O_CREAT)) return void r(err("ENOENT", a));
             n = nuevoNodo(a, false);
             n.sinCargar = true;
+            creadoAhora = true;
           }
         }
         if (n.dir && (flags & (N.O_WRONLY | N.O_RDWR))) return void r(err("EISDIR", a));
-        if (!n.sinCargar) await asegurarAcceso(n, a, !!(flags & (N.O_WRONLY | N.O_RDWR | N.O_APPEND | N.O_TRUNC)));
+        const esEscritura = !!(flags & (N.O_WRONLY | N.O_RDWR | N.O_APPEND | N.O_TRUNC));
+        // El escritor toma el handle exclusivo también si el nodo nació/vive en memoria
+        // (`sinCargar`): el fichero puede existir ya en OPFS y debe bloquear rename/escrituras
+        // ajenas mientras el descriptor siga abierto. Un O_CREAT de solo lectura crea el
+        // fichero vacío al abrir sin dejar retenido el handle exclusivo.
+        if (esEscritura || creadoAhora) {
+          try { await asegurarAcceso(n, a, true); }
+          catch (e) {
+            if (creadoAhora) raiz.delete(a);
+            return void r(mapearErrorOPFS(e, a));
+          }
+          if (!esEscritura && n.acceso) {
+            try { n.acceso.close(); } catch (e) { /* ya cerrado */ }
+            n.acceso = null;
+          }
+        } else if (!n.sinCargar) {
+          try { await asegurarAcceso(n, a, false); }
+          catch (e) { return void r(mapearErrorOPFS(e, a)); }
+        }
         if (!n.dir && (flags & N.O_TRUNC)) {
           n.data = new Uint8Array(0);
           if (n.acceso) { try { n.acceso.truncate(0); } catch (e) { /* en memoria ya está truncado */ } }
         }
         const fd = proximoFd++;
-        descriptores.set(fd, { nodo: n, pos: (flags & N.O_APPEND) ? n.data.length : 0, calle: a, flujo: n.flujo });
+        descriptores.set(fd, { nodo: n, pos: (flags & N.O_APPEND) ? n.data.length : 0,
+          calle: a, flujo: n.flujo, escritura: esEscritura });
         if (typeof n.abiertos === "number") n.abiertos += 1;
+        if (esEscritura && typeof n.escritores === "number") n.escritores += 1;
         r(null, fd);
       } catch (e) { r(e); }
     },
@@ -273,22 +375,34 @@ export function crearFs(carpeta) {
       const d = descriptores.get(fd);
       descriptores.delete(fd);
       if (!d || !d.nodo || d.nodo.flujo) return void r(null);
-      const n = d.nodo, a = d.calle;
+      const n = d.nodo;
+      const rutaActual = () => n.calle || d.calle;
       if (typeof n.abiertos === "number") n.abiertos = Math.max(0, n.abiertos - 1);
       (async () => {
+        let error = null;
         try {
-          if (!n.acceso) {                     // nunca llegó a tener espejo: ahora o nunca
+          // O_CREAT ya materializó el archivo al abrir. Al cerrar un lector, jamás
+          // reflejar su instantánea: la ruta puede contener un reemplazo más reciente.
+          if (d.escritura) {
+            const a = rutaActual();
             await asegurarAcceso(n, a, true);
+            if (!n.acceso) throw err("EIO", a);
+            if (!escribirEspejo(n)) throw n.errorEspejo || err("EIO", a);
           }
-          // Siempre se espeja lo que hay en memoria, aunque queden otros fd abiertos: el que
-          // cierra no puede dejar al otro escribiendo solo en memoria.
-          escribirEspejo(n);
-          if (n.acceso && n.abiertos <= 0) {
-            try { n.acceso.close(); } catch (e) { /* ya cerrado */ }
-            n.acceso = null;
+        } catch (e) { error = mapearErrorOPFS(e, rutaActual()); }
+        finally {
+          // Cuenta el escritor hasta que termine su flush; un lector que cierre durante
+          // la espera no debe soltarle el handle. Libera incluso si falla el último flush.
+          if (d.escritura && typeof n.escritores === "number") {
+            n.escritores = Math.max(0, n.escritores - 1);
+            if (n.acceso && n.escritores === 0) {
+              try { n.acceso.close(); }
+              catch (e) { error ||= mapearErrorOPFS(e, rutaActual()); }
+              n.acceso = null;
+            }
           }
-          r(null);
-        } catch (e) { r(e); }
+        }
+        r(error);
       })();
     },
 
@@ -421,7 +535,7 @@ export function crearFs(carpeta) {
       const p = padre(a);
       if (!raiz.get(p)) return void llamar(cb)(err("ENOENT", a));
       if (!raiz.get(p).dir) return void llamar(cb)(err("ENOTDIR", a));
-      try { await directorio(tramosDe(a), true); } catch (e) { return void llamar(cb)(e); }
+      try { await directorio(tramosDe(a), true); } catch (e) { return void llamar(cb)(mapearErrorOPFS(e, a)); }
       nuevoNodo(a, true);
       llamar(cb)(null);
     },
@@ -437,7 +551,7 @@ export function crearFs(carpeta) {
       // `build/res` fantasma que reaparecía al volver a compilar. Se espera el borrado y se
       // quita de la memoria SOLO si el disco quedó limpio (fail-closed).
       try { await borrarOPFS(a + "/", true); }
-      catch (e) { return void llamar(cb)(e); }
+      catch (e) { return void llamar(cb)(mapearErrorOPFS(e, a)); }
       raiz.delete(a);
       llamar(cb)(null);
     },
@@ -454,41 +568,35 @@ export function crearFs(carpeta) {
       // nombre, un removeEntry sin recursive falla en silencio y el árbol se desincroniza.
       // Sin `await` respondíamos éxito antes del borrado y la entrada vieja resurgía.
       try { await borrarOPFS(a, true); }
-      catch (e) { return void llamar(cb)(e); }
+      catch (e) { return void llamar(cb)(mapearErrorOPFS(e, a)); }
       raiz.delete(a);
       llamar(cb)(null);
     },
 
     async rename(de0, hasta0, cb) {
       const de = absoluta(String(de0)), hasta = absoluta(String(hasta0));
+      if (de === hasta) return void llamar(cb)(null);
       const n = raiz.get(de);
       if (!n) return void llamar(cb)(err("ENOENT", de));
       // mover el subtree entero: apkc publica un cubo con rename, y dejar ficheros detrás es
       // un build a medias
       const hijos = [...raiz.entries()].filter(([k]) => k === de || k.startsWith(de + "/"));
-      const creados = [];    // destinos ya escritos en disco
+      const destinos = [];  // respaldos y handles exclusivos hasta terminar o revertir
       const borrados = [];   // { origen, bytes } de los ficheros ya quitados del disco
       const datos = new Map(); // bytes reales de cada fichero (los descubiertos se leen de OPFS)
       // ORDEN ESTRICTO: (1) escribir TODOS los destinos, (2) borrar los orígenes y su
       // directorio, (3) mover la memoria. Si (2) falla a mitad, se restaura cada origen desde
-      // sus bytes ANTES de retirar los destinos: dejar el fichero borrado y el espejo retirado
-      // era un fallo silencioso con cero bytes a ambos lados.
+      // sus bytes y cada destino existente desde su copia previa ANTES de retirar los nuevos.
       try {
         for (const [k, v] of hijos) {
           if (v.dir) continue;
-          let bytes = v.data;
-          // Un nodo descubierto tras `recargar`/`sincronizar` tiene `data` vacía a propósito:
-          // los bytes viven en OPFS y se cargan al leer. Renombrar sin leerlos copiaba un
-          // destino vacío y borraba el origen (pérdida de datos). Se leen antes de espejar.
-          if (v.descubierto) {
-            const fh = await ficheroOPFS(k, false);
-            if (!fh) throw new Error("ENOENT " + k);
-            bytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
-          }
+          const bytes = await bytesDeNodoOPFS(v, k);
+          if (!bytes) throw err("ENOENT", k);
           datos.set(k, bytes);
           const nuevo = hasta + k.slice(de.length);
-          await escribirBytesOPFS(nuevo, bytes);
-          creados.push(nuevo);
+          const destino = await abrirDestinoRename(nuevo);
+          destinos.push(destino);
+          escribirEnHandleOPFS(destino.sh, bytes);
         }
         for (const [k, v] of hijos) {
           if (v.dir) continue;
@@ -498,23 +606,44 @@ export function crearFs(carpeta) {
         if (n.dir) await borrarOPFS(de + "/");
       } catch (e) {
         // La memoria no se tocó, así que sigue anunciando los orígenes. El disco tiene que
-        // coincidir: se vuelven a escribir los ficheros que ya se hubieran borrado.
+        // coincidir: se restauran los orígenes borrados y, solo si se logró, se deshacen los
+        // destinos (restaurando el APK previo si existía o retirando los nuevos).
         let restaurados = 0;
         for (const { origen, bytes } of borrados) {
           try { await escribirBytesOPFS(origen, bytes); restaurados++; }
           catch (e2) { /* no se retira el destino: al menos ahí siguen los bytes */ }
         }
         if (restaurados === borrados.length) {
-          for (const nuevo of creados) {
-            try { await borrarOPFS(nuevo); } catch (e2) { /* se conserva el espejo */ }
+          for (const { sh, previo } of destinos) {
+            if (previo === null) continue;
+            // No soltar y volver a adquirir el handle para restaurar: se podría pisar una
+            // nueva escritura que otra pestaña hubiera guardado entre ambas operaciones.
+            try { escribirEnHandleOPFS(sh, previo); }
+            catch (e2) { /* se conserva al menos el destino nuevo */ }
           }
         }
-        return void llamar(cb)(e);
+        for (const { sh } of destinos) {
+          try { sh.close(); } catch (e2) { /* ya cerrado */ }
+        }
+        if (restaurados === borrados.length) {
+          for (const { ruta, previo } of destinos) {
+            if (previo !== null) continue;
+            try { await borrarOPFS(ruta); } catch (e2) { /* se conserva el espejo */ }
+          }
+        }
+        return void llamar(cb)(mapearErrorOPFS(e, hasta));
+      }
+      for (const { sh } of destinos) {
+        try { sh.close(); } catch (e) { /* ya cerrado */ }
       }
       // MEMORIA SOLO TRAS EL ÉXITO EN DISCO.
       for (const [k, v] of hijos) {
         raiz.delete(k);
         const nuevo = hasta + k.slice(de.length);
+        if (v.acceso) {
+          try { v.acceso.close(); } catch (e) { /* ya cerrado */ }
+          v.acceso = null;
+        }
         raiz.set(nuevo, v);
         v.calle = nuevo;
         if (!v.dir) {
@@ -522,7 +651,9 @@ export function crearFs(carpeta) {
             v.data = datos.get(k);
             v.descubierto = false;
           }
-          v.acceso = null;
+        }
+        for (const d of descriptores.values()) {
+          if (d && d.nodo === v) d.calle = nuevo;
         }
       }
       llamar(cb)(null);
@@ -581,14 +712,20 @@ export function crearFs(carpeta) {
       const n = d.nodo, a = d.calle;
       if (n.dir || n.flujo) return void llamar(cb)(null);  // no hay bytes que espejar
       try {
+        // Un lector sin handle no abre uno de escritura solo para "sincronizar": no tiene
+        // bytes propios que reflejar. El escritor sí adquiere/usa el handle y verifica bytes.
+        if (!d.escritura && !n.acceso) {
+          llamar(cb)(null);
+          return;
+        }
         if (!n.acceso) await asegurarAcceso(n, a, true);
         // fail-closed: si no se puede espejar, se dice con un error en vez de jurar que el
         // fichero está persistido. Antes solo se hacía `flush()` sobre un handle vacío.
         if (!escribirEspejo(n)) {
-          return void llamar(cb)(new Error("no se pudo espejar " + a + " en OPFS: sin handle exclusivo"));
+          return void llamar(cb)(mapearErrorOPFS(n.errorEspejo || err("EIO", a), a));
         }
         llamar(cb)(null);
-      } catch (e) { llamar(cb)(e); }
+      } catch (e) { llamar(cb)(mapearErrorOPFS(e, a)); }
     },
     symlink(dest, origen, cb) {
       const a = absoluta(String(origen));
