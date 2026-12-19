@@ -119,8 +119,28 @@ const { chromium } = require("playwright");
     await verificada(segunda);
     await segunda.locator("#archivos").selectOption("notas.txt");
     assert.equal(await segunda.locator("#contenido").textContent(),comentario);
-    const inicio = await abrir();
-    assert.equal(await inicio.locator("#crear-proyecto").count(),1);
+    // Verifica las dos entradas de caché por separado incluso cuando el Chromium bajo CDP
+    // no habilita la red del navegador para una pestaña nueva creada ya sin conexión.
+    const cascarones = await pagina.evaluate(async ()=>{
+      const clave = (await caches.keys()).find(k=>k.startsWith("apkc-studio-"));
+      const cache = await caches.open(clave);
+      return Promise.all(["./index.html", "./consulta-copia.html"].map(async ruta=>
+        (await cache.match(ruta))?.text()));
+    });
+    assert.match(cascarones[0], /id="crear-proyecto"/);
+    assert.doesNotMatch(cascarones[0], /src="\.\/consulta-copia\.mjs"/);
+    assert.match(cascarones[1], /src="\.\/consulta-copia\.mjs"/);
+    // El enlace real vuelve a la portada desde el visor ya controlado, no una pestaña vacía.
+    await segunda.getByRole("link",{name:"APKC Studio",exact:true}).click();
+    try {
+      await segunda.locator("#crear-proyecto").waitFor({state:"visible"});
+    } catch (e) {
+      console.error("Portada offline", await segunda.evaluate(()=>({
+        url:location.href, titulo:document.title, controlador:!!navigator.serviceWorker?.controller,
+        aislamiento:crossOriginIsolated, clases:document.documentElement.className,
+      })));
+      throw e;
+    }
     await contexto.setOffline(false);
     // Los bytes alterados no llegan al visor, aunque esa copia siga registrada.
     await pagina.evaluate(async id=>{
