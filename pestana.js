@@ -5302,7 +5302,7 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
                 accionTrasPublicar = () => {
                   const casillaHotswap = document.getElementById("hotswap-compilar");
                   if (casillaHotswap && casillaHotswap.checked) return intercambiarTrasCompilar();
-                  return previsualizarLoCompilado();
+                  return previsualizarLoCompilado({ avisar: PREVIA_PANEL.avisarVistaAutomatica });
                 };
               }
             }
@@ -5334,11 +5334,11 @@ async function compilarCon(k, tipo, opciones = {}, p = plataformaSdk) {
 // línea de JSON con el modelo de su primera pantalla. Va por `hospedador.ejecutar` y no por
 // `correr()` a propósito: no es una orden de la persona, así que no pisa `#ultimo-codigo` ni la
 // consola, y si falla se queda en un mensaje del panel sin tocar el resultado del build.
-async function previsualizarLoCompilado() {
+async function previsualizarLoCompilado({ avisar = mensajeVistaPrevia } = {}) {
   try {
     const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
     if (!apk || !apk.length) {
-      mensajeVistaPrevia("No hay build/app.apk que previsualizar: compila el proyecto primero.");
+      avisar("No hay build/app.apk que previsualizar: compila el proyecto primero.");
       return null;
     }
     await hospedador.cwd(PROYECTO);
@@ -5352,7 +5352,7 @@ async function previsualizarLoCompilado() {
     if (!modelo) {
       const lineas = String((r && (r.error || r.consola)) || "").trim().split("\n").filter(Boolean);
       const motivo = lineas.length ? lineas[lineas.length - 1].trim() : "";
-      mensajeVistaPrevia("apkc preview no devolvió un modelo legible" + (motivo ? ": " + motivo : "."));
+      avisar("apkc preview no devolvió un modelo legible" + (motivo ? ": " + motivo : "."));
       return null;
     }
     let huella = null;
@@ -5363,7 +5363,7 @@ async function previsualizarLoCompilado() {
     PREVIA_PANEL.refrescarControlesAndroid();
     return pintado;
   } catch (e) {
-    mensajeVistaPrevia("no se pudo leer la vista previa: " + (e && e.message ? e.message : e));
+    avisar("no se pudo leer la vista previa: " + (e && e.message ? e.message : e));
     return null;
   }
 }
