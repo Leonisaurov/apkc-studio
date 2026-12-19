@@ -7,10 +7,11 @@ const { readFile, realpath, mkdtemp, rm } = require("node:fs/promises");
 const { resolve, extname, sep, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { chromium } = require("playwright");
-async function conPlazo(promesa, ms, paso) {
+async function conPlazo(promesa, ms, paso, caida) {
   let t;
   try {
-    return await Promise.race([promesa, new Promise((_, reject) => {
+    const perdido = caida ? [caida.then(() => { throw new Error(paso + ": cayó el renderer"); })] : [];
+    return await Promise.race([promesa, ...perdido, new Promise((_, reject) => {
       t=setTimeout(()=>reject(new Error(paso+": agotado plazo")),ms);
     })]);
   } finally { clearTimeout(t); }
@@ -52,6 +53,9 @@ async function conPlazo(promesa, ms, paso) {
     const context=await browser.newContext({acceptDownloads:true,locale:"es-MX",viewport:{width:1366,height:900}});
     await context.route("**/*",r=>r.request().url().startsWith(url) ? r.continue() : r.abort());
     const page=await context.newPage();
+    let avisarCaidaA;
+    const caidaA = new Promise(resolve => { avisarCaidaA = resolve; });
+    page.on("crash", () => { console.error("DIAG: renderer A cayó"); avisarCaidaA(); });
     const errores=[];
     page.on("pageerror",error=>errores.push(error.message));
     await page.goto(url);
@@ -287,7 +291,7 @@ async function conPlazo(promesa, ms, paso) {
             const r=await (await import("./pestana.js")).compilarDebug();
             return {codigo:r?.codigo, verificacion:document.querySelector("#estado-verificacion")?.textContent,
               estado:document.querySelector("#estado-pestana")?.textContent};
-          }),60000,"Compilación repetida "+i);
+          }),60000,"Compilación repetida "+i,caidaA);
           assert.equal(r.codigo,0,JSON.stringify(r));
           assert.match(r.verificacion,/v1 \(JAR signing\): ok/);
           assert.match(r.verificacion,/v2 \(APK Signature Scheme v2\): ok/);
