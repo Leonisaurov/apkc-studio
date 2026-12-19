@@ -10,6 +10,11 @@ const { chromium } = require("playwright");
 
 (async () => {
   const dist = await realpath(process.argv[2]);
+  // Opcional: JAR Google 34 autentificado por el gestor y aapt2 externo.
+  assert.ok(process.argv.length === 3 || process.argv.length === 5,
+    "Uso: prueba-editor-exportacion.cjs <sitio> [<android-34.jar> <aapt2>]");
+  const jar = process.argv[3] && await realpath(process.argv[3]);
+  const aapt2 = process.argv[4] && await realpath(process.argv[4]);
   const tmp = await mkdtemp(join(tmpdir(), "studio-editor-export-"));
   const mime = {".html":"text/html", ".js":"text/javascript", ".mjs":"text/javascript",
     ".css":"text/css", ".wasm":"application/wasm", ".json":"application/json"};
@@ -82,6 +87,44 @@ const { chromium } = require("playwright");
     await nueva.goto(url);
     await nueva.waitForFunction(()=>navigator.serviceWorker.controller && window.estadoPestana);
     assert.equal(await leer(nueva),disco,"Nueva pestaña recupera el mismo manifiesto");
+    if (jar) {
+      await page.evaluate(async () => (await import("./pestana.js")).mostrarPanel("compilar"));
+      if (!(await page.locator("#detalle-sdk").evaluate(el=>el.open))) {
+        await page.locator("#detalle-sdk > summary").click();
+      }
+      await page.locator("#abrir-gestor-sdk").click();
+      await page.locator("#gestor-sdk-consentimiento-google").check();
+      const google = page.locator('#gestor-sdk-lista [data-descriptor="google-34"]');
+      const mano = page.waitForEvent("filechooser");
+      await google.locator("button.gs-importar").click();
+      await (await mano).setFiles(jar);
+      await page.waitForFunction(() => document.querySelector(
+        '#gestor-sdk-lista [data-descriptor="google-34"]')?.dataset.estado==="canonica",null,{timeout:90000});
+      await google.locator("button.gs-usar").click();
+      await page.waitForFunction(() => /SDK google-34 seleccionado/.test(
+        document.querySelector("#gestor-sdk-estado")?.textContent || ""));
+      await page.locator("#gestor-sdk-cerrar").click();
+      const version = "17.42-edicion-en-vivo";
+      const anterior = await codigo.inputValue();
+      assert.match(anterior, /<manifest\b/);
+      const sinVersion = anterior.replace(/\s+android:versionName="[^"]*"/, "");
+      const editado = sinVersion.replace(/<manifest\b/, '<manifest android:versionName="' + version + '"');
+      await codigo.fill(editado);
+      assert.equal(await codigo.inputValue(),editado);
+      assert.ok(!(await leer(page)).includes(version),"La prueba requiere un cambio todavía sin guardar");
+      await page.locator("#compilar-debug").click();
+      await page.waitForFunction(() => /^0$/.test(document.querySelector("#ultimo-codigo")?.textContent || "") &&
+        document.querySelector("#descargar-apk-compilada")?.hidden === false,null,{timeout:180000});
+      assert.ok((await leer(page)).includes(version),"Compilar debió guardar el cambio");
+      const bytes = await page.evaluate(async () =>
+        [...await (await import("./pestana.js")).hospedador.bytes("/proyecto/build/app.apk")]);
+      const apk = join(tmp,"editor-debug.apk");
+      await require("node:fs/promises").writeFile(apk,Buffer.from(bytes));
+      const badging = execFileSync(aapt2,["dump","badging",apk],{encoding:"utf8"});
+      assert.ok(badging.split("\n").some(linea=>linea.startsWith("package:") &&
+        linea.includes("versionName='" + version + "'")),"El APK debe contener el valor escrito en el editor");
+      console.log("PASS: compilar desde la interfaz guarda el manifiesto y aapt2 verifica el cambio dentro del APK");
+    }
     assert.deepEqual(errores,[]);
     console.log("PASS: cancelar no escribe ni descarga; aceptar exporta los bytes guardados y segunda pestaña los recupera");
   } finally {
