@@ -246,14 +246,39 @@ async function conPlazo(promesa, ms, paso) {
           const resultado = await (await import("./pestana.js")).compilarDebug();
           return { codigo: resultado?.codigo, nulo: resultado == null,
             estado: document.querySelector("#estado-pestana")?.textContent,
+            verificacion: document.querySelector("#estado-verificacion")?.textContent,
             consola: document.querySelector("#consola-pestana")?.textContent?.slice(-2400) };
         }),90000,"Segundo build después de aplicar la edición de otra pestaña");
+        assert.equal(diagnostico.codigo,0,JSON.stringify(diagnostico));
+        assert.match(diagnostico.verificacion,/v1 \(JAR signing\): ok/);
+        assert.match(diagnostico.verificacion,/v2 \(APK Signature Scheme v2\): ok/);
         const salida = Buffer.from(await leerApt(page));
         const apkResuelto = join(tmp,"conflicto-resuelto.apk");
         await require("node:fs/promises").writeFile(apkResuelto,salida);
         const badgingResuelto = execFileSync(aapt2,["dump","badging",apkResuelto],{encoding:"utf8"});
         assert.match(badgingResuelto,/^package:.*versionName='remoto-b-conflicto'/m,JSON.stringify(diagnostico));
-        console.log("PASS: un segundo build incluye la versión remota");
+        console.log("PASS: el segundo APK incluye la versión remota y pasa verificación v1/v2");
+        const total = Number(process.env.STUDIO_TOTAL_BUILDS || 2);
+        assert.ok(Number.isInteger(total) && total>=2 && total<=12,"STUDIO_TOTAL_BUILDS debe ser 2–12");
+        for (let i=3;i<=total;i++) {
+          const version="reintento-estres-"+i;
+          const m=(await codigo.inputValue()).replace(/android:versionName="[^"]*"/,
+            'android:versionName="'+version+'"');
+          await codigo.fill(m);
+          const r=await conPlazo(page.evaluate(async()=>{
+            const r=await (await import("./pestana.js")).compilarDebug();
+            return {codigo:r?.codigo, verificacion:document.querySelector("#estado-verificacion")?.textContent,
+              estado:document.querySelector("#estado-pestana")?.textContent};
+          }),60000,"Compilación repetida "+i);
+          assert.equal(r.codigo,0,JSON.stringify(r));
+          assert.match(r.verificacion,/v1 \(JAR signing\): ok/);
+          assert.match(r.verificacion,/v2 \(APK Signature Scheme v2\): ok/);
+          await require("node:fs/promises").writeFile(apkResuelto,Buffer.from(await leerApt(page)));
+          const badging=execFileSync(aapt2,["dump","badging",apkResuelto],{encoding:"utf8"});
+          assert.ok(badging.includes("versionName='"+version+"'"));
+          assert.equal(await nueva.evaluate(()=>1+1),2);
+          console.log("PASS: compilación "+i+" firmada/verificada, versión nueva y segunda pestaña activa");
+        }
       } else if (!pruebaBuildConflicto) {
         const descargar = page.waitForEvent("download",{timeout:15000});
         await abrirExportar();
