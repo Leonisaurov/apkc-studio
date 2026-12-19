@@ -2,7 +2,8 @@
 // No cambia la pestaña activa, no vacía borradores y nunca retira el original.
 import { crearAlmacenProyectos, crearIdentidadProyectoLegacy, RAIZ_PROYECTOS,
   validarIdentidadProyecto } from "./almacen-proyectos.mjs";
-import { inspeccionarProyectoLegacy, migrarProyectoLegacy } from "./migracion-proyectos.mjs";
+import { inspeccionarProyectoLegacy, migrarProyectoLegacy, leerCopiaVerificada } from "./migracion-proyectos.mjs";
+import { nombreDeZip, zipDelArbol } from "./proyecto.js";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
 
 export const CANDADO_COPIA_LEGACY = "apkc-studio:/proyecto";
@@ -203,5 +204,17 @@ export function crearCopiaProyectoLegacy({
     return Object.freeze((await registro.listar()).map(registroValido)
       .filter(r => r.estado === "lista").map(r => r.identidad));
   }
-  return Object.freeze({ preparar, confirmar, listar });
+  async function empaquetar(id) {
+    return bloquear(async () => {
+      const r = (await registro.listar()).map(registroValido)
+        .find(r => r.estado === "lista" && r.identidad.id === id);
+      if (!r) throw error("COPIA_NO_REGISTRADA", "La copia aún no está registrada.");
+      const entradas = await leerCopiaVerificada({ fs, identidad:r.identidad, huella:r.huella });
+      return Object.freeze({
+        nombre: nombreDeZip(r.identidad.package),
+        bytes: zipDelArbol(entradas),
+      });
+    });
+  }
+  return Object.freeze({ preparar, confirmar, listar, empaquetar });
 }

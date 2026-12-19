@@ -402,6 +402,23 @@ export async function inspeccionarProyectoLegacy(fs) {
   });
 }
 
+// Lee solo el subárbol registrado: no toma el contenido nuevo de /proyecto. La huella
+// de la copia se verifica en los mismos bytes que recibiría el empaquetador.
+export async function leerCopiaVerificada({ fs, identidad, huella } = {}) {
+  comprobarFs(fs);
+  const actual = validarIdentidadProyecto(identidad);
+  if (actual.root !== RAIZ_PROYECTOS + "/" + actual.id ||
+      typeof huella !== "string" || !/^[a-f0-9]{64}$/.test(huella)) {
+    throw new TypeError("La copia guardada no tiene raíz o huella válida.");
+  }
+  const foto = await tomarSnapshot(fs, actual.root, "No se pudo leer la copia guardada");
+  if (!foto.existeRaiz || !foto.raizEsDirectorio || foto.huella !== huella ||
+      !foto.entradas.some(e => !e.dir && e.ruta === RUTA_MANIFIESTO)) {
+    throw errorMigracion("COPIA_CAMBIO", "La copia guardada falta o cambió. No se exportó ningún archivo.");
+  }
+  return foto.entradas.map(e => e.dir ? [e.ruta + "/", new Uint8Array(0)] : [e.ruta, e.datos]);
+}
+
 export async function migrarProyectoLegacy(entrada) {
   comprobarOpciones(entrada, CLAVES_MIGRACION, "migrarProyectoLegacy");
   const { almacen, fs, identidad, datosProyecto, generarId, ahora } = entrada;

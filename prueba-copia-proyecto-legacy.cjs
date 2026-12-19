@@ -182,6 +182,26 @@ const { chromium } = require("playwright");
     assert.deepEqual(await lectura(a,"proyecto/AndroidManifest.xml"),[...Buffer.from(xml)]);
     assert.equal(await a.locator("#codigo").inputValue(),borrador);
     console.log("PASS: la copia usa los bytes guardados y no toma ni reemplaza el borrador visible del editor");
+    const descargar=(pagina,id)=>pagina.evaluate(async id=>{
+      const {leerZip}=await import("./proyecto.js");
+      try{
+        const zip=await qaCopia.empaquetar(id);
+        const entradas=await leerZip(zip.bytes);
+        return {nombre:zip.nombre, manifiesto:new TextDecoder().decode(
+          entradas.find(e=>e.ruta==="AndroidManifest.xml").datos),
+          contenido:new TextDecoder().decode(entradas.find(e=>e.ruta==="res/raw/copia.txt").datos)};
+      }catch(e){return {codigo:e.codigo}};
+    },id);
+    const zip=await descargar(a,quien.identidad.id);
+    assert.deepEqual(zip,{nombre:"com.ejemplo.app.zip",manifiesto:xml,contenido:"uno"});
+    assert.deepEqual(await descargar(a,"no-existe"),{codigo:"COPIA_NO_REGISTRADA"});
+    await guardar(b,"/"+ruta(quien.identidad.id)+"/res/raw/copia.txt","modificación externa");
+    assert.deepEqual(await descargar(a,quien.identidad.id),{codigo:"COPIA_CAMBIO"});
+    assert.deepEqual(await lectura(b,ruta(quien.identidad.id)+"/res/raw/copia.txt"),
+      [...Buffer.from("modificación externa")]);
+    assert.equal(await a.locator("#codigo").inputValue(),borrador);
+    console.log("PASS: ZIP desde la copia registrada, no desde el proyecto activo; se rechazan datos modificados");
+
 
   } finally {
     await navegador?.close();
