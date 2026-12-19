@@ -15,6 +15,8 @@ const { chromium } = require("playwright");
     "Uso: prueba-editor-exportacion.cjs <sitio> [<android-34.jar> <aapt2>]");
   const jar = process.argv[3] && await realpath(process.argv[3]);
   const aapt2 = process.argv[4] && await realpath(process.argv[4]);
+  const pruebaBuildConflicto = process.env.STUDIO_CONFLICT_GATE === "build";
+  if (pruebaBuildConflicto) assert.ok(jar && aapt2, "El caso Build necesita JAR y aapt2");
   const tmp = await mkdtemp(join(tmpdir(), "studio-editor-export-"));
   const mime = {".html":"text/html", ".js":"text/javascript", ".mjs":"text/javascript",
     ".css":"text/css", ".wasm":"application/wasm", ".json":"application/json"};
@@ -125,7 +127,7 @@ const { chromium } = require("playwright");
         linea.includes("versionName='" + version + "'")),"El APK debe contener el valor escrito en el editor");
       console.log("PASS: compilar desde la interfaz guarda el manifiesto y aapt2 verifica el cambio dentro del APK");
     }
-    if (process.env.STUDIO_CONFLICT_GATE === "1") {
+    if (process.env.STUDIO_CONFLICT_GATE === "1" || pruebaBuildConflicto) {
       const ruta = "/proyecto/AndroidManifest.xml";
       const abrir = (p, ruta) => p.evaluate(async r =>
         (await import("./pestana.js")).abrir(r), ruta);
@@ -134,10 +136,14 @@ const { chromium } = require("playwright");
       await nueva.waitForFunction(() => estadoPestana.ruta?.endsWith("/AndroidManifest.xml") &&
         !document.querySelector("#codigo").readOnly);
       await abrir(nueva,ruta);
+      if (pruebaBuildConflicto) await nueva.waitForFunction(() =>
+        document.querySelector("#codigo")?.value.includes("17.42-edicion-en-vivo"));
       const originalA = await codigo.inputValue();
       assert.equal(await nueva.locator("#codigo").inputValue(),originalA);
-      const local = originalA.replace(/<manifest\b/,'<manifest android:sharedUserLabel="@string/local_a"');
-      const remoto = originalA.replace(/<manifest\b/,'<manifest android:sharedUserLabel="@string/remoto_b"');
+      const version = valor => originalA.replace(/android:versionName="[^"]*"/,
+        'android:versionName="' + valor + '"');
+      const local = version("local-a-conflicto");
+      const remoto = version("remoto-b-conflicto");
       assert.notEqual(local,remoto);
       await codigo.fill(local);
       await nueva.locator("#codigo").fill(remoto);
@@ -146,13 +152,20 @@ const { chromium } = require("playwright");
       assert.equal(await codigo.inputValue(),local,"El conflicto debe conservar el borrador");
       await abrir(page,"/proyecto/res/layout/main.xml");
       await page.waitForFunction(() => estadoPestana.ruta === "/proyecto/res/layout/main.xml");
+      const leerApt = p => p.evaluate(async () =>
+        [...await (await import("./pestana.js")).hospedador.bytes("/proyecto/build/app.apk")]);
+      const apkAntes = pruebaBuildConflicto ? Buffer.from(await leerApt(page)) : null;
       const antes = descargas;
+      let rechazoBuild = null;
       // Invocar exactamente la acción de Archivo y esperar su promesa, sin sleeps ni relojes falsos.
       const confirmaciones = [];
       const confirma = d=>{ confirmaciones.push(d.message()); return d.accept(); };
       page.on("dialog",confirma);
       try {
-        await page.evaluate(async () => {
+        if (pruebaBuildConflicto) {
+          rechazoBuild = await page.evaluate(async () =>
+            (await (await import("./pestana.js")).compilarDebug()) == null);
+        } else await page.evaluate(async () => {
           window.__exportacionesConflicto=0;
           const click=HTMLAnchorElement.prototype.click;
           HTMLAnchorElement.prototype.click=function(){
@@ -168,14 +181,18 @@ const { chromium } = require("playwright");
         await hospedador.refrescar(r);
         return hospedador.texto(r);
       },ruta);
-      const intentos = await page.evaluate(()=>window.__exportacionesConflicto);
-      assert.ok(intentos===0 && resultado===remoto,
-        JSON.stringify({intentos, descargas:descargas-antes, remotoIntacto:resultado===remoto,
+      const apkIntacto = !pruebaBuildConflicto || apkAntes.equals(Buffer.from(await leerApt(page)));
+      const intentos = pruebaBuildConflicto ? Number(!rechazoBuild) :
+        await page.evaluate(()=>window.__exportacionesConflicto);
+      assert.ok(intentos===0 && resultado===remoto && apkIntacto,
+        JSON.stringify({intentos, apkIntacto, descargas:descargas-antes, remotoIntacto:resultado===remoto,
           remotoReemplazadoConLocal:resultado===local, confirmaciones}));
       await abrir(page,ruta);
       assert.equal(await codigo.inputValue(),local,"Bloquear exportación conserva el borrador local");
       await page.locator("#conflicto-aviso").waitFor({state:"visible"});
-      console.log("PASS: exportar bloquea el conflicto en pestaña inactiva sin escribir ni descargar");
+      console.log(pruebaBuildConflicto
+        ? "PASS: compilar bloquea el conflicto en pestaña inactiva y conserva APK previo"
+        : "PASS: exportar bloquea el conflicto en pestaña inactiva sin escribir ni descargar");
     }
     assert.deepEqual(errores,[]);
     console.log("PASS: cancelar no escribe ni descarga; aceptar exporta los bytes guardados y segunda pestaña los recupera");
