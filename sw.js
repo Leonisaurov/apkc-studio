@@ -132,6 +132,7 @@ const SHELL = [
   "./archivo-compartido.mjs", "./panel-archivo-compartido.mjs", "./archivo-compartido-studio.mjs",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js", "./workspace-comandos.mjs",
+  "./almacen-proyectos.mjs", "./migracion-proyectos.mjs", "./copia-proyecto-legacy.mjs",
   "./servicio-build.mjs", "./guardado-compilacion.mjs", "./catalogo-sdk.mjs", "./gestor-sdk.mjs",
   "./documentos-proyecto.mjs", "./documentos-adaptador.mjs", "./documentos-editor.mjs", "./documentos-pestana.mjs",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",

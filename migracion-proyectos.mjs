@@ -29,7 +29,7 @@ import {
 export const VERSION_ESQUEMA_MIGRACION = 1;
 
 const RUTA_MANIFIESTO = "AndroidManifest.xml";
-const CLAVES_MIGRACION = new Set(["almacen", "fs", "identidad", "datosProyecto", "generarId", "ahora"]);
+const CLAVES_MIGRACION = new Set(["almacen", "fs", "identidad", "datosProyecto", "generarId", "ahora", "huellaEsperada"]);
 const CLAVES_RETIRO = new Set(["almacen", "fs", "identidad", "autorizar"]);
 
 function errorMigracion(codigo, mensaje, extra = {}) {
@@ -365,14 +365,7 @@ async function revertirDestino(fs, root, origen) {
   }
 }
 
-export async function migrarProyectoLegacy(entrada) {
-  comprobarOpciones(entrada, CLAVES_MIGRACION, "migrarProyectoLegacy");
-  const { almacen, fs, identidad, datosProyecto, generarId, ahora } = entrada;
-  comprobarAlmacen(almacen);
-  comprobarFs(fs);
-  const identidadValida = resolverIdentidad({ identidad, datosProyecto, generarId, ahora });
-  const existente = comprobarTitularidadAlmacen(almacen, identidadValida);
-
+async function leerOrigenLegacy(fs) {
   let origen;
   try {
     origen = await tomarSnapshot(fs, ORIGEN_LEGACY_PROYECTO,
@@ -393,6 +386,37 @@ export async function migrarProyectoLegacy(entrada) {
       "El proyecto legacy no tiene AndroidManifest.xml en la raíz.", {
         origen: ORIGEN_LEGACY_PROYECTO,
       });
+  }
+
+  return { origen, manifiesto };
+}
+
+// Solo lectura: registra los bytes del disco que aprueba la persona, no el borrador de editor.
+export async function inspeccionarProyectoLegacy(fs) {
+  comprobarFs(fs);
+  const { origen, manifiesto } = await leerOrigenLegacy(fs);
+  return Object.freeze({
+    huella: origen.huella, ficheros: origen.ficheros,
+    directorios: origen.directorios, bytes: origen.bytes,
+    manifiesto: new TextDecoder("utf-8", { fatal: true }).decode(manifiesto.datos),
+  });
+}
+
+export async function migrarProyectoLegacy(entrada) {
+  comprobarOpciones(entrada, CLAVES_MIGRACION, "migrarProyectoLegacy");
+  const { almacen, fs, identidad, datosProyecto, generarId, ahora } = entrada;
+  comprobarAlmacen(almacen);
+  comprobarFs(fs);
+  const identidadValida = resolverIdentidad({ identidad, datosProyecto, generarId, ahora });
+  const existente = comprobarTitularidadAlmacen(almacen, identidadValida);
+
+  const { huellaEsperada } = entrada;
+  if (huellaEsperada !== undefined && (typeof huellaEsperada !== "string" || !/^[a-f0-9]{64}$/.test(huellaEsperada))) {
+    throw new TypeError("La huella esperada del original no es válida.");
+  }
+  const { origen } = await leerOrigenLegacy(fs);
+  if (huellaEsperada !== undefined && origen.huella !== huellaEsperada) {
+    throw errorMigracion("LEGACY_CAMBIO", "El proyecto original cambió desde la confirmación.");
   }
 
   let destino;

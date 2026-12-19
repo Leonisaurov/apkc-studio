@@ -265,3 +265,17 @@ Google se descarga como navegación del usuario: el diálogo exige un acuse y lo
 
 `studio/README.md` (uso y pruebas), `studio/EDITOR.md` (estructura del editor e ids),
 `docs/evidencia.md` (cada medición con su comando) y el `AGENTS.md` de la raíz (reglas del repo).
+
+### Copia confirmada del proyecto guardado
+
+`copia-proyecto-legacy.mjs` ofrece un preflight sin escrituras (muestra manifiesto guardado, paquete,
+número de archivos y tamaño), una operación explícita `confirmar(ticket)` y un listado de copias
+registradas. No se monta en el editor en este tramo: el consumidor debe explicar que solo se copia
+lo guardado, no vaciar borradores automáticamente, no cambiar el proyecto activo y usar
+`apkc-studio:/proyecto` y la generación que usa Studio. Un ticket de otro documento o con bytes ya
+distintos debe pedir revisión nueva. Una copia idéntica de la misma generación usa la misma reserva;
+los borradores y el original quedan en su sitio. El registro IndexedDB nunca muestra una reserva
+como lista hasta confirmar OPFS y completar su transacción. Tras un fallo o cierre se revalida el
+mismo destino; si hay datos parciales/ajenos no se borra ni se sobrescribe nada. No es una función
+de traslado, borrado ni apertura del proyecto copiado. `prueba-copia-proyecto-legacy.cjs` usa dos
+pestañas, OPFS e IndexedDB nativos. No borra ni traslada proyectos reales.
