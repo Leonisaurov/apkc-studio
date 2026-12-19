@@ -18,7 +18,10 @@ No se copia ninguna pieza de VS Code ni se carga ningún editor de terceros.
   `prueba-pestana.js` y `e2e.sh` buscan ids concretos. Cambiar un id sin cambiar la prueba rompe
   el gate.
 - **La vista no guarda estado propio.** El fichero abierto vive en `estadoPestana.ruta`; el
-  contenido, en el `<textarea>` y en OPFS. La página no tiene un modelo de documento aparte.
+  contenido, en el `<textarea>` y en OPFS. El `DocumentStore` (`documentos-proyecto.mjs` +
+  `documentos-adaptador.mjs` + `documentos-pestana.mjs`) es la autoridad de texto, guardado,
+  autosave y conflictos por documento; `DOCUMENTOS` es la proyección de UI para pestañas,
+  historial/undo/redo, cursor y visor.
 
 ## Mapa de la vista
 
