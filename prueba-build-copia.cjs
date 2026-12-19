@@ -105,6 +105,26 @@ const prefijo="/apkc-studio/";
       // Simula el archivo reservado pero vacío de una primera escritura interrumpida.
       await archivo(copies[1].llave,new Uint8Array(0));
       globalThis.digest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await archivo(p))),v=>v.toString(16).padStart(2,"0")).join("");
+      globalThis.registroApk=async(id, escribe)=>{
+        const db=await new Promise((resolve,reject)=>{
+          const r=indexedDB.open("apkc-studio:apks-verificadas-copia");
+          r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+        });
+        try{
+          return await new Promise((resolve,reject)=>{
+            const tx=db.transaction("ultimas",escribe===undefined?"readonly":"readwrite");
+            const t=tx.objectStore("ultimas");
+            const q=escribe===undefined?t.get(id):t.put(escribe);
+            tx.oncomplete=()=>resolve(q.result);tx.onabort=()=>reject(tx.error);
+          });
+        }finally{db.close();}
+      };
+      globalThis.huellaApk=async id=>{
+        const fila=await registroApk(id);
+        const hash=await crypto.subtle.digest("SHA-256",await fila.blob.arrayBuffer());
+        return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+      };
+
       return {copies,legacy:await digest("proyecto/AndroidManifest.xml"),
         fuentes:await Promise.all(copies.map(x=>digest("proyectos/"+x.fuente+"/AndroidManifest.xml")))};
     });
@@ -117,7 +137,7 @@ const prefijo="/apkc-studio/";
     const despues=await a.evaluate(async({copies})=>{
       const result=[];
       for(const x of copies)result.push({
-        apk:await digest(x.apk), key:await digest(x.llave),
+        apk:await huellaApk(x.id), key:await digest(x.llave),
         fuente:await digest("proyectos/"+x.fuente+"/AndroidManifest.xml"),
         buildDentro:await archivo("proyectos/"+x.id+"/build/app.apk").then(()=>true,e=>{
           if(e.name==="NotFoundError")return false;throw e;
@@ -142,7 +162,7 @@ const prefijo="/apkc-studio/";
     const tmp=await mkdtemp(join(tmpdir(),"apkc-build-copia-"));
     try{
       for(const x of [uno,dos]){
-        const bytes=await a.evaluate(async p=>Array.from(new Uint8Array(await archivo(p))),x.apk);
+        const bytes=await a.evaluate(async p=>Array.from(new Uint8Array(await (await registroApk(p)).blob.arrayBuffer())),x.id);
         const apk=join(tmp,x.pkg+".apk");await writeFile(apk,Buffer.from(bytes));
         const info=execFileSync(process.env.AAPT2||"aapt2",["dump","badging",apk],{encoding:"utf8"});
         assert.ok(info.includes("package: name='"+x.pkg+"'"),info);
@@ -166,7 +186,7 @@ const prefijo="/apkc-studio/";
     await assert.rejects(build(a,uno.id),/no compiló/);
     await a.evaluate(async()=>{ const {sdk,jar}=fixtureJar; const copia=jar.slice(0);new Uint8Array(copia)[100]^=1;await archivo(sdk,copia); });
     await assert.rejects(build(a,dos.id),/JAR no coincide/);
-    assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.apk))),[uno,dos]),
+    assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]),
       res.map(x=>x.sha256));
     console.log("PASS: una compilación fallida y un SDK alterado no reemplazan ninguna última APK");
     await a.evaluate(async x=>{
@@ -183,7 +203,7 @@ const prefijo="/apkc-studio/";
     assert.equal(otraPestana.solicitud,rehecho.solicitud);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.llave))),[uno,dos]),
       despues.result.map(x=>x.key));
-    const apks=await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.apk))),[uno,dos]);
+    const apks=await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]);
     assert.equal(apks[0],res[0].sha256);
     assert.ok([rehecho.sha256,otraPestana.sha256].includes(apks[1]));
     console.log("Prueba del editor real: abriendo enlace directo antes del Service Worker.");
@@ -217,7 +237,7 @@ const prefijo="/apkc-studio/";
     assert.equal(descarga.suggestedFilename(),dos.pkg+"-debug.apk");
     const bytes=await readFile(await descarga.path());
     const digest=require("node:crypto").createHash("sha256").update(bytes).digest("hex");
-    assert.equal(digest,await a.evaluate(x=>globalThis.digest(x.apk),dos));
+    assert.equal(digest,await a.evaluate(x=>globalThis.huellaApk(x.id),dos));
     assert.deepEqual(errores,[]);
     await campo.fill(xml);
     assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
@@ -225,22 +245,98 @@ const prefijo="/apkc-studio/";
     await editor.getByText("Guardado.",{exact:true}).waitFor();
     assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
     console.log("PASS: editor real en subruta con CSP del Service Worker, guardado requerido y descarga de APK");
-    const verificadas=await a.evaluate(async({x,sha256,tamano})=>{
+    const verificadas=await a.evaluate(async x=>{
       const m=await import("./build-copia-opfs.mjs");
-      const blob=await m.leerApkCompiladoDeCopia(x.id,{ruta:"/"+x.apk,sha256,bytes:tamano});
-      const anterior=await archivo(x.apk);
+      const ref=await m.localizarUltimoApkDeCopia(x.id);
+      const blob=await m.leerApkCompiladoDeCopia(x.id,ref);
+      const original=await registroApk(x.id);
       try{
-        // Simula otra publicación después de liberar el candado de descarga.
-        await archivo(x.apk,"APK posterior");
-        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),
-          v=>v.toString(16).padStart(2,"0")).join("");
-      }finally{await archivo(x.apk,anterior);}
-    },{x:dos,sha256:digest,tamano:bytes.length});
-    assert.equal(verificadas,digest);
+        // Un reemplazo posterior no altera el Blob ya verificado y exportado.
+        await registroApk(x.id,{...original,publicacion:crypto.randomUUID()});
+        let stale=false;
+        try{await m.leerApkCompiladoDeCopia(x.id,ref);}
+        catch(e){stale=/reemplazó/.test(e.message);}
+        const hash=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+        return {stale,digest:Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("")};
+      }finally{await registroApk(x.id,original);}
+    },dos);
+    assert.deepEqual(verificadas,{stale:true,digest});
     console.log("PASS: la descarga conserva los bytes verificados aunque se publique otro APK");
+
+    const antesAborto=await a.evaluate(async x=>(await registroApk(x.id)).publicacion,dos);
+    await assert.rejects(a.evaluate(async x=>{
+      const put=IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put=function(...args){
+        const q=put.apply(this,args);
+        if(this.transaction.db.name==="apkc-studio:apks-verificadas-copia" && this.name==="ultimas")
+          this.transaction.abort();
+        return q;
+      };
+      try{return await (await import("./build-copia-opfs.mjs")).compilarCopiaDebug(x.id,"google-34");}
+      finally{IDBObjectStore.prototype.put=put;}
+    },dos),/No se confirmó el APK/);
+    assert.equal(await a.evaluate(async x=>(await registroApk(x.id)).publicacion,dos),antesAborto);
+    assert.equal(await a.evaluate(x=>huellaApk(x.id),dos),digest);
+    console.log("PASS: al abortar la publicación en IndexedDB se preservan juntos bytes y procedencia anteriores");
+
+    await context.setOffline(true);
+    await editor.reload();
+    await editor.getByText("Compilar APK de prueba",{exact:true}).click();
+    await editor.getByText("Último APK verificado guardado en este navegador.",{exact:true}).waitFor();
+    assert.equal(editor.workers().length,0);
+    const [offline]=await Promise.all([editor.waitForEvent("download"),
+      editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).click()]);
+    assert.deepEqual(await readFile(await offline.path()),bytes);
+    await context.setOffline(false);
+    console.log("PASS: después de recargar sin red se descarga el último APK sin iniciar el compilador");
+
+    const autor=await a.evaluate(async ({uno,dos})=>{
+      const {leerContextoProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
+      const {CATALOGO_SDK,crearSeleccionSdk}=await import("./catalogo-sdk.mjs");
+      const {crearSolicitudBuild,crearArtefactoBuild}=await import("./servicio-build.mjs");
+      const {publicarApkVerificado}=await import("./apk-copia-registro.mjs");
+      const [a,b]=await Promise.all([leerContextoProyectoEditable(uno.id),leerContextoProyectoEditable(dos.id)]);
+      const prev=await registroApk(dos.id);
+      const ficha=CATALOGO_SDK.porId("google-34");
+      const solicitud=(x)=>crearSolicitudBuild({
+        proyecto:x.rutas.raiz,revisionProyecto:prev.revisionProyecto,tipo:"debug",incremental:false,v4:false,
+        sdk:{api:34,codename:"14",ruta:CATALOGO_SDK.rutaCanonica(ficha),
+          seleccionSdk:crearSeleccionSdk({...x.identidad.build,proyectoId:x.rutas.raiz,descriptorId:ficha.id})},
+        keystore:{ruta:x.rutas.llavesPrivadas+"/debug.jks",alias:"androiddebugkey"},
+      });
+      const bytes=await prev.blob.arrayBuffer(), sa=solicitud(a), sb=solicitud(b);
+      const artAjeno=await crearArtefactoBuild(sa,{ruta:b.ultimaApk,bytes});
+      const artPropio=await crearArtefactoBuild(sb,{ruta:b.ultimaApk,bytes});
+      const corrupto=new Uint8Array(bytes.slice(0));corrupto[0]^=1;
+      let rechazo=0;
+      for(const [s,d,datos] of [[sa,artAjeno,bytes],[sb,artPropio,corrupto]]){
+        try{await publicarApkVerificado(b,s,d,datos);}
+        catch(e){if(/no corresponde/.test(e.message))rechazo++;else throw e;}
+      }
+      return {rechazo,anterior:(await registroApk(dos.id)).publicacion===prev.publicacion};
+    },{uno,dos});
+    assert.deepEqual(autor,{rechazo:2,anterior:true});
+    console.log("PASS: una solicitud ajena o unos bytes sin su huella no sustituyen el APK existente");
+    const casos=await a.evaluate(async ({uno,dos})=>{
+      const m=await import("./build-copia-opfs.mjs");
+      const original=await registroApk(dos.id), otro=await registroApk(uno.id);
+      const datos=new Uint8Array(await original.blob.arrayBuffer());datos[0]^=1;
+      await registroApk(dos.id,{...original,blob:new Blob([datos],{type:original.blob.type})});
+      let alterado=false, cruzado=false, ajeno=false;
+      try{
+        try{await m.localizarUltimoApkDeCopia(dos.id);}catch(e){alterado=/está dañado/.test(e.message);}
+        await registroApk(dos.id,{...otro,proyecto:dos.id});
+        try{await m.localizarUltimoApkDeCopia(dos.id);}catch(e){cruzado=/no se puede verificar/i.test(e.message);}
+        try{await m.localizarUltimoApkDeCopia(dos.fuente);}catch(e){ajeno=/no está listo/.test(e.message);}
+      }finally{await registroApk(dos.id,original);}
+      return {alterado,cruzado,ajeno};
+    },{uno,dos});
+    assert.deepEqual(casos,{alterado:true,cruzado:true,ajeno:true});
+    console.log("PASS: la recuperación rechaza bytes alterados, APK de otra copia e instantáneas de solo lectura");
+
     await a.evaluate(async x=>archivo(x.llave,new Uint8Array(0)),dos);
     await assert.rejects(build(b,dos.id),/Falta la clave debug/);
-    assert.equal(await a.evaluate(x=>globalThis.digest(x.apk),dos),digest);
+    assert.equal(await a.evaluate(x=>globalThis.huellaApk(x.id),dos),digest);
     console.log("PASS: dos pestañas recompilan la misma copia con una sola clave y no rotan la firma si falta esa clave");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

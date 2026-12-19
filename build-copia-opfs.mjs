@@ -3,6 +3,7 @@
 import { CATALOGO_SDK, crearSeleccionSdk } from "./catalogo-sdk.mjs";
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
+import { existeApkPublicado, publicarApkVerificado, recuperarApkVerificado } from "./apk-copia-registro.mjs";
 import { argvDeSolicitud, crearSolicitudBuild, crearArtefactoBuild, resultadoTerminadoOk,
   veredictoVerificacionValido } from "./servicio-build.mjs";
 
@@ -175,7 +176,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
         // Un primer createFile puede haber dejado cero bytes tras un cierre. No
         // rota una firma si alguna vez se publicó un APK útil para esta copia.
         const ultima=await fichero(opfs,contexto.ultimaApk).catch(opcional);
-        if (ultima?.size) throw new Error("Falta la clave debug de la última APK. No se cambió su firma.");
+        if (ultima?.size || await existeApkPublicado(contexto)) throw new Error("Falta la clave debug de la última APK. No se cambió su firma.");
       }
 
       work=workerCompilacion();
@@ -195,10 +196,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
       const datos=await (await fichero(staging,rutaApk)).arrayBuffer();
       const artefacto=await crearArtefactoBuild(solicitud,{ruta:contexto.ultimaApk,bytes:datos});
       if (!existente) await escribir(llaves,JKS,await fichero(llavesTemporales,"/"+JKS));
-      const iApk=contexto.ultimaApk.lastIndexOf("/");
-      await escribir(await carpeta(opfs,contexto.ultimaApk.slice(0,iApk),true),
-        contexto.ultimaApk.slice(iApk+1),datos);
-      return artefacto;
+      return await publicarApkVerificado(contexto,solicitud,artefacto,datos);
     } finally {
       work?.cerrar();
       // Un fallo de limpieza no invalida un APK ya verificado. Solo borramos nuestra carpeta.
@@ -224,17 +222,15 @@ export async function sdkInstaladosParaCopia(id) {
   return instalados;
 }
 
+export async function localizarUltimoApkDeCopia(id) {
+  const contexto=await leerContextoProyectoEditable(id);
+  if (!contexto) throw new Error("El proyecto editable no está listo.");
+  const resultado=await recuperarApkVerificado(contexto);
+  return resultado?.referencia??null;
+}
+
 export async function leerApkCompiladoDeCopia(id,artefacto) {
   const contexto=await leerContextoProyectoEditable(id);
   if (!contexto || artefacto?.ruta!==contexto.ultimaApk) throw new Error("APK ajeno a esta copia.");
-  return navigator.locks.request(contexto.candado,async()=>{
-    const opfs=await navigator.storage.getDirectory();
-    const apk=await fichero(opfs,contexto.ultimaApk);
-    if(apk.size!==artefacto.bytes) throw new Error("Otra compilación reemplazó este APK.");
-    const bytes=await apk.arrayBuffer();
-    if(await sha256(bytes)!==artefacto.sha256) throw new Error("Otra compilación reemplazó este APK.");
-    // El archivo de OPFS puede ser reemplazado al soltar el candado. Solo se
-    // entrega un Blob inmutable de los bytes ya verificados, no el File vivo.
-    return new Blob([bytes],{type:"application/vnd.android.package-archive"});
-  });
+  return (await recuperarApkVerificado(contexto,artefacto)).blob;
 }

@@ -5,8 +5,8 @@ const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
 const id=location.hash.slice(1);
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
-const estadoBuild=el("estado-compilar");
-let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0;
+const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
+let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, ruta, formato, trabajando=false;
 let mensaje="";
 const actual=()=>ruta && documentos?.estado(ruta);
@@ -122,9 +122,31 @@ try {
   el("compilacion").hidden=false;
   const build=el("compilacion").querySelector("details");
   build.addEventListener("toggle",async()=>{
-    if(trabajando) return;
+    if(compilando) return;
     const version=++versionSdk;
     if(!build.open) return;
+    // La recuperación usa solo el registro local, sin pedir Wasm, Android SDK
+    // ni aislamiento del navegador. La comprobación no sustituye un build actual.
+    const recibo=++versionRecibo;
+    estadoApk.hidden=false;
+    estadoApk.textContent="Buscando el último APK verificado…";
+    void (async()=>{
+      try {
+        const m=await cargarModuloBuild();
+        const ultima=await m.localizarUltimoApkDeCopia(id);
+        if(version!==versionSdk || recibo!==versionRecibo)return;
+        if(ultima?.publicacion!==apk?.publicacion) {
+          apk=ultima; apkAnterior=!!ultima; descarga.hidden=!ultima;
+        }
+        estadoApk.textContent=ultima ? "Último APK verificado guardado en este navegador." :
+          "Todavía no hay un APK verificado guardado para esta copia.";
+      }catch(e){
+        if(version!==versionSdk || recibo!==versionRecibo)return;
+        apk=null; descarga.hidden=true; estadoApk.hidden=false;
+        estadoApk.textContent=e?.message||"No se pudo recuperar el APK guardado.";
+      }
+      estadoUI();
+    })();
     const api=archivos.contexto.identidad.build.compileSdk;
     if(!crossOriginIsolated) {
       estadoBuild.textContent="Abre APKC Studio desde el enlace de arriba y vuelve a abrir esta copia para poder compilar.";
@@ -158,20 +180,22 @@ try {
   compilar.addEventListener("click",async()=>{
     if(compilar.disabled) return;
     const elegido=sdk.value;
-    trabajando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
+    ++versionRecibo;
+    trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
     try {
       const m=await cargarModuloBuild();
       apk=await m.compilarCopiaDebug(id,elegido);
-      apkAnterior=false; descarga.hidden=false;
+      apkAnterior=false; descarga.hidden=false; estadoApk.hidden=true;
       estadoBuild.textContent="APK de prueba verificado.";
     } catch(e) {
       apkAnterior=!!apk;
       estadoBuild.textContent=e?.message || "No se pudo compilar.";
     }
-    finally { trabajando=false; estadoUI(); }
+    finally { compilando=false; trabajando=false; estadoUI(); }
   });
   descarga.addEventListener("click",async()=>{
     if(trabajando || !apk) return;
+    ++versionRecibo;
     trabajando=true;estadoUI();
     let url;
     try {
@@ -180,7 +204,10 @@ try {
       url=URL.createObjectURL(fichero);
       const a=document.createElement("a");
       a.href=url;a.download=archivos.contexto.identidad.package+"-debug.apk";a.click();
-    } catch(e) { apk=null; descarga.hidden=true; estadoBuild.textContent=e?.message || "No se pudo descargar."; }
+    } catch(e) {
+      apk=null; descarga.hidden=true; estadoApk.hidden=false;
+      estadoApk.textContent=e?.message || "No se pudo descargar.";
+    }
     finally { if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);trabajando=false;estadoUI(); }
   });
 } catch(e) { estado.textContent=e?.message || "No se pudo abrir el proyecto."; }
