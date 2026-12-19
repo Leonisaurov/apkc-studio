@@ -48,6 +48,9 @@ function crearAdaptador(opciones = {}) {
     nota: (texto) => llamadas.notas.push(texto),
     relativa: (ruta) => String(ruta).replace(/^\/proyecto\//, ""),
     despuesDeGuardar: () => { llamadas.despues += 1; },
+    ...(opciones.revisionActual ? { revisionActual: opciones.revisionActual } : {}),
+    ...(opciones.marcarConflictoRevision
+      ? { marcarConflictoRevision: opciones.marcarConflictoRevision } : {}),
   };
   return { adaptador, llamadas, control, hayBloqueoActivo: () => enBloqueo };
 }
@@ -211,10 +214,94 @@ test("un fallo al guardar la revisión no tumba la escritura ya confirmada", asy
   assert.equal(llamadas.despues, 1);
 });
 
+test("un documento en conflicto bloquea el guardado previo aunque esté inactivo o limpio", async () => {
+  for (const [situacion, activa, sucio] of [
+    ["inactivo sucio", null, true],
+    ["activo sucio", "/proyecto/AndroidManifest.xml", true],
+    ["inactivo limpio", null, false],
+  ]) {
+    const conflicto = { base: "base", suyo: "remoto", nuestro: "local", revision: "r2" };
+    const enConflicto = {
+      ruta: "/proyecto/AndroidManifest.xml", sucio, texto: "local", base: "base",
+      revision: "r1", conflicto,
+    };
+    const otro = {
+      ruta: "/proyecto/res/a.txt", sucio: true, texto: "otro", base: "base", revision: "r1",
+    };
+    const { adaptador, llamadas } = crearAdaptador({
+      documentos: [enConflicto, otro], activa, guardarActivo: true,
+      revisionActual: () => "r1",
+    });
+    assert.equal(await guardarDocumentosParaCompilar(adaptador), -1, situacion);
+    assert.equal(llamadas.guardarActivo, 0, situacion + ": no llama a guardarActivo");
+    assert.equal(llamadas.bloqueos, 0, situacion + ": no toma candado ni escribe");
+    assert.equal(llamadas.escrituras.length, 0, situacion);
+    assert.equal(llamadas.revisiones.length, 0, situacion);
+    assert.equal(llamadas.publicados.length, 0, situacion);
+    assert.equal(llamadas.despues, 0, situacion);
+    assert.equal(llamadas.notas.length, 1, situacion);
+    assert.match(llamadas.notas[0], /conflicto sin resolver/);
+    assert.match(llamadas.notas[0], /AndroidManifest\.xml/);
+    assert.equal(enConflicto.conflicto, conflicto, situacion + ": conserva el conflicto");
+    assert.equal(enConflicto.texto, "local", situacion + ": conserva el borrador local");
+    assert.equal(enConflicto.sucio, sucio, situacion);
+    assert.equal(otro.sucio, true, situacion + ": otro sucio no se toca");
+    assert.equal(otro.texto, "otro", situacion);
+  }
+});
+
+test("revalidación bajo el candado detecta revisión remota cambiada, marca conflicto y no escribe", async () => {
+  const doc = {
+    ruta: "/proyecto/b.txt", sucio: true, texto: "local", base: "base", revision: "r1",
+  };
+  const marcados = [];
+  const { adaptador, llamadas, hayBloqueoActivo } = crearAdaptador({
+    documentos: [doc],
+    revisionActual: () => "r2",
+    marcarConflictoRevision: async (objetivo, revisionRemota) => {
+      marcados.push({ doc: objetivo, revisionRemota, enBloqueo: hayBloqueoActivo() });
+      objetivo.conflicto = { base: objetivo.base, suyo: "remoto", nuestro: objetivo.texto,
+        revision: revisionRemota };
+      return true;
+    },
+  });
+  assert.equal(await guardarDocumentosParaCompilar(adaptador), -1);
+  assert.equal(llamadas.bloqueos, 1);
+  assert.equal(llamadas.escrituras.length, 0, "no pisa el remoto");
+  assert.equal(llamadas.revisiones.length, 0);
+  assert.equal(llamadas.publicados.length, 0);
+  assert.equal(llamadas.despues, 0);
+  assert.equal(marcados.length, 1);
+  assert.equal(marcados[0].doc, doc);
+  assert.equal(marcados[0].revisionRemota, "r2");
+  assert.equal(marcados[0].enBloqueo, true, "se marca bajo el mismo candado");
+  assert.match(doc.conflicto.suyo, /remoto/);
+  assert.equal(doc.conflicto.nuestro, "local");
+  assert.equal(doc.sucio, true);
+  assert.equal(doc.texto, "local");
+  assert.equal(doc.base, "base");
+  assert.equal(doc.revision, "r1");
+  assert.equal(llamadas.notas.length, 1);
+  assert.match(llamadas.notas[0], /revisión remota cambió antes de escribir/);
+});
+
+test("revalidación con la misma revisión permite guardar normalmente", async () => {
+  const doc = { ruta: "/proyecto/b.txt", sucio: true, texto: "local", base: "base", revision: "r1" };
+  const { adaptador, llamadas } = crearAdaptador({
+    documentos: [doc], revision: "r2", revisionActual: () => "r1",
+  });
+  assert.equal(await guardarDocumentosParaCompilar(adaptador), 1);
+  assert.equal(llamadas.escrituras.length, 1);
+  assert.equal(llamadas.escrituras[0].texto, "local");
+  assert.equal(doc.revision, "r2");
+  assert.equal(doc.sucio, false);
+  assert.equal(doc.conflicto, undefined);
+});
+
 test("pestana delega el guardado y el módulo está en shell, npm y CI", () => {
   const pestana = readFileSync(new URL("./pestana.js", import.meta.url), "utf8");
   assert.match(pestana, /import \{ guardarDocumentosParaCompilar \} from "\.\/guardado-compilacion\.mjs"/);
-  assert.match(pestana, /return guardarDocumentosParaCompilar\(\{/);
+  assert.match(pestana, /guardarDocumentosParaCompilar\(\{/);
   assert.match(pestana, /esActivo: \(ruta\) => DOCUMENTOS\.activa === ruta,/);
   assert.match(pestana, /guardarActivo: guardar,/);
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");

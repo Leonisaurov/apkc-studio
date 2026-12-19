@@ -1,9 +1,11 @@
-// Puente de documentos de la pestaña (A3.3-c2): caché de lectura para el editor.
+// Puente de documentos de la pestaña (A3.3-c2/c3): fachada del DocumentStore para el editor.
 //
-// En c2 el editor sigue siendo el único dueño del buffer, del guardado, de la fusión y de los
-// conflictos (canal global legacy). El store/fachada solo actúa como caché de documentos limpios
-// abiertos desde disco: nunca recibe `cambiarTexto` ni `recibirRemoto`, así que su autoguardado
-// no se programa y no hay un segundo motor de escritura/conflicto.
+// En c3 el store/fachada es dueño del texto, guardado verificado, autosave con debounce y
+// conflictos de los documentos abiertos, con canal y candados namespaced por proyecto;
+// `DOCUMENTOS` queda como proyección de UI (pestañas, historial legacy, cursor/visor).
+// `cambiarTexto` refleja de inmediato la edición local en memoria; el adaptador recibe/emite
+// los avisos remotos y la fachada notifica `alCambiar`. El llamador puede desactivar el canal o
+// usar temporizadores propios inyectando `crearCanal`/`programar`/`cancelar`.
 //
 // La fachada se crea de forma perezosa. Las operaciones sobre rutas se serializan en una cola
 // única para que una activación, un cierre, una recarga remota o un guardado no se pisen entre
@@ -16,7 +18,7 @@ import { crearDocumentosEditor } from "./documentos-editor.mjs";
 
 const OPCIONES = new Set([
   "proyectoId", "ventanaId", "fs", "revisiones", "bloqueos", "crearCanal",
-  "programar", "cancelar", "debounceMs", "alError", "crearFachada",
+  "programar", "cancelar", "debounceMs", "alError", "alCambiar", "crearFachada",
 ]);
 
 function esObjetoPlano(valor) {
@@ -52,6 +54,9 @@ export function crearPuenteDocumentos(entrada = {}) {
   if (alError !== undefined && typeof alError !== "function") {
     throw new TypeError("alError debe ser una función.");
   }
+  if (entrada.alCambiar !== undefined && typeof entrada.alCambiar !== "function") {
+    throw new TypeError("alCambiar debe ser una función.");
+  }
   const reportarError = (e) => {
     if (typeof alError === "function") {
       try { alError(e); } catch (otro) { /* el reporte no tumba al puente */ }
@@ -68,12 +73,12 @@ export function crearPuenteDocumentos(entrada = {}) {
     fs: entrada.fs,
     revisiones: entrada.revisiones,
     bloqueos: entrada.bloqueos,
-    // En c2 el canal namespaced del store se apaga por defecto: la UI mantiene su canal global.
-    crearCanal: entrada.crearCanal === undefined ? () => null : entrada.crearCanal,
+    crearCanal: entrada.crearCanal,
     programar: entrada.programar,
     cancelar: entrada.cancelar,
     debounceMs: entrada.debounceMs,
     alError: entrada.alError,
+    alCambiar: entrada.alCambiar,
   };
 
   let fachada = null;
@@ -154,16 +159,135 @@ export function crearPuenteDocumentos(entrada = {}) {
 
   function quitarRutas(predicado) {
     return encolar(async () => {
-      if (cerrando || cerrado || !fachada) return Object.freeze({ ok: true, cerradas: Object.freeze([]) });
+      if (cerrando || cerrado || !fachada) {
+        return Object.freeze({ ok: true, cerradas: Object.freeze([]), conservadas: Object.freeze([]) });
+      }
       const rutas = fachada.pestanas().filter(predicado);
       const cerradas = [];
+      const conservadas = [];
       for (const ruta of rutas) {
         try {
+          const estado = fachada.estado(ruta);
+          const auto = fachada.estadoAutoguardado(ruta);
+          const pendiente = estado && (estado.sucio || (auto && [
+            "conflicto", "guardando", "error",
+          ].includes(auto.estado)));
+          if (pendiente) {
+            conservadas.push(ruta);
+            continue;
+          }
           const resultado = fachada.cerrar(ruta, { forzar: true });
           if (resultado && resultado.ok === true) cerradas.push(ruta);
         } catch (e) { reportarError(e); }
       }
-      return Object.freeze({ ok: true, cerradas: Object.freeze(cerradas) });
+      return Object.freeze({
+        ok: true, cerradas: Object.freeze(cerradas), conservadas: Object.freeze(conservadas),
+      });
+    });
+  }
+
+  function cambiarTexto(ruta, texto, opciones = {}) {
+    const rutaValida = rutaTexto(ruta);
+    if (typeof texto !== "string") throw new TypeError("texto debe ser una cadena.");
+    if (!esObjetoPlano(opciones)) throw new TypeError("cambiarTexto requiere opciones objeto.");
+    if (cerrando || cerrado || !fachada) return null;
+    if (!fachada.estado(rutaValida)) return null;
+    // Síncrono: refleja la edición en memoria del store de inmediato (sin esperar la cola) para
+    // que un aviso remoto que llegue justo después vea el buffer local actual.
+    return fachada.cambiarTexto(rutaValida, texto, opciones);
+  }
+
+  function guardar(ruta) {
+    let rutaValida;
+    try { rutaValida = rutaTexto(ruta); }
+    catch (e) { return Promise.reject(e); }
+    if (cerrando || cerrado) {
+      return Promise.resolve(Object.freeze({
+        ok: false, estado: "cierre", ruta: rutaValida, motivo: "el puente de documentos está cerrando",
+      }));
+    }
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) {
+        return Object.freeze({
+          ok: false, estado: "cierre", ruta: rutaValida, motivo: "el puente de documentos está cerrado",
+        });
+      }
+      return fachada.guardar(rutaValida);
+    });
+  }
+
+  function puerta() {
+    if (cerrando || cerrado) {
+      return Promise.resolve(Object.freeze({
+        ok: false, estado: "cierre", motivo: "el puente de documentos está cerrando",
+      }));
+    }
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) {
+        return Object.freeze({ ok: false, estado: "cierre", motivo: "el puente de documentos está cerrado" });
+      }
+      return fachada.puerta();
+    });
+  }
+
+  function conflicto(ruta) {
+    let rutaValida;
+    try { rutaValida = rutaTexto(ruta); }
+    catch (e) { return Promise.reject(e); }
+    if (cerrando || cerrado) return Promise.resolve(null);
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) return null;
+      return fachada.conflicto(rutaValida);
+    });
+  }
+
+  function enConflicto(ruta) {
+    try {
+      ruta = rutaTexto(ruta);
+      if (!fachada || cerrado) return false;
+      const estado = fachada.estadoAutoguardado(ruta);
+      return !!estado && estado.estado === "conflicto";
+    } catch (e) { return false; }
+  }
+
+  function resolverConflicto(ruta, textoFinal, revisionMostrada) {
+    let rutaValida;
+    try { rutaValida = rutaTexto(ruta); }
+    catch (e) { return Promise.reject(e); }
+    if (typeof textoFinal !== "string") {
+      return Promise.reject(new TypeError("textoFinal debe ser una cadena."));
+    }
+    if (cerrando || cerrado) {
+      return Promise.resolve(Object.freeze({
+        ok: false, estado: "cierre", ruta: rutaValida, motivo: "el puente de documentos está cerrando",
+      }));
+    }
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) {
+        return Object.freeze({
+          ok: false, estado: "cierre", ruta: rutaValida, motivo: "el puente de documentos está cerrado",
+        });
+      }
+      return fachada.resolverConflicto(rutaValida, textoFinal, revisionMostrada);
+    });
+  }
+
+  function descartarConflicto(ruta) {
+    let rutaValida;
+    try { rutaValida = rutaTexto(ruta); }
+    catch (e) { return Promise.reject(e); }
+    if (cerrando || cerrado) return Promise.resolve(null);
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) return null;
+      return fachada.descartarConflicto(rutaValida);
+    });
+  }
+
+  function vaciarAutoguardado() {
+    if (cerrando || cerrado) return Promise.resolve(Object.freeze([]));
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) return Object.freeze([]);
+      return fachada.vaciarAutoguardado();
     });
   }
 
@@ -282,6 +406,14 @@ export function crearPuenteDocumentos(entrada = {}) {
     activa,
     foto,
     estadoAutoguardado,
+    cambiarTexto,
+    guardar,
+    puerta,
+    conflicto,
+    enConflicto,
+    resolverConflicto,
+    descartarConflicto,
+    vaciarAutoguardado,
     cerrando: () => !!cerrando,
     iniciada: () => !!fachada && !cerrado,
   });

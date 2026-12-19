@@ -13,7 +13,7 @@ export function bufferDelManifiesto(doc, activa, textoEditor) {
 
 export function crearAjustes({ hospedador, rutaManifiesto, conBloqueo, claveRevision,
   revisionActual, nuevaRevision, documentoDe, DOCUMENTOS, EDITOR, renderPestanas, refrescarArbol,
-  publicar, nota, ajustesDelManifiesto, conAjustes }) {
+  publicar, nota, ajustesDelManifiesto, conAjustes, guardarEnStore = null }) {
   // El manifiesto que manda es el del editor si está abierto; si no, la copia de OPFS.
   async function textoDelManifiesto() {
     const doc = documentoDe(rutaManifiesto);
@@ -61,6 +61,27 @@ export function crearAjustes({ hospedador, rutaManifiesto, conBloqueo, claveRevi
         versionCode: valor("ajustes-versioncode"),
         versionName: valor("ajustes-versionname"),
       });
+      // Si el manifiesto lo gestiona el DocumentStore, el guardado pasa por su camino
+      // verificado (y bloquea/expone conflicto); si no, sigue la vía legacy de siempre.
+      if (doc && typeof guardarEnStore === "function") {
+        const resultado = await guardarEnStore(rutaManifiesto, nuevo, doc);
+        if (resultado && resultado.manejado === true) {
+          if (!resultado.ok) {
+            const motivo = "no se guardó el manifiesto: " + (resultado.motivo || "conflicto");
+            if (aviso) aviso.textContent = motivo;
+            nota(motivo);
+            return;
+          }
+          await refrescarArbol();
+          const target = Number(valor("ajustes-targetsdk"));
+          const politica = target < 34
+            ? " · targetSdk " + target + " está por detrás de la política actual de Google Play"
+            : "";
+          if (aviso) aviso.textContent = "guardado en AndroidManifest.xml" + politica;
+          nota("ajustes guardados en el manifiesto" + politica);
+          return;
+        }
+      }
       // Igual que `guardar()`: la revisión se lee y se confirma dentro del mismo bloqueo que la
       // escritura. Si se mirara antes, otra ventana podía guardar entre la confirmación y el
       // `escribir` y su cambio se perdía sin avisar (TOCTOU).
