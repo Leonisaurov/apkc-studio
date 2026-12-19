@@ -304,3 +304,101 @@ test("serializa lecturas/cierres en cola, valida entradas y cierra de forma idem
     await puente.cerrarTodo({ vaciar: false });
   }
 });
+
+test("cambiarTexto refleja en el store; guardar/puerta/resolver verifican bytes y conflicto", async () => {
+  const mundo = crearMundo();
+  const bom = [0xEF, 0xBB, 0xBF];
+  mundo.ponerBytes(RUTA, [...bom, ...enc.encode("base\n")]);
+  const { puente, timers } = crearPuente(mundo);
+  try {
+    const abierto = await puente.abrirBuffer({ ruta: RUTA });
+    assert.equal(abierto.texto, "\uFEFFbase\n");
+    const editado = puente.cambiarTexto(RUTA, "\uFEFFlocal\n");
+    assert.equal(editado.sucio, true);
+    assert.equal(puente.estado(RUTA).sucio, true);
+    assert.equal(puente.estadoAutoguardado(RUTA).estado, "pendiente");
+    assert.equal(puente.enConflicto(RUTA), false);
+    assert.equal(mundo.fs.escrituras, 0, "el temporizador aún no ha vencido");
+
+    const guardado = await puente.guardar(RUTA);
+    assert.equal(guardado.ok, true);
+    assert.equal(mundo.fs.escrituras, 1);
+    assert.deepEqual([...mundo.bytes(RUTA)], [...enc.encode("\uFEFFlocal\n")]);
+    assert.equal(puente.estado(RUTA).sucio, false);
+    assert.equal(timers.pendientes(), 0);
+    assert.equal(puente.estadoAutoguardado(RUTA).estado, "guardado");
+
+    // Autosave con el temporizador del llamador: editar y avanzar el reloj escribe.
+    puente.cambiarTexto(RUTA, "\uFEFFautosave\n");
+    assert.equal(mundo.fs.escrituras, 1);
+    assert.equal(puente.estadoAutoguardado(RUTA).estado, "pendiente");
+    await timers.avanzar();
+    await turno();
+    await turno();
+    assert.equal(mundo.fs.escrituras, 2);
+    assert.deepEqual([...mundo.bytes(RUTA)], [...enc.encode("\uFEFFautosave\n")]);
+    assert.equal(puente.estado(RUTA).sucio, false);
+
+    // Carrera remota: el disco cambia antes de guardar -> conflicto sin sobrescribir.
+    puente.cambiarTexto(RUTA, "\uFEFFmia\n");
+    mundo.ponerArchivo(RUTA, "remoto\n");
+    const choque = await puente.guardar(RUTA);
+    assert.equal(choque.ok, false);
+    assert.equal(choque.estado, "conflicto");
+    assert.equal(mundo.fs.escrituras, 2);
+    assert.equal(mundo.bytes(RUTA)[0], 0x72, "el remoto sigue en disco");
+    assert.equal(puente.enConflicto(RUTA), true);
+    const info = await puente.conflicto(RUTA);
+    assert.equal(info.local, "\uFEFFmia\n");
+    assert.equal(info.remoto.texto, "remoto\n");
+
+    // El remoto avanza: resolver con la revisión mostrada vieja se rechaza sin escribir.
+    mundo.ponerArchivo(RUTA, "remoto2\n");
+    const obsoleta = await puente.resolverConflicto(RUTA, "\uFEFFmia\n", info.remoto.revision);
+    assert.equal(obsoleta.ok, false);
+    assert.equal(obsoleta.estado, "conflicto");
+    assert.equal(obsoleta.remoto.texto, "remoto2\n");
+    assert.equal(mundo.fs.escrituras, 2);
+    const fresca = await puente.conflicto(RUTA);
+    assert.equal(fresca.remoto.texto, "remoto2\n");
+    const resuelta = await puente.resolverConflicto(RUTA, "\uFEFFmia\n", fresca.remoto.revision);
+    assert.equal(resuelta.ok, true);
+    assert.equal(puente.enConflicto(RUTA), false);
+    const compuerta = await puente.puerta();
+    assert.equal(compuerta.ok, true);
+    assert.deepEqual([...mundo.bytes(RUTA)], [...enc.encode("\uFEFFmia\n")]);
+  } finally {
+    await puente.cerrarTodo({ vaciar: true });
+  }
+});
+
+test("quitarBajo y remapear conservan borradores sucios y solo cierran limpios", async () => {
+  const mundo = crearMundo();
+  mundo.ponerArchivo(RUTA, "a\n");
+  mundo.ponerArchivo(RUTA_B, "b\n");
+  mundo.ponerArchivo(RUTA_C, "c\n");
+  const { puente } = crearPuente(mundo);
+  try {
+    await puente.abrirBuffer({ ruta: RUTA });
+    await puente.abrirBuffer({ ruta: RUTA_B });
+    await puente.abrirBuffer({ ruta: RUTA_C });
+    puente.cambiarTexto(RUTA, "a editado\n");
+    const quitado = await puente.quitarBajo("/proyecto/res");
+    assert.equal(quitado.ok, true);
+    assert.deepEqual([...quitado.cerradas], [RUTA_B]);
+    assert.deepEqual([...quitado.conservadas], [RUTA]);
+    assert.equal(puente.estado(RUTA).sucio, true);
+    assert.equal(puente.estado(RUTA_B), null);
+    assert.equal(puente.estado(RUTA_C).texto, "c\n");
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo.bytes(RUTA)), "a\n");
+
+    // remapear conserva también el borrador sucio bajo el origen (no lo cierra).
+    const remapeado = await puente.remapear("/proyecto/res", "/proyecto/nuevo");
+    assert.equal(remapeado.ok, true);
+    assert.deepEqual([...remapeado.conservadas], [RUTA]);
+    assert.equal(puente.estado(RUTA).sucio, true);
+    assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(mundo.bytes(RUTA)), "a\n");
+  } finally {
+    await puente.cerrarTodo({ vaciar: false });
+  }
+});
