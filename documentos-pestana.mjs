@@ -167,6 +167,82 @@ export function crearPuenteDocumentos(entrada = {}) {
     });
   }
 
+  function cambiarTexto(ruta, texto, opciones = {}) {
+    let rutaValida;
+    try {
+      rutaValida = rutaTexto(ruta);
+      if (typeof texto !== "string") throw new TypeError("texto debe ser una cadena.");
+      if (!esObjetoPlano(opciones)) throw new TypeError("cambiarTexto requiere opciones objeto.");
+    } catch (e) { return Promise.reject(e); }
+    if (cerrando || cerrado) return Promise.resolve(null);
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) return null;
+      if (!fachada.estado(rutaValida)) return null;
+      return fachada.cambiarTexto(rutaValida, texto, opciones);
+    });
+  }
+
+  function guardar(ruta) {
+    let rutaValida;
+    try { rutaValida = rutaTexto(ruta); }
+    catch (e) { return Promise.reject(e); }
+    if (cerrando || cerrado) {
+      return Promise.resolve(Object.freeze({
+        ok: false, estado: "cierre", ruta: rutaValida, motivo: "el puente de documentos está cerrando",
+      }));
+    }
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) {
+        return Object.freeze({
+          ok: false, estado: "cierre", ruta: rutaValida, motivo: "el puente de documentos está cerrado",
+        });
+      }
+      return fachada.guardar(rutaValida);
+    });
+  }
+
+  function puerta() {
+    if (cerrando || cerrado) {
+      return Promise.resolve(Object.freeze({
+        ok: false, estado: "cierre", motivo: "el puente de documentos está cerrando",
+      }));
+    }
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) {
+        return Object.freeze({ ok: false, estado: "cierre", motivo: "el puente de documentos está cerrado" });
+      }
+      return fachada.puerta();
+    });
+  }
+
+  function conflicto(ruta) {
+    let rutaValida;
+    try { rutaValida = rutaTexto(ruta); }
+    catch (e) { return Promise.reject(e); }
+    if (cerrando || cerrado) return Promise.resolve(null);
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) return null;
+      return fachada.conflicto(rutaValida);
+    });
+  }
+
+  function enConflicto(ruta) {
+    try {
+      ruta = rutaTexto(ruta);
+      if (!fachada || cerrado) return false;
+      const estado = fachada.estadoAutoguardado(ruta);
+      return !!estado && estado.estado === "conflicto";
+    } catch (e) { return false; }
+  }
+
+  function vaciarAutoguardado() {
+    if (cerrando || cerrado) return Promise.resolve(Object.freeze([]));
+    return encolar(async () => {
+      if (cerrando || cerrado || !fachada) return Object.freeze([]);
+      return fachada.vaciarAutoguardado();
+    });
+  }
+
   function quitarBajo(ruta) {
     let prefijo;
     try { prefijo = rutaTexto(ruta); }
@@ -282,6 +358,12 @@ export function crearPuenteDocumentos(entrada = {}) {
     activa,
     foto,
     estadoAutoguardado,
+    cambiarTexto,
+    guardar,
+    puerta,
+    conflicto,
+    enConflicto,
+    vaciarAutoguardado,
     cerrando: () => !!cerrando,
     iniciada: () => !!fachada && !cerrado,
   });

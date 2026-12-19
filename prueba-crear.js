@@ -665,10 +665,15 @@ async function target() {
   comprueba("el store no activa autosave sobre el buffer legacy ni escribe sin Ctrl+S",
     bom.autoAntes === "inactivo" && bom.textoEnDisco === "\uFEFFhola bom\n" &&
     bom.autoTrasEspera === "inactivo" && bom.sucio === true &&
-    bom.cacheTrasGuardar === null,
+    bom.cacheTrasGuardar && bom.cacheTrasGuardar.sucio === false &&
+    bom.cacheTrasGuardar.texto === "\uFEFFhola bom editado\n" &&
+    bom.cacheTrasGuardar.guardado === bom.cacheTrasGuardar.texto,
     JSON.stringify({ autoAntes: bom.autoAntes, textoEnDisco: bom.textoEnDisco,
       autoTrasEspera: bom.autoTrasEspera, sucio: bom.sucio,
-      cacheTrasGuardar: bom.cacheTrasGuardar }));
+      cacheTrasGuardar: bom.cacheTrasGuardar && {
+        sucio: bom.cacheTrasGuardar.sucio, texto: bom.cacheTrasGuardar.texto,
+        guardado: bom.cacheTrasGuardar.guardado,
+      } }));
   comprueba("hospedador.texto sigue sin conservar el BOM (solo el camino editable lo garantiza)",
     bom.sinBom === "hola bom\n", JSON.stringify(bom.sinBom));
   comprueba("cerrarDocumentosDeProyecto cierra la caché sin escrituras posteriores",
