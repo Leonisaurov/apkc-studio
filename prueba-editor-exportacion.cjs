@@ -423,43 +423,49 @@ async function conPlazo(promesa, ms, paso, caida) {
         assert.equal(await page.evaluate(()=>window.__previewsVerificados),0);
         console.log("PASS: el APK reemplazado por otra pestaña no abre en el emulador");
       } else {
-      await page.waitForFunction(async()=>{
+      // Esperar un booleano síncrono. Playwright puede considerar una promesa como
+      // valor truthy antes de resolverla, incluso si termina devolviendo false.
+      await page.evaluate(async()=>{
         const m=await import("./pestana.js");
-        return window.__previewsVerificados===1 && m.PREVIA_PANEL.modeloCrudo()?.paquete==="com.mi.app";
-      },null,{timeout:30000});
-      assert.equal(await page.evaluate(async()=>(await import("./pestana.js")).PREVIA_PANEL.apkDePrevia()),"build/app.apk");
+        window.__apkcPanelPrueba=m.PREVIA_PANEL;
+      });
+      await page.waitForFunction(()=>window.__previewsVerificados===1 &&
+        window.__apkcPanelPrueba?.modeloCrudo()?.paquete==="com.mi.app",null,{timeout:30000});
+      assert.equal(await page.evaluate(()=>window.__apkcPanelPrueba.apkDePrevia()),"build/app.apk");
       console.log("PASS: Emulador abre el último APK exactamente una vez");
       if (process.env.STUDIO_SESION_VIVA === "1") {
-        const resultado=await page.evaluate(async()=>{
-          const {hospedador}=await import("./pestana.js");
-          const {modeloDeSalida}=await import("./vista-previa.js");
-          const apk=await hospedador.ejecutar(["preview", "/proyecto/build/app.apk"]);
-          const modelo=modeloDeSalida(apk?.consola);
-          const id="prueba-cache-sesion";
-          const click=()=>hospedador.ejecutar(["preview","--sesion",id,"--pulsar","id/pulsar"]);
-          const sacar=r=>{
-            const m=modeloDeSalida(r?.consola);
-            return {codigo:r?.codigo,error:r?.error,instancias:r?.instanciasSesion,
-              detalle:m?.ejecucion?.error,
-              total:m?.raiz?.hijos?.find(h=>h.id==="id/total")?.textoDinamico,
-              oyentes:m?.ejecucion?.oyentes,
-              salida:r?.codigo===0 ? undefined : r?.consola?.slice(-800)};
-          };
-          const primero=sacar(await click());
-          const independiente=await hospedador.ejecutar(["--version"]);
-          const segundo=sacar(await click());
-          return {modelo:!!modelo, ordinario:independiente?.codigo, primero, segundo};
-        });
-        console.log("EVIDENCIA",JSON.stringify(resultado));
-        assert.equal(resultado.modelo,true);
-        assert.equal(resultado.ordinario,0);
-        assert.equal(resultado.primero.codigo,0);
-        assert.equal(resultado.primero.total,"Pulsos: 1");
-        assert.equal(resultado.segundo.codigo,0);
-        assert.equal(resultado.segundo.total,"Pulsos: 2");
-        assert.equal(resultado.segundo.instancias,resultado.primero.instancias);
-        assert.equal(resultado.primero.instancias,1);
-        console.log("PASS: sesión Android conserva sus dos pulsos y su instancia entre comandos independientes");
+        await page.waitForFunction(()=>window.__apkcPanelPrueba.tieneSesion());
+        const pulsar=async ()=>{
+          const pos=await page.evaluate(async()=>{
+            const {rectsEscalados}=await import("./vista-previa.js");
+            const canvas=document.querySelector("#previa-lateral-canvas, #vista-render-canvas");
+            const caja=canvas.getBoundingClientRect();
+            const {ancho,alto}=canvas.__espacio ?? {ancho:canvas.clientWidth,alto:canvas.clientHeight};
+            const btn=rectsEscalados(window.__apkcPanelPrueba.modeloCrudo(),ancho,alto).find(r=>r.id==="id/pulsar");
+            const x=caja.left+(btn.x+btn.ancho/2)*caja.width/ancho;
+            const y=caja.top+(btn.y+btn.alto/2)*caja.height/alto;
+            if(document.elementFromPoint(x,y)!==canvas)throw Error("El botón Android no recibe el puntero");
+            return {x,y};
+          });
+          await page.mouse.click(pos.x,pos.y);
+        };
+        const esperarTotal=total=>page.waitForFunction(n=>
+          window.__apkcPanelPrueba.modeloCrudo()?.raiz?.hijos?.some(h=>h.id==="id/total" &&
+            (h.textoDinamico || h.texto)==="Pulsos: "+n),total);
+        const estado=()=>page.evaluate(()=>window.__apkcPanelPrueba.estado());
+        await esperarTotal(0);
+        await pulsar();
+        await esperarTotal(1);
+        const primera=await estado();
+        assert.equal(primera.instanciasSesion,1);
+        const rc=await page.evaluate(async()=>(await (await import("./pestana.js")).hospedador.ejecutar(["--version"])).codigo);
+        assert.equal(rc,0);
+        await pulsar();
+        await esperarTotal(2);
+        const segunda=await estado();
+        assert.equal(segunda.instanciasSesion,primera.instanciasSesion);
+        assert.equal(segunda.sesion,primera.sesion);
+        console.log("PASS: dos clics reales conservaron la misma sesión Android durante una orden de consola");
       }
       }
     }
