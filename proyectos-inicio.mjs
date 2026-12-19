@@ -1,4 +1,5 @@
-import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip } from "./proyecto-editable-opfs.mjs";
+import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip,
+  crearProyectoEditablePlantilla, PLANTILLAS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
@@ -104,13 +105,14 @@ if(seccion) {
   const errorZip=formZip.querySelector('[role="alert"]'), estadoZip=formZip.querySelector('[role="status"]');
   const cancelarZip=formZip.querySelector("[data-cancelar]"), importar=formZip.querySelector('[type="submit"]');
   let importacion=null;
-  function opcionesZip() {
-    const valor=apiZip.value;
-    apiZip.replaceChildren(new Option(textoIdioma("inicio.eligeApiZip"),""),
+  function opcionesApi(select,clave) {
+    const valor=select.value;
+    select.replaceChildren(new Option(textoIdioma(clave),""),
       ...Object.values(PLATAFORMAS_SDK).filter(p=>CATALOGO_SDK.porApi(p.api).length)
         .map(p=>new Option("API "+p.api+" · Android "+p.codename,p.api)));
-    apiZip.value=valor;
+    select.value=valor;
   }
+  const opcionesZip=()=>opcionesApi(apiZip,"inicio.eligeApiZip");
   opcionesZip();
   document.addEventListener("apkc:idioma",opcionesZip);
   lanzarImportacion.addEventListener("click",()=>{
@@ -153,6 +155,62 @@ if(seccion) {
       estadoZip.textContent="";
       importacion=null;
       archivoZip.disabled=nombreZip.disabled=apiZip.disabled=importar.disabled=cancelarZip.disabled=false;
+    }
+  });
+  const lanzarPlantilla=document.getElementById("crear-plantilla-editable");
+  const dialogoPlantilla=document.getElementById("crear-proyecto-editable");
+  const formPlantilla=dialogoPlantilla.querySelector("form");
+  const nombrePlantilla=document.getElementById("nombre-plantilla-editable");
+  const paquetePlantilla=document.getElementById("paquete-plantilla-editable");
+  const tipoPlantilla=document.getElementById("tipo-plantilla-editable");
+  const apiPlantilla=document.getElementById("api-plantilla-editable");
+  const errorPlantilla=formPlantilla.querySelector('[role="alert"]');
+  const estadoPlantilla=formPlantilla.querySelector('[role="status"]');
+  const cancelarPlantilla=formPlantilla.querySelector("[data-cancelar]");
+  const crear=formPlantilla.querySelector('[type="submit"]');
+  let creacion=null;
+  function opcionesPlantilla() {
+    const seleccion=tipoPlantilla.value || PLANTILLAS_EDITABLES[0];
+    tipoPlantilla.replaceChildren(...PLANTILLAS_EDITABLES.map(p=>new Option(textoIdioma("inicio.plantilla."+p),p)));
+    tipoPlantilla.value=seleccion;
+    opcionesApi(apiPlantilla,"inicio.eligeApiPlantilla");
+  }
+  opcionesPlantilla();
+  document.addEventListener("apkc:idioma",opcionesPlantilla);
+  lanzarPlantilla.addEventListener("click",()=>{
+    if(dialogoPlantilla.open)return;
+    formPlantilla.reset();errorPlantilla.textContent=estadoPlantilla.textContent="";
+    dialogoPlantilla.showModal();
+  });
+  function cancelarCreacion() {
+    if(!creacion) {dialogoPlantilla.close();return;}
+    creacion.abort();cancelarPlantilla.disabled=true;
+    estadoPlantilla.textContent=textoIdioma("inicio.cancelandoEditable");
+  }
+  cancelarPlantilla.addEventListener("click",cancelarCreacion);
+  dialogoPlantilla.addEventListener("cancel",e=>{e.preventDefault();cancelarCreacion();});
+  formPlantilla.addEventListener("submit",async e=>{
+    e.preventDefault();
+    if(creacion)return;
+    creacion=new AbortController();
+    const campos=[nombrePlantilla,paquetePlantilla,tipoPlantilla,apiPlantilla,crear];
+    campos.forEach(c=>c.disabled=true);
+    errorPlantilla.textContent="";
+    estadoPlantilla.textContent=textoIdioma("inicio.creandoEditable");
+    try {
+      await crearProyectoEditablePlantilla({nombre:nombrePlantilla.value,paquete:paquetePlantilla.value,
+        plantilla:tipoPlantilla.value,api:Number(apiPlantilla.value),signal:creacion.signal});
+      dialogoPlantilla.close();
+      canal?.postMessage("actualizar");
+      await actualizar();
+      if(mensaje!=="inicio.proyectosError") mensaje="inicio.creadoEditable";
+      pintarEstado();
+    } catch(e) {
+      if(e.name==="AbortError") dialogoPlantilla.close();
+      else errorPlantilla.textContent=e.message || textoIdioma("inicio.proyectosError");
+    } finally {
+      estadoPlantilla.textContent="";creacion=null;
+      campos.forEach(c=>c.disabled=false);cancelarPlantilla.disabled=false;
     }
   });
   canal?.addEventListener("message",e=>{if(e.data==="actualizar")void actualizar();});

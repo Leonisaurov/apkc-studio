@@ -4414,9 +4414,9 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #renombrar-proyecto-editable [role="alert"] { color:var(--texto); margin-block:.5rem; }
 #renombrar-proyecto-editable [role="alert"]:empty { display:none; }
 #renombrar-proyecto-editable .acciones { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-block-start:.75rem; }
-#importar-zip-editable { margin-block:.4rem; min-block-size:44px; }
-#importar-proyecto-editable { box-sizing:border-box; inline-size:min(30rem,calc(100% - 2rem)); }
-#importar-proyecto-editable label { display:grid; gap:.3rem; margin-block:.75rem; }
-#importar-proyecto-editable :is(input,select) { min-inline-size:0; inline-size:100%; box-sizing:border-box; }
-#importar-proyecto-editable [role="alert"]:empty,
-#importar-proyecto-editable [role="status"]:empty { display:none; }
+#importar-zip-editable, #crear-plantilla-editable { margin-block:.4rem; min-block-size:44px; }
+:is(#importar-proyecto-editable,#crear-proyecto-editable) { box-sizing:border-box; inline-size:min(30rem,calc(100% - 2rem)); }
+:is(#importar-proyecto-editable,#crear-proyecto-editable) label { display:grid; gap:.3rem; margin-block:.75rem; }
+:is(#importar-proyecto-editable,#crear-proyecto-editable) :is(input,select) { min-inline-size:0; inline-size:100%; box-sizing:border-box; }
+:is(#importar-proyecto-editable,#crear-proyecto-editable) [role="alert"]:empty,
+:is(#importar-proyecto-editable,#crear-proyecto-editable) [role="status"]:empty { display:none; }

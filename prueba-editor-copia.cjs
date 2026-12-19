@@ -427,6 +427,82 @@ const { chromium } = require("playwright");
 
     console.log("PASS: renombrar offline en Inicio conserva identidad y archivos; otra pestaña no sobrescribe un nombre nuevo");
     console.log("PASS: Inicio offline abre dos proyectos editables por UUID y omite instantáneas, pendientes y raíces ausentes");
+    await a.bringToFront();
+    const abrirPlantilla=inicio.getByRole("button",{name:"Crear desde plantilla",exact:true});
+    const dPlantilla=a.getByRole("dialog",{name:"Crear desde plantilla",exact:true});
+    const nombrePlantilla=dPlantilla.getByLabel("Nombre del proyecto");
+    const paquetePlantilla=dPlantilla.getByLabel("Package");
+    const tipoPlantilla=dPlantilla.locator("#tipo-plantilla-editable");
+    const apiPlantilla=dPlantilla.getByLabel("API de compilación y objetivo");
+    const crearPlantilla=dPlantilla.getByRole("button",{name:"Crear proyecto",exact:true});
+    const prepararPlantilla=async(nombre,plantilla,api)=>{
+      if(process.env.APKC_PRUEBA_TACTIL) await abrirPlantilla.tap(); else await abrirPlantilla.click();
+      await nombrePlantilla.fill(nombre);
+      await paquetePlantilla.fill("com.ejemplo.app");
+      await tipoPlantilla.selectOption(plantilla);
+      await apiPlantilla.selectOption(api);
+    };
+    const cuenta=await inicio.getByRole("link").count();
+    await prepararPlantilla("Error o cancelación","hola","34");
+    await paquetePlantilla.fill("Paquete inválido");
+    await crearPlantilla.click();
+    await dPlantilla.getByRole("alert").filter({hasText:"package debe ser minúsculas"}).waitFor();
+    assert.equal(await inicio.getByRole("link",{includeHidden:true}).count(),cuenta);
+    await dPlantilla.getByRole("button",{name:"Cancelar",exact:true}).click();
+    const cancelada=await a.evaluate(async()=>{
+      const {crearProyectoEditablePlantilla,listarProyectosEditables}=await import("./proyecto-editable-opfs.mjs");
+      const original=FileSystemFileHandle.prototype.createWritable;
+      const ctrl=new AbortController();
+      let escrito=false, cancelado=false;
+      FileSystemFileHandle.prototype.createWritable=async function(...args) {
+        const real=await original.apply(this,args);
+        if(this.name!=="AndroidManifest.xml")return real;
+        return {write:real.write.bind(real),abort:real.abort.bind(real),close:async()=>{
+          await real.close();escrito=true;ctrl.abort();
+        }};
+      };
+      try {await crearProyectoEditablePlantilla({nombre:"Plantilla interrumpida",paquete:"com.ejemplo.app",
+        plantilla:"contador",api:34,signal:ctrl.signal});}
+      catch(e){cancelado=e.name==="AbortError";}
+      finally{FileSystemFileHandle.prototype.createWritable=original;}
+      return escrito && cancelado && !(await listarProyectosEditables()).some(p=>p.nombre==="Plantilla interrumpida");
+    });
+    assert.equal(cancelada,true);
+    const proyectosNuevos=[];
+    for(const [nombre,plantilla,api] of [["Hola $& Álbum","hola","33"],["Contador offline","contador","34"]]){
+      await prepararPlantilla(nombre,plantilla,api);
+      await crearPlantilla.click();
+      await dPlantilla.waitFor({state:"hidden"});
+      const enlace=inicio.getByRole("link",{name:nombre,exact:true});
+      const id=(await enlace.getAttribute("href")).split("#")[1];
+      const datos=await leerRegistro(a,id);
+      assert.equal(datos.identidad.package,"com.ejemplo.app");
+      assert.equal(datos.identidad.build.compileSdk,Number(api));
+      assert.equal(datos.identidad.build.targetSdk,Number(api));
+      assert.equal(datos.identidad.build.minSdk,21);
+      const [editor]=await Promise.all([a.waitForEvent("popup"),enlace.click()]);
+      await editor.getByRole("heading",{name:nombre,exact:true}).waitFor();
+      assert.equal(new URL(editor.url()).hash,"#"+id);
+      assert.equal(editor.workers().length,0);
+      const [zip]=await Promise.all([editor.waitForEvent("download"),pulsarExportar(editor)]);
+      const archivos=await revisar(editor,zip);
+      const xmlGenerado=Buffer.from(archivos["AndroidManifest.xml"]).toString("utf8");
+      assert.ok(xmlGenerado.includes('android:targetSdkVersion="'+api+'"'));
+      assert.ok(xmlGenerado.includes('package="com.ejemplo.app"'));
+      if(plantilla==="hola") assert.equal(xmlGenerado.split("Hola $&amp; Álbum").length-1,2);
+      const java=Buffer.from(archivos["src/com/ejemplo/app/MainActivity.java"]).toString("utf8");
+      assert.equal(java.includes("contador"),plantilla==="contador");
+      for(const [k,bytes] of Object.entries(archivos)) assert.deepEqual(await acceso(a,ruta(id)+"/"+k),bytes);
+      assert.equal(await acceso(a,"llaves/"+id+"/debug.jks"),null);
+      assert.equal(await acceso(a,ruta(id)+"/build/app.apk"),null);
+      proyectosNuevos.push(id);await editor.close();
+    }
+    assert.notEqual(proyectosNuevos[0],proyectosNuevos[1]);
+    await a.reload();await inicioEn(a);
+    await inicio.getByRole("link",{name:"Contador offline",exact:true}).waitFor();
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    console.log("PASS: Hola mundo y Contador se crean, abren y exportan offline; mismo paquete, raíces distintas y legacy intacto");
     await otra.reload();
     await elegir(otra,rel);
     assert.equal(await campo(otra).inputValue(),"otra copia\n");
