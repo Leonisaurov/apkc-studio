@@ -1770,11 +1770,11 @@ function buildProject(state) {
   const files = {
     "AndroidManifest.xml": TEMPLATES.manifest
       .replace(/\{\{pkgname\}\}/g, pkg)
-      .replace(/\{\{appname\}\}/g, nombreXml)
+      .replace(/\{\{appname\}\}/g, () => nombreXml)
       .replace(/\{\{minsdk\}\}/g, state.minsdk)
       .replace(/\{\{targetsdk\}\}/g, state.targetsdk)
       .replace(/\{\{extras\}\}/g, state.native ? '\n        android:extractNativeLibs="false"' : "")
-      .replace(/\{\{activity\}\}/g, `        <activity
+      .replace(/\{\{activity\}\}/g, () => `        <activity
             android:theme="@style/AppTheme"
             android:name=".MainActivity"
             android:label="${nombreXml}"

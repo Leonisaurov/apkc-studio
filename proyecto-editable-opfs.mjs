@@ -5,7 +5,9 @@ import { crearIdentidadProyecto, rutasProyecto, RAIZ_PROYECTOS, validarIdentidad
 import { leerCopiaVerificada } from "./migracion-proyectos.mjs";
 import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
 
-import { leerProyectoZip } from "./zip-fuentes.mjs";
+import { buildProject } from "./app.js";
+import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
+import { leerProyectoZip, validarManifiestoFuentes } from "./zip-fuentes.mjs";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -282,9 +284,52 @@ export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
 // Cada importación reserva dos UUID independientes: la procedencia de esta
 // importación (clave del registro) y el proyecto. Ni ZIP ni package eligen rutas.
 export async function importarProyectoEditableZip(archivo,{nombre,api,signal}={}) {
-  if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   const {fuente,entradas, ...datos}=await leerProyectoZip(archivo,api,signal);
   const identidad=crearIdentidadProyecto({...datos,nombre});
+  return registrarProyectoNuevo(identidad,entradas,fuente,signal);
+}
+
+// Estas plantillas salen del mismo generador que el formulario clásico.
+export const PLANTILLAS_EDITABLES=Object.freeze(["hola","contador"]);
+
+export async function crearProyectoEditablePlantilla({nombre,paquete,plantilla,api,signal}={}) {
+  signal?.throwIfAborted();
+  if(!PLANTILLAS_EDITABLES.includes(plantilla))
+    throw error("EDITABLE_PLANTILLA","Selecciona una plantilla disponible.");
+  if (!Number.isSafeInteger(api) || !PLATAFORMAS_SDK[api] || !CATALOGO_SDK.porApi(api).length)
+    throw error("EDITABLE_API","Selecciona una API disponible en el catálogo de Studio.");
+  // Este flujo declara de forma visible un mínimo de API 21 y usa la API
+  // seleccionada también como objetivo. No elige archivo SDK ni compila.
+  const build={minSdk:21,targetSdk:api,compileSdk:api};
+  const identidad=crearIdentidadProyecto({nombre,package:paquete,build});
+  const {dirs,files}=buildProject({name:identidad.nombre,package:identidad.package,
+    minsdk:build.minSdk,targetsdk:build.targetSdk,template:plantilla});
+  const meta=validarManifiestoFuentes(files["AndroidManifest.xml"],api);
+  if(meta.package!==identidad.package || meta.build.minSdk!==build.minSdk || meta.build.targetSdk!==build.targetSdk)
+    throw error("EDITABLE_MANIFIESTO","La plantilla generó un manifiesto distinto de la solicitud.");
+  const fuentes=new Map();
+  function anotarDirs(ruta) {
+    const partes=ruta.split("/");
+    for(let i=1;i<=partes.length;i++) {
+      const prefijo=partes.slice(0,i).join("/")+"/";
+      if(!fuentes.has(prefijo)) fuentes.set(prefijo,"");
+    }
+  }
+  for(const dir of dirs) anotarDirs(dir);
+  for(const [ruta,texto] of Object.entries(files)) {
+    const corte=ruta.lastIndexOf("/");
+    if(corte>=0) anotarDirs(ruta.slice(0,corte));
+    fuentes.set(ruta,texto);
+  }
+  const codificador=new TextEncoder(), registros=[...fuentes];
+  return registrarProyectoNuevo(identidad,registros.map(([ruta,texto])=>[ruta,codificador.encode(texto)]),
+    codificador.encode(JSON.stringify(registros)),signal);
+}
+
+// Cada nuevo proyecto reserva su procedencia y su UUID. La raíz legacy nunca
+// se abre, ni siquiera ante un error de escritura o cancelación.
+async function registrarProyectoNuevo(identidad,entradas,fuente,signal) {
+  if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   const origen=crypto.randomUUID();
   const huella=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",fuente)),
     b=>b.toString(16).padStart(2,"0")).join("");

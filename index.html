@@ -341,6 +341,7 @@
           <section id="proyectos-editables-inicio" aria-labelledby="proyectos-editables-titulo">
             <h2 id="proyectos-editables-titulo" data-i18n="inicio.proyectos">Proyectos editables</h2>
             <p role="status" data-i18n="inicio.proyectosBuscando">Buscando proyectos guardados…</p>
+            <button id="crear-plantilla-editable" type="button" data-i18n="inicio.crearPlantilla">Crear desde plantilla</button>
             <button id="importar-zip-editable" type="button" data-i18n="inicio.importarZip">Importar ZIP como proyecto nuevo</button>
             <ul data-i18n-aria="inicio.proyectosLista" aria-label="Abrir proyecto en otra pestaña"></ul>
           </section>
@@ -1771,6 +1772,31 @@
     <div class="acciones">
       <button type="button" data-cancelar data-i18n="inicio.renombrarCancelar">Cancelar</button>
       <button type="submit" data-i18n="inicio.importar">Importar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="crear-proyecto-editable" class="dialogo-sdk" aria-labelledby="crear-editable-titulo">
+  <form>
+    <h3 id="crear-editable-titulo" data-i18n="inicio.crearPlantilla">Crear desde plantilla</h3>
+    <label><span data-i18n="inicio.nombreProyecto">Nombre del proyecto</span>
+      <input id="nombre-plantilla-editable" maxlength="120" required autocomplete="off">
+    </label>
+    <label><span data-i18n="crear.package">Package</span>
+      <input id="paquete-plantilla-editable" placeholder="com.mi.app" required autocomplete="off" spellcheck="false">
+    </label>
+    <label><span data-i18n="crear.plantilla">Plantilla</span>
+      <select id="tipo-plantilla-editable"></select>
+    </label>
+    <label><span data-i18n="inicio.apiPlantilla">API de compilación y objetivo</span>
+      <select id="api-plantilla-editable" required></select>
+    </label>
+    <p class="nota" data-i18n="inicio.notaPlantilla">API mínima: 21. No instala un SDK ni reemplaza otro proyecto.</p>
+    <p role="alert"></p>
+    <p role="status"></p>
+    <div class="acciones">
+      <button type="button" data-cancelar data-i18n="inicio.renombrarCancelar">Cancelar</button>
+      <button type="submit" data-i18n="inicio.crearEditable">Crear proyecto</button>
     </div>
   </form>
 </dialog>

@@ -53,7 +53,17 @@ export async function leerProyectoZip(archivo, api, signal) {
   const manifiesto=arbol.get("AndroidManifest.xml");
   if (!manifiesto || manifiesto.dir || manifiesto.bytes.length>1024*1024)
     throw new Error("El ZIP necesita un AndroidManifest.xml de texto de hasta 1 MiB.");
-  const m=analizarXml(new TextDecoder("utf-8",{fatal:true}).decode(manifiesto.bytes));
+  return {
+    ...validarManifiestoFuentes(new TextDecoder("utf-8",{fatal:true}).decode(manifiesto.bytes),api),
+    fuente,
+    entradas:[...arbol].map(([ruta,e])=>[ruta+(e.dir?"/":""),e.bytes]),
+  };
+}
+
+export function validarManifiestoFuentes(texto,api) {
+  if (!Number.isSafeInteger(api) || !CATALOGO_SDK.porApi(api).length)
+    throw new Error("Selecciona un nivel de compilación que figure en el catálogo de Studio.");
+  const m=analizarXml(texto);
   const android="http://schemas.android.com/apk/res/android";
   if (m.nombre!=="manifest" || !m.atributos.package) throw new Error("El manifiesto no declara un paquete.");
   const usos=m.hijos.filter(x=>x.nombre==="uses-sdk");
@@ -75,7 +85,5 @@ export async function leerProyectoZip(archivo, api, signal) {
   return {
     package:m.atributos.package,
     build:{minSdk:min,targetSdk:target,compileSdk:api},
-    fuente,
-    entradas:[...arbol].map(([ruta,e])=>[ruta+(e.dir?"/":""),e.bytes]),
   };
 }
