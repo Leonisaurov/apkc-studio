@@ -4,6 +4,9 @@ import { crearDocumentosEditor } from "./documentos-editor.mjs";
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
 const id=location.hash.slice(1);
+const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
+const estadoBuild=el("estado-compilar");
+let apk=null, inventario=null;
 let documentos, ruta, formato, trabajando=false;
 let mensaje="";
 const actual=()=>ruta && documentos?.estado(ruta);
@@ -16,6 +19,9 @@ function estadoUI() {
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
+  compilar.disabled=trabajando || sucio() || conflicto() || !inventario || !sdk.value;
+  sdk.disabled=trabajando || !inventario || sdk.options.length<=1;
+  descarga.disabled=trabajando;
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
@@ -103,4 +109,52 @@ try {
   });
   addEventListener("beforeunload",e=>{if(sucio()||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
+
+  el("compilacion").hidden=false;
+  const build=el("compilacion").querySelector("details");
+  build.addEventListener("toggle",async()=>{
+    if(!build.open) return;
+    const api=archivos.contexto.identidad.build.compileSdk;
+    if(!crossOriginIsolated) {
+      estadoBuild.textContent="Abre APKC Studio desde el enlace de arriba y vuelve a abrir esta copia para poder compilar.";
+      return;
+    }
+    const seleccionado=sdk.value;
+    try {
+      const m=await (inventario ??= import("./build-copia-opfs.mjs"));
+      const fichas=await m.sdkInstaladosParaCopia(id);
+      const opcionVacia=new Option("Elige un SDK instalado para API "+api,"");
+      sdk.replaceChildren(opcionVacia,...fichas.map(f=>new Option(f.proveedor+" · API "+f.api+" · "+f.revision,f.id)));
+      if(fichas.some(x=>x.id===seleccionado))sdk.value=seleccionado;
+      else if(fichas.length===1)sdk.value=fichas[0].id;
+      estadoBuild.textContent=fichas.length ? "Se compilan solo los cambios guardados." :
+        "No hay un SDK instalado para API "+api+". Instálalo en el gestor de APKC Studio.";
+    } catch(e) { inventario=null; estadoBuild.textContent=e?.message || "No se pudieron consultar los SDK."; }
+    estadoUI();
+  });
+  sdk.addEventListener("change",estadoUI);
+  compilar.addEventListener("click",async()=>{
+    if(compilar.disabled) return;
+    trabajando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
+    try {
+      const m=await inventario;
+      apk=await m.compilarCopiaDebug(id,sdk.value);
+      descarga.hidden=false;
+      estadoBuild.textContent="APK de prueba verificado.";
+    } catch(e) { estadoBuild.textContent=e?.message || "No se pudo compilar."; }
+    finally { trabajando=false; estadoUI(); }
+  });
+  descarga.addEventListener("click",async()=>{
+    if(trabajando || !apk) return;
+    trabajando=true;estadoUI();
+    let url;
+    try {
+      const m=await inventario;
+      const fichero=await m.leerApkCompiladoDeCopia(id,apk);
+      url=URL.createObjectURL(fichero);
+      const a=document.createElement("a");
+      a.href=url;a.download=archivos.contexto.identidad.package+"-debug.apk";a.click();
+    } catch(e) { estadoBuild.textContent=e?.message || "No se pudo descargar."; }
+    finally { if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);trabajando=false;estadoUI(); }
+  });
 } catch(e) { estado.textContent=e?.message || "No se pudo abrir el proyecto."; }

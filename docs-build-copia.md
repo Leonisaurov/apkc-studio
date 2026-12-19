@@ -1,7 +1,9 @@
 # Compilación de copias editables (A3.2)
 
-El servicio `compilarCopiaDebug(id, descriptorId)` aún no está conectado al editor.
-Recibe el UUID de un proyecto editable listo y un SDK canónico instalado para
+En el editor de una copia registrada, abre **Compilar APK de prueba**.
+Guarda tus cambios, elige un SDK instalado y pulsa **Compilar**.
+Después de verificar, **Descargar APK** descarga exactamente ese resultado.
+El servicio recibe el UUID de un proyecto editable listo y un SDK canónico instalado para
 la API de compilación de ese proyecto. Rechaza un SDK cuyos bytes no coincidan
 con el catálogo. No prueba ni importa JAR de otras API por su cuenta.
 
@@ -19,13 +21,17 @@ de reemplazar `ultimo.apk` para ese UUID. Se retira el espacio de trabajo al
 terminar normalmente o por un error manejado; cerrar el navegador durante una
 compilación puede dejar un directorio temporal, que no se vuelve a usar.
 No se escribe sobre el proyecto original, su copia archivada ni el SDK común.
-No se han conectado aún la selección de SDK, la descarga o la vista de
-emulador para esta página.
+La vista de emulador no está conectada para esta página. Si abres el enlace antes
+de que el Service Worker controle Studio, puedes editar igual; para compilar,
+abre APKC Studio y vuelve a abrir tu copia. La descarga no se restaura en la UI
+al recargar: compila otra vez para mostrar el botón.
 
 La prueba de Chromium registra dos copias a través del flujo normal; compila
 simultáneamente con un solo SDK canónico y verifica paquete, minSdk, targetSdk
 y firma de ambos APK con aapt2 y apksigner (en local, puede contrastar la firma
 con APKC nativo). También prueba fuente inválida, un JAR corrupto del mismo
 tamaño y recompilaciones simultáneas de la misma copia, y ausencia de clave antes y
-después de la primera compilación exitosa. La página del editor conserva su CSP
-actual; al conectar el botón habrá que probar el trabajador con la CSP real.
+después de la primera compilación exitosa. El navegador prueba también la ruta
+real del editor con la CSP del Service Worker, y que se descarga el mismo APK
+cuyos bytes quedaron verificados. No se habilita una política TrustedHTML ni
+se modifica la configuración de firmas.

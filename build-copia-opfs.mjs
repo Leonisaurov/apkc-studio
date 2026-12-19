@@ -2,6 +2,7 @@
 // una carpeta de trabajo, nunca el OPFS del origen ni el del proyecto original.
 import { CATALOGO_SDK, crearSeleccionSdk } from "./catalogo-sdk.mjs";
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
+import { analizarXml } from "./android-diseno/vista-xml.mjs";
 import { argvDeSolicitud, crearSolicitudBuild, crearArtefactoBuild, resultadoTerminadoOk,
   veredictoVerificacionValido } from "./servicio-build.mjs";
 
@@ -64,8 +65,20 @@ async function copiarFuentes(origen,destino) {
   return sha256(new TextEncoder().encode(JSON.stringify(entradas)));
 }
 
+let politicaWorker;
 function workerCompilacion() {
-  const worker = new Worker(new URL("./hospedador.js",import.meta.url),{type:"module"});
+  const ruta = new URL("./hospedador.js",import.meta.url).href;
+  if (globalThis.trustedTypes) {
+    // Nombre que permiten tanto el editor como la CSP del Service Worker. Este
+    // documento independiente no monta tt.js ni expone esta política a otros módulos.
+    politicaWorker ??= trustedTypes.createPolicy("apkc-studio",{
+      createScriptURL(entrada) {
+        if (entrada!==ruta) throw new TypeError("Trabajador ajeno a esta aplicación.");
+        return ruta;
+      },
+    });
+  }
+  const worker = new Worker(politicaWorker ? politicaWorker.createScriptURL(ruta) : ruta,{type:"module"});
   let id=0, pendiente=null;
   function resolver(error,m) {
     if (!pendiente) return;
@@ -121,14 +134,23 @@ export async function compilarCopiaDebug(id, descriptorId) {
       const origen=await carpeta(opfs,rutas.raiz);
       const destino=await carpeta(staging,rutas.raiz,true);
       const revisionProyecto=await copiarFuentes(origen,destino);
-      const xml=new DOMParser().parseFromString(await (await fichero(destino,MANIFEST)).text(),"application/xml");
-      if (xml.querySelector("parsererror") || xml.documentElement?.localName!=="manifest" ||
-          xml.documentElement.getAttribute("package")!==identidad.package)
+      // El mismo analizador inerte del editor evita pasar XML no confiable a
+      // un sumidero de TrustedHTML. APKC valida el documento al compilar.
+      const xml=analizarXml(await (await fichero(destino,MANIFEST)).text());
+      if (xml.nombre!=="manifest" || xml.atributos.package!==identidad.package)
         throw new Error("El manifiesto no corresponde al proyecto.");
-      const declaraciones=[...xml.documentElement.children].filter(e=>e.tagName==="uses-sdk");
-      const sdkXml=declaraciones[0];
-      const minSdk=Number(sdkXml?.getAttributeNS(ANDROID,"minSdkVersion")??1);
-      const targetSdk=Number(sdkXml?.getAttributeNS(ANDROID,"targetSdkVersion")??minSdk);
+      const declaraciones=xml.hijos.filter(e=>e.nombre==="uses-sdk");
+      const sdkXml=declaraciones[0]?.atributos ?? {};
+      const atributos={...xml.atributos,...sdkXml};
+      const nivel=nombre=>{
+        const valores=Object.entries(sdkXml).filter(([clave])=>{
+          const [prefijo,local]=clave.split(":");
+          return local===nombre && atributos["xmlns:"+prefijo]===ANDROID;
+        });
+        return valores.length===1 ? Number(valores[0][1]) : (valores.length ? NaN : null);
+      };
+      const minSdk=nivel("minSdkVersion")??1;
+      const targetSdk=nivel("targetSdkVersion")??minSdk;
       if (declaraciones.length>1 || !Number.isSafeInteger(minSdk) || !Number.isSafeInteger(targetSdk) ||
           minSdk<1 || targetSdk<minSdk || targetSdk>ficha.api)
         throw new Error("El manifiesto necesita versiones mínima y objetivo válidas para este SDK.");
@@ -182,5 +204,34 @@ export async function compilarCopiaDebug(id, descriptorId) {
       // Un fallo de limpieza no invalida un APK ya verificado. Solo borramos nuestra carpeta.
       await temporales.removeEntry(nombre,{recursive:true}).catch(()=>{});
     }
+  });
+}
+
+// Muestra solo SDK instalados para la API del proyecto; la compilación siempre
+// relee y verifica la huella, incluso si este inventario lo encontró.
+export async function sdkInstaladosParaCopia(id) {
+  const contexto=await leerContextoProyectoEditable(id);
+  if (!contexto) return [];
+  const opfs=await navigator.storage.getDirectory();
+  const compatibles=CATALOGO_SDK.porApi(contexto.identidad.build.compileSdk);
+  const instalados=[];
+  for (const ficha of compatibles) {
+    try {
+      const jar=await fichero(opfs,CATALOGO_SDK.rutaCanonica(ficha));
+      if (jar.size===ficha.bytes) instalados.push(ficha);
+    } catch(e) { if (e.name!=="NotFoundError") throw e; }
+  }
+  return instalados;
+}
+
+export async function leerApkCompiladoDeCopia(id,artefacto) {
+  const contexto=await leerContextoProyectoEditable(id);
+  if (!contexto || artefacto?.ruta!==contexto.ultimaApk) throw new Error("APK ajeno a esta copia.");
+  return navigator.locks.request(contexto.candado,async()=>{
+    const opfs=await navigator.storage.getDirectory();
+    const apk=await fichero(opfs,contexto.ultimaApk);
+    if(apk.size!==artefacto.bytes || await sha256(await apk.arrayBuffer())!==artefacto.sha256)
+      throw new Error("Otra compilación reemplazó este APK.");
+    return apk;
   });
 }

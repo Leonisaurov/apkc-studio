@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types apkc-studio">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Proyecto editable · APKC Studio</title>
 <link rel="stylesheet" href="./consulta-copia.css">
@@ -24,6 +24,18 @@
     </p>
     <label for="texto" class="solo-lectores">Contenido del archivo</label>
     <textarea id="texto" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
+  </section>
+  <section id="compilacion" aria-label="Compilación de prueba" hidden>
+    <details>
+      <summary>Compilar APK de prueba</summary>
+      <p id="estado-compilar" role="status"></p>
+      <label for="sdk-copia">SDK de compilación</label>
+      <select id="sdk-copia"></select>
+      <p class="acciones-copia">
+        <button id="compilar-copia" type="button" disabled>Compilar</button>
+        <button id="descargar-apk" type="button" hidden>Descargar APK</button>
+      </p>
+    </details>
   </section>
 </main>
 </body>

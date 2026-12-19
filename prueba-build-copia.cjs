@@ -5,33 +5,45 @@ const {tmpdir}=require("node:os");
 const {resolve,extname,sep,join}=require("node:path");
 const {execFileSync}=require("node:child_process");
 const {chromium}=require("playwright");
+const prefijo="/apkc-studio/";
 
 (async()=>{
   const dist=await realpath(process.argv[2]);
   const jar=await readFile(process.env.GOOGLE_JAR_34);
   assert.equal(jar.length,26361808);
   const mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",
-    ".json":"application/json",".wasm":"application/wasm"};
+    ".json":"application/json",".wasm":"application/wasm",".css":"text/css",
+    ".webmanifest":"application/manifest+json"};
   const server=createServer(async(req,res)=>{
     const path=new URL(req.url,"http://localhost").pathname;
-    res.setHeader("Cross-Origin-Opener-Policy","same-origin");
-    res.setHeader("Cross-Origin-Embedder-Policy","require-corp");
-    if(path==="/")return res.writeHead(200,{"Content-Type":"text/html"}).end("<title>Build aislado</title>");
-    if(path==="/prueba-google34.jar")return res.end(jar);
-    const file=resolve(dist,"."+path);
+    if(!path.startsWith(prefijo))return res.writeHead(404).end();
+    const rel=path.slice(prefijo.length);
+    if(rel==="fixture.html"){
+      res.setHeader("Cross-Origin-Opener-Policy","same-origin");
+      res.setHeader("Cross-Origin-Embedder-Policy","require-corp");
+      return res.writeHead(200,{"Content-Type":"text/html"}).end("<title>Build aislado</title>");
+    }
+    if (!rel.endsWith(".html") && rel) {
+      res.setHeader("Cross-Origin-Opener-Policy","same-origin");
+      res.setHeader("Cross-Origin-Embedder-Policy","require-corp");
+    }
+    if(rel==="prueba-google34.jar")return res.end(jar);
+    const file=resolve(dist,rel||"index.html");
     if(!file.startsWith(dist+sep))return res.writeHead(404).end();
-    try{res.writeHead(200,{"Content-Type":mime[extname(file)]||"application/octet-stream"}).end(await readFile(file));}
-    catch{res.writeHead(404).end();}
+    try{
+      const bytes=await readFile(file);
+      res.writeHead(200,{"Content-Type":mime[extname(file)]||"application/octet-stream"}).end(bytes);
+    }catch{if(!res.headersSent) res.writeHead(404).end();}
   });
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   let browser;
   try{
     browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
     const context=await browser.newContext();
-    const url="http://127.0.0.1:"+server.address().port+"/";
+    const url="http://127.0.0.1:"+server.address().port+prefijo;
     await context.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
     const a=await context.newPage(), b=await context.newPage();
-    await Promise.all([a.goto(url),b.goto(url)]);
+    await Promise.all([a.goto(url+"fixture.html"),b.goto(url+"fixture.html")]);
     const inicial=await a.evaluate(async()=>{
       const root=await navigator.storage.getDirectory();
       async function archivo(ruta,datos){
@@ -174,9 +186,43 @@ const {chromium}=require("playwright");
     const apks=await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.apk))),[uno,dos]);
     assert.equal(apks[0],res[0].sha256);
     assert.ok([rehecho.sha256,otraPestana.sha256].includes(apks[1]));
+    console.log("Prueba del editor real: abriendo enlace directo antes del Service Worker.");
+    const editor=await context.newPage();
+    const errores=[];
+    editor.on("pageerror",e=>errores.push(e.message));
+    const rutaEditor=url+"editor-copia.html#"+dos.id;
+    await editor.goto(rutaEditor);
+    await editor.getByText("Compilar APK de prueba",{exact:true}).click();
+    await editor.getByText(/Abre APKC Studio desde el enlace/).waitFor();
+    assert.ok(await editor.getByRole("button",{name:"Compilar",exact:true}).isDisabled());
+    console.log("Prueba del editor real: arrancando el Service Worker de Studio.");
+    await editor.goto(url);
+    await editor.waitForFunction(()=>crossOriginIsolated && !!navigator.serviceWorker.controller);
+    console.log("Prueba del editor real: Service Worker controla la subruta.");
+    await editor.goto(rutaEditor);
+    await editor.getByText("Compilar APK de prueba",{exact:true}).click();
+    await editor.getByText("Se compilan solo los cambios guardados.",{exact:true}).waitFor();
+    const campo=editor.locator("#texto");
+    const xml=await campo.inputValue();
+    await campo.fill(xml.replace("Copia editada","Copia desde editor"));
+    assert.ok(await editor.getByRole("button",{name:"Compilar",exact:true}).isDisabled());
+    await editor.getByRole("button",{name:"Guardar",exact:true}).click();
+    await editor.getByText("Guardado.",{exact:true}).waitFor();
+    await editor.getByRole("button",{name:"Compilar",exact:true}).click();
+    const campoEstado=editor.locator("#estado-compilar");
+    await editor.waitForFunction(()=>document.querySelector("#estado-compilar").textContent!=="Compilando y verificando…",null,{timeout:123000});
+    assert.equal(await campoEstado.textContent(),"APK de prueba verificado.");
+    const [descarga]=await Promise.all([editor.waitForEvent("download"),
+      editor.getByRole("button",{name:"Descargar APK",exact:true}).click()]);
+    assert.equal(descarga.suggestedFilename(),dos.pkg+"-debug.apk");
+    const bytes=await readFile(await descarga.path());
+    const digest=require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+    assert.equal(digest,await a.evaluate(x=>globalThis.digest(x.apk),dos));
+    assert.deepEqual(errores,[]);
+    console.log("PASS: editor real en subruta con CSP del Service Worker, guardado requerido y descarga de APK");
     await a.evaluate(async x=>archivo(x.llave,new Uint8Array(0)),dos);
     await assert.rejects(build(b,dos.id),/Falta la clave debug/);
-    assert.equal(await a.evaluate(x=>digest(x.apk),dos),apks[1]);
+    assert.equal(await a.evaluate(x=>globalThis.digest(x.apk),dos),digest);
     console.log("PASS: dos pestañas recompilan la misma copia con una sola clave y no rotan la firma si falta esa clave");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
