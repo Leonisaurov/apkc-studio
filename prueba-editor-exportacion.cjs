@@ -307,6 +307,39 @@ async function conPlazo(promesa, ms, paso) {
         console.log("PASS: elegir la versión remota permite continuar y el ZIP la incluye");
       }
     }
+    if (process.env.STUDIO_PREVIA_FALLO === "1") {
+      assert.ok(jar && aapt2);
+      await page.waitForFunction(async () => {
+        const {PREVIA_PANEL} = await import("./pestana.js");
+        return PREVIA_PANEL.modeloCrudo()?.paquete === "com.mi.app";
+      }, null, {timeout:30000});
+      const resultado = await page.evaluate(async () => {
+        const m = await import("./pestana.js");
+        const panel = m.PREVIA_PANEL, h = m.hospedador;
+        const bytes = await h.bytes("/proyecto/build/app.apk");
+        const manual = await panel.abrirApkSoltada(new File([bytes], "prueba-fallo-previa.apk"));
+        if (!manual || !panel.apkDePrevia().includes("previa-soltada")) throw new Error("sin APK manual");
+        const anterior = {sesion:panel.idSesion(), ruta:panel.apkDePrevia(), modelo:panel.modeloCrudo()};
+        let aperturas = 0;
+        h.previewBuildPropio = async () => {
+          aperturas++;
+          return {codigo:1, error:"SONDA: preview sin modelo"};
+        };
+        const build = await m.compilarDebug();
+        return {codigo: build?.codigo, aperturas, sesion: panel.idSesion() === anterior.sesion,
+          ruta: panel.apkDePrevia() === anterior.ruta, modelo: panel.modeloCrudo() === anterior.modelo,
+          verificacion: document.querySelector("#estado-verificacion")?.textContent,
+          aviso: Array.from(document.querySelectorAll("[role=status]")).some(n =>
+            n.textContent.includes("SONDA: preview sin modelo")) ||
+            Array.from(document.querySelectorAll("[title]")).some(n => n.title.includes("SONDA: preview sin modelo"))};
+      });
+      assert.equal(resultado.codigo,0,JSON.stringify(resultado));
+      assert.match(resultado.verificacion,/v1 \(JAR signing\): ok/);
+      assert.match(resultado.verificacion,/v2 \(APK Signature Scheme v2\): ok/);
+      assert.equal(resultado.aperturas,1);
+      assert.ok(resultado.sesion && resultado.ruta && resultado.modelo && resultado.aviso,JSON.stringify(resultado));
+      console.log("PASS: build firmado y verificado; el error de su vista no desarma la APK manual");
+    }
     if (process.env.STUDIO_INTENCION) {
       assert.ok(jar && aapt2, "La intención requiere compilar un APK real");
       assert.equal(await page.evaluate(()=>window.__previewsVerificados),0);
