@@ -9202,7 +9202,33 @@ public final class R {
           async *entries() { for (const [n, h] of hijos) yield [n, h]; },
         };
       };
-      return crearCarpeta("/");
+      const raizFalsa = crearCarpeta("/");
+      raizFalsa.nuevoArchivo = (ruta, texto, opciones = {}) => {
+        const partes = ruta.split("/").filter(Boolean);
+        const nombre = partes.pop();
+        let d = raizFalsa;
+        for (const p of partes) {
+          if (!d.hijos.has(p)) {
+            const sub = crearCarpeta(p);
+            d.hijos.set(p, sub);
+          }
+          d = d.hijos.get(p);
+        }
+        const f = crearFichero(nombre, codificar(texto));
+        if (opciones.getFileFallaPrimero) {
+          const original = f.getFile.bind(f);
+          let fallos = 1;
+          f.getFile = async () => {
+            if (fallos-- > 0) {
+              throw Object.assign(new Error("No se puede leer"), { name: "NotAllowedError" });
+            }
+            return original();
+          };
+        }
+        d.hijos.set(nombre, f);
+        return f;
+      };
+      return raizFalsa;
     };
     const ejecutar = (sistema, op, ...args) => new Promise((ok, falla) =>
       sistema.fs[op](...args, (e, r) => e ? falla(e) : ok(r)));
@@ -9298,6 +9324,67 @@ public final class R {
     if (await textoDeDisco(raiz, "/build/creado.txt") !== "ok") {
       mal("O_CREAT/O_WRONLY no creó el fichero");
     }
+    const leer = async (ruta) => {
+      const fd = await ejecutar(sistema, "open", ruta, fsMod.N.O_RDONLY, 0);
+      try {
+        const buf = new Uint8Array(256);
+        const n = await ejecutar(sistema, "read", fd, buf, 0, buf.length, 0);
+        return decodificar(buf.subarray(0, n));
+      } finally { await ejecutar(sistema, "close", fd); }
+    };
+
+    // O_CREAT|O_EXCL sobre un fichero que solo existe en OPFS da EEXIST, y O_CREAT de solo
+    // lectura sobre ese fichero conserva sus bytes (no lo trunca al cerrar).
+    raiz.nuevoArchivo("/build/solo-disco.txt", "ORIGINAL");
+    let falloExcl = null;
+    try {
+      await ejecutar(sistema, "open", "/build/solo-disco.txt",
+        fsMod.N.O_CREAT | fsMod.N.O_EXCL | fsMod.N.O_RDONLY, 0);
+    } catch (e) { falloExcl = e; }
+    if (!falloExcl || falloExcl.code !== "EEXIST") {
+      mal("O_CREAT|O_EXCL no dio EEXIST para un fichero solo en OPFS: " + JSON.stringify(falloExcl));
+    }
+    if (await textoDeDisco(raiz, "/build/solo-disco.txt") !== "ORIGINAL") {
+      mal("O_CREAT|O_EXCL alteró el fichero que ya existía en OPFS");
+    }
+    const lectorDisco = await ejecutar(sistema, "open", "/build/solo-disco.txt",
+      fsMod.N.O_CREAT | fsMod.N.O_RDONLY, 0);
+    const bufDisco = new Uint8Array(64);
+    const nDisco = await ejecutar(sistema, "read", lectorDisco, bufDisco, 0, bufDisco.length, 0);
+    if (decodificar(bufDisco.subarray(0, nDisco)) !== "ORIGINAL") {
+      mal("O_CREAT|O_RDONLY no descubrió los bytes existentes en OPFS");
+    }
+    await ejecutar(sistema, "close", lectorDisco);
+    if (await textoDeDisco(raiz, "/build/solo-disco.txt") !== "ORIGINAL") {
+      mal("O_CREAT|O_RDONLY truncó el fichero existente al cerrar");
+    }
+
+    // Rollback: un destino que existe en disco pero no se puede respaldar (getFile falla) no
+    // se toca ni se borra; el rename falla cerrado con código POSIX.
+    raiz.nuevoArchivo("/build/bloqueado.txt", "INTACTO", { getFileFallaPrimero: true });
+    await escribirReal("/build/origen.txt", "A");
+    let falloRespaldo = null;
+    try { await ejecutar(sistema, "rename", "/build/origen.txt", "/build/bloqueado.txt"); }
+    catch (e) { falloRespaldo = e; }
+    if (!falloRespaldo || typeof falloRespaldo.code !== "string") {
+      mal("rename sin respaldo legible no devolvió código Go: " + JSON.stringify(falloRespaldo));
+    }
+    if (await textoDeDisco(raiz, "/build/bloqueado.txt") !== "INTACTO") {
+      mal("el rollback borró o cambió un destino cuyo respaldo no se pudo leer");
+    }
+    if (await textoDeDisco(raiz, "/build/origen.txt") !== "A") {
+      mal("el rename fallido no conservó el origen");
+    }
+    const leidoOrigen = await leer("/build/origen.txt");
+    if (leidoOrigen !== "A") mal("el rename fallido perdió el origen en memoria: " + leidoOrigen);
+
+    // rename(a, a) es un no-op, no borra el fichero.
+    await escribirReal("/build/mismo.txt", "M");
+    await ejecutar(sistema, "rename", "/build/mismo.txt", "/build/mismo.txt");
+    if (await textoDeDisco(raiz, "/build/mismo.txt") !== "M") {
+      mal("rename(a, a) borró el fichero");
+    }
+    if (await leer("/build/mismo.txt") !== "M") mal("rename(a, a) perdió el nodo en memoria");
     console.log("fs-fragmento OPFS: lector sin handle, rename/rollback y escritores en verde");
   }
 

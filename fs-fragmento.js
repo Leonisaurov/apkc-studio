@@ -287,20 +287,24 @@ export function crearFs(carpeta) {
         const mal = caminoAbierto(a);
         if (mal.error) return void r(mal.error);
         let n = raiz.get(a);
-        if (n && (flags & N.O_EXCL) && (flags & N.O_CREAT)) return void r(err("EEXIST", a));
+        if (n && (flags & N.O_CREAT) && (flags & N.O_EXCL)) return void r(err("EEXIST", a));
         let creadoAhora = false;
         if (!n) {
-          if (!(flags & N.O_CREAT)) {
-            // puede estar en OPFS y no en la memoria (otra sesión, u otra pestaña)
+          // Puede estar en OPFS y no en la memoria (otra sesión u otra pestaña): se consulta
+          // siempre el disco antes de crear. Un O_CREAT sobre un fichero existente no puede
+          // sustituirlo por vacío, y O_CREAT|O_EXCL debe dar EEXIST aunque solo viva en OPFS.
+          let fh = null;
+          try {
             const dh = await directorio(tramosDe(a).slice(0, -1), false);
-            let fh = null;
-            try { fh = await dh.getFileHandle(tramosDe(a).pop()); } catch (e) { /* no está */ }
-            if (!fh) return void r(err("ENOENT", a));
-            if (flags & N.O_EXCL) return void r(err("EEXIST", a));
+            fh = await dh.getFileHandle(tramosDe(a).pop());
+          } catch (e) { fh = null; }
+          if (fh) {
+            if ((flags & N.O_CREAT) && (flags & N.O_EXCL)) return void r(err("EEXIST", a));
             n = nuevoNodo(a, false, await fechaDeDisco(fh));
             // lo descubrimos ahora: los bytes siguen en el disco y `asegurarAcceso` los trae
             n.descubierto = true;
           } else {
+            if (!(flags & N.O_CREAT)) return void r(err("ENOENT", a));
             n = nuevoNodo(a, false);
             n.sinCargar = true;
             creadoAhora = true;
@@ -344,7 +348,8 @@ export function crearFs(carpeta) {
       const d = descriptores.get(fd);
       descriptores.delete(fd);
       if (!d || !d.nodo || d.nodo.flujo) return void r(null);
-      const n = d.nodo, a = n.calle || d.calle;
+      const n = d.nodo;
+      const rutaActual = () => n.calle || d.calle;
       if (typeof n.abiertos === "number") n.abiertos = Math.max(0, n.abiertos - 1);
       if (d.escritura && typeof n.escritores === "number") {
         n.escritores = Math.max(0, n.escritores - 1);
@@ -354,6 +359,7 @@ export function crearFs(carpeta) {
           // Solo un descriptor que escribe (o que creó el fichero con O_CREAT) espeja. Un
           // lector nunca abre handle ni reescribe bytes que podrían ser ya de otra versión.
           if (d.escritura || d.creadoAhora) {
+            const a = rutaActual();
             try { await asegurarAcceso(n, a, true); }
             catch (e) { return void r(mapearErrorOPFS(e, a)); }
             if (!n.acceso) return void r(err("EIO", a));
@@ -369,7 +375,7 @@ export function crearFs(carpeta) {
             n.acceso = null;
           }
           r(null);
-        } catch (e) { r(mapearErrorOPFS(e, a)); }
+        } catch (e) { r(mapearErrorOPFS(e, rutaActual())); }
       })();
     },
 
@@ -542,6 +548,7 @@ export function crearFs(carpeta) {
 
     async rename(de0, hasta0, cb) {
       const de = absoluta(String(de0)), hasta = absoluta(String(hasta0));
+      if (de === hasta) return void llamar(cb)(null);
       const n = raiz.get(de);
       if (!n) return void llamar(cb)(err("ENOENT", de));
       // mover el subtree entero: apkc publica un cubo con rename, y dejar ficheros detrás es
@@ -558,19 +565,28 @@ export function crearFs(carpeta) {
         for (const [k, v] of hijos) {
           if (v.dir) continue;
           const bytes = await bytesDeNodoOPFS(v, k);
+          if (!bytes) throw err("ENOENT", k);
           datos.set(k, bytes);
           const nuevo = hasta + k.slice(de.length);
+          // Clasifica el destino ANTES de escribir, pero si un destino existe en disco y no
+          // se puede leer su versión previa, se aborta sin tocarlo: no se puede prometer un
+          // rollback que luego borraría un fichero que ya estaba allí.
           let previo = null;
           const existente = raiz.get(nuevo);
           if (existente && !existente.dir) {
-            try { previo = await bytesDeNodoOPFS(existente, nuevo); }
-            catch (e) { previo = existente.data || new Uint8Array(0); }
-          } else if (!existente) {
+            if (existente.descubierto === true) {
+              previo = await bytesDeNodoOPFS(existente, nuevo);
+              if (!previo) throw err("ENOENT", nuevo);
+            } else {
+              previo = existente.data || new Uint8Array(0);
+            }
+          } else {
             let fhPrevio = null;
-            try { fhPrevio = await ficheroOPFS(nuevo, false); } catch (e) { fhPrevio = null; }
+            try { fhPrevio = await ficheroOPFS(nuevo, false); }
+            catch (e) { throw mapearErrorOPFS(e, nuevo); }
             if (fhPrevio) {
               try { previo = new Uint8Array(await (await fhPrevio.getFile()).arrayBuffer()); }
-              catch (e) { previo = null; }
+              catch (e) { throw mapearErrorOPFS(e, nuevo); }
             }
           }
           if (previo !== null) reemplazos.push({ ruta: nuevo, previo });
