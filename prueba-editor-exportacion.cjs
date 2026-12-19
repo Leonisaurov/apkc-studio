@@ -24,7 +24,8 @@ async function conPlazo(promesa, ms, paso) {
   const jar = process.argv[3] && await realpath(process.argv[3]);
   const aapt2 = process.argv[4] && await realpath(process.argv[4]);
   const controlSegundoBuild = process.env.STUDIO_CONFLICT_GATE === "build-control";
-  const pruebaBuildConflicto = process.env.STUDIO_CONFLICT_GATE === "build" || controlSegundoBuild;
+  const controlConflictoBase = process.env.STUDIO_CONFLICT_GATE === "build-resuelto-base";
+  const pruebaBuildConflicto = process.env.STUDIO_CONFLICT_GATE === "build" || controlSegundoBuild || controlConflictoBase;
   if (pruebaBuildConflicto) assert.ok(jar && aapt2, "El caso Build necesita JAR y aapt2");
   const tmp = await mkdtemp(join(tmpdir(), "studio-editor-export-"));
   const mime = {".html":"text/html", ".js":"text/javascript", ".mjs":"text/javascript",
@@ -135,6 +136,24 @@ async function conPlazo(promesa, ms, paso) {
       assert.ok(badging.split("\n").some(linea=>linea.startsWith("package:") &&
         linea.includes("versionName='" + version + "'")),"El APK debe contener el valor escrito en el editor");
       console.log("PASS: compilar desde la interfaz guarda el manifiesto y aapt2 verifica el cambio dentro del APK");
+      if (process.env.STUDIO_CONFLICT_GATE === "solo") {
+        await nueva.close();
+        const segundaVersion = editado.replace(version,"17.43-segundo-build");
+        await codigo.fill(segundaVersion);
+        const resultado = await conPlazo(page.evaluate(async () => {
+          const r = await (await import("./pestana.js")).compilarDebug();
+          return {codigo:r?.codigo, estado:document.querySelector("#estado-pestana")?.textContent,
+            consola:document.querySelector("#consola-pestana")?.textContent?.slice(-1700)};
+        }),45000,"Segundo build en una sola pestaña");
+        assert.equal(resultado.codigo,0,JSON.stringify(resultado));
+        const datos = await page.evaluate(async ()=>
+          [...await (await import("./pestana.js")).hospedador.bytes("/proyecto/build/app.apk")]);
+        await require("node:fs/promises").writeFile(apk,Buffer.from(datos));
+        const resultadoBadging = execFileSync(aapt2,["dump","badging",apk],{encoding:"utf8"});
+        assert.match(resultadoBadging,/^package:.*versionName='17\.43-segundo-build'/m);
+        console.log("PASS: dos builds consecutivos en una sola pestaña");
+      }
+
     }
     if (process.env.STUDIO_CONFLICT_GATE === "1" || pruebaBuildConflicto) {
       const ruta = "/proyecto/AndroidManifest.xml";
@@ -160,13 +179,15 @@ async function conPlazo(promesa, ms, paso) {
       const leerApt = p => p.evaluate(async () =>
         [...await (await import("./pestana.js")).hospedador.bytes("/proyecto/build/app.apk")]);
       if (controlSegundoBuild) {
-        await page.waitForFunction(valor=>document.querySelector("#codigo").value===valor,remoto);
+        await page.waitForFunction(valor=>document.querySelector("#codigo").value===valor,remoto,{timeout:15000});
         assert.equal(await page.locator("#conflicto-aviso").isVisible(),false);
+        console.log("CONTROL: la revisión remota aparece en el editor limpio");
       } else {
         await page.locator("#conflicto-aviso").waitFor({state:"visible"});
         assert.equal(await codigo.inputValue(),local,"El conflicto debe conservar el borrador");
         await abrir(page,"/proyecto/res/layout/main.xml");
         await page.waitForFunction(() => estadoPestana.ruta === "/proyecto/res/layout/main.xml");
+        if (!controlConflictoBase) {
         const apkAntes = pruebaBuildConflicto ? Buffer.from(await leerApt(page)) : null;
         const antes = descargas;
         let rechazoBuild = null;
@@ -200,6 +221,7 @@ async function conPlazo(promesa, ms, paso) {
         assert.ok(intentos===0 && resultado===remoto && apkIntacto,
           JSON.stringify({intentos, apkIntacto, descargas:descargas-antes, remotoIntacto:resultado===remoto,
             remotoReemplazadoConLocal:resultado===local, confirmaciones}));
+        }
         await abrir(page,ruta);
         assert.equal(await codigo.inputValue(),local,"Bloquear exportación conserva el borrador local");
         await page.locator("#conflicto-aviso").waitFor({state:"visible"});
@@ -211,8 +233,15 @@ async function conPlazo(promesa, ms, paso) {
         await page.locator("#conflicto-aviso").waitFor({state:"hidden"});
       }
       assert.equal(await codigo.inputValue(),remoto);
-      if (pruebaBuildConflicto && (controlSegundoBuild || process.env.STUDIO_REINTENTO === "1")) {
-        if (process.env.STUDIO_CERRAR_SEGUNDA === "1") await nueva.close();
+      if (pruebaBuildConflicto && (controlSegundoBuild || process.env.STUDIO_REINTENTO === "1" || controlConflictoBase)) {
+        if (process.env.STUDIO_CERRAR_SEGUNDA === "1") {
+          console.log("REINTENTO: cerrando segunda pestaña");
+          await conPlazo(nueva.close(),15000,"Cerrar segunda pestaña");
+        }
+        if (process.env.STUDIO_BUILD_COMPLETO === "1") {
+          await page.evaluate(()=>{ document.querySelector("#inc-compilar").checked=false; });
+        }
+        console.log("REINTENTO: lanzando segundo build");
         const diagnostico = await conPlazo(page.evaluate(async () => {
           const resultado = await (await import("./pestana.js")).compilarDebug();
           return { codigo: resultado?.codigo, nulo: resultado == null,
