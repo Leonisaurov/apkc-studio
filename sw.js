@@ -120,6 +120,7 @@ const SHELL = [
   "./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./main.js", "./temas.js", "./offline.js",
   "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
+  "./editor-copia.html", "./editor-copia.mjs", "./editor-copia-opfs.mjs",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
@@ -218,21 +219,22 @@ self.addEventListener("fetch", (evento) => {
   // son cache-first porque son grandes y cambian poco.
   const redPrimero = peticion.mode === "navigate" || /\.(?:html|js|css|json)$/.test(url.pathname);
   if (redPrimero) {
-    const consulta = peticion.mode === "navigate" &&
-      url.pathname === new URL("./consulta-copia.html", ALCANCE).pathname;
+    const documento = peticion.mode === "navigate" && ["consulta-copia.html", "editor-copia.html"]
+      .includes(url.pathname.slice(ALCANCE.pathname.length))
+      ? "./" + url.pathname.slice(ALCANCE.pathname.length) : "./index.html";
     evento.respondWith(
       fetch(peticion)
         .then((respuesta) => {
           if (respuesta && respuesta.ok) {
             const copia = respuesta.clone();
-            const clave = consulta ? "./consulta-copia.html" : peticion.mode === "navigate" ? "./index.html" : peticion;
+            const clave = peticion.mode === "navigate" ? documento : peticion;
             caches.open(CACHE).then((cache) => cache.put(clave, copia))
               .catch((e) => falloSilencioso("guardar en caché " + clave, e));
           }
           return conCabeceras(respuesta);
         })
         .catch(() => buscarCache(peticion)
-          .then((cacheada) => cacheada || (consulta ? buscarCache("./consulta-copia.html") : buscarCache("./index.html")))
+          .then((cacheada) => cacheada || buscarCache(documento))
           .then((respuesta) => respuesta ? conCabeceras(respuesta) : Response.error()))
     );
     return;

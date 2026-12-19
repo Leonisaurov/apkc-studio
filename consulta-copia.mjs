@@ -1,7 +1,8 @@
-// Esta entrada no arranca Studio, Wasm ni el editor. El único acceso a OPFS es de lectura.
+// Por defecto el visor solo lee. Abrir una copia editable es una acción explícita, independiente.
 import { rutasProyecto } from "./almacen-proyectos.mjs";
 import { abrirRegistroCopias, obtenerCopiaLista } from "./copia-proyecto-legacy.mjs";
 import { leerCopiaVerificada } from "./migracion-proyectos.mjs";
+import { prepararProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
 
 const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -73,6 +74,25 @@ try {
   }
   archivos.addEventListener("change", leerSeleccionado);
   leerSeleccionado();
+  const editar=el("editar-copia"), reintentar=el("recuperar-edicion");
+  el("edicion").hidden=false;
+  let reserva=null;
+  async function abrirEdicion(reemplazarReserva) {
+    if(editar.disabled) return;
+    editar.disabled=reintentar.disabled=true;
+    estado.textContent="Preparando el proyecto editable…";
+    try {
+      const proyecto=await prepararProyectoEditable(identidad.id,{reemplazarReserva});
+      location.assign("./editor-copia.html#"+proyecto.identidad.id);
+    } catch(e) {
+      reserva=e?.reserva || null;
+      reintentar.hidden=!reserva;
+      estado.textContent=e?.message || "No se pudo preparar un proyecto editable.";
+      editar.disabled=reintentar.disabled=false;
+    }
+  }
+  editar.addEventListener("click",e=>{if(e.isTrusted) void abrirEdicion(undefined);});
+  reintentar.addEventListener("click",e=>{if(e.isTrusted && reserva) void abrirEdicion(reserva);});
   el("vista").hidden = false;
   estado.textContent = ficheros.length + (ficheros.length === 1 ? " archivo verificado." : " archivos verificados.");
 } catch (e) {
