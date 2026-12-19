@@ -4377,3 +4377,14 @@ html.modo-telefono #previa-flotante { display: none !important; }
   min-block-size: 44px;
   padding: .35rem .65rem;
 }
+
+.copias-proyecto { max-block-size: calc(100dvh - 32px); overflow: auto; }
+.copias-proyecto h3 { font-size: .9rem; margin-block: 1rem .5rem; }
+.copias-proyecto label { display: block; font-size: .85rem; }
+.copias-proyecto input { inline-size: 100%; margin-block: .4rem; }
+.copias-acciones { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+.copias-proyecto button { min-block-size: 44px; }
+.copias-proyecto ul { padding-inline-start: 0; list-style: none; }
+.copias-proyecto li { display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: .5rem; padding-block: .45rem; border-block-start: 1px solid var(--borde2); }
+.copias-proyecto li span { min-inline-size: 0; overflow-wrap: anywhere; }
