@@ -8073,16 +8073,26 @@ public final class R {
       mal("F4: sin rollback posible queda una mezcla silenciosa en /proyecto");
     }
 
-    // el orden del fuente: la copia se lee antes de limpiar y el fallo no sigue como éxito
+    // F4 exige una copia fresca BAJO el bloqueo y ANTES de reemplazar/destruir.
     const importarFn = pestana.slice(
       pestana.indexOf("async function importarProyecto("),
       pestana.indexOf("// --- documentos abiertos"));
-    if (!importarFn || importarFn.indexOf("copiaDelProyecto()") < 0 ||
-        importarFn.indexOf("copiaDelProyecto()") > importarFn.indexOf("conBloqueo(")) {
-      mal("F4: importarProyecto no copia /proyecto antes de limpiarlo");
+    const puerta = importarFn.indexOf("await conReemplazoDeProyecto(async");
+    const copia = importarFn.indexOf("await copiaDelProyecto()");
+    const reemplazo = importarFn.indexOf("await reemplazarProyecto(");
+    if (!(puerta >= 0 && puerta < copia && copia < reemplazo)) {
+      mal("F4: importarProyecto debe copiar /proyecto dentro del bloqueo antes de reemplazarlo");
     }
-    if (!/reemplazarProyecto\(/.test(importarFn) || !/resultado\.ok/.test(importarFn)) {
-      mal("F4: importarProyecto no comprueba el resultado del reemplazo");
+    const proteger = pestana.slice(pestana.indexOf("async function conReemplazoDeProyecto("),
+      pestana.indexOf("// Cierre explícito para cambio/reemplazo de proyecto"));
+    if (!/return await conBloqueo\(/.test(proteger) ||
+        !(proteger.indexOf("generacion !== generacionProyectoExacto()") < proteger.indexOf("return tarea()")) ||
+        !proteger.includes("generacion !== generacionProyectoExacto()")) {
+      mal("F4: el reemplazo debe comprobar la generación bajo el bloqueo antes de escribir");
+    }
+    if (!/if \(!resultado\?\.ok\)/.test(importarFn) ||
+        !/previo, prefijo: PROYECTO/.test(importarFn)) {
+      mal("F4: importarProyecto no comprueba el resultado del reemplazo con recuperación");
     }
   }
 
