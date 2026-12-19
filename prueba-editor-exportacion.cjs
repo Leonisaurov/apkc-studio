@@ -61,6 +61,7 @@ async function conPlazo(promesa, ms, paso, caida) {
     await page.goto(url);
     await page.waitForFunction(()=>crossOriginIsolated && navigator.serviceWorker.controller &&
       document.body.dataset.vista==="crear");
+    if (process.env.STUDIO_SESION_VIVA === "1") await page.locator("#plantilla").selectOption("contador");
     await page.locator("#crear-proyecto").click();
     await page.waitForFunction(()=>location.hash==="#pestana" &&
       estadoPestana.ruta?.endsWith("/AndroidManifest.xml") && !document.querySelector("#codigo").readOnly);
@@ -428,6 +429,38 @@ async function conPlazo(promesa, ms, paso, caida) {
       },null,{timeout:30000});
       assert.equal(await page.evaluate(async()=>(await import("./pestana.js")).PREVIA_PANEL.apkDePrevia()),"build/app.apk");
       console.log("PASS: Emulador abre el último APK exactamente una vez");
+      if (process.env.STUDIO_SESION_VIVA === "1") {
+        const resultado=await page.evaluate(async()=>{
+          const {hospedador}=await import("./pestana.js");
+          const {modeloDeSalida}=await import("./vista-previa.js");
+          const apk=await hospedador.ejecutar(["preview", "/proyecto/build/app.apk"]);
+          const modelo=modeloDeSalida(apk?.consola);
+          const id="prueba-cache-sesion";
+          const click=()=>hospedador.ejecutar(["preview","--sesion",id,"--pulsar","id/pulsar"]);
+          const sacar=r=>{
+            const m=modeloDeSalida(r?.consola);
+            return {codigo:r?.codigo,error:r?.error,instancias:r?.instanciasSesion,
+              detalle:m?.ejecucion?.error,
+              total:m?.raiz?.hijos?.find(h=>h.id==="id/total")?.textoDinamico,
+              oyentes:m?.ejecucion?.oyentes,
+              salida:r?.codigo===0 ? undefined : r?.consola?.slice(-800)};
+          };
+          const primero=sacar(await click());
+          const independiente=await hospedador.ejecutar(["--version"]);
+          const segundo=sacar(await click());
+          return {modelo:!!modelo, ordinario:independiente?.codigo, primero, segundo};
+        });
+        console.log("EVIDENCIA",JSON.stringify(resultado));
+        assert.equal(resultado.modelo,true);
+        assert.equal(resultado.ordinario,0);
+        assert.equal(resultado.primero.codigo,0);
+        assert.equal(resultado.primero.total,"Pulsos: 1");
+        assert.equal(resultado.segundo.codigo,0);
+        assert.equal(resultado.segundo.total,"Pulsos: 2");
+        assert.equal(resultado.segundo.instancias,resultado.primero.instancias);
+        assert.equal(resultado.primero.instancias,1);
+        console.log("PASS: sesión Android conserva sus dos pulsos y su instancia entre comandos independientes");
+      }
       }
     }
     assert.deepEqual(errores,[]);
