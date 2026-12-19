@@ -544,7 +544,7 @@ async function target() {
     return { abierta, texto: document.getElementById("codigo").value };
   })()`);
   comprueba("la segunda ventana abre el mismo fichero de OPFS",
-    enSegunda && enSegunda.abierta === true && enSegunda.texto === "hola desde el dispositivo\n",
+    enSegunda && enSegunda.abierta === true && enSegunda.texto === "rama nueva\n",
     JSON.stringify(enSegunda).slice(0, 160));
 
   await evaluar(`(async () => {
@@ -606,16 +606,21 @@ async function target() {
     conflicto.visible === true && /conflicto|cambiaron/.test(String(conflicto.texto)),
     JSON.stringify(conflicto).slice(0, 220));
   await evaluar(`(() => { document.getElementById("conflicto-remoto").click(); return true; })()`);
-  const resuelto = await evaluar(`({
-    texto: document.getElementById("codigo").value,
-    aviso: !document.getElementById("conflicto-aviso").hidden,
-  })`);
+  let resuelto = null;
+  for (let i = 0; i < 60; i++) {
+    resuelto = await evaluar(`({
+      texto: document.getElementById("codigo").value,
+      aviso: !document.getElementById("conflicto-aviso").hidden,
+    })`);
+    if (resuelto.texto === "remoto B\n" && resuelto.aviso === false) break;
+    await esperar(150);
+  }
   comprueba("se puede elegir la versión remota del conflicto",
     resuelto.texto === "remoto B\n" && resuelto.aviso === false, JSON.stringify(resuelto));
   segunda.ws.close();
 
-  // A3.3-c2: BOM por la ruta real del editor (abrir/editar/guardar/reabrir), sin autosave del
-  // store sobre el buffer legacy y con cierre explícito de la caché para cambio de proyecto.
+  // A3.3-c3: BOM por la ruta real del editor (abrir/autosave/guardar/reabrir), autosave con
+  // debounce y estado visible, y cierre explícito sin escrituras posteriores.
   const bom = await evaluar(`(async () => {
     const ruta = "/proyecto/res/bom.txt";
     const bytes = new Uint8Array([0xEF, 0xBB, 0xBF, ...new TextEncoder().encode("hola bom\\n")]);
@@ -629,51 +634,72 @@ async function target() {
     const area = document.getElementById("codigo");
     area.value = "\\uFEFFhola bom editado\\n";
     area.dispatchEvent(new Event("input", { bubbles: true }));
-    await new Promise((ok) => setTimeout(ok, 1200));
-    const bytesSinGuardar = await hospedador.bytes(ruta);
-    const textoEnDisco = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytesSinGuardar);
-    const autoTrasEspera = documentosEditorActual()?.foto()?.documentos
-      ?.find((d) => d.ruta === ruta)?.autoguardado?.estado;
-    const sucio = estaSucio();
+    const autoPendiente = documentosEditorActual()?.estadoAutoguardado(ruta)?.estado;
+    const marcaPendiente = document.getElementById("marca-sucio")?.title || "";
+    const textoInmediato = new TextDecoder("utf-8", { ignoreBOM: true })
+      .decode(await hospedador.bytes(ruta));
+    let autoTrasEspera = documentosEditorActual()?.estadoAutoguardado(ruta)?.estado;
+    for (let i = 0; i < 60 && ["pendiente", "guardando"].includes(autoTrasEspera); i++) {
+      await new Promise((ok) => setTimeout(ok, 100));
+      autoTrasEspera = documentosEditorActual()?.estadoAutoguardado(ruta)?.estado;
+    }
+    const textoAutoguardado = new TextDecoder("utf-8", { ignoreBOM: true })
+      .decode(await hospedador.bytes(ruta));
+    const sucioTrasAutosave = estaSucio();
+    area.value = "\\uFEFFhola bom editado 2\\n";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    const autoSegundo = documentosEditorActual()?.estadoAutoguardado(ruta)?.estado;
     await guardar();
     const guardadoBytes = await hospedador.bytes(ruta);
     const prefijo = Array.from(guardadoBytes.slice(0, 3));
     const textoGuardado = new TextDecoder("utf-8", { ignoreBOM: true }).decode(guardadoBytes);
     const cacheTrasGuardar = documentosEditorActual()?.estado(ruta) ?? null;
+    const marcaGuardado = document.getElementById("marca-sucio")?.title || "";
     await cerrarDocumento(ruta);
     await abrir(ruta);
     const codigoReabierto = document.getElementById("codigo").value;
     const estadoReabierto = documentosEditorActual()?.estado(ruta)?.texto;
     const r = await cerrarDocumentosDeProyecto();
     const durante = documentosEditorActual();
-    await new Promise((ok) => setTimeout(ok, 100));
+    await new Promise((ok) => setTimeout(ok, 200));
     const bytesTrasCierre = await hospedador.bytes(ruta);
     const textoTrasCierre = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytesTrasCierre);
     return {
-      abierta, codigo, sinBom, autoAntes, textoEnDisco, autoTrasEspera, sucio,
-      prefijo, textoGuardado, cacheTrasGuardar, codigoReabierto, estadoReabierto,
+      abierta, codigo, sinBom, autoAntes, autoPendiente, marcaPendiente, textoInmediato,
+      autoTrasEspera, textoAutoguardado, sucioTrasAutosave, autoSegundo, prefijo,
+      textoGuardado, cacheTrasGuardar, marcaGuardado, codigoReabierto, estadoReabierto,
       okCierre: r && r.ok, cerrado: r && r.cerrado, durante: durante === null, textoTrasCierre,
     };
   })()`);
-  comprueba("el editor conserva el BOM al abrir, editar, guardar y reabrir por la ruta real",
+  comprueba("el editor conserva el BOM al abrir, autoguardar, guardar y reabrir por la ruta real",
     bom.abierta === true && bom.codigo === "\uFEFFhola bom\n" &&
     bom.prefijo.join(",") === "239,187,191" &&
-    bom.textoGuardado === "\uFEFFhola bom editado\n" &&
-    bom.codigoReabierto === "\uFEFFhola bom editado\n" &&
-    bom.estadoReabierto === "\uFEFFhola bom editado\n",
-    JSON.stringify(bom).slice(0, 300));
-  comprueba("el store no activa autosave sobre el buffer legacy ni escribe sin Ctrl+S",
-    bom.autoAntes === "inactivo" && bom.textoEnDisco === "\uFEFFhola bom\n" &&
-    bom.autoTrasEspera === "inactivo" && bom.sucio === true &&
-    bom.cacheTrasGuardar === null,
-    JSON.stringify({ autoAntes: bom.autoAntes, textoEnDisco: bom.textoEnDisco,
-      autoTrasEspera: bom.autoTrasEspera, sucio: bom.sucio,
-      cacheTrasGuardar: bom.cacheTrasGuardar }));
+    bom.textoAutoguardado === "\uFEFFhola bom editado\n" &&
+    bom.textoGuardado === "\uFEFFhola bom editado 2\n" &&
+    bom.codigoReabierto === "\uFEFFhola bom editado 2\n" &&
+    bom.estadoReabierto === "\uFEFFhola bom editado 2\n",
+    JSON.stringify(bom).slice(0, 360));
+  comprueba("el autosave del store respeta el debounce, marca estado y Ctrl+S guarda sin duplicar",
+    bom.autoAntes === "inactivo" && bom.autoPendiente === "pendiente" &&
+    /pendiente/.test(bom.marcaPendiente) &&
+    bom.textoInmediato === "\uFEFFhola bom\n" &&
+    bom.autoTrasEspera === "guardado" && bom.sucioTrasAutosave === false &&
+    bom.autoSegundo === "pendiente" &&
+    bom.cacheTrasGuardar && bom.cacheTrasGuardar.sucio === false &&
+    bom.cacheTrasGuardar.texto === "\uFEFFhola bom editado 2\n" &&
+    /guardado/.test(bom.marcaGuardado),
+    JSON.stringify({ autoAntes: bom.autoAntes, autoPendiente: bom.autoPendiente,
+      marcaPendiente: bom.marcaPendiente, textoInmediato: bom.textoInmediato,
+      autoTrasEspera: bom.autoTrasEspera, textoAutoguardado: bom.textoAutoguardado,
+      sucioTrasAutosave: bom.sucioTrasAutosave, autoSegundo: bom.autoSegundo,
+      cacheTrasGuardar: bom.cacheTrasGuardar && {
+        sucio: bom.cacheTrasGuardar.sucio, texto: bom.cacheTrasGuardar.texto,
+      }, marcaGuardado: bom.marcaGuardado }));
   comprueba("hospedador.texto sigue sin conservar el BOM (solo el camino editable lo garantiza)",
     bom.sinBom === "hola bom\n", JSON.stringify(bom.sinBom));
   comprueba("cerrarDocumentosDeProyecto cierra la caché sin escrituras posteriores",
     bom.okCierre === true && bom.cerrado === true && bom.durante === true &&
-    bom.textoTrasCierre === "\uFEFFhola bom editado\n",
+    bom.textoTrasCierre === "\uFEFFhola bom editado 2\n",
     JSON.stringify({ ok: bom.okCierre, cerrado: bom.cerrado, durante: bom.durante,
       texto: bom.textoTrasCierre }).slice(0, 220));
 

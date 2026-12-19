@@ -797,6 +797,8 @@ export function crearPreviaPanel({
   let modeloDeClics = null;
   // Energía del emulador y tamaño de su lienzo. Apagar no borra nada: solo deja la pantalla en
   // negro y evita ejecutar; encender vuelve a pedir `apkc preview` sobre la copia estable.
+  // Toda elección explícita invalida las vistas automáticas solicitadas antes de ella.
+  let intencionEmulador = 0;
   let apagado = leerClave(CLAVE_ENERGIA, "encendido") === "apagado";
   let pantalla = leerPantalla();
   const puenteArchivo = crearPuenteArchivoStudio({
@@ -1604,6 +1606,7 @@ export function crearPreviaPanel({
     sincronizarPanelConFlotante();
     // la capa del registro vuelve con el panel: si estaba oculta, su caja era cero y se coloca ahora
     if (visible && modo === "render") aplicarModoFlotante("panel", false);
+    if (typeof document !== "undefined") document.dispatchEvent(new Event("apkc:superficie-emulador"));
     if (!visible && !vistaActiva()) return;
     if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }
@@ -1633,6 +1636,7 @@ export function crearPreviaPanel({
     // coloca ahora que el emulador se ve; si ya tenía posición, solo se reacota a la ventana
     if (modo === "render") aplicarModoFlotante("panel", false);
     if (persistir) guardarClave(CLAVE_MODO, modo);
+    if (typeof document !== "undefined") document.dispatchEvent(new Event("apkc:superficie-emulador"));
     if (!visible && !vistaActiva()) return;
     if (vistaActiva() || modo === "render") pintarRender();
     else { pintarVivo(); programarVivo(0); }
@@ -3278,6 +3282,7 @@ export function crearPreviaPanel({
   // La barra de carga y el cierre de una apertura, compartidos por el arrastre y por el launcher.
   // El resultado se apunta siempre después de pintar, porque `pintarLog` repinta la lista.
   function prepararApertura(nombre) {
+    intencionEmulador++;
     puenteArchivo.limpiar();
     const token = empezarProgresoApk("Abriendo " + nombre + "…");
     mensajeEmulador("Abriendo " + nombre + "…");
@@ -3445,6 +3450,7 @@ export function crearPreviaPanel({
   // Enciende desde la copia estable. Si no hay copia no compila por su cuenta: lo dice y se queda
   // apagado, que es más honesto que inventar una pantalla.
   async function encenderDesdeUltima({ apagarSiNoHay = false, reiniciar = false } = {}) {
+    intencionEmulador++;
     if (typeof globalThis.navigator?.locks?.request !== "function") {
       mensajeEmulador("No se pudo verificar la última APK sin el bloqueo de almacenamiento.");
       return null;
@@ -3495,6 +3501,7 @@ export function crearPreviaPanel({
   }
 
   async function aplicarEnergia(encendido, persistir = true) {
+    intencionEmulador++;
     apagado = !encendido;
     if (apagado) puenteArchivo.limpiar();
     if (persistir) guardarClave(CLAVE_ENERGIA, apagado ? "apagado" : "encendido");
@@ -3516,6 +3523,7 @@ export function crearPreviaPanel({
   // Reiniciar es el ciclo del DISPOSITIVO: se limpia la pantalla y el registro y se vuelve a
   // ejecutar desde `onCreate`. No es `--recrear`, que gira la actividad conservando su Bundle.
   async function reiniciarEmulador() {
+    intencionEmulador++;
     // La APK activa puede ser una importada, distinta de la última compilación.
     // La identidad de permisos pertenece a esa APK y no se sustituye por otra ficha.
     if (!apagado && sesionViva() &&
@@ -3642,6 +3650,7 @@ export function crearPreviaPanel({
     if (salir) salir.hidden = !completa[superficie];
     if (completa[superficie]) activarTelefono(superficie, foco);
     else desactivarTelefono(superficie);
+    if (typeof document !== "undefined") document.dispatchEvent(new Event("apkc:superficie-emulador"));
     const ajustar = () => { alinearTelefono(); ajustarPantallas(); pintarRender(); };
     // se ajusta ya (leer clientWidth fuerza el layout con la clase puesta) y otra vez en el
     // siguiente cuadro por si el navegador termina de medir la superficie fija
@@ -6899,7 +6908,8 @@ export function crearPreviaPanel({
     intercambiarDelBuild, fichaMetodoExacto, aplicarMetodoExacto,
     intercambiarRecursosDelBuild,
     pintarBuildVerificado,
-    // Un fallo automático avisa sin borrar la ejecución que ya está en pantalla.
+    intencionEmulador: () => intencionEmulador,
+    aceptaVistaAutomatica: () => !apagado,
     avisarVistaAutomatica: mensajeEmulador,
     refrescarControlesAndroid() { for (const avisar of cambiosControlCompartido) avisar(); },
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
