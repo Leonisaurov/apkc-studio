@@ -1226,10 +1226,12 @@ const { chromium } = require("playwright");
       const x=JSON.parse(sessionStorage.getItem("apkc-studio:arbol-editor:v1:"+id));
       return x.abiertas.every(r=>["res","res/raw"].includes(r)) && x.abiertas.length===2;
     },idB);
-    await ambitoArbol.evaluate(id=>sessionStorage.setItem("apkc-studio:arbol-editor:v1:"+id,"x".repeat(32769)),idB);
-    await ambitoArbol.reload();
-    await campo(ambitoArbol).waitFor({state:"visible"});
-    assert.equal(await nav(ambitoArbol).isVisible(),false);
+    // Carga el caso corrupto desde una página sin el guardado de pagehide del editor.
+    const arbolCorrupto=await contexto.newPage();await arbolCorrupto.goto(url);
+    await arbolCorrupto.evaluate(id=>sessionStorage.setItem("apkc-studio:arbol-editor:v1:"+id,"x".repeat(32769)),idB);
+    await arbolCorrupto.goto(url+"editor-copia.html#"+idB);
+    await campo(arbolCorrupto).waitFor({state:"visible"});
+    assert.equal(await nav(arbolCorrupto).isVisible(),false);
     console.log("PASS: sesión del árbol offline por UUID, panel y carpetas restaurados, cierre deliberado y solo metadatos");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
