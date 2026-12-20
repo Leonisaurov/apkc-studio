@@ -36,3 +36,16 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #pestanas-archivos [aria-selected="true"] { border-block-end-color:Highlight; font-weight:650; }
 #pestanas-archivos [role="tab"]:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
 .aviso-archivo { margin-block:.35rem; }
+
+#buscador-archivos { box-sizing:border-box; inline-size:min(32rem,calc(100vw - 1.5rem));
+  max-block-size:88dvh; padding:1rem; border:1px solid ButtonBorder; border-radius:.55rem; }
+#buscador-archivos::backdrop { background:rgb(0 0 0 / .55); }
+#buscador-archivos h2 { margin:0 0 .5rem; font-size:1.2rem; }
+#buscador-archivos input, #buscador-archivos button { min-block-size:44px; font:inherit; }
+#buscar-archivo { box-sizing:border-box; inline-size:100%; padding:.4rem .6rem; }
+#resultados-archivos { list-style:none; padding:0; margin:.5rem 0;
+  max-block-size:min(34dvh,20rem); overflow:auto; }
+#resultados-archivos button { inline-size:100%; text-align:start; overflow-wrap:anywhere;
+  padding:.4rem .6rem; border:0; border-block-end:1px solid ButtonBorder; background:Canvas; color:CanvasText; }
+#resultados-archivos small { display:block; }
+#resultados-archivos button:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }

@@ -16,6 +16,17 @@
   <p id="paquete"></p>
   <p id="estado" role="status">Abriendo el proyecto…</p>
   <section id="vista" aria-label="Archivos del proyecto editable" hidden>
+    <p class="acciones-copia">
+      <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
+    </p>
+    <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">
+      <h2 id="titulo-buscador-archivos">Abrir archivo rápido</h2>
+      <label for="buscar-archivo">Nombre o ruta del archivo</label>
+      <input id="buscar-archivo" type="search" autocomplete="off" spellcheck="false" autofocus>
+      <p id="resumen-buscador-archivos" role="status"></p>
+      <ul id="resultados-archivos" aria-label="Archivos encontrados"></ul>
+      <button id="cancelar-buscador-archivos" type="button">Cancelar</button>
+    </dialog>
     <label for="archivos">Archivo</label>
     <select id="archivos" aria-describedby="pendientes-copia" disabled></select>
     <p id="pendientes-copia" role="status" hidden></p>

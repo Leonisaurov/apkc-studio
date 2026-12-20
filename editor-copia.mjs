@@ -6,6 +6,9 @@ import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } fro
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
 const deshacer=el("deshacer"), rehacer=el("rehacer");
+const rapido=el("abrir-archivo-rapido"), buscador=el("buscador-archivos"), consulta=el("buscar-archivo");
+const resultados=el("resultados-archivos"), resumenBusqueda=el("resumen-buscador-archivos");
+const vista=el("vista");
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -149,6 +152,7 @@ function cargarModuloBuild() {
 function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
   selector.disabled=trabajando || restaurando;
+  rapido.disabled=selector.disabled || componiendo;
   pintarPendientes(pendientes);
   pintarPestanas(pendientes);
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
@@ -222,6 +226,77 @@ async function abrir(rutaNueva) {
   finally { trabajando=false; estadoUI(); }
 }
 
+// Solo se buscan rutas de la lista editable del proyecto, no se accede a OPFS
+// desde la búsqueda. Cada resultado muestra su carpeta, incluso si el nombre se repite.
+const normalizarBusqueda=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+const MAX_RESULTADOS=80;
+let indiceArchivos=[], regresoBuscador=null;
+function pintarBusquedaArchivos() {
+  const q=normalizarBusqueda(consulta.value.trim());
+  const terminos=q.split(/\s+/).filter(Boolean);
+  const encontrados=indiceArchivos.filter(f=>terminos.every(t=>f.clave.includes(t)));
+  if(q) {
+    const orden=f=>f.nombreClave===q ? 0 : f.nombreClave.startsWith(q) ? 1 :
+      f.nombreClave.includes(q) ? 2 : f.clave.startsWith(q) ? 3 : 4;
+    encontrados.sort((a,b)=>orden(a)-orden(b));
+  }
+  const fragmento=document.createDocumentFragment();
+  for(const f of encontrados.slice(0,MAX_RESULTADOS)) {
+    const li=document.createElement("li"), b=document.createElement("button");
+    const nombre=document.createElement("span"), carpeta=document.createElement("small");
+    b.type="button";
+    nombre.textContent=f.nombre;
+    carpeta.textContent=f.carpeta || "Raíz del proyecto";
+    b.append(nombre,carpeta);
+    b.addEventListener("click",async()=>{
+      if(trabajando || restaurando || !buscador.open)return;
+      const origen=regresoBuscador;
+      regresoBuscador=null;
+      buscador.close();
+      if(f.ruta===ruta || await abrir(f.ruta))texto.focus({preventScroll:true});
+      else (origen?.isConnected && !origen.disabled ? origen : rapido).focus({preventScroll:true});
+    });
+    li.append(b);fragmento.append(li);
+  }
+  resultados.replaceChildren(fragmento);
+  const n=encontrados.length;
+  resumenBusqueda.textContent=n===0 ? "No se encontraron archivos." :
+    n===1 ? "1 archivo encontrado." :
+    n>MAX_RESULTADOS ? "Mostrando "+MAX_RESULTADOS+" de "+n+" archivos. Escribe más para acotar." : n+" archivos encontrados.";
+}
+function mostrarBuscador() {
+  if(rapido.disabled || document.querySelector("dialog[open]"))return;
+  regresoBuscador=document.activeElement;
+  consulta.value="";
+  pintarBusquedaArchivos();
+  buscador.showModal();
+  consulta.focus();
+}
+rapido.addEventListener("click",mostrarBuscador);
+el("cancelar-buscador-archivos").addEventListener("click",()=>buscador.close());
+buscador.addEventListener("close",()=>{
+  if(buscador.open)return;
+  const origen=regresoBuscador;
+  regresoBuscador=null;
+  if(origen)(origen.isConnected && !origen.disabled ? origen : rapido).focus({preventScroll:true});
+});
+consulta.addEventListener("input",pintarBusquedaArchivos);
+buscador.addEventListener("keydown",e=>{
+  if(e.defaultPrevented || e.isComposing || e.keyCode===229 || e.ctrlKey || e.metaKey || e.altKey)return;
+  const botones=Array.from(resultados.querySelectorAll("button"));
+  const i=botones.indexOf(e.target);
+  if(e.target===consulta && e.key==="Enter") {e.preventDefault();botones[0]?.click();return;}
+  if(!botones.length || (e.target!==consulta && i<0))return;
+  if(e.key==="ArrowDown") {e.preventDefault();botones[Math.min(i+1,botones.length-1)].focus();}
+  if(e.key==="ArrowUp" && i>=0) {e.preventDefault();(botones[i-1]??consulta).focus();}
+});
+vista.addEventListener("keydown",e=>{
+  if(rapido.disabled || e.defaultPrevented || e.isComposing || e.keyCode===229 ||
+    e.altKey || e.shiftKey || e.ctrlKey===e.metaKey || e.key.toLowerCase()!=="p" ||
+    document.querySelector("dialog[open]"))return;
+  e.preventDefault();mostrarBuscador();
+});
+
 try {
   const archivos=await abrirArchivosEditables(id);
   el("titulo").textContent=archivos.contexto.identidad.nombre;
@@ -253,6 +328,9 @@ try {
     const o=new Option(nombre,nombre), rutaArchivo=archivos.ruta(nombre);
     opcionesArchivo.set(rutaArchivo,{opcion:o,rel:nombre});
     rutasValidas.set(rutaArchivo,nombre);
+    const corte=nombre.lastIndexOf("/"), base=nombre.slice(corte+1);
+    indiceArchivos.push({ruta:rutaArchivo,nombre:base,carpeta:nombre.slice(0,Math.max(0,corte)),
+      clave:normalizarBusqueda(nombre),nombreClave:normalizarBusqueda(base)});
     opciones.append(o);
   }
   selector.replaceChildren(opciones);
@@ -378,7 +456,7 @@ try {
     await abrir(r);
   });
   document.addEventListener("keydown",e=>{
-    if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
+    if(!buscador.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
