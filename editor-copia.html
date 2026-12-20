@@ -29,6 +29,12 @@
     </dialog>
     <label for="archivos">Archivo</label>
     <select id="archivos" aria-describedby="pendientes-copia" disabled></select>
+    <details class="explorador-archivos" id="explorador-archivos">
+      <summary>Explorar carpetas</summary>
+      <nav aria-label="Carpetas del proyecto">
+        <ul id="arbol-archivos" class="arbol-archivos"></ul>
+      </nav>
+    </details>
     <p id="pendientes-copia" role="status" hidden></p>
     <div id="barra-archivos" class="barra-archivos" hidden>
       <div id="pestanas-archivos" role="tablist" aria-label="Archivos abiertos"></div>

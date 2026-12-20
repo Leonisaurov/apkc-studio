@@ -1,3 +1,4 @@
+import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { crearDocumentosEditor } from "./documentos-editor.mjs";
@@ -20,7 +21,7 @@ const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
-let documentos, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
+let documentos, arbolArchivos, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="", antesEdicion=null, componiendo=false;
 const opcionesArchivo=new Map();
 let marcadas=new Set();
@@ -154,6 +155,7 @@ function estadoUI() {
   selector.disabled=trabajando || restaurando;
   rapido.disabled=selector.disabled || componiendo;
   pintarPendientes(pendientes);
+  arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando);
   pintarPestanas(pendientes);
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
@@ -336,6 +338,8 @@ try {
     opciones.append(o);
   }
   selector.replaceChildren(opciones);
+  arbolArchivos=montarArbolArchivos(el("arbol-archivos"),
+    [...rutasValidas].map(([ruta,rel])=>({ruta,rel})),abrir);
   sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()]);
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const anteriores=sesion.abiertas, ultima=sesion.ultima;
