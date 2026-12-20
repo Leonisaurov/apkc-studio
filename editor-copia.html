@@ -77,7 +77,18 @@
     <label for="layout-copia">Layout del proyecto</label>
     <select id="layout-copia" autofocus></select>
     <p id="estado-diseno-copia" role="status"></p>
-    <canvas id="lienzo-diseno-copia" width="0" height="0" role="img" aria-label="Vista previa del layout" hidden></canvas>
+    <div class="cuerpo-diseno-copia">
+      <canvas id="lienzo-diseno-copia" width="0" height="0" role="img" aria-label="Vista previa del layout" hidden></canvas>
+      <details id="panel-inspector-copia" hidden>
+        <summary>Jerarquía e inspector</summary>
+        <ol id="jerarquia-copia" aria-label="Componentes del layout"></ol>
+        <section aria-labelledby="titulo-inspector-copia">
+          <h3 id="titulo-inspector-copia">Atributos XML</h3>
+          <p id="elemento-inspector-copia" role="status"></p>
+          <dl id="atributos-copia"></dl>
+        </section>
+      </details>
+    </div>
     <p class="acciones-copia"><button id="cerrar-diseno-copia" type="button">Volver al código</button></p>
   </dialog>
   <dialog id="visor-png" aria-labelledby="titulo-png">

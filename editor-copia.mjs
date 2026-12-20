@@ -1,4 +1,4 @@
-import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia } from "./diseno-copia.mjs";
+import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
@@ -17,6 +17,9 @@ const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
 let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null;
+const panelInspector=el("panel-inspector-copia");
+const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
+  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts});
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -329,8 +332,13 @@ function renovarDiseno() {
   ultimaVistaDiseno={rel,xml,enConflicto};
   if (xml===undefined || enConflicto) {
     limpiarLienzoDiseno(lienzoDiseno);
+    inspector.mostrar(null);
     estadoDiseno.textContent=enConflicto ? "Resuelve el conflicto del XML para ver el layout." : "No se pudo abrir este layout.";
-  } else estadoDiseno.textContent=mostrarLayoutCopia(lienzoDiseno,xml,rel);
+  } else {
+    const {mensaje,elementos}=mostrarLayoutCopia(lienzoDiseno,xml,rel);
+    estadoDiseno.textContent=mensaje;
+    inspector.mostrar(rel,elementos);
+  }
 }
 
 async function elegirLayout(rel) {
@@ -342,6 +350,7 @@ async function elegirLayout(rel) {
   layouts.setAttribute("aria-disabled","true");
   cerrarDiseno.setAttribute("aria-disabled","true");
   limpiarLienzoDiseno(lienzoDiseno);
+  inspector.mostrar(null);
   estadoDiseno.textContent="Abriendo el XML…";
   const anterior=ruta;
   try {
@@ -361,6 +370,7 @@ lanzarDiseno.addEventListener("click",()=>{
   regresoDiseno=lanzarDiseno;
   const actualRel=opcionesArchivo.get(ruta)?.rel;
   layouts.value=rutasLayout.has(actualRel) ? actualRel : rutasLayout.keys().next().value;
+  panelInspector.open=matchMedia("(min-width: 700px)").matches;
   diseno.showModal();
   void elegirLayout(layouts.value);
 });
@@ -374,6 +384,7 @@ diseno.addEventListener("close",()=>{
   if (diseno.open) return;
   limpiarLienzoDiseno(lienzoDiseno);
   ultimaVistaDiseno=null;
+  inspector.mostrar(null);
   estadoDiseno.textContent="";
   regresoDiseno?.focus({preventScroll:true});
   regresoDiseno=null;

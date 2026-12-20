@@ -15,34 +15,113 @@ export function limpiarLienzoDiseno(canvas) {
   canvas.width = canvas.height = 0;
 }
 
+// Los índices cuentan solo elementos, igual que las rutas del editor canónico.
+function jerarquiaDe(raiz) {
+  const elementos=[];
+  const recorrer=(nodo,ruta)=>{
+    const atributos=Object.entries(nodo.atributos);
+    const id=atributos.find(([k])=>k==="android:id")?.[1] ??
+      atributos.find(([k])=>k.endsWith(":id"))?.[1] ?? "";
+    elementos.push({
+      clave:ruta.join("."),
+      numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
+      nivel:ruta.length, nombre:nodo.nombre, id, atributos,
+    });
+    nodo.hijos.filter(hijo=>hijo.nombre!=="#texto")
+      .forEach((hijo,i)=>recorrer(hijo,[...ruta,i]));
+  };
+  recorrer(raiz,[]);
+  return elementos;
+}
+
 export function mostrarLayoutCopia(canvas, xml, rel) {
   limpiarLienzoDiseno(canvas);
   if (!esLayoutEditable(rel) || typeof xml !== "string")
-    return "No se pudo abrir este layout.";
+    return { mensaje:"No se pudo abrir este layout.", elementos:[] };
   if (new TextEncoder().encode(xml).byteLength > 128 * 1024)
-    return "Este XML supera 128 KiB de texto para la vista previa.";
+    return { mensaje:"Este XML supera 128 KiB de texto para la vista previa.", elementos:[] };
   if (/<!DOCTYPE\b/i.test(xml))
-    return "La vista previa no admite declaraciones DOCTYPE.";
+    return { mensaje:"La vista previa no admite declaraciones DOCTYPE.", elementos:[] };
   try {
     // El pintor reutilizado recorre el árbol de forma recursiva. Se comprueba
     // el presupuesto de esta superficie antes de convertir el XML a geometría.
-    const nodos = [[analizarXml(xml), 1]];
+    const raiz=analizarXml(xml);
+    const nodos = [[raiz, 1]];
     let cantidad = 0;
     while (nodos.length) {
       const [nodo, nivel] = nodos.pop();
       if (++cantidad > 512 || nivel > 64)
-        return "Este layout es demasiado complejo para la vista previa.";
+        return { mensaje:"Este layout es demasiado complejo para la vista previa.", elementos:[] };
       for (const hijo of nodo.hijos ?? []) nodos.push([hijo, nivel + 1]);
     }
     const resultado = diseno.pintarLayout(canvas, xml, { layout: rel });
     if (!resultado.ok || !resultado.pintado?.valida) {
       limpiarLienzoDiseno(canvas);
-      return "No se pudo dibujar este layout.";
+      return { mensaje:"No se pudo dibujar este layout.", elementos:[] };
     }
     canvas.hidden = false;
-    return "Vista aproximada de solo lectura · 360 × 640 dp · Sin ejecutar la app";
+    return { mensaje:"Vista aproximada de solo lectura · 360 × 640 dp · Sin ejecutar la app",
+      elementos:jerarquiaDe(raiz) };
   } catch (_) {
     limpiarLienzoDiseno(canvas);
-    return "No se pudo dibujar este layout. Revisa la estructura del XML.";
+    return { mensaje:"No se pudo dibujar este layout. Revisa la estructura del XML.", elementos:[] };
   }
+}
+
+// Lista navegable de elementos e inspector: todo el contenido XML se monta
+// como texto; ningún nombre o valor se usa como HTML ni como atributo del DOM.
+export function montarInspectorCopia({ panel, lista, titulo, propiedades, alternativaFoco }) {
+  let archivo, seleccionado, preferido, elementos=[], botones=new Map();
+  const crear=(tipo,texto)=>{
+    const nodo=lista.ownerDocument.createElement(tipo);
+    if(texto!==undefined) nodo.textContent=texto;
+    return nodo;
+  };
+  function seleccionar(el) {
+    if (!el) return;
+    botones.get(seleccionado?.clave)?.removeAttribute("aria-current");
+    seleccionado=el;
+    preferido={archivo,clave:el.clave,nombre:el.nombre,id:el.id};
+    botones.get(el.clave)?.setAttribute("aria-current","true");
+    titulo.textContent=el.nombre+(el.id ? " · "+el.id : "");
+    const fragmento=lista.ownerDocument.createDocumentFragment();
+    for (const [nombre,valor] of el.atributos) {
+      fragmento.append(crear("dt",nombre),crear("dd",valor==="" ? "“”" : valor));
+    }
+    propiedades.replaceChildren(fragmento);
+  }
+  function mostrar(rel,nuevos=[]) {
+    const conFoco=lista.contains(lista.ownerDocument.activeElement);
+    // No reutilizar un índice de otro layout ni seleccionar un tipo diferente
+    // automáticamente cuando cambió la estructura del XML.
+    const previo=preferido?.archivo===rel ? preferido : null;
+    archivo=rel;
+    elementos=nuevos;
+    botones=new Map();
+    const fragmento=lista.ownerDocument.createDocumentFragment();
+    for (const el of elementos) {
+      const li=crear("li"), b=crear("button");
+      const etiqueta=el.nombre+(el.id ? " · "+el.id : "");
+      b.append(crear("small",el.numero || "Raíz"),crear("span",etiqueta));
+      b.type="button";
+      b.className="nivel-"+Math.min(el.nivel,4);
+      b.setAttribute("aria-label",(el.numero ? "Componente "+el.numero : "Raíz")+" · "+etiqueta);
+      b.addEventListener("click",()=>seleccionar(el));
+      li.append(b);
+      fragmento.append(li);
+      botones.set(el.clave,b);
+    }
+    lista.replaceChildren(fragmento);
+    panel.hidden=!elementos.length;
+    const candidato=previo && elementos.find(el=>el.clave===previo.clave &&
+      el.nombre===previo.nombre && el.id===previo.id);
+    if (elementos.length) seleccionar(candidato || elementos[0]);
+    else {
+      seleccionado=null;
+      titulo.textContent="";
+      propiedades.replaceChildren();
+    }
+    if (conFoco) (botones.get(seleccionado?.clave) ?? alternativaFoco).focus({preventScroll:true});
+  }
+  return { mostrar };
 }

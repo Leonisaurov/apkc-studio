@@ -1334,7 +1334,14 @@ const { chromium } = require("playwright");
       android:background="${color}"><TextView android:layout_width="wrap_content"
       android:layout_height="wrap_content" android:text="Vista del proyecto" /></LinearLayout>
 `;
-    const xmlA=xmlLayout("#ff0000"), xmlB=xmlLayout("#0000ff"), xmlBorrador=xmlLayout("#00ff00");
+    const jerarquiaXml=(color,nombre)=>xmlLayout(color).replace("</LinearLayout>",
+      `<FrameLayout xmlns:custom="urn:studio:test" android:id="@+id/grupo"
+      android:layout_width="match_parent" android:layout_height="wrap_content">
+      Ignorar texto entre elementos
+      <com.muestra.Control custom:info="Primero &amp; listo" />
+      <com.muestra.Control custom:info="${nombre} &lt;literal&gt;" custom:vacio="" />
+      </FrameLayout></LinearLayout>`);
+    const xmlA=jerarquiaXml("#ff0000","guardado A"), xmlB=jerarquiaXml("#0000ff","guardado B"), xmlBorrador=jerarquiaXml("#00ff00","borrador A");
     await guardar(a,ruta(idA)+"/"+layoutRel,xmlA);
     await guardar(a,ruta(idB)+"/"+layoutRel,xmlB);
     await guardar(a,ruta(idA)+"/"+rotoRel,'<LinearLayout><TextView></LinearLayout>');
@@ -1358,6 +1365,24 @@ const { chromium } = require("playwright");
     await elegirLayout(disenoA).selectOption(layoutRel);
     await lienzo(disenoA).waitFor({state:"visible"});
     assert.deepEqual(await pixelDiseno(disenoA),[255,0,0,255]);
+    const panelJerarquia=p=>p.locator("#panel-inspector-copia");
+    const listaWidgets=p=>p.getByRole("list",{name:"Componentes del layout"});
+    const atributosWidget=p=>p.locator("#atributos-copia");
+    const control=(p,n)=>listaWidgets(p).getByRole("button",{name:"Componente 2."+n+" · com.muestra.Control",exact:true});
+    async function abrirInspector(p) {
+      if(!await panelJerarquia(p).evaluate(el=>el.open))await tapTab(panelJerarquia(p).locator("summary"));
+    }
+    await abrirInspector(disenoA);
+    assert.equal(await listaWidgets(disenoA).getByRole("button").count(),5);
+    assert.equal(await listaWidgets(disenoA).getByRole("button",{name:"Componente 2 · FrameLayout · @+id/grupo",exact:true}).count(),1);
+    await tapTab(control(disenoA,1));
+    assert.equal(await control(disenoA,1).getAttribute("aria-current"),"true");
+    await atributosWidget(disenoA).getByText("Primero & listo",{exact:true}).waitFor();
+    await tapTab(control(disenoA,2));
+    assert.equal(await control(disenoA,1).getAttribute("aria-current"),null);
+    await atributosWidget(disenoA).getByText("guardado A <literal>",{exact:true}).waitFor();
+    await atributosWidget(disenoA).getByText("custom:vacio",{exact:true}).waitFor();
+    await atributosWidget(disenoA).getByText("“”",{exact:true}).waitFor();
     await tapTab(volverCodigo(disenoA));
     assert.equal(await selector(disenoA).inputValue(),layoutRel);
     assert.equal(await botonDiseno(disenoA).evaluate(b=>b===document.activeElement),true);
@@ -1366,9 +1391,14 @@ const { chromium } = require("playwright");
     assert.equal(await elegirLayout(disenoA).inputValue(),layoutRel);
     await lienzo(disenoA).waitFor({state:"visible"});
     assert.deepEqual(await pixelDiseno(disenoA),[0,255,0,255]);
+    await abrirInspector(disenoA);
+    await atributosWidget(disenoA).getByText("borrador A <literal>",{exact:true}).waitFor();
+    assert.equal(await control(disenoA,2).getAttribute("aria-current"),"true");
     await elegirLayout(disenoA).selectOption(rotoRel);
     await dialogoDiseno(disenoA).getByText("No se pudo dibujar este layout. Revisa la estructura del XML.",{exact:true}).waitFor();
     assert.equal(await lienzo(disenoA).isVisible(),false);
+    assert.equal(await panelJerarquia(disenoA).isVisible(),false);
+    assert.equal(await atributosWidget(disenoA).evaluate(el=>el.childElementCount),0);
     assert.equal(await lienzo(disenoA).evaluate(c=>c.width),0);
     await volverCodigo(disenoA).press("Escape");
     await dialogoDiseno(disenoA).waitFor({state:"hidden"});
@@ -1385,6 +1415,12 @@ const { chromium } = require("playwright");
     await elegirLayout(disenoB).selectOption(layoutRel);
     await lienzo(disenoB).waitFor({state:"visible"});
     assert.deepEqual(await pixelDiseno(disenoB),[0,0,255,255]);
+    await abrirInspector(disenoB);
+    assert.equal(await listaWidgets(disenoB).getByRole("button",{name:"Raíz · LinearLayout",exact:true}).getAttribute("aria-current"),"true");
+    await tapTab(control(disenoB,2));
+    await atributosWidget(disenoB).getByText("guardado B <literal>",{exact:true}).waitFor();
+    assert.equal(await atributosWidget(disenoB).getByText("borrador A <literal>",{exact:true}).count(),0);
+    console.log("PASS: inspector de layout offline conserva atributos reales, hermanos, selección y aislamiento por UUID");
     await tapTab(volverCodigo(disenoB));
     assert.equal(await texto(a,ruta(idB)+"/"+layoutRel),xmlB);
     console.log("PASS: Diseño offline renderiza layouts por UUID y borrador, excluye otras raíces y no escribe XML");

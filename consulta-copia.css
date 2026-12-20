@@ -75,3 +75,28 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #lienzo-diseno-copia:not([hidden]) { display:block; box-sizing:border-box;
   inline-size:min(100%, 29dvh, 360px); block-size:auto; aspect-ratio:9 / 16;
   margin-inline:auto; border:1px solid ButtonBorder; }
+
+#panel-inspector-copia { min-inline-size:0; margin-block:.6rem; border:1px solid ButtonBorder; border-radius:.35rem; }
+#panel-inspector-copia summary { padding:.5rem; min-block-size:44px; box-sizing:border-box; cursor:pointer; }
+#panel-inspector-copia section { margin:0; padding:.6rem; border-block-start:1px solid ButtonBorder; }
+#panel-inspector-copia h3, #elemento-inspector-copia { margin:.2rem 0; overflow-wrap:anywhere; }
+#jerarquia-copia { list-style:none; margin:0; padding:.35rem; max-block-size:10rem; overflow:auto; }
+#jerarquia-copia button { --sangria:0rem; box-sizing:border-box; text-align:start; inline-size:100%;
+  font:inherit; min-block-size:44px; padding:.35rem; padding-inline-start:calc(.45rem + var(--sangria));
+  overflow-wrap:anywhere; border:0; border-inline-start:3px solid transparent; background:Canvas; color:CanvasText; }
+#jerarquia-copia button small { display:block; font-size:.7rem; opacity:.75; }
+#jerarquia-copia button.nivel-1 { --sangria:.55rem; }
+#jerarquia-copia button.nivel-2 { --sangria:1.1rem; }
+#jerarquia-copia button.nivel-3 { --sangria:1.65rem; }
+#jerarquia-copia button.nivel-4 { --sangria:2.2rem; }
+#jerarquia-copia button[aria-current="true"] { border-inline-start-color:Highlight; font-weight:650; }
+#jerarquia-copia button:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
+#atributos-copia { margin:.35rem 0 0; max-block-size:12rem; overflow:auto; font:.85rem/1.4 ui-monospace,monospace; }
+#atributos-copia dt,#atributos-copia dd { overflow-wrap:anywhere; }
+#atributos-copia dt { font-weight:650; }
+#atributos-copia dd { margin:0 0 .5rem; white-space:pre-wrap; }
+@media (min-width:700px) {
+  #diseno-copia { inline-size:min(52rem,calc(100vw - 1.5rem)); }
+  .cuerpo-diseno-copia { display:grid; grid-template-columns:minmax(0,1fr) minmax(15rem,1.1fr); align-items:start; gap:1rem; }
+  #panel-inspector-copia { margin:0; }
+}
