@@ -67,9 +67,11 @@ function montarSelectorProyectos() {
     if(focoAnterior instanceof HTMLElement && focoAnterior.isConnected)focoAnterior.focus({preventScroll:true});
   });
   filtro.addEventListener("input",pintar);
-  filtro.addEventListener("keydown",e=>{
+  dialogo.addEventListener("keydown",e=>{
     if(e.defaultPrevented || e.isComposing || e.keyCode===229)return;
-    if(e.key==="ArrowDown" && lista.firstElementChild) {
+    // type=search consume Escape con texto y no emite cancel del diálogo.
+    if(e.key==="Escape") {e.preventDefault();dialogo.close();return;}
+    if(e.target===filtro && e.key==="ArrowDown" && lista.firstElementChild) {
       e.preventDefault();lista.querySelector("a").focus();
     }
   });
