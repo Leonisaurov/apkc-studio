@@ -1,5 +1,5 @@
 import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip,
-  crearProyectoEditablePlantilla, duplicarProyectoEditable, PLANTILLAS_EDITABLES, CANAL_PROYECTOS_EDITABLES } from "./proyecto-editable-opfs.mjs";
+  crearProyectoEditablePlantilla, duplicarProyectoEditable, cambiarPapeleraProyectoEditable, PLANTILLAS_EDITABLES, CANAL_PROYECTOS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
@@ -82,7 +82,7 @@ function montarSelectorProyectos() {
 
 const seccion=document.getElementById("proyectos-editables-inicio");
 if(seccion) {
-  const lista=seccion.querySelector("ul"), estado=seccion.querySelector('[role="status"]');
+  const lista=document.getElementById("proyectos-activos"), estado=seccion.querySelector('[role="status"]');
   const dialogo=document.getElementById("renombrar-proyecto-editable"), form=dialogo.querySelector("form");
   const entrada=form.elements.nombre, cancelar=form.querySelector("[data-cancelar]");
   const guardar=form.querySelector('[type="submit"]'), alerta=form.querySelector('[role="alert"]');
@@ -90,6 +90,93 @@ if(seccion) {
   const canal=typeof BroadcastChannel==="function" ? new BroadcastChannel(CANAL_PROYECTOS_EDITABLES) : null;
   let revision=0, huella=null, mensaje="inicio.proyectosBuscando", errorClave=null;
   let seleccion=null, guardando=false, botones=new Map();
+  const papelera=document.getElementById("papelera-proyectos");
+  const resumenPapelera=papelera.querySelector("summary");
+  const listaPapelera=papelera.querySelector("ul");
+  const estadoPapelera=papelera.querySelector('[role="status"]');
+  const confirmarMover=document.getElementById("mover-proyecto-editable");
+  const formMover=confirmarMover.querySelector("form");
+  const cancelarMover=formMover.querySelector("[data-cancelar]");
+  const mover=formMover.querySelector('[type="submit"]');
+  const errorMover=formMover.querySelector('[role="alert"]');
+  let seleccionMover, ocupadoPapelera=false, revisionPapelera=0, firmaPapelera=null;
+  let mensajePapelera="", claveErrorMover="", filasPapelera=new Map();
+  const clavePapelera=e=>e.codigo==="EDITABLE_PAPELERA_CAMBIO" ? "papelera.conflicto" : "papelera.error";
+  function pintarPapelera() {
+    estadoPapelera.textContent=mensajePapelera ? textoIdioma(mensajePapelera) : "";
+    errorMover.textContent=claveErrorMover ? textoIdioma(claveErrorMover) : "";
+    for(const {boton,nombre} of filasPapelera.values()) {
+      boton.textContent=textoIdioma("papelera.restaurar");
+      boton.setAttribute("aria-label",boton.textContent+": "+nombre);
+      boton.disabled=ocupadoPapelera;
+    }
+  }
+  async function actualizarPapelera() {
+    if(!papelera.open || document.hidden || !seccion.closest(".vista")?.classList.contains("activa"))return;
+    const turno=++revisionPapelera;
+    try {
+      const proyectos=await listarProyectosEditables({papelera:true});
+      if(turno!==revisionPapelera || !papelera.open)return;
+      const firma=JSON.stringify(proyectos);
+      if(firma!==firmaPapelera) {
+        const foco=[...filasPapelera].find(([,fila])=>fila.boton===document.activeElement)?.[0];
+        const lote=document.createDocumentFragment();
+        filasPapelera=new Map();
+        for(const proyecto of proyectos) {
+          const li=document.createElement("li"), nombre=document.createElement("strong");
+          const paquete=document.createElement("small"), boton=document.createElement("button");
+          nombre.textContent=proyecto.nombre;paquete.textContent=proyecto.paquete;
+          boton.type="button";boton.addEventListener("click",()=>{void cambiarPapelera(proyecto,false);});
+          filasPapelera.set(proyecto.id,{boton,nombre:proyecto.nombre});
+          li.append(nombre,paquete,boton);lote.append(li);
+        }
+        listaPapelera.replaceChildren(lote);
+        firmaPapelera=firma;
+        if(foco) (filasPapelera.get(foco)?.boton ?? resumenPapelera).focus({preventScroll:true});
+      }
+      mensajePapelera=proyectos.length ? "" : "papelera.vacia";
+    } catch {
+      if(turno!==revisionPapelera || !papelera.open)return;
+      firmaPapelera=null;filasPapelera.clear();listaPapelera.replaceChildren();
+      mensajePapelera="papelera.error";
+    }
+    pintarPapelera();
+  }
+  async function cambiarPapelera(proyecto, mandar) {
+    if(ocupadoPapelera)return;
+    ocupadoPapelera=mover.disabled=cancelarMover.disabled=true;
+    claveErrorMover="";pintarPapelera();
+    try {
+      await cambiarPapeleraProyectoEditable(proyecto.id,{mover:mandar,
+        revision:proyecto.revisionPapelera,nombre:proyecto.nombre});
+      if(mandar) confirmarMover.close();
+      await Promise.all([actualizar(),actualizarPapelera(),actualizarSelector()]);
+      if(mensaje!=="inicio.proyectosError")mensaje=mandar ? "papelera.movido" : "papelera.restaurado";
+      pintarEstado();
+      (mandar ? resumenPapelera : botones.get(proyecto.id)?.[3] ?? resumenPapelera).focus({preventScroll:true});
+    } catch(e) {
+      await Promise.all([actualizar(),actualizarPapelera(),actualizarSelector()]);
+      if(mandar)claveErrorMover=clavePapelera(e);
+      else mensajePapelera=clavePapelera(e);
+    } finally {
+      ocupadoPapelera=mover.disabled=cancelarMover.disabled=false;pintarPapelera();
+    }
+  }
+  function abrirMover(proyecto) {
+    if(ocupadoPapelera || document.querySelector("dialog[open]"))return;
+    seleccionMover=proyecto;claveErrorMover="";
+    formMover.querySelector("[data-proyecto]").textContent=proyecto.nombre;
+    pintarPapelera();confirmarMover.showModal();
+  }
+  cancelarMover.addEventListener("click",()=>confirmarMover.close());
+  confirmarMover.addEventListener("cancel",e=>{if(ocupadoPapelera)e.preventDefault();});
+  formMover.addEventListener("submit",e=>{e.preventDefault();if(seleccionMover)void cambiarPapelera(seleccionMover,true);});
+  papelera.addEventListener("toggle",()=>{if(papelera.open)void actualizarPapelera();else ++revisionPapelera;});
+  addEventListener("focus",actualizarPapelera);
+  addEventListener("pageshow",actualizarPapelera);
+  document.addEventListener("visibilitychange",actualizarPapelera);
+  document.addEventListener(EVENTO_VISTA,actualizarPapelera);
+  document.addEventListener("apkc:idioma",pintarPapelera);
   const dialogoCopia=document.getElementById("duplicar-proyecto-editable"), formCopia=dialogoCopia.querySelector("form");
   const nombreCopia=formCopia.elements.nombre, cancelarCopia=formCopia.querySelector("[data-cancelar]");
   const duplicar=formCopia.querySelector('[type="submit"]'), alertaCopia=formCopia.querySelector('[role="alert"]');
@@ -141,8 +228,8 @@ if(seccion) {
   function pintarEstado() {
     estado.textContent=mensaje ? textoIdioma(mensaje) : "";
     alerta.textContent=errorClave ? textoIdioma(errorClave) : "";
-    for(const [editar,nombre,copiar] of botones.values()) {
-      for(const [boton,clave] of [[editar,"inicio.renombrarProyecto"],[copiar,"inicio.duplicarProyecto"]]) {
+    for(const [editar,nombre,copiar,,moverFila] of botones.values()) {
+      for(const [boton,clave] of [[editar,"inicio.renombrarProyecto"],[copiar,"inicio.duplicarProyecto"],[moverFila,"papelera.mover"]]) {
         boton.textContent=textoIdioma(clave);
         boton.setAttribute("aria-label",boton.textContent+": "+nombre);
       }
@@ -161,7 +248,7 @@ if(seccion) {
         const lote=document.createDocumentFragment(), controles=new Map();
         const foco=document.activeElement;
         const focoAnterior=[...botones].find(([,grupo])=>
-          foco===grupo[0] || foco===grupo[2] || foco===grupo[3]);
+          foco===grupo[0] || foco===grupo[2] || foco===grupo[3] || foco===grupo[4]);
         const indiceFoco=focoAnterior?.[1].indexOf(foco);
         for(const proyecto of proyectos) {
           const {id,nombre,paquete}=proyecto;
@@ -185,8 +272,11 @@ if(seccion) {
           copiar.addEventListener("click",()=>abrirCopia(id,nombre));
           const acciones=document.createElement("div");
           acciones.className="acciones-proyecto-editable";
-          acciones.append(editar,copiar);
-          controles.set(id,[editar,nombre,copiar,a]);
+          const moverFila=document.createElement("button");
+          moverFila.type="button";
+          moverFila.addEventListener("click",()=>abrirMover(proyecto));
+          acciones.append(editar,copiar,moverFila);
+          controles.set(id,[editar,nombre,copiar,a,moverFila]);
           li.append(a,app,acciones); lote.append(li);
         }
         botones=controles;
@@ -350,7 +440,7 @@ if(seccion) {
     }
   });
   canal?.addEventListener("message",e=>{
-    if(e.data==="actualizar"){void actualizar();void actualizarSelector();}
+    if(e.data==="actualizar"){void actualizar();void actualizarSelector();void actualizarPapelera();}
   });
   addEventListener("focus",actualizar);
   addEventListener("pageshow",actualizar);

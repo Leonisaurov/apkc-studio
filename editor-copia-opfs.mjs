@@ -31,7 +31,7 @@ export async function abrirArchivosEditables(id, {
   storage=globalThis.navigator?.storage, locks=globalThis.navigator?.locks,
 }={}) {
   if (!locks?.request) throw new Error("Este navegador no puede coordinar guardados entre pestañas.");
-  const contexto = await leerContextoProyectoEditable(id, {storage});
+  const contexto = await leerContextoProyectoEditable(id, {storage,errorSiPapelera:true});
   if (!contexto) throw new Error("No hay un proyecto editable listo con ese identificador.");
   const raiz = contexto.rutas.raiz;
   const prefijo = raiz + "/";

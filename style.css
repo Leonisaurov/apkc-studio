@@ -4409,13 +4409,13 @@ html.modo-telefono #previa-flotante { display: none !important; }
 
 #proyectos-editables-inicio .acciones-proyecto-editable { display:flex; flex-wrap:wrap; gap:.4rem; margin-inline-start:auto; }
 #proyectos-editables-inicio .acciones-proyecto-editable button { min-block-size:44px; }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) { box-sizing:border-box; inline-size:min(28rem, calc(100% - 2rem)); }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) h3 { margin-block:0 .75rem; }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) label { display:grid; gap:.35rem; }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) input { box-sizing:border-box; inline-size:100%; }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) [role="alert"] { color:var(--texto); margin-block:.5rem; }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) [role="alert"]:empty { display:none; }
-:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable) .acciones { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-block-start:.75rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) { box-sizing:border-box; inline-size:min(28rem, calc(100% - 2rem)); }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) h3 { margin-block:0 .75rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) label { display:grid; gap:.35rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) input { box-sizing:border-box; inline-size:100%; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) [role="alert"] { color:var(--texto); margin-block:.5rem; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) [role="alert"]:empty { display:none; }
+:is(#renombrar-proyecto-editable,#duplicar-proyecto-editable,#mover-proyecto-editable) .acciones { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-block-start:.75rem; }
 #importar-zip-editable, #crear-plantilla-editable { margin-block:.4rem; min-block-size:44px; }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) { box-sizing:border-box; inline-size:min(30rem,calc(100% - 2rem)); }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) label { display:grid; gap:.3rem; margin-block:.75rem; }
@@ -4442,3 +4442,9 @@ html.modo-telefono #previa-flotante { display: none !important; }
   padding:.38rem .5rem; box-sizing:border-box; color:var(--texto); border-block-end:1px solid var(--borde); overflow-wrap:anywhere; }
 #selector-proyectos-lista a:is(:hover,:focus-visible) { background:var(--activo); outline-offset:-2px; }
 #selector-proyectos-lista small { color:var(--texto-medio); }
+
+#papelera-proyectos { margin-block-start:1rem; border-block-start:1px solid var(--borde); }
+#papelera-proyectos summary { cursor:pointer; min-block-size:44px; line-height:44px; }
+#papelera-proyectos li button { min-block-size:44px; margin-inline-start:auto; }
+#mover-proyecto-editable { overflow-wrap:anywhere; }
+#mover-proyecto-editable button { min-block-size:44px; }

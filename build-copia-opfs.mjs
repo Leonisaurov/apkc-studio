@@ -70,7 +70,7 @@ async function copiarFuentes(origen,destino) {
 export async function compilarCopiaDebug(id, descriptorId) {
   if (!globalThis.crossOriginIsolated || !navigator.locks)
     throw new Error("Esta página no puede iniciar una compilación aislada.");
-  const contexto=await leerContextoProyectoEditable(id);
+  const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto) throw new Error("El proyecto editable no está listo.");
   const {identidad,rutas}=contexto;
   const ficha=CATALOGO_SDK.porId(descriptorId);
@@ -80,6 +80,8 @@ export async function compilarCopiaDebug(id, descriptorId) {
   const rutaJks=rutas.llavesPrivadas+"/"+JKS;
   const rutaApk=rutas.raiz+"/build/app.apk";
   return navigator.locks.request(contexto.candado,async()=>{
+    if (!await leerContextoProyectoEditable(id,{errorSiPapelera:true}))
+      throw new Error("El proyecto editable no está listo.");
     const opfs=await navigator.storage.getDirectory();
     const jar=await fichero(opfs,rutaSdk);
     if (jar.size!==ficha.bytes) throw new Error("El JAR no coincide con el SDK seleccionado.");
@@ -167,7 +169,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
 // Muestra solo SDK instalados para la API del proyecto; la compilación siempre
 // relee y verifica la huella, incluso si este inventario lo encontró.
 export async function sdkInstaladosParaCopia(id,{verificarId=null}={}) {
-  const contexto=await leerContextoProyectoEditable(id);
+  const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto) return [];
   const opfs=await navigator.storage.getDirectory();
   const compatibles=CATALOGO_SDK.porApi(contexto.identidad.build.compileSdk);
@@ -186,14 +188,14 @@ export async function sdkInstaladosParaCopia(id,{verificarId=null}={}) {
 }
 
 export async function localizarUltimoApkDeCopia(id) {
-  const contexto=await leerContextoProyectoEditable(id);
+  const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto) throw new Error("El proyecto editable no está listo.");
   const resultado=await recuperarApkVerificado(contexto);
   return resultado?.referencia??null;
 }
 
 export async function leerApkCompiladoDeCopia(id,artefacto) {
-  const contexto=await leerContextoProyectoEditable(id);
+  const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto || artefacto?.ruta!==contexto.ultimaApk) throw new Error("APK ajeno a esta copia.");
   return (await recuperarApkVerificado(contexto,artefacto)).blob;
 }

@@ -14,14 +14,17 @@ export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
 const ordenValido = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function error(codigo, texto) { return Object.assign(new Error(texto), {codigo}); }
+const errorPapelera=()=>error("EDITABLE_PAPELERA","El proyecto está en la papelera. Restáuralo desde Inicio.");
 function valida(registro) {
   const identidad = validarIdentidadProyecto(registro?.identidad);
   if (registro?.version !== 1 || typeof registro.origen !== "string" || !UUID.test(registro.origen) || identidad.id === registro.origen ||
       identidad.root !== RAIZ_PROYECTOS + "/" + identidad.id ||
-      typeof registro.huella !== "string" || !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado)) {
+      typeof registro.huella !== "string" || !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado) ||
+      (registro.revisionPapelera!==undefined &&
+        (!Number.isSafeInteger(registro.revisionPapelera) || registro.revisionPapelera<0))) {
     throw error("EDITABLE_INVALIDO", "Registro de proyecto editable inválido.");
   }
-  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, ordenApertura:ordenValido(registro.ordenApertura), identidad});
+  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, revisionPapelera:registro.revisionPapelera??0, ordenApertura:ordenValido(registro.ordenApertura), identidad});
 }
 
 async function abrirRegistro(idb) {
@@ -147,6 +150,7 @@ export async function prepararProyectoEditable(idCopia, {
       let fila = await peticion(db,"readonly",t=>t.get(idCopia));
       if (fila) {
         fila = valida(fila);
+        if (fila.revisionPapelera%2) throw errorPapelera();
         if (fila.huella !== fuente.huella) throw error("EDITABLE_ORIGEN", "La copia de origen ya no coincide.");
       }
       // Una elección expresa puede apartar una reserva incompleta. El UUID exacto
@@ -205,6 +209,7 @@ export async function prepararProyectoEditable(idCopia, {
 }
 
 export async function leerContextoProyectoEditable(id,{
+  errorSiPapelera=false,
   indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
 }={}) {
   if (typeof id!=="string" || !UUID.test(id) || !indexedDB || !storage?.getDirectory) return null;
@@ -214,6 +219,7 @@ export async function leerContextoProyectoEditable(id,{
     if (!fila) return null;
     const r = valida(fila);
     if (r.estado!=="listo" || r.identidad.id!==id) return null;
+    if (r.revisionPapelera%2) {if(errorSiPapelera)throw errorPapelera();return null;}
     const opfs = await storage.getDirectory();
     try {
       const proyectos = await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1));
@@ -225,6 +231,7 @@ export async function leerContextoProyectoEditable(id,{
 
 // Inicio solo publica nombres y enlaces. No vuelve a copiar ni activa raíces.
 export async function listarProyectosEditables({
+  papelera=false,
   indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
 }={}) {
   if (!indexedDB || !storage?.getDirectory)
@@ -242,16 +249,16 @@ export async function listarProyectosEditables({
   for(const fila of filas) {
     let r;
     try { r=valida(fila); } catch { continue; } // Una fila inválida no oculta otras copias.
-    if(r.estado!=="listo") continue;
+    if(r.estado!=="listo" || Boolean(r.revisionPapelera%2)!==papelera) continue;
     const {id,nombre,package:paquete}=r.identidad;
     try { await subdirectorio(raiz,id); }
     catch(e) { if(e.name==="NotFoundError" || e.codigo==="EDITABLE_CONFLICTO") continue; throw e; }
-    listos.push({id,nombre,paquete,ordenApertura:r.ordenApertura});
+    listos.push({id,nombre,paquete,ordenApertura:r.ordenApertura,revisionPapelera:r.revisionPapelera});
   }
   const ordenar=new Intl.Collator("es",{numeric:true,sensitivity:"base"});
   return listos.sort((a,b)=>b.ordenApertura-a.ordenApertura || ordenar.compare(a.nombre,b.nombre) ||
     ordenar.compare(a.paquete,b.paquete) || a.id.localeCompare(b.id))
-    .map(({id,nombre,paquete})=>({id,nombre,paquete}));
+    .map(({ordenApertura,...proyecto})=>proyecto);
 }
 
 // Después de abrir el primer archivo correctamente, damos a esta raíz el
@@ -278,7 +285,7 @@ export async function registrarAperturaProyectoEditable(id) {
             try { r=valida(fila); } catch { continue; }
             if(r.estado!=="listo")continue;
             maximo=Math.max(maximo,r.ordenApertura);
-            if(r.identidad.id===id && r.identidad.root===actual.rutas.raiz) origen=fila;
+            if(!(r.revisionPapelera%2) && r.identidad.id===id && r.identidad.root===actual.rutas.raiz) origen=fila;
           }
           if(origen && maximo<Number.MAX_SAFE_INTEGER) {
             tabla.put({...origen,ordenApertura:maximo+1});
@@ -288,20 +295,57 @@ export async function registrarAperturaProyectoEditable(id) {
       });
     } finally { db.close(); }
   });
-  if(publicado && typeof BroadcastChannel==="function") {
+  if(publicado) notificarProyectosEditables();
+  return publicado;
+}
+
+function notificarProyectosEditables() {
+  if(typeof BroadcastChannel==="function") {
     // La notificación es solo una mejora de sincronización; no revierte IDB.
     try {
       const canal=new BroadcastChannel(CANAL_PROYECTOS_EDITABLES);
       try { canal.postMessage("actualizar"); } finally { canal.close(); }
     } catch { /* la próxima visita a Inicio relee el índice */ }
   }
-  return publicado;
+}
+
+// La revisión par indica un proyecto activo; una impar, papelera. El
+// contador evita que un diálogo abierto antes de mover/restaurar actúe tarde.
+export async function cambiarPapeleraProyectoEditable(id,{mover,revision,nombre}={}) {
+  if(typeof id!=="string" || !UUID.test(id) || typeof mover!=="boolean" ||
+     !Number.isSafeInteger(revision) || revision<0 || revision>=Number.MAX_SAFE_INTEGER ||
+     typeof nombre!=="string" || !navigator.locks?.request ||
+     Boolean(revision%2)===mover) throw error("EDITABLE_PAPELERA_CAMBIO","La selección ya no es válida.");
+  await navigator.locks.request("apkc-studio:"+RAIZ_PROYECTOS+"/"+id,async()=>{
+    const raiz=await subdirectorio(await navigator.storage.getDirectory(),RAIZ_PROYECTOS.slice(1));
+    await subdirectorio(raiz,id);
+    const db=await abrirRegistro(indexedDB);
+    try {
+      await new Promise((ok,no)=>{
+        const tx=db.transaction(TABLA,"readwrite",{durability:"strict"});
+        const tabla=tx.objectStore(TABLA), leer=tabla.index("proyecto").get(id);
+        let fallo;
+        tx.oncomplete=()=>ok();
+        tx.onabort=()=>no(fallo || tx.error || error("EDITABLE_ABORTADO","No se guardó la papelera."));
+        leer.onsuccess=()=>{
+          try {
+            const r=leer.result && valida(leer.result);
+            if(r?.estado!=="listo" || r.identidad.id!==id ||
+               r.revisionPapelera!==revision || r.identidad.nombre!==nombre)
+              throw error("EDITABLE_PAPELERA_CAMBIO","El proyecto ya cambió en otra pestaña.");
+            tabla.put({...leer.result,revisionPapelera:revision+1});
+          } catch(e) { fallo=e;tx.abort(); }
+        };
+      });
+    } finally { db.close(); }
+  });
+  notificarProyectosEditables();
 }
 
 // Compara y actualiza el nombre dentro de la misma transacción.
 export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
   if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
-  const inicial=await leerContextoProyectoEditable(id);
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
   if (!inicial) throw ausente();
   return navigator.locks.request(inicial.candado,async()=>{
@@ -319,7 +363,7 @@ export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
           try {
             if (!leer.result) throw ausente();
             const r=valida(leer.result);
-            if (r.estado!=="listo" || r.identidad.root!==inicial.rutas.raiz) throw ausente();
+            if (r.estado!=="listo" || r.revisionPapelera%2 || r.identidad.root!==inicial.rutas.raiz) throw ausente();
             if (r.identidad.nombre!==nombreEsperado)
               throw error("EDITABLE_NOMBRE_CAMBIO","Otra pestaña cambió el nombre.");
             if (typeof nombre!=="string") throw new TypeError("Se necesita un nombre.");
@@ -384,12 +428,12 @@ export async function capturarFuentesGuardadas(id,signal) {
   const locks=navigator.locks;
   if(!locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   signal?.throwIfAborted();
-  const inicial=await leerContextoProyectoEditable(id);
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
   if(!inicial) throw ausente();
   const captura=await locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
     signal?.throwIfAborted();
-    const actual=await leerContextoProyectoEditable(id);
+    const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
     if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
     const opfs = await navigator.storage.getDirectory();
     const dir = await (await opfs.getDirectoryHandle(RAIZ_PROYECTOS.slice(1))).getDirectoryHandle(id);

@@ -348,7 +348,13 @@
             <p role="status" data-i18n="inicio.proyectosBuscando">Buscando proyectos guardados…</p>
             <button id="crear-plantilla-editable" type="button" data-i18n="inicio.crearPlantilla">Crear desde plantilla</button>
             <button id="importar-zip-editable" type="button" data-i18n="inicio.importarZip">Importar ZIP como proyecto nuevo</button>
-            <ul data-i18n-aria="inicio.proyectosLista" aria-label="Abrir proyecto en otra pestaña"></ul>
+            <ul id="proyectos-activos" data-i18n-aria="inicio.proyectosLista" aria-label="Abrir proyecto en otra pestaña"></ul>
+            <details id="papelera-proyectos">
+              <summary data-i18n="papelera.titulo">Papelera</summary>
+              <p class="proyectos-orden" data-i18n="papelera.nota">No se borran archivos. Restaura un proyecto para volver a abrirlo.</p>
+              <p role="status"></p>
+              <ul aria-label="Papelera" data-i18n-aria="papelera.titulo"></ul>
+            </details>
           </section>
 
           <form id="form" class="crear-minimo">
@@ -1743,6 +1749,20 @@
     <button id="permiso-peticion-permitir" class="primario dialogo-accion-tactil" type="button" autofocus>Permitir</button>
     <button id="permiso-peticion-denegar" class="dialogo-accion-tactil" type="button">Denegar</button>
   </div>
+</dialog>
+
+<dialog id="mover-proyecto-editable" class="dialogo-sdk" aria-labelledby="mover-proyecto-titulo"
+        aria-describedby="mover-proyecto-nota">
+  <form>
+    <h3 id="mover-proyecto-titulo" data-i18n="papelera.mover">Mover a la papelera</h3>
+    <p><strong data-proyecto></strong></p>
+    <p id="mover-proyecto-nota" data-i18n="papelera.confirmacion">No se borrará nada. Puedes seguir guardando en las pestañas abiertas. Restaura el proyecto para volver a abrirlo, compilarlo o exportarlo.</p>
+    <p role="alert"></p>
+    <div class="acciones">
+      <button type="button" data-cancelar data-i18n="papelera.cancelar" autofocus>Cancelar</button>
+      <button type="submit" data-i18n="papelera.mover">Mover a la papelera</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="selector-proyectos" class="dialogo-sdk" aria-labelledby="selector-proyectos-titulo"

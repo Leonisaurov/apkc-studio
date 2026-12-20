@@ -766,8 +766,68 @@ const { chromium } = require("playwright");
     assert.equal(await campo(otra).inputValue(),"otra copia\n");
     await campo(otra).fill("guardado sin conexión\n");
     await guardarVista(otra);
+    const home=await contexto.newPage();
+    await home.goto(url);
+    const proyectos=await inicioEn(home);
+    const originalB=await leerRegistro(home,idB);
+    const editarB=proyectos.locator('a[href="./editor-copia.html#'+idB+'"]');
+    const nombreB=await editarB.textContent();
+    const clic=elemento=>process.env.APKC_PRUEBA_TACTIL ? elemento.tap() : elemento.click();
+    const moverB=proyectos.getByRole("button",{name:"Mover a la papelera: "+nombreB,exact:true});
+    const dialogoMover=home.locator("#mover-proyecto-editable");
+    await home.evaluate(clave=>localStorage.setItem(clave,"fixture SDK B"),originalB.ajustesSdk);
+    await clic(moverB);
+    await dialogoMover.getByRole("button",{name:"Cancelar",exact:true}).click();
+    assert.deepEqual(await leerRegistro(home,idB),originalB);
+    assert.equal(await editarB.count(),1);
+    await campo(otra).fill("borrador en papelera\n");
+    const otraHome=await contexto.newPage();
+    await otraHome.goto(url);await inicioEn(otraHome);
+    const selectorEnOtra=process.env.APKC_PRUEBA_TACTIL ? "#proyectos-abrir-movil" : "#proyectos-abrir-barra";
+    await clic(otraHome.locator(selectorEnOtra));
+    const enlaceSelector=otraHome.locator('#selector-proyectos a[href="./editor-copia.html#'+idB+'"]');
+    await enlaceSelector.waitFor({state:"visible"});
+    await clic(moverB);
+    await dialogoMover.getByRole("button",{name:"Mover a la papelera",exact:true}).click();
+    await editarB.waitFor({state:"detached"});
+    await enlaceSelector.waitFor({state:"detached"});
+    assert.equal(await leerRegistro(home,idB),null);
+    assert.equal(await texto(home,ruta(idB)+"/"+rel),"guardado sin conexión\n");
+    assert.equal(await campo(otra).inputValue(),"borrador en papelera\n");
+    await guardarVista(otra);
+    const rechazada=await contexto.newPage();
+    await rechazada.goto(url+"editor-copia.html#"+idB);
+    await rechazada.getByText("El proyecto está en la papelera. Restáuralo desde Inicio.",{exact:true}).waitFor();
+    const bloqueado=await home.evaluate(async origen=>{
+      try {await (await import("./proyecto-editable-opfs.mjs")).prepararProyectoEditable(origen);}
+      catch(e) {return e.codigo;}
+      return false;
+    },ids[1]);
+    assert.equal(bloqueado,"EDITABLE_PAPELERA");
+    await home.reload();await inicioEn(home);
+    assert.equal(await editarB.count(),0);
+    await clic(home.locator("#papelera-proyectos summary"));
+    const restaurarB=home.getByRole("button",{name:"Restaurar: "+nombreB,exact:true});
+    await restaurarB.waitFor({state:"visible"});
+    await clic(restaurarB);
+    await editarB.waitFor({state:"visible"});await enlaceSelector.waitFor({state:"visible"});
+    assert.deepEqual(await leerRegistro(home,idB),originalB);
+    assert.equal(await home.evaluate(k=>localStorage.getItem(k),originalB.ajustesSdk),"fixture SDK B");
+    assert.equal(await texto(home,ruta(idB)+"/"+rel),"borrador en papelera\n");
+    assert.equal(await texto(home,ruta(ids[1])+"/"+rel),"otra copia\n");
+    assert.equal(await texto(home,marcador.slice(1)),"SDK intacto");
+    assert.equal(await texto(home,"proyecto/"+rel),"original intacto");
+    const obsoleto=await home.evaluate(async({id,nombre})=>{
+      try {await (await import("./proyecto-editable-opfs.mjs")).cambiarPapeleraProyectoEditable(id,{mover:true,revision:0,nombre});}
+      catch(e) {return e.codigo;}
+      return false;
+    },{id:idB,nombre:nombreB});
+    assert.equal(obsoleto,"EDITABLE_PAPELERA_CAMBIO");
+    await rechazada.reload();await elegir(rechazada,rel);
+    assert.equal(await campo(rechazada).inputValue(),"borrador en papelera\n");
+    console.log("PASS: papelera reversible offline, cancelación, selector entre pestañas, borrador guardado, restauración exacta y legacy intacto");
     await contexto.setOffline(false);
-    assert.equal(await texto(a,ruta(idB)+"/"+rel),"guardado sin conexión\n");
+    assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     console.log("PASS: binarios y finales mixtos protegidos, ruta inválida rechazada y guardado disponible sin conexión");
   } finally {
