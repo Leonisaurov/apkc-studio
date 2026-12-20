@@ -283,6 +283,8 @@ buscador.addEventListener("close",()=>{
 consulta.addEventListener("input",pintarBusquedaArchivos);
 buscador.addEventListener("keydown",e=>{
   if(e.defaultPrevented || e.isComposing || e.keyCode===229 || e.ctrlKey || e.metaKey || e.altKey)return;
+  // Escape should dismiss the picker, not just clear a filled search field.
+  if(e.key==="Escape") {e.preventDefault();buscador.close();return;}
   const botones=Array.from(resultados.querySelectorAll("button"));
   const i=botones.indexOf(e.target);
   if(e.target===consulta && e.key==="Enter") {e.preventDefault();botones[0]?.click();return;}
