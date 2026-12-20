@@ -155,7 +155,7 @@ function estadoUI() {
   selector.disabled=trabajando || restaurando;
   rapido.disabled=selector.disabled || componiendo;
   pintarPendientes(pendientes);
-  arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando);
+  arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
@@ -339,7 +339,7 @@ try {
   }
   selector.replaceChildren(opciones);
   arbolArchivos=montarArbolArchivos(el("arbol-archivos"),
-    [...rutasValidas].map(([ruta,rel])=>({ruta,rel})),abrir);
+    [...rutasValidas].map(([ruta,rel])=>({ruta,rel})),abrir,{id,panel:el("explorador-archivos")});
   sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()]);
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const anteriores=sesion.abiertas, ultima=sesion.ultima;
@@ -373,8 +373,9 @@ try {
 
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
   for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
-  addEventListener("pagehide",persistirVista);
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVista();});
+  const persistirVistas=()=>{persistirVista();arbolArchivos?.persistir();};
+  addEventListener("pagehide",persistirVistas);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVistas();});
   function posicionExacta() {
     const p=posicionCampoEditor(texto);
     const exacta=i=>formato.textoExacto(texto.value.slice(0,i)).length;

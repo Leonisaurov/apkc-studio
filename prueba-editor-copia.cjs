@@ -1183,6 +1183,54 @@ const { chromium } = require("playwright");
     assert.equal(await fichero(arbolB,homonimo2).getAttribute("aria-current"),"true");
     assert.equal(await fichero(arbolA,homonimo2).getAttribute("aria-current"),"true");
     console.log("PASS: árbol de carpetas offline, teclado y toque, archivos activos, borradores y separación de compilación");
+    const estadoArbol=(p,id)=>p.evaluate(id=>JSON.parse(sessionStorage.getItem("apkc-studio:arbol-editor:v1:"+id)),id);
+    const cerrarRama=(p,n)=>tapTab(carpeta(p,n));
+    // La pestaña activa está en res/raw, pero el usuario la plegó a propósito.
+    await cerrarRama(arbolA,"res");
+    assert.equal(await fichero(arbolA,homonimo2).isVisible(),false);
+    assert.equal(await texto(a,ruta(idA)+"/"+homonimo),"guía de fuentes\n");
+    await arbolA.waitForFunction(id=>{
+      const raw=sessionStorage.getItem("apkc-studio:arbol-editor:v1:"+id), x=JSON.parse(raw);
+      return x.panel && !x.abiertas.includes("res") && x.abiertas.includes("res/raw") && x.abiertas.includes("src/uno");
+    },idA);
+    const soloVista=await estadoArbol(arbolA,idA);
+    assert.deepEqual(Object.keys(soloVista).sort(),["abiertas","panel","version"]);
+    assert.equal(JSON.stringify(soloVista).includes("borrador desde el árbol"),false);
+    arbolA.once("dialog",d=>d.accept());
+    await arbolA.reload();
+    await campo(arbolA).waitFor({state:"visible"});
+    assert.equal(await selector(arbolA).inputValue(),homonimo2);
+    assert.equal(await fichero(arbolA,homonimo2).isVisible(),false);
+    assert.equal(await fichero(arbolA,homonimo).isVisible(),true);
+    await tapTab(carpeta(arbolA,"res"));
+    assert.equal(await fichero(arbolA,homonimo2).getAttribute("aria-current"),"true");
+    assert.equal(await fichero(arbolA,homonimo2).isVisible(),true);
+    await elegir(arbolA,homonimo);
+    assert.equal(await campo(arbolA).inputValue(),"guía de fuentes\n");
+    await tapTab(explorar(arbolA));
+    await arbolA.reload();
+    await campo(arbolA).waitFor({state:"visible"});
+    assert.equal(await nav(arbolA).isVisible(),false);
+    await tapTab(explorar(arbolA));
+    assert.equal(await fichero(arbolA,homonimo).isVisible(),true);
+
+    await arbolB.close();
+    const ambitoArbol=await contexto.newPage();await ambitoArbol.goto(url);
+    await ambitoArbol.evaluate(id=>sessionStorage.setItem("apkc-studio:arbol-editor:v1:"+id,
+      JSON.stringify({version:1,panel:true,abiertas:["src","src/uno","../ajena","res","res/raw","build/salida"]})),idB);
+    await ambitoArbol.goto(url+"editor-copia.html#"+idB);
+    await campo(ambitoArbol).waitFor({state:"visible"});
+    assert.equal(await fichero(ambitoArbol,homonimo2).isVisible(),true);
+    assert.equal(await carpeta(ambitoArbol,"src").count(),0);
+    await ambitoArbol.waitForFunction(id=>{
+      const x=JSON.parse(sessionStorage.getItem("apkc-studio:arbol-editor:v1:"+id));
+      return x.abiertas.every(r=>["res","res/raw"].includes(r)) && x.abiertas.length===2;
+    },idB);
+    await ambitoArbol.evaluate(id=>sessionStorage.setItem("apkc-studio:arbol-editor:v1:"+id,"x".repeat(32769)),idB);
+    await ambitoArbol.reload();
+    await campo(ambitoArbol).waitFor({state:"visible"});
+    assert.equal(await nav(ambitoArbol).isVisible(),false);
+    console.log("PASS: sesión del árbol offline por UUID, panel y carpetas restaurados, cierre deliberado y solo metadatos");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
