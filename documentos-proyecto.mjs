@@ -103,6 +103,7 @@ function ajustarSeleccion(seleccion, texto) {
 }
 
 function congelarEstado(doc) {
+  const nodo=doc.historial.nodos[doc.historial.actual];
   return Object.freeze({
     ruta: doc.ruta,
     tipo: doc.tipo,
@@ -110,6 +111,8 @@ function congelarEstado(doc) {
     guardado: doc.guardado,
     revision: doc.revision,
     sucio: doc.texto !== doc.guardado,
+    puedeDeshacer: !!nodo?.p,
+    puedeRehacer: !!nodo?.h.length,
     seleccion: Object.freeze([...doc.seleccion]),
     scroll: Object.freeze([...doc.scroll]),
   });
@@ -348,10 +351,15 @@ export function crearAlmacenDocumentos(entrada = {}) {
       doc.scroll = scroll;
       return congelarEstado(doc);
     }
-    Historial.agregar(doc.historial, nuevo, {
-      autor: opciones.autor === undefined ? ventanaId : validarVentanaId(opciones.autor),
-      seleccion: [...seleccion], scroll: [...scroll],
-    });
+    const autor=opciones.autor === undefined ? ventanaId : validarVentanaId(opciones.autor);
+    if (opciones.antes !== undefined) {
+      const previo=normalizarSeleccion(opciones.antes.seleccion, doc.texto);
+      const vista=normalizarPar(opciones.antes.scroll, "scroll");
+      const nodo=doc.historial.nodos[doc.historial.actual];
+      nodo.a=[...previo];
+      nodo.s=[...vista];
+    }
+    Historial.agregar(doc.historial, nuevo, { autor, seleccion: [...seleccion], scroll: [...scroll] });
     doc.texto = nuevo;
     doc.seleccion = seleccion;
     doc.scroll = scroll;

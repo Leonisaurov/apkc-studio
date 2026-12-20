@@ -5,6 +5,7 @@ import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } fro
 
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
+const deshacer=el("deshacer"), rehacer=el("rehacer");
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -17,7 +18,7 @@ const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
-let mensaje="";
+let mensaje="", antesEdicion=null, componiendo=false;
 const opcionesArchivo=new Map();
 let marcadas=new Set();
 let mensajeZip="Incluye las fuentes y recursos guardados, sin APK, SDK ni claves.";
@@ -154,6 +155,9 @@ function estadoUI() {
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
+  const doc=actual();
+  deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
+  rehacer.disabled=texto.readOnly || componiendo || !doc?.puedeRehacer;
   compilar.disabled=trabajando || hayPendientes || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
@@ -199,7 +203,7 @@ async function abrir(rutaNueva) {
   persistirVista();
   aviso("");
   trabajando=true;
-  ruta=null; formato=null;
+  ruta=null; formato=null; antesEdicion=null; componiendo=false;
   texto.hidden=true; texto.value="";
   mensaje="Abriendo el archivo…";
   estadoUI();
@@ -287,12 +291,71 @@ try {
   for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
   addEventListener("pagehide",persistirVista);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVista();});
-  texto.addEventListener("input",()=>{
-    if(!ruta || trabajando || !formato?.editable || conflicto()) return;
+  function posicionExacta() {
+    const p=posicionCampoEditor(texto);
+    const exacta=i=>formato.textoExacto(texto.value.slice(0,i)).length;
+    return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba]};
+  }
+  function aplicarHistorial(accion) {
+    if(!ruta || restaurando || texto.readOnly || componiendo || document.querySelector("dialog[open]"))return;
+    const boton=accion==="deshacer" ? deshacer : rehacer;
+    if(boton.disabled)return;
+    antesEdicion=null;
+    if(!documentos[accion](ruta).cambiado)return;
+    const doc=actual();
+    actualizarContenido();
+    const visible=i=>formatoTexto(doc.texto.slice(0,i)).visible.length;
+    texto.focus({preventScroll:true});
+    restaurarCampoEditor(texto,{inicio:visible(doc.seleccion[0]),fin:visible(doc.seleccion[1]),
+      direccion:"none",izquierda:doc.scroll[0],arriba:doc.scroll[1]});
+    persistirVista();
     mensaje="";
-    documentos.cambiarTexto(ruta,formato.textoExacto(texto.value));
+    estadoUI();
+  }
+  function puedeAtajo(e) {
+    return document.activeElement===texto && !e.defaultPrevented && !e.isComposing && !componiendo &&
+      !document.querySelector("dialog[open]");
+  }
+  texto.addEventListener("compositionstart",()=>{componiendo=true;estadoUI();});
+  texto.addEventListener("compositionend",()=>{componiendo=false;estadoUI();});
+  texto.addEventListener("keydown",e=>{
+    if(!puedeAtajo(e) || e.altKey || e.ctrlKey===e.metaKey || e.keyCode===229)return;
+    const tecla=e.key.toLowerCase();
+    const accion=tecla==="z" ? (e.shiftKey ? "rehacer" : "deshacer") :
+      tecla==="y" && e.ctrlKey && !e.shiftKey ? "rehacer" : null;
+    if(!accion)return;
+    e.preventDefault();
+    aplicarHistorial(accion);
+  });
+  texto.addEventListener("beforeinput",e=>{
+    antesEdicion=null;
+    if(!ruta || texto.readOnly)return;
+    if(e.inputType==="historyUndo" || e.inputType==="historyRedo") {
+      if(!e.isComposing && !componiendo && e.cancelable) {
+        e.preventDefault();
+        if(document.activeElement===texto)aplicarHistorial(e.inputType==="historyUndo" ? "deshacer" : "rehacer");
+      }
+      return;
+    }
+    if(!e.defaultPrevented)antesEdicion={ruta,posicion:posicionExacta()};
+  });
+  texto.addEventListener("input",e=>{
+    const antes=antesEdicion?.ruta===ruta ? antesEdicion.posicion : undefined;
+    antesEdicion=null;
+    if(!ruta || trabajando || !formato?.editable || conflicto()) return;
+    // A non-cancelable native undo may reach input. Never let the textarea's
+    // buffer (which survives tab switches) become the document's history.
+    if(e.inputType==="historyUndo" || e.inputType==="historyRedo") {
+      if(puedeAtajo(e))aplicarHistorial(e.inputType==="historyUndo" ? "deshacer" : "rehacer");
+      if(!e.isComposing && !componiendo)actualizarContenido();
+      return;
+    }
+    mensaje="";
+    documentos.cambiarTexto(ruta,formato.textoExacto(texto.value),{...posicionExacta(),antes});
     estadoUI();
   });
+  deshacer.addEventListener("click",()=>aplicarHistorial("deshacer"));
+  rehacer.addEventListener("click",()=>aplicarHistorial("rehacer"));
   async function guardarActual() {
     if (!ruta || guardar.disabled) return;
     trabajando=true; mensaje="Guardando…"; estadoUI();
