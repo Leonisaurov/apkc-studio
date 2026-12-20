@@ -117,6 +117,42 @@ const prefijo="/apkc-studio/", api=34;
       assert.equal(fila.id,id);assert.equal(fila.sdk,proveedor);assert.ok(fila.bytes>0);
     }
 
+    const elegir=async(p,rel)=>{
+      const selector=p.locator("#archivos");
+      await selector.selectOption(rel);
+      await p.waitForFunction(()=>!document.querySelector("#archivos").disabled && !document.querySelector("#texto").hidden);
+    };
+    const fuentes=a1.locator("#archivos");
+    const java=(await fuentes.locator("option").evaluateAll(xs=>xs.map(x=>x.value))).find(x=>x.endsWith(".java"));
+    assert.ok(java);
+    await elegir(a1,java);
+    const campo=a1.locator("#texto"), original=await campo.inputValue();
+    await campo.fill(original+"\n// borrador sin escribir\n");
+    await elegir(a1,"AndroidManifest.xml");
+    assert.equal(await compilar(a1).isDisabled(),true);
+    assert.equal(await a1.locator("#exportar-copia").isDisabled(),true);
+    const apkAnterior=a1.getByRole("button",{name:"Descargar APK anterior",exact:true});
+    await apkAnterior.waitFor({state:"visible"});
+    const recibido=a1.waitForEvent("download");
+    await apkAnterior.click();
+    const descargado=await recibido;
+    assert.match(descargado.suggestedFilename(),/^com\.prueba\.alfa-debug\.apk$/);
+    assert.equal(await descargado.failure(),null);
+    const bytesAntes=await readFile(await descargado.path());
+    const bytesCache=await a1.evaluate(async(id)=>{
+      const m=await import("./build-copia-opfs.mjs");
+      const apk=await m.localizarUltimoApkDeCopia(id);
+      const blob=await m.leerApkCompiladoDeCopia(id,apk);
+      return [...new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()))];
+    },a.identidad.id);
+    assert.equal(createHash("sha256").update(bytesAntes).digest("hex"),Buffer.from(bytesCache).toString("hex"));
+    assert.ok(bytesAntes.length>0);
+    await elegir(a1,java);
+    assert.equal(await campo.inputValue(),original+"\n// borrador sin escribir\n");
+    await a1.getByRole("button",{name:"Descartar mi borrador",exact:true}).click();
+    await a1.waitForFunction(original=>document.querySelector("#texto").value===original &&
+      !document.querySelector("#compilar-copia").disabled,original);
+    console.log("PASS: el borrador inactivo bloquea compilar; se descarga el APK anterior sin escribir fuentes");
     await inicio.evaluate(()=>ponerJar("apkc-34","borrar"));
     await b1.reload();await abrirPanel(b1);
     assert.match(await estado(b1).textContent(),/El SDK guardado no está disponible/);

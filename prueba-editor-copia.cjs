@@ -107,9 +107,9 @@ const { chromium } = require("playwright");
 
     await campo(vista).fill("edición A\nsegunda\n");
     await vista.getByText("Cambios sin guardar.",{exact:true}).waitFor();
-    assert.equal(await selector(vista).isDisabled(),true);
+    assert.equal(await selector(vista).isDisabled(),false);
     assert.equal(await vista.locator("#exportar-copia").isDisabled(),true);
-    await vista.getByText("Guarda o descarta el borrador para exportar el proyecto.").waitFor();
+    await vista.getByText("Guarda o descarta los cambios pendientes para exportar el proyecto.").waitFor();
     // Debe quedar sin tocar aunque transcurra el debounce del DocumentStore.
     await new Promise(r=>setTimeout(r,900));
     assert.equal(await texto(a,ruta(idA)+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
@@ -849,8 +849,10 @@ const { chromium } = require("playwright");
     const pA=await abrirEditor(idA), pB=await abrirEditor(idB), pA2=await abrirEditor(idA);
     const estadoVista=p=>campo(p).evaluate(t=>[t.selectionStart,t.selectionEnd,t.selectionDirection,t.scrollTop,t.scrollLeft]);
     async function colocar(p,inicio,fin,arriba,izquierda) {
+      await p.bringToFront();
       await campo(p).evaluate((t,[i,f,a,l])=>{
         t.setSelectionRange(i,f,"backward");t.scrollTop=a;t.scrollLeft=l;
+        t.dispatchEvent(new Event("select"));
       },[inicio,fin,arriba,izquierda]);
       await p.waitForFunction(()=>Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.key(i))
         .filter(k=>k.startsWith("apkc-studio:vista-editor:v1:"))
@@ -891,6 +893,53 @@ const { chromium } = require("playwright");
     assert.equal(await selector(faltante).inputValue(),"AndroidManifest.xml");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     console.log("PASS: sesión de vista offline por pestaña y proyecto, archivo, selección, desplazamiento y fallback sin texto");
+    // Un conflicto recibido mientras otro archivo está activo no puede
+    // ocultarse ni hacer que Compilar/Exportar escriban el borrador.
+    const borradorUno="res/raw/multi-uno.txt", borradorDos="res/raw/multi-dos.txt";
+    for(const id of [idA,idB]) {
+      await guardar(a,ruta(id)+"/"+borradorUno,"uno original\n");
+      await guardar(a,ruta(id)+"/"+borradorDos,"dos original\n");
+    }
+    const multi=await abrirEditor(idA), remotoMulti=await abrirEditor(idA), otroMulti=await abrirEditor(idB);
+    const opcionMulti=(p,rel)=>selector(p).locator("option").filter({hasText:rel});
+    await elegir(multi,borradorUno);await campo(multi).fill("borrador local uno\n");
+    await elegir(multi,borradorDos);await campo(multi).fill("borrador local dos\n");
+    await elegir(multi,borradorUno);
+    assert.equal(await campo(multi).inputValue(),"borrador local uno\n");
+    await elegir(multi,borradorDos);
+    assert.equal(await campo(multi).inputValue(),"borrador local dos\n");
+    await multi.locator("#pendientes-copia").filter({hasText:"otro archivo"}).waitFor();
+    assert.match(await opcionMulti(multi,borradorUno).textContent(),/Sin guardar/);
+    assert.equal(await multi.evaluate(()=>JSON.stringify(Object.values(sessionStorage)).includes("borrador local")),false);
+    assert.equal(await texto(a,ruta(idA)+"/"+borradorUno),"uno original\n");
+    assert.equal(await texto(a,ruta(idA)+"/"+borradorDos),"dos original\n");
+    // Comprobar beforeunload con un archivo limpio seleccionado y el borrador en otro.
+    await elegir(multi,"AndroidManifest.xml");
+    assert.equal(await multi.evaluate(()=>{
+      const e=new Event("beforeunload",{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;
+    }),true);
+    await elegir(remotoMulti,borradorUno);await campo(remotoMulti).fill("uno guardado remoto\n");await guardarVista(remotoMulti);
+    await multi.waitForFunction(rel=>[...document.querySelector("#archivos").options].some(o=>
+      o.value===rel && o.textContent.includes("Conflicto")),borradorUno);
+    assert.equal(await selector(multi).inputValue(),"AndroidManifest.xml");
+    assert.equal(await multi.locator("#exportar-copia").isDisabled(),true);
+    await elegir(multi,borradorDos);await guardarVista(multi);
+    assert.equal(await texto(a,ruta(idA)+"/"+borradorDos),"borrador local dos\n");
+    assert.equal(await multi.locator("#exportar-copia").isDisabled(),true);
+    await elegir(multi,borradorUno);
+    assert.equal(await campo(multi).inputValue(),"borrador local uno\n");
+    assert.equal(await campo(multi).evaluate(t=>t.readOnly),true);
+    assert.equal(await multi.locator("#guardar").isDisabled(),true);
+    await multi.getByRole("button",{name:"Descartar mi borrador"}).click();
+    await multi.waitForFunction(()=>document.querySelector("#texto").value==="uno guardado remoto\n");
+    assert.equal(await multi.locator("#exportar-copia").isDisabled(),false);
+    await elegir(otroMulti,borradorUno);
+    assert.equal(await campo(otroMulti).inputValue(),"uno original\n");
+    await multi.reload();await campo(multi).waitFor({state:"visible"});
+    assert.equal(await selector(multi).inputValue(),borradorUno);
+    assert.equal(await campo(multi).inputValue(),"uno guardado remoto\n");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: varios borradores offline por proyecto, conflicto inactivo, guardado único y exportación protegida");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

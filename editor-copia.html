@@ -17,7 +17,8 @@
   <p id="estado" role="status">Abriendo el proyecto…</p>
   <section id="vista" aria-label="Archivos del proyecto editable" hidden>
     <label for="archivos">Archivo</label>
-    <select id="archivos"></select>
+    <select id="archivos" aria-describedby="pendientes-copia"></select>
+    <p id="pendientes-copia" role="status" hidden></p>
     <p class="acciones-copia">
       <button id="guardar" type="button">Guardar</button>
       <button id="descartar" type="button" hidden>Descartar mi borrador</button>

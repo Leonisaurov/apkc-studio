@@ -6,6 +6,7 @@ import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } fro
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
 const id=location.hash.slice(1);
+const resumen=el("pendientes-copia");
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
@@ -13,31 +14,64 @@ const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, ruta, formato, trabajando=false, sesion, timerVista;
 let mensaje="";
+const opcionesArchivo=new Map();
+let marcadas=new Set();
 let mensajeZip="Incluye las fuentes y recursos guardados, sin APK, SDK ni claves.";
 const actual=()=>ruta && documentos?.estado(ruta);
 const sucio=()=>!!actual()?.sucio;
 const conflicto=()=>ruta && documentos?.estadoAutoguardado(ruta)?.estado==="conflicto";
+
+function documentosPendientes() {
+  return documentos?.listar().flatMap(doc=>{
+    const conflicto=documentos.estadoAutoguardado(doc.ruta)?.estado==="conflicto";
+    return doc.sucio || conflicto ? [{ruta:doc.ruta,conflicto}] : [];
+  })??[];
+}
+
+function pintarPendientes(pendientes) {
+  const nuevas=new Set();
+  for(const p of pendientes) {
+    const entrada=opcionesArchivo.get(p.ruta);
+    if(!entrada)continue;
+    const etiqueta=entrada.rel+(p.conflicto ? " · Conflicto" : " · Sin guardar");
+    if(entrada.opcion.textContent!==etiqueta)entrada.opcion.textContent=etiqueta;
+    nuevas.add(p.ruta);
+  }
+  for(const vieja of marcadas)if(!nuevas.has(vieja)){
+    const {opcion,rel}=opcionesArchivo.get(vieja);
+    opcion.textContent=rel;
+  }
+  marcadas=nuevas;
+  const restantes=pendientes.filter(p=>p.ruta!==ruta);
+  const aviso=restantes.length
+    ? restantes.length===1 ? "Hay cambios pendientes en otro archivo." : "Hay cambios pendientes en otros "+restantes.length+" archivos."
+    : "";
+  if(resumen.textContent!==aviso)resumen.textContent=aviso;
+  resumen.hidden=!aviso;
+}
 
 function cargarModuloBuild() {
   return moduloBuild ??= import("./build-copia-opfs.mjs").catch(e=>{moduloBuild=null;throw e;});
 }
 
 function estadoUI() {
-  selector.disabled=trabajando || sucio() || conflicto();
+  const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
+  selector.disabled=trabajando;
+  pintarPendientes(pendientes);
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
-  compilar.disabled=trabajando || sucio() || conflicto() || estadoSdk!=="listo" || !sdk.value;
+  compilar.disabled=trabajando || hayPendientes || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
-  exportar.disabled=trabajando || sucio() || conflicto();
-  estadoExportar.textContent=sucio() || conflicto()
-    ? "Guarda o descarta el borrador para exportar el proyecto." : mensajeZip;
+  exportar.disabled=trabajando || hayPendientes;
+  estadoExportar.textContent=hayPendientes
+    ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
   emulador.hidden=!apk;
   emulador.disabled=trabajando || !crossOriginIsolated;
-  emulador.textContent=apkAnterior || sucio() || conflicto() ? "Probar APK anterior" : "Probar APK";
-  descarga.textContent=apkAnterior || sucio() || conflicto() ? "Descargar APK anterior" : "Descargar APK";
+  emulador.textContent=apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK";
+  descarga.textContent=apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK";
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
@@ -67,7 +101,7 @@ function actualizarContenido() {
 }
 
 async function abrir(rutaNueva) {
-  if (trabajando || sucio() || conflicto()) return;
+  if (trabajando) return;
   persistirVista();
   trabajando=true;
   ruta=null; formato=null;
@@ -96,25 +130,31 @@ try {
     bloqueos:archivos.bloqueos,
     // Guardado solamente por acción de la persona; no se ejecuta la tarea de debounce.
     programar:()=>Symbol("guardado-manual"), cancelar:()=>{},
-    alCambiar(foto,e) {
-      if (e.motivo==="remoto" && !sucio() && !conflicto()) {
-        const posicion=posicionCampoEditor(texto);
-        actualizarContenido();
-        if(ruta && !texto.hidden)restaurarCampoEditor(texto,posicion);
+    alCambiar(_foto,e) {
+      if(e.motivo==="remoto") {
         apkAnterior=!!apk;
-        mensaje="Archivo actualizado desde otra pestaña.";
+        if(ruta && !texto.hidden && !sucio() && !conflicto()) {
+          const previo=texto.value, posicion=posicionCampoEditor(texto);
+          actualizarContenido();
+          if(texto.value!==previo) {
+            restaurarCampoEditor(texto,posicion);
+            mensaje="Archivo actualizado desde otra pestaña.";
+          }
+        }
       }
       estadoUI();
     },
   });
   const lista=await archivos.listar();
   if (!lista.length) throw new Error("No quedaron archivos editables en este proyecto.");
-  const opciones=document.createDocumentFragment();
+  const opciones=document.createDocumentFragment(), rutasValidas=new Map();
   for(const nombre of lista){
-    const o=document.createElement("option"); o.value=nombre; o.textContent=nombre; opciones.append(o);
+    const o=new Option(nombre,nombre), rutaArchivo=archivos.ruta(nombre);
+    opcionesArchivo.set(rutaArchivo,{opcion:o,rel:nombre});
+    rutasValidas.set(rutaArchivo,nombre);
+    opciones.append(o);
   }
   selector.replaceChildren(opciones);
-  const rutasValidas=new Map(lista.map(rel=>[archivos.ruta(rel),rel]));
   sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()]);
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const elegibles=new Set([rutasValidas.get(sesion.ultima)??predeterminado,predeterminado,...lista]);
@@ -163,12 +203,12 @@ try {
   document.addEventListener("keydown",e=>{
     if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
-  addEventListener("beforeunload",e=>{if(sucio()||trabajando){e.preventDefault();e.returnValue="";}});
+  addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
 
   el("exportacion").hidden=false;
   exportar.addEventListener("click",async()=>{
-    if (exportar.disabled) return;
+    if (exportar.disabled || documentosPendientes().length) return;
     trabajando=true;
     mensajeZip="Preparando ZIP…";
     estadoUI();
@@ -271,7 +311,7 @@ try {
     estadoUI();
   });
   compilar.addEventListener("click",async()=>{
-    if(compilar.disabled) return;
+    if(compilar.disabled || documentosPendientes().length) return;
     const elegido=sdk.value;
     ++versionRecibo;
     trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
