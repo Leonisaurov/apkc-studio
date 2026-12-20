@@ -66,3 +66,12 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #visor-png h2 { margin:0; font-size:1.2rem; }
 #imagen-png:not([hidden]) { display:block; inline-size:auto; block-size:auto; max-inline-size:100%;
   max-block-size:52dvh; margin-inline:auto; border:1px solid ButtonBorder; }
+
+#diseno-copia { box-sizing:border-box; inline-size:min(34rem,calc(100vw - 1.5rem));
+  max-block-size:90dvh; padding:1rem; border:1px solid ButtonBorder; border-radius:.55rem; }
+#diseno-copia::backdrop { background:rgb(0 0 0 / .55); }
+#diseno-copia h2 { margin:0 0 .65rem; font-size:1.2rem; }
+#diseno-copia [aria-disabled="true"] { opacity:.6; }
+#lienzo-diseno-copia:not([hidden]) { display:block; box-sizing:border-box;
+  inline-size:min(100%, 29dvh, 360px); block-size:auto; aspect-ratio:9 / 16;
+  margin-inline:auto; border:1px solid ButtonBorder; }

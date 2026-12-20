@@ -18,6 +18,7 @@
   <section id="vista" aria-label="Archivos del proyecto editable" hidden>
     <p class="acciones-copia">
       <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
+      <button id="abrir-diseno-copia" type="button" aria-haspopup="dialog" disabled>Diseño de layouts</button>
     </p>
     <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">
       <h2 id="titulo-buscador-archivos">Abrir archivo rápido</h2>
@@ -71,6 +72,14 @@
       </p>
     </details>
   </section>
+  <dialog id="diseno-copia" aria-labelledby="titulo-diseno-copia">
+    <h2 id="titulo-diseno-copia">Diseño de layouts</h2>
+    <label for="layout-copia">Layout del proyecto</label>
+    <select id="layout-copia" autofocus></select>
+    <p id="estado-diseno-copia" role="status"></p>
+    <canvas id="lienzo-diseno-copia" width="0" height="0" role="img" aria-label="Vista previa del layout" hidden></canvas>
+    <p class="acciones-copia"><button id="cerrar-diseno-copia" type="button">Volver al código</button></p>
+  </dialog>
   <dialog id="visor-png" aria-labelledby="titulo-png">
     <h2 id="titulo-png">Vista previa de PNG</h2>
     <p id="nombre-png"></p>

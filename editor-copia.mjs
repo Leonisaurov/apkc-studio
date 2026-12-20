@@ -1,3 +1,4 @@
+import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
@@ -12,6 +13,10 @@ const deshacer=el("deshacer"), rehacer=el("rehacer");
 const rapido=el("abrir-archivo-rapido"), buscador=el("buscador-archivos"), consulta=el("buscar-archivo");
 const resultados=el("resultados-archivos"), resumenBusqueda=el("resumen-buscador-archivos");
 const vista=el("vista");
+const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
+const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
+const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
+let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null;
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -156,6 +161,7 @@ function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
   selector.disabled=trabajando || restaurando;
   rapido.disabled=selector.disabled || componiendo;
+  lanzarDiseno.disabled=rapido.disabled || rutasLayout.size===0;
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
@@ -177,6 +183,7 @@ function estadoUI() {
   emulador.disabled=trabajando || !crossOriginIsolated;
   emulador.textContent=apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK";
   descarga.textContent=apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK";
+  renovarDiseno();
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
@@ -312,6 +319,66 @@ vista.addEventListener("keydown",e=>{
   e.preventDefault();mostrarBuscador();
 });
 
+function renovarDiseno() {
+  if (!diseno.open || abriendoLayout) return;
+  const rel=layouts.value, doc=actual();
+  const xml=rutasLayout.get(rel)===ruta ? doc?.texto : undefined;
+  const enConflicto=xml!==undefined && !!conflicto();
+  if (ultimaVistaDiseno?.rel===rel && ultimaVistaDiseno.xml===xml &&
+      ultimaVistaDiseno.enConflicto===enConflicto) return;
+  ultimaVistaDiseno={rel,xml,enConflicto};
+  if (xml===undefined || enConflicto) {
+    limpiarLienzoDiseno(lienzoDiseno);
+    estadoDiseno.textContent=enConflicto ? "Resuelve el conflicto del XML para ver el layout." : "No se pudo abrir este layout.";
+  } else estadoDiseno.textContent=mostrarLayoutCopia(lienzoDiseno,xml,rel);
+}
+
+async function elegirLayout(rel) {
+  const objetivo=rutasLayout.get(rel);
+  if (!objetivo || abriendoLayout || !diseno.open) return;
+  if (objetivo===ruta) { renovarDiseno();return; }
+  abriendoLayout=true;
+  // aria-disabled mantiene el foco en el selector mientras se abre el XML.
+  layouts.setAttribute("aria-disabled","true");
+  cerrarDiseno.setAttribute("aria-disabled","true");
+  limpiarLienzoDiseno(lienzoDiseno);
+  estadoDiseno.textContent="Abriendo el XML…";
+  const anterior=ruta;
+  try {
+    if (!(await abrir(objetivo)) && anterior) await abrir(anterior);
+  }
+  finally {
+    layouts.value=rel;
+    layouts.removeAttribute("aria-disabled");
+    cerrarDiseno.removeAttribute("aria-disabled");
+    abriendoLayout=false;
+    renovarDiseno();
+  }
+}
+
+lanzarDiseno.addEventListener("click",()=>{
+  if (lanzarDiseno.disabled || document.querySelector("dialog[open]")) return;
+  regresoDiseno=lanzarDiseno;
+  const actualRel=opcionesArchivo.get(ruta)?.rel;
+  layouts.value=rutasLayout.has(actualRel) ? actualRel : rutasLayout.keys().next().value;
+  diseno.showModal();
+  void elegirLayout(layouts.value);
+});
+layouts.addEventListener("change",()=>{
+  if (abriendoLayout) return;
+  void elegirLayout(layouts.value);
+});
+cerrarDiseno.addEventListener("click",()=>{ if (!abriendoLayout) diseno.close(); });
+diseno.addEventListener("cancel",e=>{ if (abriendoLayout) e.preventDefault(); });
+diseno.addEventListener("close",()=>{
+  if (diseno.open) return;
+  limpiarLienzoDiseno(lienzoDiseno);
+  ultimaVistaDiseno=null;
+  estadoDiseno.textContent="";
+  regresoDiseno?.focus({preventScroll:true});
+  regresoDiseno=null;
+});
+
 function descargarCopia(archivo,rel) {
   const limpio=rel.split("/").at(-1)?.replace(/[<>:"|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,"_").trim().replace(/[. ]+$/,"");
   const reservado=/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(limpio??"");
@@ -361,6 +428,10 @@ try {
     indiceArchivos.push({ruta:rutaArchivo,nombre:base,carpeta:nombre.slice(0,Math.max(0,corte)),
       clave:normalizarBusqueda(nombre),nombreClave:normalizarBusqueda(base)});
     opciones.append(o);
+    if (esLayoutEditable(nombre)) {
+      rutasLayout.set(nombre,rutaArchivo);
+      layouts.add(new Option(nombre,nombre));
+    }
   }
   selector.replaceChildren(opciones);
   arbolArchivos=montarArbolArchivos(el("arbol-archivos"),
@@ -501,7 +572,7 @@ try {
     await abrir(r);
   });
   document.addEventListener("keydown",e=>{
-    if(!buscador.open && !el("visor-png").open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
+    if(!buscador.open && !el("visor-png").open && !diseno.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
