@@ -40,3 +40,26 @@ test("una revisión más corta recorta la selección antes de restaurar desplaza
   assert.equal(campo.scrollTop,40);
   assert.equal(campo.scrollLeft,17);
 });
+
+test("v2 conserva orden, activa y cierre total; los registros v1 siguen legibles",()=>{
+  const a=almacenamiento(), m=crearSesionVistaEditor("A",ids,a);
+  m.recordar(ruta(1),punto);m.persistir();
+  assert.equal(crearSesionVistaEditor("A",ids,a).abiertas,null);
+  m.recordarAbiertas([ruta(3),ruta(2),ruta(3),ruta(1),"otra raíz"],ruta(2));
+  m.persistir();
+  let n=crearSesionVistaEditor("A",ids,a);
+  assert.deepEqual(n.abiertas,[ruta(3),ruta(2),ruta(1)]);
+  assert.equal(n.ultima,ruta(2));
+  n=crearSesionVistaEditor("A",ids.filter(r=>r!==ruta(2)),a);
+  assert.deepEqual(n.abiertas,[ruta(3),ruta(1)]);
+  assert.equal(n.ultima,ruta(3));
+  m.recordarAbiertas(ids,ids.at(-1));m.persistir();
+  n=crearSesionVistaEditor("A",ids,a);
+  assert.equal(n.abiertas.length,24);
+  assert.equal(n.ultima,ids.at(-1));
+  assert.equal(n.abiertas.at(-1),n.ultima);
+  m.recordarAbiertas([],null);m.persistir();
+  n=crearSesionVistaEditor("A",ids,a);
+  assert.deepEqual(n.abiertas,[]);
+  assert.equal(n.ultima,null);
+});

@@ -986,6 +986,43 @@ const { chromium } = require("playwright");
     assert.equal(await barra(tabs).getByRole("tab").count(),1);
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     console.log("PASS: pestañas de archivo offline, teclado, foco, sin duplicados y cierre sin perder borradores");
+    // Restaurar la sesión propia reabre documentos de disco en orden, no
+    // recrea los que se cerraron ni conserva borradores o rutas de otra raíz.
+    await elegir(tabs,largoVista);await elegir(tabs,borradorUno);await elegir(tabs,manifestTab);
+    await tapTab(cerrar(tabs,manifestTab));
+    await tabs.waitForFunction(()=>!document.querySelector("#archivos").disabled);
+    await elegir(tabs,largoVista);
+    const puntoRecarga=await colocar(tabs,45,55,555,66);
+    await tabs.reload();
+    await tab(tabs,largoVista).waitFor({state:"visible"});
+    const nombresTab=p=>barra(p).getByRole("tab").evaluateAll(bs=>bs.map(b=>b.getAttribute("aria-label")));
+    assert.deepEqual(await nombresTab(tabs),[borradorDos,largoVista,borradorUno]);
+    assert.equal(await tab(tabs,largoVista).getAttribute("aria-selected"),"true");
+    assert.deepEqual(await estadoVista(tabs),puntoRecarga);
+    assert.equal(await campo(tabs).evaluate(b=>b===document.activeElement),false);
+    await tabsAjena.reload();await tab(tabsAjena,manifestTab).waitFor();
+    assert.deepEqual(await nombresTab(tabsAjena),[manifestTab]);
+
+    const aislada=await contexto.newPage();await aislada.goto(url);
+    const raizA="/"+ruta(idA)+"/", abrirFresco=url+"editor-copia.html#"+idA;
+    const estadoV2=(abiertas,ultima)=>JSON.stringify({version:2,abiertas,ultima,archivos:[]});
+    await ponerSesion(aislada,idA,estadoV2([raizA+borradorUno,raizA+"res/raw/binario.dat",
+      raizA+"no-existe.txt","/"+ruta(idB)+"/"+borradorDos,raizA+manifestTab],raizA+"res/raw/binario.dat"));
+    await aislada.goto(abrirFresco);
+    await tab(aislada,borradorUno).waitFor({state:"visible"});
+    assert.deepEqual(await nombresTab(aislada),[borradorUno,manifestTab]);
+    assert.equal(await tab(aislada,borradorUno).getAttribute("aria-selected"),"true");
+    assert.equal(await campo(aislada).inputValue(),"uno guardado remoto\n");
+    await tapTab(cerrar(aislada,borradorUno));
+    await tapTab(cerrar(aislada,manifestTab));
+    await barra(aislada).waitFor({state:"hidden"});
+    await aislada.reload();
+    await aislada.getByText("Elige un archivo para abrirlo.",{exact:true}).waitFor();
+    assert.equal(await barra(aislada).isVisible(),false);
+    await elegir(aislada,manifestTab);
+    assert.deepEqual(await nombresTab(aislada),[manifestTab]);
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: recarga offline restaura pestañas en orden, omite archivos inválidos y respeta el cierre");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

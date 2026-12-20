@@ -16,7 +16,7 @@ const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
-let documentos, ruta, formato, trabajando=false, sesion, timerVista;
+let documentos, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="";
 const opcionesArchivo=new Map();
 let marcadas=new Set();
@@ -78,7 +78,7 @@ function pintarPestanas(pendientes) {
       b.id="pestana-archivo-"+(++siguientePestana);
       b.setAttribute("role","tab");
       b.setAttribute("aria-controls",panelArchivo.id);
-      b.addEventListener("click",()=>{if(r!==ruta)void abrir(r);});
+      b.addEventListener("click",()=>{if(!restaurando && r!==ruta)void abrir(r);});
       controlesPestana.set(r,b);
       pestanasArchivos.append(b);
     }
@@ -89,7 +89,7 @@ function pintarPestanas(pendientes) {
     b.setAttribute("aria-disabled",String(trabajando));
     b.tabIndex=r===marcada ? 0 : -1;
   }
-  barraArchivos.hidden=!rutas.length;
+  barraArchivos.hidden=restaurando || !rutas.length;
   panelArchivo.hidden=!activa;
   if(activa)panelArchivo.setAttribute("aria-labelledby",controlesPestana.get(activa).id);
   else panelArchivo.removeAttribute("aria-labelledby");
@@ -99,7 +99,7 @@ function pintarPestanas(pendientes) {
 }
 
 async function cerrarPestana(r) {
-  if(!r || trabajando)return;
+  if(!r || trabajando || restaurando)return;
   aviso("");
   const pendiente=documentosPendientes().find(p=>p.ruta===r);
   if(pendiente) {
@@ -118,6 +118,7 @@ async function cerrarPestana(r) {
       mensaje="Elige un archivo para abrirlo.";
     }
   }
+  persistirVista();
   estadoUI();
   const destino=controlesPestana.get(ruta)??selector;
   destino.focus({preventScroll:true});
@@ -146,7 +147,7 @@ function cargarModuloBuild() {
 
 function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
-  selector.disabled=trabajando;
+  selector.disabled=trabajando || restaurando;
   pintarPendientes(pendientes);
   pintarPestanas(pendientes);
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
@@ -173,8 +174,10 @@ function recordarVista() {
 
 function persistirVista() {
   clearTimeout(timerVista);
+  if(restaurando || !sesion)return;
   recordarVista();
-  sesion?.persistir();
+  sesion.recordarAbiertas(documentos.pestanas(),ruta??documentos.activa());
+  sesion.persistir();
 }
 
 function programarVista() {
@@ -251,17 +254,34 @@ try {
   selector.replaceChildren(opciones);
   sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()]);
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
-  const elegibles=new Set([rutasValidas.get(sesion.ultima)??predeterminado,predeterminado,...lista]);
+  const anteriores=sesion.abiertas, ultima=sesion.ultima;
   el("vista").hidden=false;
-  // Si el archivo recordado desapareció o dejó de poder leerse, no bloquea
-  // la entrada. La lista ya está confinada a la raíz del proyecto.
-  for(const rel of elegibles) {
-    selector.value=rel;
-    if(await abrir(archivos.ruta(rel))) {
+  // Primero se relee en orden desde disco, sin mostrar o enfocar cada pestaña
+  // intermedia. Un archivo eliminado, binario o ilegible no bloquea las otras.
+  for(const r of anteriores??[]) {
+    try { await documentos.abrirRuta(r); }
+    catch { /* este archivo ya no es recuperable */ }
+  }
+  const recuperadas=documentos.pestanas();
+  const elegibles=anteriores?.length===0 ? [] :
+    recuperadas.length ? [recuperadas.includes(ultima) ? ultima : recuperadas[0]] :
+    [...new Set([rutasValidas.has(ultima) ? ultima : archivos.ruta(predeterminado),
+      archivos.ruta(predeterminado),...rutasValidas.keys()])];
+  for(const r of elegibles) {
+    selector.value=rutasValidas.get(r);
+    if(await abrir(r)) {
       void registrarAperturaProyectoEditable(id).catch(()=>{});
       break;
     }
   }
+  if(anteriores?.length===0) {
+    selector.selectedIndex=-1;
+    mensaje="Elige un archivo para abrirlo.";
+    estadoUI();
+  }
+  restaurando=false;
+  persistirVista();
+  estadoUI();
 
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
   for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
