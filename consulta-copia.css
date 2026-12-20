@@ -60,3 +60,9 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 .arbol-archivos [aria-current] { border-inline-start:3px solid Highlight; font-weight:650; }
 .arbol-archivos [aria-disabled] { opacity:.6; }
 .arbol-archivos button:focus-visible,.explorador-archivos summary:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
+
+#visor-png { box-sizing:border-box; max-inline-size:min(38rem,calc(100vw - 1.5rem)); max-block-size:88dvh; }
+#visor-png::backdrop { background:rgb(0 0 0 / .55); }
+#visor-png h2 { margin:0; font-size:1.2rem; }
+#imagen-png:not([hidden]) { display:block; inline-size:auto; block-size:auto; max-inline-size:100%;
+  max-block-size:52dvh; margin-inline:auto; border:1px solid ButtonBorder; }

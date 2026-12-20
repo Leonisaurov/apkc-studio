@@ -1,3 +1,4 @@
+import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
@@ -21,7 +22,7 @@ const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
-let documentos, arbolArchivos, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
+let documentos, arbolArchivos, visorPng, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="", antesEdicion=null, componiendo=false;
 const opcionesArchivo=new Map();
 let marcadas=new Set();
@@ -204,8 +205,15 @@ function actualizarContenido() {
   texto.hidden=false;
 }
 
-async function abrir(rutaNueva) {
+async function abrir(rutaNueva, origen) {
   if (trabajando) return;
+  const nueva=opcionesArchivo.get(rutaNueva);
+  if(esPng(rutaNueva)) {
+    if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
+    else selector.selectedIndex=-1;
+    if(nueva && !restaurando)void visorPng(rutaNueva,nueva.rel,origen);
+    return false;
+  }
   persistirVista();
   aviso("");
   trabajando=true;
@@ -255,6 +263,7 @@ function pintarBusquedaArchivos() {
       const origen=regresoBuscador;
       regresoBuscador=null;
       buscador.close();
+      if(esPng(f.ruta)) {void abrir(f.ruta,origen);return;}
       if(f.ruta===ruta || await abrir(f.ruta))texto.focus({preventScroll:true});
       else (origen?.isConnected && !origen.disabled ? origen : rapido).focus({preventScroll:true});
     });
@@ -303,6 +312,8 @@ vista.addEventListener("keydown",e=>{
 
 try {
   const archivos=await abrirArchivosEditables(id);
+  visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
+    nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen});
   el("titulo").textContent=archivos.contexto.identidad.nombre;
   el("paquete").textContent=archivos.contexto.identidad.package;
   documentos=crearDocumentosEditor({
@@ -340,7 +351,7 @@ try {
   selector.replaceChildren(opciones);
   arbolArchivos=montarArbolArchivos(el("arbol-archivos"),
     [...rutasValidas].map(([ruta,rel])=>({ruta,rel})),abrir,{id,panel:el("explorador-archivos")});
-  sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()]);
+  sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()].filter(r=>!esPng(r)));
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const anteriores=sesion.abiertas, ultima=sesion.ultima;
   el("vista").hidden=false;
@@ -463,7 +474,7 @@ try {
     await abrir(r);
   });
   document.addEventListener("keydown",e=>{
-    if(!buscador.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
+    if(!buscador.open && !el("visor-png").open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });

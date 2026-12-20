@@ -1233,6 +1233,68 @@ const { chromium } = require("playwright");
     await campo(arbolCorrupto).waitFor({state:"visible"});
     assert.equal(await nav(arbolCorrupto).isVisible(),false);
     console.log("PASS: sesión del árbol offline por UUID, panel y carpetas restaurados, cierre deliberado y solo metadatos");
+    const imagenRuta="res/drawable/ejemplo.png", falsaRuta="res/drawable/falsa.png", giganteRuta="res/drawable/gigante.png";
+    const png=(w,h,color)=>a.evaluate(async({w,h,color})=>{
+      const c=document.createElement("canvas");c.width=w;c.height=h;
+      const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.fillRect(0,0,w,h);
+      const b=await new Promise(r=>c.toBlob(r,"image/png"));
+      return [...new Uint8Array(await b.arrayBuffer())];
+    },{w,h,color});
+    const verde=await png(2,3,"#00ff00"), azul=await png(3,2,"#0000ff");
+    await acceso(a,ruta(idA)+"/"+imagenRuta,verde);
+    await acceso(a,ruta(idB)+"/"+imagenRuta,azul);
+    await guardar(a,ruta(idA)+"/"+falsaRuta,"<svg xmlns='http://www.w3.org/2000/svg'/>");
+    const gigante=verde.slice();gigante[16]=1;
+    await acceso(a,ruta(idA)+"/"+giganteRuta,gigante);
+    await a.evaluate(async({raiz})=>{
+      let d=await navigator.storage.getDirectory();
+      for(const n of raiz.split("/"))d=await d.getDirectoryHandle(n);
+      const f=await d.getFileHandle("peso.png",{create:true}), w=await f.createWritable();
+      await w.truncate(8*1024*1024+1);await w.close();
+    },{raiz:ruta(idA)+"/res/drawable"});
+    const vistaPng=await abrirEditor(idA), ajenaPng=await abrirEditor(idB);
+    const dialogoPng=p=>p.getByRole("dialog",{name:"Vista previa de PNG"});
+    const canvasPng=p=>dialogoPng(p).getByRole("img",{name:imagenRuta});
+    const volverPng=p=>dialogoPng(p).getByRole("button",{name:"Volver al archivo"});
+    const colorPng=p=>canvasPng(p).evaluate(c=>[...c.getContext("2d").getImageData(0,0,1,1).data]);
+    await elegir(vistaPng,homonimo);
+    await campo(vistaPng).fill("borrador que el visor no toca\n");
+    const posPng=await colocar(vistaPng,4,9,0,0);
+    await campo(vistaPng).focus();
+    await campo(vistaPng).press("Control+p");
+    await consultaArchivo(vistaPng).fill("ejemplo.png");
+    await consultaArchivo(vistaPng).press("Enter");
+    await canvasPng(vistaPng).waitFor({state:"visible"});
+    await dialogoPng(vistaPng).getByText("2 × 3 px · Solo lectura",{exact:true}).waitFor();
+    assert.deepEqual(await colorPng(vistaPng),[0,255,0,255]);
+    await volverPng(vistaPng).press("Escape");
+    await dialogoPng(vistaPng).waitFor({state:"hidden"});
+    await vistaPng.waitForFunction(()=>document.querySelector("#imagen-png").width===0);
+    assert.equal(await campo(vistaPng).evaluate(t=>t===document.activeElement),true);
+    assert.deepEqual(await estadoVista(vistaPng),posPng);
+    assert.equal(await campo(vistaPng).inputValue(),"borrador que el visor no toca\n");
+    assert.equal(await barra(vistaPng).getByRole("tab",{name:imagenRuta}).count(),0);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+imagenRuta),verde);
+    for(const [rel,error] of [[falsaRuta,"Este archivo no es un PNG válido."],
+      [giganteRuta,"Las dimensiones del PNG superan el límite de la vista previa."],
+      ["res/drawable/peso.png","La imagen PNG supera 8 MiB."]]) {
+      await selector(vistaPng).selectOption(rel);
+      await dialogoPng(vistaPng).getByText(error,{exact:true}).waitFor();
+      assert.equal(await vistaPng.locator("#imagen-png").isVisible(),false);
+      assert.equal(await selector(vistaPng).inputValue(),homonimo);
+      await tapTab(volverPng(vistaPng));
+    }
+    await tapTab(explorar(ajenaPng));
+    await tapTab(carpeta(ajenaPng,"res"));
+    await tapTab(carpeta(ajenaPng,"drawable"));
+    await tapTab(fichero(ajenaPng,imagenRuta));
+    await canvasPng(ajenaPng).waitFor({state:"visible"});
+    await dialogoPng(ajenaPng).getByText("3 × 2 px · Solo lectura",{exact:true}).waitFor();
+    assert.deepEqual(await colorPng(ajenaPng),[0,0,255,255]);
+    await tapTab(volverPng(ajenaPng));
+    assert.equal(await selector(ajenaPng).inputValue(),manifestTab);
+    assert.deepEqual(await acceso(a,ruta(idB)+"/"+imagenRuta),azul);
+    console.log("PASS: PNG offline por UUID y píxeles, teclado y toque, límites, vuelta al borrador y bytes intactos");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

@@ -70,6 +70,13 @@
       </p>
     </details>
   </section>
+  <dialog id="visor-png" aria-labelledby="titulo-png">
+    <h2 id="titulo-png">Vista previa de PNG</h2>
+    <p id="nombre-png"></p>
+    <p id="estado-png" role="status"></p>
+    <canvas id="imagen-png" width="0" height="0" role="img" aria-labelledby="nombre-png" hidden></canvas>
+    <p class="acciones-copia"><button id="cerrar-png" type="button" autofocus>Volver al archivo</button></p>
+  </dialog>
   <dialog id="ventana-android" aria-labelledby="titulo-emulador">
     <h2 id="titulo-emulador">Emulador de esta copia</h2>
     <p id="estado-emulador" role="status"></p>

@@ -105,6 +105,12 @@ export async function abrirArchivosEditables(id, {
     },
   });
   return Object.freeze({contexto, fs, listar,
+    async leerImagen(ruta) {
+      if(!/\.png$/i.test(relativa(ruta)))throw new Error("Solo se pueden previsualizar PNG.");
+      const h=await archivo(ruta);
+      if(!h)throw new Error("La imagen ya no existe.");
+      return h.getFile();
+    },
     ruta(rel) { partesDe(rel); return prefijo+rel; },
     bloqueos:Object.freeze({pedir(nombre,tarea) {
       return locks.request(contexto.candado,()=>locks.request(nombre,tarea));
