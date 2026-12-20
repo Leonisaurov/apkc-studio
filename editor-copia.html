@@ -45,6 +45,7 @@
       <p class="acciones-copia">
       <button id="deshacer" type="button" aria-keyshortcuts="Control+Z Meta+Z" disabled>Deshacer</button>
       <button id="rehacer" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Rehacer</button>
+      <button id="descargar-archivo" type="button" disabled>Descargar versión guardada</button>
       <button id="guardar" type="button">Guardar</button>
       <button id="descartar" type="button" hidden>Descartar mi borrador</button>
       </p>
@@ -75,7 +76,10 @@
     <p id="nombre-png"></p>
     <p id="estado-png" role="status"></p>
     <canvas id="imagen-png" width="0" height="0" role="img" aria-labelledby="nombre-png" hidden></canvas>
-    <p class="acciones-copia"><button id="cerrar-png" type="button" autofocus>Volver al archivo</button></p>
+    <p class="acciones-copia">
+      <button id="descargar-png" type="button" disabled>Descargar PNG guardado</button>
+      <button id="cerrar-png" type="button" autofocus>Volver al archivo</button>
+    </p>
   </dialog>
   <dialog id="ventana-android" aria-labelledby="titulo-emulador">
     <h2 id="titulo-emulador">Emulador de esta copia</h2>

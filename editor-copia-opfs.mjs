@@ -105,6 +105,15 @@ export async function abrirArchivosEditables(id, {
     },
   });
   return Object.freeze({contexto, fs, listar,
+    async leerTextoGuardado(ruta, esperado) {
+      return locks.request(contexto.candado,{mode:"shared"},async()=>{
+        const h=await archivo(ruta);
+        if(!h)throw new Error("El archivo guardado ya no existe.");
+        const {bytes,texto}=await bytesTexto(h);
+        if(texto!==esperado)throw new Error("El archivo guardado cambió en otra pestaña. Reabre el archivo antes de descargar.");
+        return bytes;
+      });
+    },
     async leerImagen(ruta) {
       if(!/\.png$/i.test(relativa(ruta)))throw new Error("Solo se pueden previsualizar PNG.");
       const h=await archivo(ruta);

@@ -1,4 +1,4 @@
-// Vista neutral y efímera: no se ejecuta contenido del archivo ni se crean URLs.
+// Vista neutral y efímera: la vista no ejecuta contenido del archivo.
 export const MAX_BYTES_PNG=8*1024*1024;
 const MAX_LADO=4096, MAX_PIXELES=4*1024*1024;
 const FIRMA=[137,80,78,71,13,10,26,10];
@@ -18,10 +18,15 @@ export async function medirPng(archivo) {
   return {ancho,alto};
 }
 
-export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer}) {
-  let version=0;
+export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer,botonDescarga,descargar}) {
+  let version=0, copia=null;
+  botonDescarga.addEventListener("click",()=>{
+    if(!dialogo.open || !copia)return;
+    try { descargar(copia.archivo,copia.rel); }
+    catch { estado.textContent="No se pudo descargar el PNG guardado."; }
+  });
   function limpiar() {
-    version++;
+    version++;copia=null;botonDescarga.disabled=true;
     canvas.hidden=true;canvas.width=0;canvas.height=0;
   }
   cerrar.addEventListener("click",()=>dialogo.close());
@@ -47,6 +52,8 @@ export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer}) {
       canvas.width=ancho;canvas.height=alto;
       canvas.getContext("2d").drawImage(imagen,0,0);
       canvas.hidden=false;
+      copia={archivo:archivo.slice(0,archivo.size,"application/octet-stream"),rel};
+      botonDescarga.disabled=false;
       estado.textContent=ancho+" × "+alto+" px · Solo lectura";
     } catch(e) {
       if(vigente())estado.textContent=e?.message || "No se pudo mostrar la imagen.";

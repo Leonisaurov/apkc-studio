@@ -7,6 +7,7 @@ import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } fro
 
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
+const descargarArchivo=el("descargar-archivo");
 const deshacer=el("deshacer"), rehacer=el("rehacer");
 const rapido=el("abrir-archivo-rapido"), buscador=el("buscador-archivos"), consulta=el("buscar-archivo");
 const resultados=el("resultados-archivos"), resumenBusqueda=el("resumen-buscador-archivos");
@@ -158,6 +159,7 @@ function estadoUI() {
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
+  descargarArchivo.disabled=trabajando || !actual() || !!conflicto();
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
@@ -310,10 +312,22 @@ vista.addEventListener("keydown",e=>{
   e.preventDefault();mostrarBuscador();
 });
 
+function descargarCopia(archivo,rel) {
+  const limpio=rel.split("/").at(-1)?.replace(/[<>:"|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,"_").trim().replace(/[. ]+$/,"");
+  const reservado=/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(limpio??"");
+  const nombre=reservado ? "_"+limpio : limpio||"archivo";
+  const url=URL.createObjectURL(archivo);
+  const enlace=document.createElement("a");
+  enlace.href=url;enlace.download=nombre;
+  try { document.body.append(enlace);enlace.click(); }
+  finally { enlace.remove();setTimeout(()=>URL.revokeObjectURL(url),30000); }
+}
+
 try {
   const archivos=await abrirArchivosEditables(id);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
-    nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen});
+    nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen,
+    botonDescarga:el("descargar-png"),descargar:descargarCopia});
   el("titulo").textContent=archivos.contexto.identidad.nombre;
   el("paquete").textContent=archivos.contexto.identidad.package;
   documentos=crearDocumentosEditor({
@@ -452,6 +466,19 @@ try {
   });
   deshacer.addEventListener("click",()=>aplicarHistorial("deshacer"));
   rehacer.addEventListener("click",()=>aplicarHistorial("rehacer"));
+  descargarArchivo.addEventListener("click",async()=>{
+    if(descargarArchivo.disabled || document.querySelector("dialog[open]"))return;
+    const r=ruta, doc=actual(), rel=opcionesArchivo.get(r).rel;
+    trabajando=true;mensaje="Leyendo la última versión guardada…";estadoUI();
+    try {
+      const bytes=await archivos.leerTextoGuardado(r,doc.guardado);
+      if(ruta!==r || conflicto() || actual()?.revision!==doc.revision)
+        throw new Error("El archivo guardado cambió. Reabre el archivo antes de descargar.");
+      descargarCopia(new Blob([bytes],{type:"application/octet-stream"}),rel);
+      mensaje=sucio() ? "Se descargó la versión guardada. El borrador sigue sin guardar." : "Descarga iniciada.";
+    } catch(e) { mensaje=e?.message || "No se pudo descargar el archivo guardado."; }
+    finally { trabajando=false;estadoUI(); }
+  });
   async function guardarActual() {
     if (!ruta || guardar.disabled) return;
     trabajando=true; mensaje="Guardando…"; estadoUI();
