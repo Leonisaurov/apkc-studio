@@ -4424,3 +4424,21 @@ html.modo-telefono #previa-flotante { display: none !important; }
 :is(#importar-proyecto-editable,#crear-proyecto-editable) [role="status"]:empty { display:none; }
 
 #duplicar-proyecto-editable [role="status"]:empty { display:none; }
+
+/* El móvil conserva su barra de navegación completa: acceso desde Inicio. */
+#proyectos-abrir-barra { flex:none; padding:.2rem .65rem; min-block-size:28px; font-size:inherit; }
+#proyectos-abrir-movil { display:none; min-block-size:44px; }
+@media (max-width:760px) {
+  html.pantallas-movil #proyectos-abrir-movil { display:inline-block; margin-block:.35rem 0; }
+}
+#selector-proyectos { box-sizing:border-box; inline-size:min(30rem,calc(100% - 1.5rem)); max-block-size:calc(100dvh - 1.5rem); }
+#selector-proyectos .selector-proyectos-cab { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+#selector-proyectos .selector-proyectos-cab h2 { margin:0; }
+#selector-proyectos-cerrar, #selector-proyectos-filtrar { min-block-size:44px; }
+#selector-proyectos-filtrar { display:block; inline-size:100%; box-sizing:border-box; margin-block:.3rem; }
+#selector-proyectos :is(p[role="status"],ul):empty { display:none; }
+#selector-proyectos-lista { list-style:none; padding:0; margin:.5rem 0 0; max-block-size:45dvh; overflow:auto; }
+#selector-proyectos-lista a { display:flex; flex-direction:column; justify-content:center; gap:.16rem; min-block-size:44px;
+  padding:.38rem .5rem; box-sizing:border-box; color:var(--texto); border-block-end:1px solid var(--borde); overflow-wrap:anywhere; }
+#selector-proyectos-lista a:is(:hover,:focus-visible) { background:var(--activo); outline-offset:-2px; }
+#selector-proyectos-lista small { color:var(--texto-medio); }

@@ -40,6 +40,8 @@ import { coincideAtajo, crearRegistroComandos } from "./workspace-comandos.mjs";
     { id: "editor.guardar", etiqueta: "Guardar fichero", pista: "Ctrl+S", documento: true,
       razon: c => c.soloLectura ? "El documento es de solo lectura." : "",
       ejecutar: ({ sigueActivo }) => sigueActivo() && guardar() },
+    { id: "proyecto.abrir", etiqueta: "Abrir proyecto", pista: "Abre un proyecto editable en otra pestaña",
+      ejecutar: () => document.getElementById("proyectos-abrir-barra")?.click() },
     { id: "proyecto.compilar", etiqueta: "Compilar APK", pista: "Guarda la clave, compila y verifica",
       ejecutar: () => compilarDelTodo() },
     { id: "apk.firmar", etiqueta: "Firmar otra APK", pista: "Firma un paquete que ya existe",
@@ -161,7 +163,7 @@ import { coincideAtajo, crearRegistroComandos } from "./workspace-comandos.mjs";
   // Conserva el atajo deliberado desde el editor; no toma Ctrl+P ni la
   // composición del IME. En captura gana solo sobre ese atajo de la paleta.
   document.addEventListener("keydown", (e) => {
-    if (!coincideAtajo(e, atajoPaleta)) return;
+    if (document.getElementById("selector-proyectos")?.open || !coincideAtajo(e, atajoPaleta)) return;
     e.preventDefault();
     e.stopPropagation();
     if (caja.hidden) abrir(); else cerrar();

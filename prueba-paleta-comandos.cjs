@@ -46,7 +46,7 @@ async function probar(browser, url, movil) {
     async function paleta() {
       await pagina.keyboard.press("Control+Shift+P");
       await caja.waitFor();
-      assert.equal(await caja.getByRole("option").count(), 6);
+      assert.equal(await caja.getByRole("option").count(), 7);
       await entrada.fill("guardar");
       assert.equal(await entrada.getAttribute("aria-activedescendant"), "comando-editor.guardar");
       assert.equal(await entrada.getAttribute("aria-expanded"), "true");

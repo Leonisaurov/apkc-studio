@@ -235,6 +235,8 @@
   <header class="barra-titulo">
     <span class="puntos" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="titulo">apkc studio <span class="tenue">—</span> <b id="titulo-proyecto">Mi app</b></span>
+    <button id="proyectos-abrir-barra" type="button" data-abrir-proyectos
+            aria-haspopup="dialog" aria-controls="selector-proyectos" data-i18n="selector.boton">Proyectos</button>
     <span class="titulo-derecha" id="titulo-derecha">sin conexión</span>
   </header>
 
@@ -340,6 +342,8 @@
 
           <section id="proyectos-editables-inicio" aria-labelledby="proyectos-editables-titulo">
             <h2 id="proyectos-editables-titulo" data-i18n="inicio.proyectos">Proyectos editables</h2>
+            <button id="proyectos-abrir-movil" type="button" data-abrir-proyectos
+                    aria-haspopup="dialog" aria-controls="selector-proyectos" data-i18n="selector.titulo">Abrir proyecto</button>
             <p class="proyectos-orden" data-i18n="inicio.proyectosOrden">Los abiertos recientemente aparecen primero.</p>
             <p role="status" data-i18n="inicio.proyectosBuscando">Buscando proyectos guardados…</p>
             <button id="crear-plantilla-editable" type="button" data-i18n="inicio.crearPlantilla">Crear desde plantilla</button>
@@ -1739,6 +1743,19 @@
     <button id="permiso-peticion-permitir" class="primario dialogo-accion-tactil" type="button" autofocus>Permitir</button>
     <button id="permiso-peticion-denegar" class="dialogo-accion-tactil" type="button">Denegar</button>
   </div>
+</dialog>
+
+<dialog id="selector-proyectos" class="dialogo-sdk" aria-labelledby="selector-proyectos-titulo"
+        aria-describedby="selector-proyectos-nota">
+  <div class="selector-proyectos-cab">
+    <h2 id="selector-proyectos-titulo" data-i18n="selector.titulo">Abrir proyecto</h2>
+    <button id="selector-proyectos-cerrar" type="button" data-i18n="selector.cerrar">Cerrar</button>
+  </div>
+  <p id="selector-proyectos-nota" data-i18n="selector.nota">Se abre en otra pestaña y no cambia el proyecto actual.</p>
+  <label for="selector-proyectos-filtrar" data-i18n="selector.buscar">Buscar por nombre o paquete</label>
+  <input id="selector-proyectos-filtrar" type="search" autocomplete="off" aria-controls="selector-proyectos-lista" autofocus>
+  <p role="status"></p>
+  <ul id="selector-proyectos-lista" aria-label="Proyectos editables" data-i18n-aria="inicio.proyectos"></ul>
 </dialog>
 
 <dialog id="renombrar-proyecto-editable" class="dialogo-sdk" aria-labelledby="renombrar-proyecto-titulo">

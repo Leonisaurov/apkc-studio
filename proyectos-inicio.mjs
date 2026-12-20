@@ -4,12 +4,87 @@ import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
 
+// Inicio y el selector usan la misma lista validada y el mismo enlace, sin
+// activar un proyecto ni interceptar la navegación nativa del navegador.
+function enlaceEditable({id,nombre}) {
+  const a=document.createElement("a");
+  a.href="./editor-copia.html#"+id; a.target="_blank"; a.rel="noopener";
+  a.textContent=nombre;
+  return a;
+}
+function montarSelectorProyectos() {
+  const dialogo=document.getElementById("selector-proyectos");
+  const filtro=document.getElementById("selector-proyectos-filtrar");
+  const lista=document.getElementById("selector-proyectos-lista");
+  const cerrar=document.getElementById("selector-proyectos-cerrar");
+  const estado=dialogo.querySelector('[role="status"]');
+  const texto=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLocaleLowerCase();
+  let revisar=0, datos=[], firma=null, mensaje="", focoAnterior;
+  function pintar() {
+    const token=texto(filtro.value.trim()).split(/\s+/u).filter(Boolean);
+    const visibles=datos.filter(p=>token.every(t=>texto(p.nombre+" "+p.paquete).includes(t)));
+    estado.textContent=mensaje ? textoIdioma(mensaje) : visibles.length ? "" :
+      textoIdioma(datos.length ? "selector.sinResultados" : "inicio.proyectosVacio");
+    const siguiente=JSON.stringify(visibles);
+    if(siguiente===firma)return;
+    const foco=lista.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+    const lote=document.createDocumentFragment();
+    for(const proyecto of visibles) {
+      const nodo=document.createElement("li"), enlace=enlaceEditable(proyecto), paquete=document.createElement("small");
+      paquete.textContent=proyecto.paquete;
+      enlace.append(paquete);
+      enlace.addEventListener("click",e=>{
+        if(!e.defaultPrevented && e.button===0 && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey)dialogo.close();
+      });
+      nodo.append(enlace);lote.append(nodo);
+    }
+    lista.replaceChildren(lote);firma=siguiente;
+    if(foco) ([...lista.querySelectorAll("a")].find(a=>a.getAttribute("href")===foco) ?? filtro).focus({preventScroll:true});
+  }
+  async function actualizar() {
+    if(!dialogo.open)return;
+    const turno=++revisar;
+    try {
+      const proyectos=await listarProyectosEditables();
+      if(turno!==revisar || !dialogo.open)return;
+      datos=proyectos;mensaje="";
+    } catch {
+      if(turno!==revisar || !dialogo.open)return;
+      datos=[];mensaje="inicio.proyectosError";
+    }
+    pintar();
+  }
+  for(const b of document.querySelectorAll("[data-abrir-proyectos]")) b.addEventListener("click",()=>{
+    if(dialogo.open || document.querySelector("dialog[open]"))return;
+    focoAnterior=document.activeElement;
+    filtro.value="";datos=[];mensaje="inicio.proyectosBuscando";
+    pintar();dialogo.showModal();
+    void actualizar();
+  });
+  cerrar.addEventListener("click",()=>dialogo.close());
+  dialogo.addEventListener("close",()=>{
+    ++revisar;
+    if(focoAnterior instanceof HTMLElement && focoAnterior.isConnected)focoAnterior.focus({preventScroll:true});
+  });
+  filtro.addEventListener("input",pintar);
+  filtro.addEventListener("keydown",e=>{
+    if(e.defaultPrevented || e.isComposing || e.keyCode===229)return;
+    if(e.key==="ArrowDown" && lista.firstElementChild) {
+      e.preventDefault();lista.querySelector("a").focus();
+    }
+  });
+  addEventListener("focus",actualizar);
+  document.addEventListener("apkc:idioma",pintar);
+  return actualizar;
+}
+
 const seccion=document.getElementById("proyectos-editables-inicio");
 if(seccion) {
   const lista=seccion.querySelector("ul"), estado=seccion.querySelector('[role="status"]');
   const dialogo=document.getElementById("renombrar-proyecto-editable"), form=dialogo.querySelector("form");
   const entrada=form.elements.nombre, cancelar=form.querySelector("[data-cancelar]");
   const guardar=form.querySelector('[type="submit"]'), alerta=form.querySelector('[role="alert"]');
+  const actualizarSelector=montarSelectorProyectos();
   const canal=typeof BroadcastChannel==="function" ? new BroadcastChannel(CANAL_PROYECTOS_EDITABLES) : null;
   let revision=0, huella=null, mensaje="inicio.proyectosBuscando", errorClave=null;
   let seleccion=null, guardando=false, botones=new Map();
@@ -86,12 +161,10 @@ if(seccion) {
         const focoAnterior=[...botones].find(([,grupo])=>
           foco===grupo[0] || foco===grupo[2] || foco===grupo[3]);
         const indiceFoco=focoAnterior?.[1].indexOf(foco);
-        for(const {id,nombre,paquete} of proyectos) {
+        for(const proyecto of proyectos) {
+          const {id,nombre,paquete}=proyecto;
           const li=document.createElement("li");
-          const a=document.createElement("a");
-          a.href="./editor-copia.html#"+id;
-          a.target="_blank"; a.rel="noopener";
-          a.textContent=nombre;
+          const a=enlaceEditable(proyecto);
           const app=document.createElement("small");
           app.textContent=paquete;
           const editar=document.createElement("button");
@@ -274,7 +347,9 @@ if(seccion) {
       campos.forEach(c=>c.disabled=false);cancelarPlantilla.disabled=false;
     }
   });
-  canal?.addEventListener("message",e=>{if(e.data==="actualizar")void actualizar();});
+  canal?.addEventListener("message",e=>{
+    if(e.data==="actualizar"){void actualizar();void actualizarSelector();}
+  });
   addEventListener("focus",actualizar);
   addEventListener("pageshow",actualizar);
   document.addEventListener("visibilitychange",actualizar);

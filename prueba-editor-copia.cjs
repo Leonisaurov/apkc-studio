@@ -688,6 +688,73 @@ const { chromium } = require("playwright");
     assert.deepEqual(await acceso(a,ruta(idA)+"/"+rel),aa[rel]);
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     console.log("PASS: proyectos recientes ordenados solo tras abrir un archivo; recarga offline, dos pestañas, foco y legacy intactos");
+    const movil=!!process.env.APKC_PRUEBA_TACTIL;
+    const lanzador=a.locator(movil?"#proyectos-abrir-movil":"#proyectos-abrir-barra");
+    const dialogoSelector=a.getByRole("dialog",{name:"Abrir proyecto",exact:true});
+    const buscar=dialogoSelector.getByRole("searchbox",{name:"Buscar por nombre o paquete"});
+    const abrirSelector=async()=>{
+      await lanzador.focus();
+      if(movil)await lanzador.tap();else await lanzador.press("Enter");
+      await dialogoSelector.waitFor();
+      await a.waitForFunction(()=>document.activeElement?.id==="selector-proyectos-filtrar");
+    };
+    await abrirSelector();
+    const enlaces=dialogoSelector.getByRole("link");
+    await enlaces.first().waitFor();
+    assert.equal(await enlaces.first().getAttribute("href"),"./editor-copia.html#"+idB);
+    assert.equal(await dialogoSelector.getByText("No ofrecer",{exact:true}).count(),0);
+    const medidas=await dialogoSelector.evaluate(e=>{
+      const r=e.getBoundingClientRect();
+      return {cabe:r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight,
+        pagina:document.documentElement.scrollWidth<=innerWidth};
+    });
+    assert.deepEqual(medidas,{cabe:true,pagina:true});
+    await buscar.fill("no coincide");
+    assert.equal(await enlaces.count(),0);
+    await dialogoSelector.getByRole("status").filter({hasText:"No hay proyectos que coincidan."}).waitFor();
+    await buscar.press("Escape");await dialogoSelector.waitFor({state:"hidden"});
+    await a.waitForFunction(id=>document.activeElement?.id===id,movil?"proyectos-abrir-movil":"proyectos-abrir-barra");
+
+    await abrirSelector();
+    await buscar.fill("mapa edicion");
+    await enlaces.first().waitFor();
+    assert.equal(await enlaces.count(),1);
+    assert.equal(await enlaces.first().getAttribute("href"),"./editor-copia.html#"+idA);
+    const antesSelector=await estadoOrden(a);
+    const destino=a.waitForEvent("popup");
+    if(movil) await enlaces.first().tap();
+    else {
+      await buscar.press("ArrowDown");
+      assert.equal(await enlaces.first().evaluate(e=>e===document.activeElement),true);
+      await enlaces.first().press("Enter");
+    }
+    const elegida=await destino;await elegir(elegida,rel);
+    assert.equal(await campo(elegida).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    assert.equal(new URL(elegida.url()).hash,"#"+idA);
+    assert.equal(await elegida.evaluate(()=>window.opener===null),true);
+    await a.bringToFront();await dialogoSelector.waitFor({state:"hidden"});await primera(idA);
+    assert.ok((await estadoOrden(a))[idA]>antesSelector[idA]);
+    assert.equal(await a.evaluate(()=>document.body.dataset.vista),"crear");
+    await elegida.close();
+
+    // La paleta abre el mismo selector, y al cerrar restaura el foco al
+    // editor anterior sin escribir el contenido. La barra de móvil queda
+    // intacta y conserva todas sus vistas.
+    await a.locator('button[data-vista="pestana"]:visible').first().click();
+    await a.evaluate(r=>window.abrir("/proyecto/"+r),rel);
+    const anteriorCodigo=a.locator("#codigo");
+    await anteriorCodigo.waitFor();
+    await anteriorCodigo.fill("borrador en el editor original");
+    await anteriorCodigo.press("Control+Shift+P");
+    const paleta=a.locator("#paleta");
+    await paleta.getByRole("combobox").fill("abrir proyecto");
+    await paleta.getByRole("combobox").press("Enter");
+    await dialogoSelector.waitFor();
+    await buscar.press("Escape");await dialogoSelector.waitFor({state:"hidden"});
+    assert.equal(await anteriorCodigo.inputValue(),"borrador en el editor original");
+    assert.equal(await a.evaluate(()=>document.body.dataset.vista),"pestana");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: selector rápido offline con teclado y toque, búsqueda, foco y proyecto original intacto");
     await otra.reload();
     await elegir(otra,rel);
     assert.equal(await campo(otra).inputValue(),"otra copia\n");
