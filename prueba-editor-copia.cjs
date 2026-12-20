@@ -741,7 +741,12 @@ const { chromium } = require("playwright");
     // editor anterior sin escribir el contenido. La barra de móvil queda
     // intacta y conserva todas sus vistas.
     await a.locator('button[data-vista="pestana"]:visible').first().click();
-    await a.evaluate(r=>window.abrir("/proyecto/"+r),rel);
+    // El editor legacy autoguarda normalmente. El borrador del selector
+    // usa otro archivo para no depender del tiempo que tarde Chromium y no
+    // alterar el centinela original de las demás pruebas.
+    const rutaBorrador="/proyecto/res/raw/borrador-selector.txt";
+    await guardar(a,rutaBorrador.slice(1),"texto de prueba");
+    assert.ok(await a.evaluate(r=>window.abrir(r),rutaBorrador));
     const anteriorCodigo=a.locator("#codigo");
     await anteriorCodigo.waitFor();
     await anteriorCodigo.fill("borrador en el editor original");
@@ -752,6 +757,7 @@ const { chromium } = require("playwright");
     await dialogoSelector.waitFor();
     await buscar.press("Escape");await dialogoSelector.waitFor({state:"hidden"});
     assert.equal(await anteriorCodigo.inputValue(),"borrador en el editor original");
+    assert.equal(await a.evaluate(()=>estadoPestana.ruta),rutaBorrador);
     assert.equal(await a.evaluate(()=>document.body.dataset.vista),"pestana");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
     console.log("PASS: selector rápido offline con teclado y toque, búsqueda, foco y proyecto original intacto");
