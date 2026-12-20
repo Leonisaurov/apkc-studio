@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {crearSesionVistaEditor,restaurarCampoEditor} from "./sesion-vista-editor.mjs";
+
+const ruta=i=>"/proyectos/fixture/f"+i+".java";
+const ids=Array.from({length:40},(_,i)=>ruta(i));
+const almacenamiento=()=>{const m=new Map();return {m,getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)};};
+const punto={inicio:3,fin:12,direccion:"backward",arriba:40,izquierda:17,contenido:"no se guarda"};
+const clave="apkc-studio:vista-editor:v1:A";
+test("acota las posiciones por archivo y guarda solo coordenadas",()=>{
+  const a=almacenamiento(), m=crearSesionVistaEditor("A",ids,a);
+  for(const r of ids)m.recordar(r,punto);
+  m.persistir();
+  assert.equal(JSON.parse(a.m.get(clave)).archivos.length,24);
+  assert.ok(!a.m.get(clave).includes("no se guarda"));
+  const n=crearSesionVistaEditor("A",ids,a);
+  assert.equal(n.ultima,ids.at(-1));
+  assert.deepEqual(n.posicion(ids.at(-1)),{inicio:3,fin:12,direccion:"backward",arriba:40,izquierda:17});
+  assert.equal(n.posicion(ids[0]).fin,0);
+  assert.equal(crearSesionVistaEditor("B",ids,a).ultima,null);
+  assert.equal(crearSesionVistaEditor("A",ids,almacenamiento()).ultima,null);
+});
+test("omite formatos inválidos y rutas ausentes, sin depender del acceso a storage",()=>{
+  const a=almacenamiento();
+  for(const raw of ["{", "x".repeat(32769), JSON.stringify({version:1,ultima:ruta(0),archivos:[[ruta(0),{...punto,inicio:-1}]]})]){
+    a.m.set(clave,raw);
+    assert.equal(crearSesionVistaEditor("A",ids,a).ultima,null);
+  }
+  const m=crearSesionVistaEditor("A",ids,a);
+  m.recordar(ruta(0),punto);m.persistir();
+  assert.equal(crearSesionVistaEditor("A",[ruta(1)],a).ultima,null);
+  const bloqueado={getItem(){throw Error("storage");},setItem(){throw Error("quota");}};
+  const n=crearSesionVistaEditor("A",ids,bloqueado);
+  n.recordar(ruta(1),punto);n.persistir();assert.equal(n.ultima,ruta(1));
+});
+test("una revisión más corta recorta la selección antes de restaurar desplazamiento",()=>{
+  const campo={value:"abcde",setSelectionRange(...a){this.args=a;}};
+  restaurarCampoEditor(campo,punto);
+  assert.deepEqual(campo.args,[3,5,"backward"]);
+  assert.equal(campo.scrollTop,40);
+  assert.equal(campo.scrollLeft,17);
+});

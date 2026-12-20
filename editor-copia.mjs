@@ -1,6 +1,7 @@
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { crearDocumentosEditor } from "./documentos-editor.mjs";
+import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } from "./sesion-vista-editor.mjs";
 
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
@@ -10,7 +11,7 @@ const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
-let documentos, ruta, formato, trabajando=false;
+let documentos, ruta, formato, trabajando=false, sesion, timerVista;
 let mensaje="";
 let mensajeZip="Incluye las fuentes y recursos guardados, sin APK, SDK ni claves.";
 const actual=()=>ruta && documentos?.estado(ruta);
@@ -41,6 +42,22 @@ function estadoUI() {
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
 
+function recordarVista() {
+  if(ruta && !texto.hidden)sesion?.recordar(ruta,posicionCampoEditor(texto));
+}
+
+function persistirVista() {
+  clearTimeout(timerVista);
+  recordarVista();
+  sesion?.persistir();
+}
+
+function programarVista() {
+  if(!ruta || trabajando || texto.hidden)return;
+  clearTimeout(timerVista);
+  timerVista=setTimeout(persistirVista,150);
+}
+
 function actualizarContenido() {
   const doc=actual();
   if (!doc) return;
@@ -51,6 +68,7 @@ function actualizarContenido() {
 
 async function abrir(rutaNueva) {
   if (trabajando || sucio() || conflicto()) return;
+  persistirVista();
   trabajando=true;
   ruta=null; formato=null;
   texto.hidden=true; texto.value="";
@@ -61,6 +79,8 @@ async function abrir(rutaNueva) {
     if (!doc) throw new Error("El archivo ya no existe.");
     ruta=rutaNueva;
     actualizarContenido();
+    restaurarCampoEditor(texto,sesion.posicion(ruta));
+    persistirVista();
     mensaje=formato.editable ? "" : "Este archivo mezcla finales de línea y se muestra en solo lectura.";
     return true;
   } catch(e) { mensaje=e?.message || "No se pudo abrir el archivo."; }
@@ -78,7 +98,9 @@ try {
     programar:()=>Symbol("guardado-manual"), cancelar:()=>{},
     alCambiar(foto,e) {
       if (e.motivo==="remoto" && !sucio() && !conflicto()) {
+        const posicion=posicionCampoEditor(texto);
         actualizarContenido();
+        if(ruta && !texto.hidden)restaurarCampoEditor(texto,posicion);
         apkAnterior=!!apk;
         mensaje="Archivo actualizado desde otra pestaña.";
       }
@@ -92,12 +114,25 @@ try {
     const o=document.createElement("option"); o.value=nombre; o.textContent=nombre; opciones.append(o);
   }
   selector.replaceChildren(opciones);
-  if(lista.includes("AndroidManifest.xml")) selector.value="AndroidManifest.xml";
+  const rutasValidas=new Map(lista.map(rel=>[archivos.ruta(rel),rel]));
+  sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()]);
+  const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
+  const elegibles=new Set([rutasValidas.get(sesion.ultima)??predeterminado,predeterminado,...lista]);
   el("vista").hidden=false;
-  // Un archivo inicial ausente o ilegible no convierte el proyecto en reciente.
-  if(await abrir(archivos.ruta(selector.value))) void registrarAperturaProyectoEditable(id).catch(()=>{});
+  // Si el archivo recordado desapareció o dejó de poder leerse, no bloquea
+  // la entrada. La lista ya está confinada a la raíz del proyecto.
+  for(const rel of elegibles) {
+    selector.value=rel;
+    if(await abrir(archivos.ruta(rel))) {
+      void registrarAperturaProyectoEditable(id).catch(()=>{});
+      break;
+    }
+  }
 
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
+  for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
+  addEventListener("pagehide",persistirVista);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVista();});
   texto.addEventListener("input",()=>{
     if(!ruta || trabajando || !formato?.editable || conflicto()) return;
     mensaje="";

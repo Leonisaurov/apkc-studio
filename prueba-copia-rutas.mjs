@@ -8,7 +8,7 @@ test("El servidor local y ambos service workers incluyen los módulos del editor
   const rutas=servidor.match(/const FICHEROS_SERVIBLES = new Set\(\[([\s\S]*?)\]\);/)[1];
   const shell=servidor.match(/const SHELL = \[([\s\S]*?)\];/)[1];
   const publicado=leer("sw.js");
-  const montajes=["editor-copia.html","editor-copia.mjs","build-copia-opfs.mjs",
+  const montajes=["editor-copia.html","editor-copia.mjs","sesion-vista-editor.mjs","build-copia-opfs.mjs",
     "exportar-copia-opfs.mjs","zip-fuentes.mjs","emulador-copia.mjs","hospedador-copia.mjs","apk-copia-registro.mjs",
     "android-session.mjs","android-superficie.mjs","android-transporte-studio.mjs"];
   for(const nombre of montajes) {

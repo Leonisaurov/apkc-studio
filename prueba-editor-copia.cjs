@@ -826,6 +826,71 @@ const { chromium } = require("playwright");
     await rechazada.reload();await elegir(rechazada,rel);
     assert.equal(await campo(rechazada).inputValue(),"borrador en papelera\n");
     console.log("PASS: papelera reversible offline, cancelación, selector entre pestañas, borrador guardado, restauración exacta y legacy intacto");
+    // Una sesión de vista no usa el almacén de fuentes ni se comparte entre
+    // pestañas del mismo origen. La posición horizontal también se restaura.
+    const largoVista="res/raw/posicion-editor.txt";
+    const contenidoVista=Array.from({length:180},(_,i)=>String(i).padStart(4,"0")+" "+"x".repeat(155)).join("\n");
+    for(const id of [idA,idB])await guardar(a,ruta(id)+"/"+largoVista,contenidoVista);
+    // nowrap solo en la prueba, para que exista desplazamiento horizontal.
+    async function sinAjuste(p){await campo(p).evaluate(t=>t.wrap="off");}
+    // Tras recargar, la vista debe tener desbordamiento horizontal desde el
+    // primer frame. init script ajusta wrap antes de que se ejecute el módulo.
+    await contexto.addInitScript(()=>{
+      new MutationObserver((_,o)=>{
+        const t=document.querySelector("#texto");
+        if(t){t.wrap="off";o.disconnect();}
+      }).observe(document,{childList:true,subtree:true});
+    });
+    const abrirEditor=async id=>{
+      const p=await contexto.newPage();await p.goto(url+"editor-copia.html#"+id);
+      await p.locator("#texto").waitFor({state:"visible"});
+      return p;
+    };
+    const pA=await abrirEditor(idA), pB=await abrirEditor(idB), pA2=await abrirEditor(idA);
+    const estadoVista=p=>campo(p).evaluate(t=>[t.selectionStart,t.selectionEnd,t.selectionDirection,t.scrollTop,t.scrollLeft]);
+    async function colocar(p,inicio,fin,arriba,izquierda) {
+      await campo(p).evaluate((t,[i,f,a,l])=>{
+        t.setSelectionRange(i,f,"backward");t.scrollTop=a;t.scrollLeft=l;
+      },[inicio,fin,arriba,izquierda]);
+      await p.waitForFunction(()=>Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.key(i))
+        .filter(k=>k.startsWith("apkc-studio:vista-editor:v1:"))
+        .map(k=>sessionStorage.getItem(k)).some(raw=>JSON.parse(raw)?.archivos?.some(([,v])=>v.inicio>0)));
+      return estadoVista(p);
+    }
+    await elegir(pA,largoVista);await sinAjuste(pA);
+    const dondeA=await colocar(pA,75,85,635,128);
+    assert.ok(dondeA[3]>0 && dondeA[4]>0);
+    await elegir(pA,rel);await elegir(pA,largoVista);
+    assert.deepEqual(await estadoVista(pA),dondeA);
+    await elegir(pA2,largoVista);
+    assert.deepEqual((await estadoVista(pA2)).slice(0,2),[0,0]);
+    const dondeA2=await colocar(pA2,3,9,30,50);
+    await elegir(pB,largoVista);
+    const dondeB=await colocar(pB,21,37,242,71);
+    for(const [p,donde] of [[pA,dondeA],[pB,dondeB],[pA2,dondeA2]]) {
+      await p.reload();await campo(p).waitFor({state:"visible"});
+      assert.equal(await selector(p).inputValue(),largoVista);
+      assert.deepEqual(await estadoVista(p),donde);
+      assert.equal(await campo(p).evaluate(t=>t===document.activeElement),false);
+      assert.equal(await campo(p).inputValue(),contenidoVista);
+    }
+    const ponerSesion=(p,id,valor)=>p.evaluate(({id,valor})=>sessionStorage.setItem("apkc-studio:vista-editor:v1:"+id,valor),{id,valor});
+    // Navigate (sin pagehide del editor) antes de inyectar estado inválido:
+    // la página saliente guarda sus coordenadas normalmente en pagehide.
+    const corrompido=await contexto.newPage();
+    await corrompido.goto(url);await ponerSesion(corrompido,idA,"{inválido");
+    await corrompido.goto(url+"editor-copia.html#"+idA);
+    await campo(corrompido).waitFor({state:"visible"});
+    assert.equal(await selector(corrompido).inputValue(),"AndroidManifest.xml");
+    const faltante=await contexto.newPage();
+    await faltante.goto(url);
+    const rutaAusenteVista="/"+ruta(idA)+"/res/raw/no-existe.txt";
+    await ponerSesion(faltante,idA,JSON.stringify({version:1,ultima:rutaAusenteVista,archivos:[[rutaAusenteVista,
+      {inicio:20,fin:20,direccion:"none",arriba:30,izquierda:0}]]}));
+    await faltante.goto(url+"editor-copia.html#"+idA);await campo(faltante).waitFor({state:"visible"});
+    assert.equal(await selector(faltante).inputValue(),"AndroidManifest.xml");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: sesión de vista offline por pestaña y proyecto, archivo, selección, desplazamiento y fallback sin texto");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
