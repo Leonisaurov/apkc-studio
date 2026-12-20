@@ -19,12 +19,19 @@
     <label for="archivos">Archivo</label>
     <select id="archivos" aria-describedby="pendientes-copia"></select>
     <p id="pendientes-copia" role="status" hidden></p>
-    <p class="acciones-copia">
+    <div id="barra-archivos" class="barra-archivos" hidden>
+      <div id="pestanas-archivos" role="tablist" aria-label="Archivos abiertos"></div>
+      <button id="cerrar-archivo" type="button">Cerrar archivo</button>
+    </div>
+    <p id="aviso-archivo" role="status" class="aviso-archivo" hidden></p>
+    <div id="panel-archivo" role="tabpanel" hidden>
+      <p class="acciones-copia">
       <button id="guardar" type="button">Guardar</button>
       <button id="descartar" type="button" hidden>Descartar mi borrador</button>
-    </p>
-    <label for="texto" class="solo-lectores">Contenido del archivo</label>
-    <textarea id="texto" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
+      </p>
+      <label for="texto" class="solo-lectores">Contenido del archivo</label>
+      <textarea id="texto" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
+    </div>
   </section>
   <section id="exportacion" aria-label="Copia del código fuente" hidden>
     <p class="acciones-copia"><button id="exportar-copia" type="button" disabled>Exportar proyecto guardado (.zip)</button></p>

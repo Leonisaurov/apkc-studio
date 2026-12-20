@@ -7,6 +7,10 @@ const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
+const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
+const cerrarActivo=el("cerrar-archivo"), avisoArchivo=el("aviso-archivo");
+const controlesPestana=new Map();
+let siguientePestana=0;
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
@@ -50,6 +54,92 @@ function pintarPendientes(pendientes) {
   resumen.hidden=!aviso;
 }
 
+function aviso(texto) {
+  avisoArchivo.textContent=texto;
+  avisoArchivo.hidden=!texto;
+}
+
+function pintarPestanas(pendientes) {
+  const rutas=documentos?.pestanas()??[], abiertas=new Set(rutas);
+  const marcas=new Map(pendientes.map(p=>[p.ruta,p.conflicto ? " · Conflicto" : " · Sin guardar"]));
+  const activa=abiertas.has(ruta) ? ruta : null;
+  for(const [r,b] of controlesPestana)if(!abiertas.has(r)){
+    b.remove();
+    controlesPestana.delete(r);
+  }
+  const foco=[...controlesPestana].find(([,b])=>b===document.activeElement)?.[0];
+  const marcada=foco??activa??rutas[0];
+  for(const r of rutas) {
+    const rel=opcionesArchivo.get(r).rel;
+    let b=controlesPestana.get(r);
+    if(!b) {
+      b=document.createElement("button");
+      b.type="button";
+      b.id="pestana-archivo-"+(++siguientePestana);
+      b.setAttribute("role","tab");
+      b.setAttribute("aria-controls",panelArchivo.id);
+      b.addEventListener("click",()=>{if(r!==ruta)void abrir(r);});
+      controlesPestana.set(r,b);
+      pestanasArchivos.append(b);
+    }
+    const marca=marcas.get(r)??"", titulo=rel.split("/").at(-1)+marca, etiqueta=rel+marca;
+    if(b.textContent!==titulo)b.textContent=titulo;
+    if(b.getAttribute("aria-label")!==etiqueta){b.title=etiqueta;b.setAttribute("aria-label",etiqueta);}
+    b.setAttribute("aria-selected",String(r===activa));
+    b.setAttribute("aria-disabled",String(trabajando));
+    b.tabIndex=r===marcada ? 0 : -1;
+  }
+  barraArchivos.hidden=!rutas.length;
+  panelArchivo.hidden=!activa;
+  if(activa)panelArchivo.setAttribute("aria-labelledby",controlesPestana.get(activa).id);
+  else panelArchivo.removeAttribute("aria-labelledby");
+  cerrarActivo.disabled=trabajando || !activa;
+  if(activa) cerrarActivo.setAttribute("aria-label","Cerrar archivo: "+opcionesArchivo.get(activa).rel);
+  else cerrarActivo.removeAttribute("aria-label");
+}
+
+async function cerrarPestana(r) {
+  if(!r || trabajando)return;
+  aviso("");
+  const pendiente=documentosPendientes().find(p=>p.ruta===r);
+  if(pendiente) {
+    aviso(pendiente.conflicto ? "Resuelve el conflicto o descarta el borrador antes de cerrar este archivo." :
+      "Guarda o descarta el borrador antes de cerrar este archivo.");
+    return;
+  }
+  if(ruta===r)persistirVista();
+  const resultado=documentos.cerrar(r);
+  if(!resultado?.ok) {aviso("No se pudo cerrar este archivo. No se descartaron cambios.");return;}
+  if(ruta===r || !ruta) {
+    ruta=null;formato=null;texto.value="";texto.hidden=true;
+    if(resultado.activa) await abrir(resultado.activa);
+    else {
+      selector.selectedIndex=-1;
+      mensaje="Elige un archivo para abrirlo.";
+    }
+  }
+  estadoUI();
+  const destino=controlesPestana.get(ruta)??selector;
+  destino.focus({preventScroll:true});
+}
+
+pestanasArchivos.addEventListener("keydown",e=>{
+  if(trabajando || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey)return;
+  const rutas=documentos?.pestanas()??[];
+  const i=rutas.findIndex(r=>controlesPestana.get(r)===e.target);
+  if(i<0)return;
+  if(e.key==="Delete") {e.preventDefault();void cerrarPestana(rutas[i]);return;}
+  const nuevo=e.key==="ArrowLeft" ? (i+rutas.length-1)%rutas.length :
+    e.key==="ArrowRight" ? (i+1)%rutas.length : e.key==="Home" ? 0 :
+    e.key==="End" ? rutas.length-1 : -1;
+  if(nuevo<0)return;
+  e.preventDefault();
+  controlesPestana.get(rutas[nuevo]).focus();
+});
+pestanasArchivos.addEventListener("focusin",()=>pintarPestanas(documentosPendientes()));
+pestanasArchivos.addEventListener("focusout",()=>queueMicrotask(()=>pintarPestanas(documentosPendientes())));
+cerrarActivo.addEventListener("click",()=>{void cerrarPestana(ruta);});
+
 function cargarModuloBuild() {
   return moduloBuild ??= import("./build-copia-opfs.mjs").catch(e=>{moduloBuild=null;throw e;});
 }
@@ -58,6 +148,7 @@ function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
   selector.disabled=trabajando;
   pintarPendientes(pendientes);
+  pintarPestanas(pendientes);
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
@@ -103,6 +194,7 @@ function actualizarContenido() {
 async function abrir(rutaNueva) {
   if (trabajando) return;
   persistirVista();
+  aviso("");
   trabajando=true;
   ruta=null; formato=null;
   texto.hidden=true; texto.value="";
@@ -112,6 +204,8 @@ async function abrir(rutaNueva) {
     const doc=await documentos.abrirRuta(rutaNueva);
     if (!doc) throw new Error("El archivo ya no existe.");
     ruta=rutaNueva;
+    selector.value=opcionesArchivo.get(ruta).rel;
+    panelArchivo.hidden=false;
     actualizarContenido();
     restaurarCampoEditor(texto,sesion.posicion(ruta));
     persistirVista();
