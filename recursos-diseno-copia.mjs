@@ -8,6 +8,21 @@ const prefijoDeLayout=rel=>rel.startsWith("src/main/") ? "src/main/" : "";
 const categorias=new Map([["string","strings"],["color","colores"],["dimen","dimenes"]]);
 const nombreValido=/^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// Solo candidatos base del mismo árbol que usa el pintor. Las variantes,
+// recursos de framework y .9.png no se ofrecen como PNG normales.
+export function referenciasPngBase(relLayout, inventario) {
+  const directorio=prefijoDeLayout(relLayout)+"res/drawable/";
+  const presentes=new Map();
+  for (const {rel} of inventario) {
+    if (!rel.startsWith(directorio)) continue;
+    const archivo=rel.slice(directorio.length);
+    const nombre=/^([a-z][a-z0-9_]{0,47})\.[^/]+$/.exec(archivo)?.[1];
+    if (!nombre) continue;
+    presentes.set(nombre,!presentes.has(nombre) && archivo===nombre+".png");
+  }
+  return [...presentes].filter(([,png])=>png).map(([nombre])=>"@drawable/"+nombre).sort();
+}
+
 export function mapasValoresBase(archivos) {
   const mapas={strings:Object.create(null),colores:Object.create(null),dimenes:Object.create(null)};
   const vistos={strings:new Set(),colores:new Set(),dimenes:new Set()};

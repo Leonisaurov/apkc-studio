@@ -1,5 +1,5 @@
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
-import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
+import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
@@ -376,10 +376,12 @@ function propiedadActual() {
 function cargarRecursosPropiedad(p) {
   const tipo=tiposReferencia.get(p?.tipo);
   const mapa=tipo && ultimaVistaDiseno?.recursos?.resultado?.[tipo[1]];
-  const nombres=Object.keys(mapa??{}).sort();
-  grupoRecurso.hidden=!nombres.length;
+  const refs=p?.nombre==="android:src" && seleccionAncho
+    ? referenciasPngBase(seleccionAncho.rel,opcionesArchivo.values())
+    : Object.keys(mapa??{}).sort().map(n=>"@"+tipo[0]+"/"+n);
+  grupoRecurso.hidden=!refs.length;
   recursoPropiedad.replaceChildren(new Option("Elegir referencia…",""),
-    ...nombres.map(n=>{const ref="@"+tipo[0]+"/"+n;return new Option(ref,ref);}));
+    ...refs.map(ref=>new Option(ref,ref)));
 }
 function cargarCampoPropiedad() {
   const p=propiedadActual(), ui=PROPIEDADES_EDITABLES.get(p?.nombre);
@@ -487,7 +489,9 @@ propiedadLayout.addEventListener("change",()=>{cargarCampoPropiedad();sincroniza
 recursoPropiedad.addEventListener("change",()=>{
   const seleccion=recursoPropiedad.value;
   if (seleccion && seleccionEditable(seleccionAncho) && !recursoPropiedad.disabled &&
-      ultimaVistaDiseno?.recursos===lectorValores?.obtener(seleccionAncho.rel)) {
+      (propiedadActual()?.nombre==="android:src"
+        ? referenciasPngBase(seleccionAncho.rel,opcionesArchivo.values()).includes(seleccion)
+        : ultimaVistaDiseno?.recursos===lectorValores?.obtener(seleccionAncho.rel))) {
     campoAncho.value=seleccion;
     estadoAncho.textContent="Referencia preparada. Pulsa Aplicar para cambiar el borrador.";
   }
@@ -517,6 +521,7 @@ archivoPng.addEventListener("change",async()=>{
     apkAnterior=!!apk;
     estadoUI();
     if (vigente()) {
+      cargarRecursosPropiedad(propiedadActual());
       campoAncho.value="@drawable/"+nombre;
       estadoPng.textContent="PNG guardado. Pulsa Aplicar imagen para cambiar el borrador.";
     }
