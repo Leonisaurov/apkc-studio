@@ -2271,9 +2271,13 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,ruta(idB)+"/"+relImagen),layoutImagen);
     assert.deepEqual(await acceso(a,ruta(idB)+"/"+recursoImagen),azulImagen);
     const [zipImagen]=await Promise.all([imagenA.waitForEvent("download"),pulsarExportar(imagenA)]);
-    const entradasImagen=await revisar(imagenA,zipImagen);
-    assert.deepEqual(entradasImagen[recursoImagen],verdeImagen);
-    assert.deepEqual(entradasImagen[relImagen],[...Buffer.from(layoutAplicado)]);
+    // El proyecto de prueba contiene también un archivo de más de 8 MiB.
+    // Leer en Node evita serializar todos sus bytes como arrays por CDP.
+    const {normalizarEntradas,leerZip}=await import("./proyecto.js");
+    const entradasImagen=normalizarEntradas(await leerZip(await readFile(await zipImagen.path())));
+    const bytesImagen=rel=>[...entradasImagen.find(e=>e.ruta===rel).datos];
+    assert.deepEqual(bytesImagen(recursoImagen),verdeImagen);
+    assert.deepEqual(bytesImagen(relImagen),[...Buffer.from(layoutAplicado)]);
     await elegir(imagenA,recursoImagen);
     await imagenA.getByRole("dialog",{name:"Vista previa de PNG"}).waitFor({state:"visible"});
     console.log("PASS: Diseño importa PNG sin sobrescribir; XML explícito, píxeles por UUID y bytes exactos en el ZIP");
