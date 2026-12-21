@@ -373,7 +373,9 @@ function cargarCampoPropiedad() {
     botonAncho.textContent=ui.aplicar;
     ayudaPropiedad.textContent=p.tipo==="texto"
       ? "Texto literal o @string/nombre. Vacío quita el atributo del XML."
-      : p.ayuda+". Se aplica al borrador.";
+      : p.tipo==="gravedad"
+        ? "Ejemplos: center, top|left o bottom|right. Se aplica al borrador. La vista no admite fill ni clip."
+        : p.ayuda+". Se aplica al borrador.";
   }
   estadoAncho.textContent="";
 }
@@ -471,7 +473,12 @@ formAncho.addEventListener("submit",e=>{
   if (!propiedadActual() || !seleccionEditable(seleccionAncho)) return;
   const s=seleccionAncho;
   const propiedad=propiedadActual().nombre, ui=PROPIEDADES_EDITABLES.get(propiedad);
-  const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,campoAncho.value);
+  const valor=campoAncho.value;
+  if (propiedadActual().tipo==="gravedad" && valor.split("|").some(p=>/^(?:fill|clip)(?:_|$)/.test(p.trim()))) {
+    estadoAncho.textContent="La vista previa no admite fill ni clip. No se cambió el XML.";
+    return;
+  }
+  const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,valor);
   if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
   if (!resultado.cambio) {estadoAncho.textContent=ui.nombre+": sin cambios.";return;}
   aplicarCambioDiseno(resultado.xml);
