@@ -426,3 +426,6 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
 
 - Arrastre pasó Chromium escritorio (arrastre real) y táctil offline (botones de fallback), 33 checks por perfil. Test 50767913637 success; Studio 50767913623 pendiente de marca y CAS.
 - Candidato de estilo A4 6ed6de088db0170b905f2c8879604763e63ab038, árbol a6d1ff2a117b1b9b1fb8379305e9977b9bafa561, work/dots/A4-estilo-orientacion, base e09abcfc0f8de0873cb5addd449f5627c87a10a3: Fondo/Color de texto/Pista/Orientación por mutador canónico. Exigir checks exactos y PASS "propiedades de estilo cambian fondo", sin promover antes de arrastre. Sin main/Pages.
+
+- Arrastre e09abcfc0f8de0873cb5addd449f5627c87a10a3 integrado CAS sin fuerza, identidad verificada; test 50767913637, Studio 50767913623/job 156663113892, marca PASS exacta. 33 comprobaciones desktop y táctil offline.
+- Estilo 6ed6de088db0170b905f2c8879604763e63ab038: 34 comprobaciones por perfil en Chromium offline. Se verificó el cambio visual rojo→verde en canvas, namespace alternativo a:, ámbito de orientación/pista, rechazo de color inválido, undo/redo y bytes BOM/CRLF. Espera test 50768328981 y Studio 50768328897; no promover hasta ambos verdes y PASS explícito. Sin main/Pages.
