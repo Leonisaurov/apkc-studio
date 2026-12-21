@@ -354,7 +354,14 @@ const PROPIEDADES_EDITABLES=new Map([
   ["android:textColor",{nombre:"Color del texto",aplicar:"Aplicar color del texto"}],
   ["android:hint",{nombre:"Pista",aplicar:"Aplicar pista",femenina:true}],
   ["android:orientation",{nombre:"Orientación",aplicar:"Aplicar orientación",femenina:true}],
+  ["android:padding",{nombre:"Relleno",aplicar:"Aplicar relleno",valida:n=>contenedorGeometria(n.nombre)}],
+  ["android:layout_margin",{nombre:"Margen",aplicar:"Aplicar margen",valida:n=>contenedorGeometria(n.tipoPadre)}],
+  ["android:gravity",{nombre:"Alineación del contenido",aplicar:"Aplicar alineación del contenido",
+    femenina:true,valida:n=>n.nombre==="LinearLayout"}],
+  ["android:layout_gravity",{nombre:"Alineación en el contenedor",aplicar:"Aplicar alineación en el contenedor",
+    femenina:true,valida:n=>contenedorGeometria(n.tipoPadre)}],
 ]);
+const contenedorGeometria=nombre=>nombre==="LinearLayout" || nombre==="FrameLayout";
 function propiedadActual() {
   return seleccionAncho?.permitidas.find(p=>p.nombre===propiedadLayout.value);
 }
@@ -410,7 +417,7 @@ function mostrarAncho(nodo) {
     : null;
   const anterior=seleccionAncho;
   const permitidas=props?.ok ? [...PROPIEDADES_EDITABLES.keys()].flatMap(nombre=>{
-    const p=props.propiedades.find(p=>p.nombre===nombre);
+    const p=props.propiedades.find(p=>p.nombre===nombre && (PROPIEDADES_EDITABLES.get(nombre).valida?.(nodo)??true));
     return p ? [p] : [];
   }) : [];
   const mismoNodo=!!(anterior && nodo && foto && anterior.rel===foto.rel && anterior.ruta.join(".")===nodo.ruta.join("."));

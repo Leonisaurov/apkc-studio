@@ -1902,6 +1902,64 @@ const { chromium } = require("playwright");
     assert.deepEqual(await acceso(a,ruta(idA)+"/"+relEstilo),[...Buffer.from('\ufeff'+nuevoEstilo.replace(/\n/g,"\r\n"))]);
     assert.equal(await texto(a,ruta(idB)+"/"+relEstilo),xmlEstilo);
     console.log("PASS: propiedades de estilo cambian fondo, color, pista y orientacion con prefijo Android alterno");
+    const relGeo="res/layout/geometria.xml";
+    const xmlGeo='\ufeff'+[
+      '<LinearLayout xmlns:a="http://schemas.android.com/apk/res/android"',
+      '  a:layout_width="match_parent" a:layout_height="match_parent" a:background="#000000">',
+      '  <TextView a:layout_width="40dp" a:layout_height="40dp" a:background="#ff0000"/>',
+      '</LinearLayout>',"",
+    ].join("\r\n");
+    await guardar(a,ruta(idA)+"/"+relGeo,xmlGeo);
+    await guardar(a,ruta(idB)+"/"+relGeo,xmlGeo);
+    const geo=await abrirEditor(idA);
+    await elegir(geo,relGeo);
+    await tapTab(usarDividida ? dividir(geo) : botonDiseno(geo));
+    await lienzo(geo).waitFor({state:"visible"});
+    await abrirInspector(geo);
+    const muestraGeo=(x,y)=>lienzo(geo).evaluate((c,p)=>[...c.getContext("2d").getImageData(p.x,p.y,1,1).data],{x,y});
+    assert.deepEqual(await muestraGeo(5,5),[255,0,0,255]);
+    const opcionesGeo=()=>ficha(geo).locator("option").evaluateAll(xs=>xs.map(x=>x.value));
+    const valorGeo=geo.locator("#ancho-layout-copia");
+    async function cambiarGeo(nombre,valor) {
+      await ficha(geo).selectOption(nombre);
+      await valorGeo.fill(valor);
+      await tapTab(aplicar(geo));
+    }
+    let geos=await opcionesGeo();
+    assert(geos.includes("android:padding")&&geos.includes("android:gravity"));
+    assert(!geos.includes("android:layout_margin")&&!geos.includes("android:layout_gravity"));
+    await cambiarGeo("android:padding","12dp");
+    assert.deepEqual(await muestraGeo(5,5),[0,0,0,255]);
+    assert.deepEqual(await muestraGeo(15,15),[255,0,0,255]);
+    await tapTab(listaWidgets(geo).getByRole("button",{name:"Componente 1 · TextView",exact:true}));
+    geos=await opcionesGeo();
+    assert(!geos.includes("android:gravity")&&!geos.includes("android:padding"));
+    await cambiarGeo("android:layout_margin","falso");
+    await geo.locator("#estado-ancho-copia").getByText(/no es un valor válido/).waitFor();
+    assert.deepEqual(await muestraGeo(15,15),[255,0,0,255]);
+    await cambiarGeo("android:layout_margin","8dp");
+    assert.deepEqual(await muestraGeo(15,15),[0,0,0,255]);
+    assert.deepEqual(await muestraGeo(25,25),[255,0,0,255]);
+    await cambiarGeo("android:layout_gravity","center_horizontal");
+    assert.deepEqual(await muestraGeo(25,25),[0,0,0,255]);
+    assert.deepEqual(await muestraGeo(175,25),[255,0,0,255]);
+    await tapTab(listaWidgets(geo).getByRole("button",{name:"Raíz · LinearLayout",exact:true}));
+    await cambiarGeo("android:gravity","bottom");
+    assert.deepEqual(await muestraGeo(175,25),[0,0,0,255]);
+    assert.deepEqual(await muestraGeo(175,595),[255,0,0,255]);
+    const nuevoGeo=await campo(geo).inputValue();
+    assert.equal(nuevoGeo,xmlGeo.slice(1).replace(/\r\n/g,"\n")
+      .replace('a:background="#000000"','a:background="#000000" a:padding="12dp" a:gravity="bottom"')
+      .replace('a:background="#ff0000"','a:background="#ff0000" a:layout_margin="8dp" a:layout_gravity="center_horizontal"'));
+    assert.equal(await texto(a,ruta(idA)+"/"+relGeo),xmlGeo);
+    if (usarDividida) await tapTab(soloCodigo(geo)); else await tapTab(volverCodigo(geo));
+    await tapTab(geo.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(geo).inputValue(),nuevoGeo.replace(' a:gravity="bottom"',""));
+    await tapTab(geo.getByRole("button",{name:"Rehacer",exact:true}));
+    await guardarVista(geo);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relGeo),[...Buffer.from('\ufeff'+nuevoGeo.replace(/\n/g,"\r\n"))]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relGeo),xmlGeo);
+    console.log("PASS: geometria de diseno aplica relleno margen y alineacion con pixeles y XML exactos");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
