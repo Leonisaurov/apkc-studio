@@ -28,7 +28,7 @@ function jerarquiaDe(raiz) {
     elementos.push({
       clave:ruta.join("."), ruta,
       numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
-      nivel:ruta.length, nombre:nodo.nombre, id, idPadre, tipoPadre, atributos, tieneHijos:hijos.length>0,
+      nivel:ruta.length, nombre:nodo.nombre, id, idPadre, tipoPadre, atributos, tieneHijos:hijos.length>0, autocierre:nodo.fin===nodo.hasta,
       puedeSubir:padreLineal && ruta.at(-1)>0,
       puedeBajar:padreLineal && ruta.at(-1)<cantidadHermanos-1,
       aceptaComponentes: !espacio && android==="http://schemas.android.com/apk/res/android" &&

@@ -2000,6 +2000,62 @@ const { chromium } = require("playwright");
     assert.deepEqual(await acceso(a,ruta(idA)+"/"+relPeso),[...Buffer.from(nuevoPeso)]);
     assert.equal(await texto(a,ruta(idB)+"/"+relPeso),xmlPeso);
     console.log("PASS: peso de LinearLayout redistribuye espacio visible, valida y conserva bytes");
+    const relRaiz="res/layout/raiz.xml", relAliasRaiz="res/layout/raiz_alias.xml",
+      relAutoRaiz="res/layout/raiz_auto.xml";
+    const xmlRaiz='\ufeff'+[
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="horizontal"',
+      '    android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/raiz">',
+      '    <!-- conservar este comentario y el hijo -->',
+      '    <FrameLayout android:layout_width="40dp" android:layout_height="40dp" />',
+      '</LinearLayout>',"",
+    ].join("\r\n");
+    const xmlAlias=xmlRaiz.replaceAll("android:","a:").replace("xmlns:android=","xmlns:a=");
+    const xmlAuto='<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"/>';
+    await guardar(a,ruta(idA)+"/"+relRaiz,xmlRaiz);
+    await guardar(a,ruta(idB)+"/"+relRaiz,xmlAlias);
+    await guardar(a,ruta(idA)+"/"+relAliasRaiz,xmlAlias);
+    await guardar(a,ruta(idA)+"/"+relAutoRaiz,xmlAuto);
+    const raiz=await abrirEditor(idA), selectorRaiz=raiz.getByLabel("Tipo de contenedor raíz");
+    const cambiarRaiz=raiz.getByRole("button",{name:"Cambiar contenedor raíz",exact:true});
+    const abrirDisenoRaiz=async rel=>{
+      await elegir(raiz,rel);
+      await tapTab(usarDividida ? dividir(raiz) : botonDiseno(raiz));
+      await lienzo(raiz).waitFor({state:"visible"});
+      await abrirInspector(raiz);
+    };
+    const cerrarDisenoRaiz=()=>tapTab(usarDividida ? soloCodigo(raiz) : volverCodigo(raiz));
+    await abrirDisenoRaiz(relAliasRaiz);
+    assert.equal(await cambiarRaiz.isVisible(),false,"El mutador no debe cambiar un alias Android");
+    await raiz.locator("#cambiar-raiz-copia").evaluate(f=>f.requestSubmit());
+    assert.equal(await campo(raiz).inputValue(),xmlAlias.slice(1).replace(/\r\n/g,"\n"));
+    await cerrarDisenoRaiz();
+    await abrirDisenoRaiz(relRaiz);
+    assert.equal(await selectorRaiz.inputValue(),"LinearLayout");
+    assert.equal(await cambiarRaiz.isDisabled(),true);
+    await tapTab(listaWidgets(raiz).getByRole("button",{name:"Componente 1 · FrameLayout",exact:true}));
+    assert.equal(await cambiarRaiz.isVisible(),false,"El tipo solo se cambia en la raíz");
+    await tapTab(listaWidgets(raiz).getByRole("button",{name:"Raíz · LinearLayout · @+id/raiz",exact:true}));
+    await selectorRaiz.selectOption("FrameLayout"); await tapTab(cambiarRaiz);
+    assert.equal(await seleccionado(raiz).getAttribute("aria-label"),"Raíz · FrameLayout · @+id/raiz");
+    const xmlMarco=xmlRaiz.replace("<LinearLayout","<FrameLayout").replace("</LinearLayout>","</FrameLayout>")
+      .replace(' android:orientation="horizontal"',"");
+    assert.equal(await campo(raiz).inputValue(),xmlMarco.slice(1).replace(/\r\n/g,"\n"));
+    assert.equal(await texto(a,ruta(idA)+"/"+relRaiz),xmlRaiz);
+    await cerrarDisenoRaiz();
+    await tapTab(raiz.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(raiz).inputValue(),xmlRaiz.slice(1).replace(/\r\n/g,"\n"));
+    await tapTab(raiz.getByRole("button",{name:"Rehacer",exact:true}));
+    await guardarVista(raiz);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relRaiz),[...Buffer.from(xmlMarco)]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relRaiz),xmlAlias);
+    await abrirDisenoRaiz(relAutoRaiz);
+    await selectorRaiz.selectOption("LinearLayout"); await tapTab(cambiarRaiz);
+    assert.equal(await campo(raiz).inputValue(),xmlAuto.replace("FrameLayout","LinearLayout")
+      .replace('/>',' android:orientation="vertical"/>'));
+    assert.equal(await cambiarRaiz.isVisible(),false,"No convertir un autocierre si conservaría una orientación inerte");
+    assert.equal(await texto(a,ruta(idA)+"/"+relAutoRaiz),xmlAuto);
+    console.log("PASS: cambio de contenedor raiz preserva hijos, namespace, historial y bytes sin autoguardar");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

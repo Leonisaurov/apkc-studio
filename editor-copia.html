@@ -106,6 +106,15 @@
             <p class="acciones-copia"><button type="submit">Aplicar ancho</button></p>
             <p id="estado-ancho-copia" role="status"></p>
           </form>
+          <form id="cambiar-raiz-copia" hidden>
+            <label for="tipo-raiz-copia">Tipo de contenedor raíz</label>
+            <select id="tipo-raiz-copia" aria-describedby="ayuda-raiz-copia">
+              <option>LinearLayout</option>
+              <option>FrameLayout</option>
+            </select>
+            <p id="ayuda-raiz-copia">Conserva los hijos, pero cambia cómo se colocan. Edita el borrador, sin guardar.</p>
+            <p class="acciones-copia"><button type="submit">Cambiar contenedor raíz</button></p>
+          </form>
           <form id="agregar-componente-copia">
             <label for="tipo-componente-copia">Componente nuevo</label>
             <select id="tipo-componente-copia" aria-describedby="ayuda-paleta-copia">

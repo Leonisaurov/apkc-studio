@@ -1,4 +1,4 @@
-import { borrarElemento, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
+import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
@@ -28,6 +28,7 @@ const panelInspector=el("panel-inspector-copia"), formAncho=el("editar-ancho-cop
 const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"), botonAncho=formAncho.querySelector("button");
 const propiedadLayout=el("propiedad-layout-copia"), etiquetaValor=el("etiqueta-valor-layout-copia");
 const ayudaPropiedad=el("ayuda-ancho-copia");
+const formRaiz=el("cambiar-raiz-copia"), tipoRaiz=el("tipo-raiz-copia"), botonRaiz=formRaiz.querySelector("button");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
 const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText"]);
@@ -37,7 +38,7 @@ const grupoQuitar=el("quitar-componente-copia"), quitarComponente=el("pedir-quit
 const confirmarQuitar=el("confirmar-quitar-componente-copia");
 const aceptarQuitar=el("confirmar-quitar-copia"), cancelarQuitar=el("cancelar-quitar-copia");
 let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
-let seleccionQuitar=null, solicitudQuitar=null;
+let seleccionQuitar=null, solicitudQuitar=null, seleccionRaiz=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho,
   orden:{capturar:nodo=>{const s=fichaOrden(nodo);return seleccionEditable(s)?s:null;},
@@ -389,6 +390,9 @@ function seleccionEditable(s) {
 function sincronizarAncho() {
   botonAncho.disabled=!propiedadActual() || !seleccionEditable(seleccionAncho);
   botonPaleta.disabled=tipoComponente.disabled=!seleccionEditable(seleccionPaleta);
+  formRaiz.hidden=!seleccionRaiz;
+  tipoRaiz.disabled=!seleccionEditable(seleccionRaiz);
+  botonRaiz.disabled=tipoRaiz.disabled || tipoRaiz.value===seleccionRaiz?.nombre;
   grupoOrden.hidden=!seleccionOrden;
   const ordenVigente=seleccionEditable(seleccionOrden);
   subirComponente.disabled=!ordenVigente || !seleccionOrden.puedeSubir;
@@ -414,6 +418,15 @@ function mostrarAncho(nodo) {
   const props=nodo && foto?.xml && leerPropiedades(foto.xml,nodo.ruta);
   seleccionPaleta=nodo?.aceptaComponentes && foto?.xml
     ? {rel:foto.rel, xml:foto.xml, revision:foto.revision, ruta:nodo.ruta} : null;
+  // El mutador canónico usa android:orientation literalmente. No lo invocar si
+  // cambiaría de prefijo, o si dejaría una orientación en un marco autocerrado.
+  const sinAlias=nodo?.atributos.every(([k])=>k==="android:orientation" || !/(^|:)orientation$/.test(k));
+  const marcoAutocerradoInexacto=nodo?.autocierre && nodo.atributos.some(([k])=>k==="android:orientation");
+  const anteriorRaiz=seleccionRaiz;
+  seleccionRaiz=nodo?.ruta.length===0 && nodo.aceptaComponentes && sinAlias && !marcoAutocerradoInexacto && foto?.xml
+    ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:[],id:nodo.id,nombre:nodo.nombre} : null;
+  if (seleccionRaiz && (anteriorRaiz?.xml!==foto.xml || anteriorRaiz?.rel!==foto.rel ||
+      anteriorRaiz?.revision!==foto.revision)) tipoRaiz.value=nodo.nombre;
   seleccionOrden=fichaOrden(nodo);
   seleccionQuitar=nodo?.ruta.length && foto?.xml
     ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,idPadre:nodo.idPadre,tieneHijos:nodo.tieneHijos}
@@ -484,6 +497,16 @@ formAncho.addEventListener("submit",e=>{
   if (!resultado.cambio) {estadoAncho.textContent=ui.nombre+": sin cambios.";return;}
   aplicarCambioDiseno(resultado.xml);
   estadoAncho.textContent=ui.nombre+(ui.femenina ? " aplicada" : " aplicado")+" al borrador. Aún no se ha guardado.";
+});
+tipoRaiz.addEventListener("change",sincronizarAncho);
+formRaiz.addEventListener("submit",e=>{
+  e.preventDefault();
+  const s=seleccionRaiz, tipo=tipoRaiz.value;
+  if (!seleccionEditable(s) || !contenedorGeometria(tipo) || tipo===s.nombre) return;
+  const resultado=cambiarTipoRaiz(formato.visible,tipo);
+  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+  if (resultado.cambio) aplicarEstructura({...resultado,ruta:[]},s,s.id,formRaiz,
+    "Contenedor raíz cambiado en el borrador. Aún no se ha guardado.");
 });
 formPaleta.addEventListener("submit",e=>{
   e.preventDefault();
