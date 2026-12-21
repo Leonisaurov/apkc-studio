@@ -89,8 +89,60 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}) {
 
 // Lista navegable de elementos e inspector: todo el contenido XML se monta
 // como texto; ningún nombre o valor se usa como HTML ni como atributo del DOM.
-export function montarInspectorCopia({ panel, lista, titulo, propiedades, alternativaFoco, alSeleccionar=()=>{} }) {
+export function montarInspectorCopia({ panel, lista, titulo, propiedades, alternativaFoco, alSeleccionar=()=>{}, orden }) {
   let archivo, seleccionado, preferido, elementos=[], botones=new Map();
+  let arrastre=null, indicador=null;
+  const sencillo=n=>n.puedeSubir || n.puedeBajar;
+  function limpiarIndicador() {
+    indicador?.removeAttribute("data-destino-orden");
+    indicador=null;
+  }
+  function cancelarArrastre() {
+    limpiarIndicador();
+    arrastre=null;
+  }
+  function destinoDe(evento,elemento) {
+    if (!arrastre || !orden.vigente(arrastre.sello) || !sencillo(elemento) ||
+        !evento.dataTransfer?.types.includes("application/x-apkc-studio-orden")) return null;
+    const origen=arrastre.elemento;
+    if (origen===elemento || origen.ruta.slice(0,-1).join(".")!==elemento.ruta.slice(0,-1).join(".")) return null;
+    const caja=evento.currentTarget.getBoundingClientRect();
+    const antes=evento.clientY<caja.top+caja.height/2;
+    const posicion=elemento.ruta.at(-1)+(antes ? 0 : 1);
+    const indice=posicion-(origen.ruta.at(-1)<posicion ? 1 : 0);
+    return indice===origen.ruta.at(-1) ? null : {indice,antes};
+  }
+  function prepararArrastre(b,el) {
+    b.draggable=!!(orden && sencillo(el) && matchMedia("(any-pointer: fine)").matches);
+    b.addEventListener("dragstart",evento=>{
+      cancelarArrastre();
+      const sello=b.draggable && evento.dataTransfer && orden.capturar(el);
+      if (!sello) {evento.preventDefault();return;}
+      arrastre={sello,elemento:el};
+      evento.dataTransfer.effectAllowed="move";
+      evento.dataTransfer.setData("application/x-apkc-studio-orden","local");
+    });
+    b.addEventListener("dragover",evento=>{
+      const destino=destinoDe(evento,el);
+      limpiarIndicador();
+      if (!destino) return;
+      evento.preventDefault();
+      evento.dataTransfer.dropEffect="move";
+      indicador=b;
+      b.dataset.destinoOrden=destino.antes ? "antes" : "despues";
+    });
+    b.addEventListener("dragleave",evento=>{
+      if (indicador===b && !b.contains(evento.relatedTarget)) limpiarIndicador();
+    });
+    b.addEventListener("drop",evento=>{
+      const destino=destinoDe(evento,el), operacion=arrastre;
+      cancelarArrastre();
+      if (!destino) return;
+      evento.preventDefault();
+      orden.mover(operacion.sello,destino.indice,lista);
+    });
+    b.addEventListener("dragend",cancelarArrastre);
+  }
   const crear=(tipo,texto)=>{
     const nodo=lista.ownerDocument.createElement(tipo);
     if(texto!==undefined) nodo.textContent=texto;
@@ -111,6 +163,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
     alSeleccionar(el);
   }
   function mostrar(rel,nuevos=[],destino) {
+    cancelarArrastre();
     const conFoco=lista.contains(lista.ownerDocument.activeElement);
     // No reutilizar un índice de otro layout ni seleccionar un tipo diferente
     // automáticamente cuando cambió la estructura del XML.
@@ -127,6 +180,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
       b.className="nivel-"+Math.min(el.nivel,4);
       b.setAttribute("aria-label",(el.numero ? "Componente "+el.numero : "Raíz")+" · "+etiqueta);
       b.addEventListener("click",()=>seleccionar(el));
+      prepararArrastre(b,el);
       li.append(b);
       fragmento.append(li);
       botones.set(el.clave,b);

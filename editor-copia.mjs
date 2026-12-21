@@ -39,7 +39,9 @@ const aceptarQuitar=el("confirmar-quitar-copia"), cancelarQuitar=el("cancelar-qu
 let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
 let seleccionQuitar=null, solicitudQuitar=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
-  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho});
+  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho,
+  orden:{capturar:nodo=>{const s=fichaOrden(nodo);return seleccionEditable(s)?s:null;},
+    vigente:seleccionEditable,mover:moverAIndice}});
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -387,14 +389,18 @@ function sincronizarAncho() {
   // No deshabilitar durante la composición del propio campo: perdería el IME.
   campoAncho.readOnly=!componiendoAncho && botonAncho.disabled;
 }
+function fichaOrden(nodo) {
+  const foto=ultimaVistaDiseno;
+  return foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
+    ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,id:nodo.id,
+        puedeSubir:nodo.puedeSubir,puedeBajar:nodo.puedeBajar} : null;
+}
 function mostrarAncho(nodo) {
   const foto=ultimaVistaDiseno;
   const props=nodo && foto?.xml && leerPropiedades(foto.xml,nodo.ruta);
   seleccionPaleta=nodo?.aceptaComponentes && foto?.xml
     ? {rel:foto.rel, xml:foto.xml, revision:foto.revision, ruta:nodo.ruta} : null;
-  seleccionOrden=foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
-    ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,id:nodo.id,
-        puedeSubir:nodo.puedeSubir,puedeBajar:nodo.puedeBajar} : null;
+  seleccionOrden=fichaOrden(nodo);
   seleccionQuitar=nodo?.ruta.length && foto?.xml
     ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,idPadre:nodo.idPadre,tieneHijos:nodo.tieneHijos}
     : null;
@@ -480,9 +486,13 @@ function aplicarEstructura(resultado,seleccion,id,control,aviso) {
 function moverComponente(delta) {
   const s=seleccionOrden;
   if (!seleccionEditable(s) || !(delta<0 ? s.puedeSubir : s.puedeBajar)) return;
-  const resultado=reordenarHijo(formato.visible,s.ruta,s.ruta.at(-1)+delta);
+  moverAIndice(s,s.ruta.at(-1)+delta,grupoOrden);
+}
+function moverAIndice(s,indice,control) {
+  if (!seleccionEditable(s)) return;
+  const resultado=reordenarHijo(formato.visible,s.ruta,indice);
   if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
-  if (resultado.cambio) aplicarEstructura(resultado,s,s.id,grupoOrden,"Orden cambiado en el borrador. Aún no se ha guardado.");
+  if (resultado.cambio) aplicarEstructura(resultado,s,s.id,control,"Orden cambiado en el borrador. Aún no se ha guardado.");
 }
 subirComponente.addEventListener("click",()=>moverComponente(-1));
 bajarComponente.addEventListener("click",()=>moverComponente(1));

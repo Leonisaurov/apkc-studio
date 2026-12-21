@@ -119,3 +119,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #ayuda-ancho-copia, #estado-ancho-copia, #ayuda-paleta-copia, #estado-paleta-copia { font-size:.85rem; margin-block:.35rem; }
 
 #orden-componente-copia[hidden], #quitar-componente-copia[hidden] { display:none; }
+
+#jerarquia-copia button[draggable="true"] { cursor:grab; }
+#jerarquia-copia button[data-destino-orden="antes"] { box-shadow:inset 0 3px Highlight; }
+#jerarquia-copia button[data-destino-orden="despues"] { box-shadow:inset 0 -3px Highlight; }

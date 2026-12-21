@@ -1818,6 +1818,40 @@ const { chromium } = require("playwright");
     assert.equal(await campo(plantilla).inputValue(),ordenado);
     assert.equal(await texto(a,ruta(idB)+"/"+relPaleta),basePaletaB);
     console.log("PASS: quitar componentes exige confirmar subarbol, mantiene la raiz y permite deshacer sin escribir");
+    await disenar();
+    const hermano=(nombre)=>listaWidgets(plantilla).getByRole("button",{name:nombre,exact:true});
+    const origenOrden=hermano("Componente 2 · TextView · @+id/texto");
+    const anteriorOrden=hermano("Componente 1 · FrameLayout · @+id/interior");
+    const hijoAjeno=listaWidgets(plantilla).getByRole("button",{name:/^Componente 1\.1 · EditText/});
+    assert.equal(await hermano("Raíz · LinearLayout").getAttribute("draggable"),"false");
+    assert.equal(await hijoAjeno.getAttribute("draggable"),"false");
+    const transferencia=await plantilla.evaluateHandle(()=>{
+      const dt=new DataTransfer();
+      dt.setData("application/x-apkc-studio-orden","local");
+      return dt;
+    });
+    await anteriorOrden.dispatchEvent("drop",{dataTransfer:transferencia});
+    await transferencia.dispose();
+    assert.equal(await campo(plantilla).inputValue(),ordenado,"Un arrastre externo no edita el diseño");
+    if (process.env.APKC_PRUEBA_TACTIL) {
+      assert.equal(await origenOrden.getAttribute("draggable"),"false");
+      await tapTab(origenOrden);
+      assert.equal(await subir(plantilla).isEnabled(),true);
+    } else {
+      assert.equal(await origenOrden.getAttribute("draggable"),"true");
+      await origenOrden.dragTo(hijoAjeno,{targetPosition:{x:40,y:8}});
+      assert.equal(await campo(plantilla).inputValue(),ordenado,"No mover a otro contenedor");
+      await origenOrden.dragTo(anteriorOrden,{targetPosition:{x:40,y:8}});
+      await hermano("Componente 1 · TextView · @+id/texto").waitFor();
+      assert.equal(await seleccionado(plantilla).getAttribute("aria-label"),"Componente 1 · TextView · @+id/texto");
+      assert.equal(await campo(plantilla).inputValue(),dos);
+      assert.equal(await texto(a,ruta(idA)+"/"+relPaleta),'\ufeff'+ordenado.replace(/\n/g,"\r\n"));
+      await regresar();
+      await tapTab(plantilla.getByRole("button",{name:"Deshacer",exact:true}));
+      assert.equal(await campo(plantilla).inputValue(),ordenado);
+    }
+    assert.equal(await texto(a,ruta(idB)+"/"+relPaleta),basePaletaB);
+    console.log("PASS: arrastre solo entre hermanos, ignora origen externo y conserva alternativa tactil e historial");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
