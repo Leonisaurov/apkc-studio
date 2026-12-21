@@ -1852,6 +1852,56 @@ const { chromium } = require("playwright");
     }
     assert.equal(await texto(a,ruta(idB)+"/"+relPaleta),basePaletaB);
     console.log("PASS: arrastre solo entre hermanos, ignora origen externo y conserva alternativa tactil e historial");
+    const relEstilo="res/layout/estilo.xml";
+    const xmlEstilo='\ufeff'+[
+      '<LinearLayout xmlns:a="http://schemas.android.com/apk/res/android" a:orientation="vertical"',
+      '  a:layout_width="match_parent" a:layout_height="match_parent" a:background="#ff0000">',
+      '  <TextView a:layout_width="80dp" a:layout_height="40dp" a:text="Etiqueta"/>',
+      '  <EditText a:layout_width="120dp" a:layout_height="48dp"/>',
+      '</LinearLayout>',"",
+    ].join("\r\n");
+    await guardar(a,ruta(idA)+"/"+relEstilo,xmlEstilo);
+    await guardar(a,ruta(idB)+"/"+relEstilo,xmlEstilo);
+    const estilo=await abrirEditor(idA);
+    await elegir(estilo,relEstilo);
+    await tapTab(usarDividida ? dividir(estilo) : botonDiseno(estilo));
+    await lienzo(estilo).waitFor({state:"visible"});
+    await abrirInspector(estilo);
+    assert.deepEqual(await pixelDiseno(estilo),[255,0,0,255]);
+    const valorEstilo=estilo.locator("#ancho-layout-copia");
+    const cambiarEstilo=async (nombre,valor)=>{
+      await ficha(estilo).selectOption(nombre);
+      await valorEstilo.fill(valor);
+      await tapTab(aplicar(estilo));
+    };
+    await cambiarEstilo("android:background","nombre-inválido");
+    await estilo.locator("#estado-ancho-copia").getByText(/no es un valor válido/).waitFor();
+    assert.deepEqual(await pixelDiseno(estilo),[255,0,0,255]);
+    await cambiarEstilo("android:background","#00ff00");
+    assert.deepEqual(await pixelDiseno(estilo),[0,255,0,255]);
+    await cambiarEstilo("android:orientation","horizontal");
+    await estilo.getByText("Orientación aplicada al borrador. Aún no se ha guardado.",{exact:true}).waitFor();
+    await tapTab(listaWidgets(estilo).getByRole("button",{name:"Componente 1 · TextView",exact:true}));
+    assert.equal(await ficha(estilo).locator('option[value="android:orientation"]').count(),0);
+    assert.equal(await ficha(estilo).locator('option[value="android:hint"]').count(),0);
+    await cambiarEstilo("android:textColor","#112233");
+    await tapTab(listaWidgets(estilo).getByRole("button",{name:"Componente 2 · EditText",exact:true}));
+    await cambiarEstilo("android:hint","Aquí & ahora");
+    const nuevoEstilo=await campo(estilo).inputValue();
+    assert.equal(nuevoEstilo,xmlEstilo.slice(1).replace(/\r\n/g,"\n")
+      .replace('"vertical"','"horizontal"').replace('"#ff0000"','"#00ff00"')
+      .replace('a:text="Etiqueta"','a:text="Etiqueta" a:textColor="#112233"')
+      .replace('a:layout_height="48dp"','a:layout_height="48dp" a:hint="Aquí &amp; ahora"'));
+    assert.equal(await texto(a,ruta(idA)+"/"+relEstilo),xmlEstilo);
+    if (usarDividida) await tapTab(soloCodigo(estilo)); else await tapTab(volverCodigo(estilo));
+    await tapTab(estilo.getByRole("button",{name:"Deshacer",exact:true}));
+    assert(!((await campo(estilo).inputValue()).includes("a:hint")));
+    await tapTab(estilo.getByRole("button",{name:"Rehacer",exact:true}));
+    assert.equal(await campo(estilo).inputValue(),nuevoEstilo);
+    await guardarVista(estilo);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relEstilo),[...Buffer.from('\ufeff'+nuevoEstilo.replace(/\n/g,"\r\n"))]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relEstilo),xmlEstilo);
+    console.log("PASS: propiedades de estilo cambian fondo, color, pista y orientacion con prefijo Android alterno");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

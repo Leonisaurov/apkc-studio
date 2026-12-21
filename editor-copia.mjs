@@ -348,8 +348,12 @@ vista.addEventListener("keydown",e=>{
 
 const PROPIEDADES_EDITABLES=new Map([
   ["android:layout_width",{nombre:"Ancho",aplicar:"Aplicar ancho"}],
-  ["android:layout_height",{nombre:"Altura",aplicar:"Aplicar altura"}],
+  ["android:layout_height",{nombre:"Altura",aplicar:"Aplicar altura",femenina:true}],
   ["android:text",{nombre:"Texto",aplicar:"Aplicar texto"}],
+  ["android:background",{nombre:"Fondo",aplicar:"Aplicar fondo"}],
+  ["android:textColor",{nombre:"Color del texto",aplicar:"Aplicar color del texto"}],
+  ["android:hint",{nombre:"Pista",aplicar:"Aplicar pista",femenina:true}],
+  ["android:orientation",{nombre:"Orientación",aplicar:"Aplicar orientación",femenina:true}],
 ]);
 function propiedadActual() {
   return seleccionAncho?.permitidas.find(p=>p.nombre===propiedadLayout.value);
@@ -360,9 +364,9 @@ function cargarCampoPropiedad() {
   if (ui) {
     etiquetaValor.textContent=ui.nombre+" del componente";
     botonAncho.textContent=ui.aplicar;
-    ayudaPropiedad.textContent=p.nombre==="android:text"
+    ayudaPropiedad.textContent=p.tipo==="texto"
       ? "Texto literal o @string/nombre. Vacío quita el atributo del XML."
-      : "Ejemplos: 120dp, wrap_content o match_parent. Se aplica al borrador.";
+      : p.ayuda+". Se aplica al borrador.";
   }
   estadoAncho.textContent="";
 }
@@ -459,12 +463,12 @@ formAncho.addEventListener("submit",e=>{
   e.preventDefault();
   if (!propiedadActual() || !seleccionEditable(seleccionAncho)) return;
   const s=seleccionAncho;
-  const propiedad=propiedadActual().nombre, nombre=PROPIEDADES_EDITABLES.get(propiedad).nombre;
+  const propiedad=propiedadActual().nombre, ui=PROPIEDADES_EDITABLES.get(propiedad);
   const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,campoAncho.value);
   if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
-  if (!resultado.cambio) {estadoAncho.textContent=nombre+": sin cambios.";return;}
+  if (!resultado.cambio) {estadoAncho.textContent=ui.nombre+": sin cambios.";return;}
   aplicarCambioDiseno(resultado.xml);
-  estadoAncho.textContent=nombre+(propiedad==="android:layout_height" ? " aplicada" : " aplicado")+" al borrador. Aún no se ha guardado.";
+  estadoAncho.textContent=ui.nombre+(ui.femenina ? " aplicada" : " aplicado")+" al borrador. Aún no se ha guardado.";
 });
 formPaleta.addEventListener("submit",e=>{
   e.preventDefault();
