@@ -1670,6 +1670,7 @@ const { chromium } = require("playwright");
     const modoAncho=usarDividida ? partido(anchoA) : dialogoDiseno(anchoA);
     await modoAncho.getByText("Resuelve el conflicto del XML para ver el layout.",{exact:true}).waitFor();
     assert.equal(await aplicar(anchoA).isVisible(),false);
+    assert.equal(await lienzo(anchoA).isVisible(),false,"Un conflicto descarta cualquier imagen anterior");
     await anchoA.locator("#editar-ancho-copia").evaluate(f=>f.requestSubmit());
     assert.equal(await campo(anchoA).inputValue(),borradorPropiedades);
     assert.equal(await texto(a,ruta(idA)+"/"+relAncho),remotoAncho);
@@ -2106,6 +2107,66 @@ const { chromium } = require("playwright");
     assert.deepEqual(await acceso(a,ruta(idA)+"/"+relPicker),[...Buffer.from(xmlReferencias)]);
     assert.equal(await texto(a,ruta(idB)+"/"+relPicker),xmlPicker);
     console.log("PASS: selector de recursos ofrece string color y dimension del UUID actual sin cambiar hasta Aplicar");
+    const relPintado="res/layout/pintado.xml", relInvalido="res/layout/sin_render.xml";
+    const roto='<LinearLayout><TextView></LinearLayout>';
+    const pintadoRojo=xmlLayout("#ff0000"), pintadoVerde=xmlLayout("#00ff00");
+    await guardar(a,ruta(idA)+"/"+relPintado,pintadoRojo);
+    await guardar(a,ruta(idA)+"/"+relInvalido,roto);
+    await guardar(a,ruta(idB)+"/"+relPintado,roto);
+    const pintado=await abrirEditor(idA), escritor=await abrirEditor(idA), otroPintado=await abrirEditor(idB);
+    const entrarPintado=async (p,rel)=>{
+      await elegir(p,rel);
+      await tapTab(usarDividida ? dividir(p) : botonDiseno(p));
+    };
+    const codigoPintado=p=>tapTab(usarDividida ? soloCodigo(p) : volverCodigo(p));
+    const avisoAnterior=p=>p.getByText(/^Mostrando la última vista válida. Edición visual desactivada[.]/);
+    const errorPintado=p=>p.locator("#estado-diseno-copia").filter({hasText:/No se pudo dibujar este layout/});
+    await entrarPintado(pintado,relPintado);
+    await lienzo(pintado).waitFor({state:"visible"});
+    assert.deepEqual(await pixelDiseno(pintado),[255,0,0,255]);
+    await abrirInspector(pintado);
+    await elegir(escritor,relPintado);
+    // En móvil, el XML llega desde otra pestaña mientras Diseño es modal.
+    // En Split también comprobamos el borrador local sin guardar.
+    if (usarDividida) await campo(pintado).fill(roto);
+    else { await campo(escritor).fill(roto);await guardarVista(escritor); }
+    await avisoAnterior(pintado).waitFor();
+    assert.deepEqual(await pixelDiseno(pintado),[255,0,0,255]);
+    assert.equal(await panelJerarquia(pintado).isVisible(),false);
+    assert.equal(await aplicar(pintado).isVisible(),false);
+    assert.equal(await lienzo(pintado).getAttribute("aria-describedby"),"estado-diseno-copia");
+    await pintado.locator("#editar-ancho-copia").evaluate(f=>f.requestSubmit());
+    assert.equal(await campo(pintado).inputValue(),roto);
+    assert.equal(await texto(a,ruta(idA)+"/"+relPintado),usarDividida ? pintadoRojo : roto);
+    await entrarPintado(otroPintado,relPintado);
+    await errorPintado(otroPintado).waitFor();
+    assert.equal(await lienzo(otroPintado).isVisible(),false);
+    assert.equal(await avisoAnterior(otroPintado).count(),0);
+    const sustituirXml=async xml=>{
+      if (usarDividida) await campo(pintado).fill(xml);
+      else { await campo(escritor).fill(xml);await guardarVista(escritor); }
+    };
+    await sustituirXml(pintadoVerde);
+    await pintado.locator("#estado-diseno-copia").filter({hasText:/Vista aproximada/}).waitFor();
+    assert.deepEqual(await pixelDiseno(pintado),[0,255,0,255]);
+    assert.equal(await lienzo(pintado).getAttribute("aria-describedby"),null);
+    await abrirInspector(pintado);
+    assert.equal(await listaWidgets(pintado).getByRole("button").count(),2);
+    await sustituirXml(roto);
+    await avisoAnterior(pintado).waitFor();
+    assert.deepEqual(await pixelDiseno(pintado),[0,255,0,255]);
+    if (usarDividida) {
+      // La selección de Código cambia de archivo sin salir de Split.
+      await elegir(pintado,relInvalido);
+    } else await elegirLayout(pintado).selectOption(relInvalido);
+    await errorPintado(pintado).waitFor();
+    assert.equal(await lienzo(pintado).isVisible(),false);
+    assert.equal(await avisoAnterior(pintado).count(),0);
+    await codigoPintado(pintado);
+    await entrarPintado(pintado,relPintado);
+    await errorPintado(pintado).waitFor();
+    assert.equal(await lienzo(pintado).isVisible(),false);
+    console.log("PASS: diseño conserva solo el ultimo render valido del layout y bloquea edicion con XML invalido");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

@@ -583,10 +583,20 @@ cancelarQuitar.addEventListener("click",()=>{
   quitarComponente.focus({preventScroll:true});
 });
 
+// Un único búfer de tamaño fijo del pintor. Un intento fallido no toca
+// el lienzo visible ni conserva un árbol editable de la versión anterior.
+const lienzoAuxiliarDiseno=document.createElement("canvas");
+let rutaUltimoRenderDiseno=null;
+function limpiarRenderDiseno() {
+  rutaUltimoRenderDiseno=null;
+  limpiarLienzoDiseno(lienzoDiseno);
+  lienzoDiseno.removeAttribute("aria-describedby");
+}
+
 function limpiarDiseno() {
   clearTimeout(timerDiseno);
   timerDiseno=null;
-  limpiarLienzoDiseno(lienzoDiseno);
+  limpiarRenderDiseno();
   ultimaVistaDiseno=null;
   seleccionNueva=null;
   estadoPaleta.textContent="";
@@ -661,19 +671,40 @@ function renovarDiseno() {
       ultimaVistaDiseno.enConflicto===enConflicto && ultimaVistaDiseno.recursos===recursos && ultimaVistaDiseno.revision===doc?.revision) return;
   const foto=ultimaVistaDiseno={rel,xml,enConflicto,recursos,revision:doc?.revision};
   if (xml===undefined || enConflicto) {
-    limpiarLienzoDiseno(lienzoDiseno);
+    limpiarRenderDiseno();
+    seleccionNueva=null;
+    estadoPaleta.textContent="";
     inspector.mostrar(null);
     estadoDiseno.textContent=enConflicto ? "Resuelve el conflicto del XML para ver el layout." : "No se pudo abrir este layout.";
     return;
   }
+  const rutaRender=ruta;
+  if (rutaUltimoRenderDiseno!==rutaRender) limpiarRenderDiseno();
   const pintar=mapas=>{
     if (ultimaVistaDiseno!==foto) return;
     if (!disenoVisible() || abriendoLayout || componiendo || layouts.value!==rel ||
-        actual()?.texto!==xml || conflicto() || recursos!==lectorValores?.obtener(rel)) {
+        ruta!==rutaRender || actual()?.texto!==xml || conflicto() || recursos!==lectorValores?.obtener(rel)) {
       ultimaVistaDiseno=null;
       return;
     }
-    const {mensaje,elementos}=mostrarLayoutCopia(lienzoDiseno,xml,rel,mapas??undefined);
+    const {mensaje,elementos}=mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined);
+    if (!elementos.length) {
+      seleccionNueva=null;
+      estadoPaleta.textContent="";
+      inspector.mostrar(null);
+      if (rutaUltimoRenderDiseno===rutaRender && !lienzoDiseno.hidden) {
+        lienzoDiseno.setAttribute("aria-describedby",estadoDiseno.id);
+        estadoDiseno.textContent="Mostrando la última vista válida. Edición visual desactivada. "+mensaje;
+      } else estadoDiseno.textContent=mensaje;
+      return;
+    }
+    lienzoDiseno.width=lienzoAuxiliarDiseno.width;
+    lienzoDiseno.height=lienzoAuxiliarDiseno.height;
+    lienzoDiseno.getContext("2d").drawImage(lienzoAuxiliarDiseno,0,0);
+    limpiarLienzoDiseno(lienzoAuxiliarDiseno);
+    lienzoDiseno.removeAttribute("aria-describedby");
+    lienzoDiseno.hidden=false;
+    rutaUltimoRenderDiseno=rutaRender;
     estadoDiseno.textContent=mensaje;
     const destino=seleccionNueva?.rel===rel && seleccionNueva.xml===xml ? seleccionNueva : undefined;
     seleccionNueva=null;
@@ -696,7 +727,7 @@ async function elegirLayout(rel) {
   // aria-disabled mantiene el foco en el selector mientras se abre el XML.
   layouts.setAttribute("aria-disabled","true");
   cerrarDiseno.setAttribute("aria-disabled","true");
-  limpiarLienzoDiseno(lienzoDiseno);
+  limpiarRenderDiseno();
   inspector.mostrar(null);
   estadoDiseno.textContent="Abriendo el XML…";
   const anterior=ruta;
