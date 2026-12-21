@@ -356,6 +356,7 @@ const PROPIEDADES_EDITABLES=new Map([
   ["android:orientation",{nombre:"Orientación",aplicar:"Aplicar orientación",femenina:true}],
   ["android:padding",{nombre:"Relleno",aplicar:"Aplicar relleno",valida:n=>contenedorGeometria(n.nombre)}],
   ["android:layout_margin",{nombre:"Margen",aplicar:"Aplicar margen",valida:n=>contenedorGeometria(n.tipoPadre)}],
+  ["android:layout_weight",{nombre:"Peso",aplicar:"Aplicar peso",valida:n=>n.tipoPadre==="LinearLayout"}],
   ["android:gravity",{nombre:"Alineación del contenido",aplicar:"Aplicar alineación del contenido",
     femenina:true,valida:n=>n.nombre==="LinearLayout"}],
   ["android:layout_gravity",{nombre:"Alineación en el contenedor",aplicar:"Aplicar alineación en el contenedor",

@@ -1963,6 +1963,43 @@ const { chromium } = require("playwright");
     assert.deepEqual(await acceso(a,ruta(idA)+"/"+relGeo),[...Buffer.from('\ufeff'+nuevoGeo.replace(/\n/g,"\r\n"))]);
     assert.equal(await texto(a,ruta(idB)+"/"+relGeo),xmlGeo);
     console.log("PASS: geometria de diseno aplica relleno margen y alineacion con pixeles y XML exactos");
+    const relPeso="res/layout/peso.xml";
+    const xmlPeso='\ufeff'+[
+      '<LinearLayout xmlns:a="http://schemas.android.com/apk/res/android" a:orientation="horizontal"',
+      '  a:layout_width="match_parent" a:layout_height="match_parent">',
+      '  <TextView a:layout_width="0dp" a:layout_height="40dp" a:layout_weight="1" a:background="#ff0000"/>',
+      '  <TextView a:layout_width="0dp" a:layout_height="40dp" a:layout_weight="1" a:background="#00ff00"/>',
+      '</LinearLayout>',"",
+    ].join("\r\n");
+    await guardar(a,ruta(idA)+"/"+relPeso,xmlPeso);
+    await guardar(a,ruta(idB)+"/"+relPeso,xmlPeso);
+    const peso=await abrirEditor(idA);
+    await elegir(peso,relPeso);
+    await tapTab(usarDividida ? dividir(peso) : botonDiseno(peso));
+    await lienzo(peso).waitFor({state:"visible"});
+    await abrirInspector(peso);
+    const puntoPeso=()=>lienzo(peso).evaluate(c=>[...c.getContext("2d").getImageData(220,10,1,1).data]);
+    assert.deepEqual(await puntoPeso(),[0,255,0,255]);
+    assert.equal(await ficha(peso).locator('option[value="android:layout_weight"]').count(),0);
+    await tapTab(listaWidgets(peso).getByRole("button",{name:"Componente 1 · TextView",exact:true}));
+    await ficha(peso).selectOption("android:layout_weight");
+    const valorPeso=peso.getByRole("textbox",{name:"Peso del componente"});
+    assert.equal(await valorPeso.inputValue(),"1");
+    await valorPeso.fill("-3");await tapTab(aplicar(peso));
+    await peso.locator("#estado-ancho-copia").getByText(/no es un valor válido/).waitFor();
+    assert.deepEqual(await puntoPeso(),[0,255,0,255]);
+    await valorPeso.fill("3");await tapTab(aplicar(peso));
+    assert.deepEqual(await puntoPeso(),[255,0,0,255]);
+    const nuevoPeso=xmlPeso.replace('a:layout_weight="1" a:background="#ff0000"','a:layout_weight="3" a:background="#ff0000"');
+    assert.equal(await texto(a,ruta(idA)+"/"+relPeso),xmlPeso);
+    if (usarDividida) await tapTab(soloCodigo(peso));else await tapTab(volverCodigo(peso));
+    await tapTab(peso.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(peso).inputValue(),xmlPeso.slice(1).replace(/\r\n/g,"\n"));
+    await tapTab(peso.getByRole("button",{name:"Rehacer",exact:true}));
+    await guardarVista(peso);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relPeso),[...Buffer.from(nuevoPeso)]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relPeso),xmlPeso);
+    console.log("PASS: peso de LinearLayout redistribuye espacio visible, valida y conserva bytes");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
