@@ -436,3 +436,5 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
 
 - Geometría definitiva cfd51e2d088a7ff540192fed0046ecd686d0711e: 35 comprobaciones en cada perfil Chromium offline, muestras de píxeles para los cuatro controles, rechazo de fill/clip y guardado byte exacto. Test 50788326037 verde; Studio 50788325956 pendiente.
 - Peso A4 524382926fe0267c630d0367f1782fcca029205d, árbol 0918c5898f232a8f0c34c65bca176b15250fb3d8, work/dots/A4-peso-lineal, hijo de cfd51e2d088a7ff540192fed0046ecd686d0711e. Solo hijos de LinearLayout; prueba mide redistribución y valida borrador/undo/bytes. Exigir test y Studio exactos con PASS "peso de LinearLayout redistribuye espacio". Sin main/Pages.
+
+- Geometría cfd51e2d088a7ff540192fed0046ecd686d0711e integrada por CAS sin fuerza, identical verificado, test 50788326037 y Studio 50788325956/job 156731974827 verdes con PASS. Peso 524382926fe0267c630d0367f1782fcca029205d pasó 36 comprobaciones por perfil Chromium offline, reparto visible 1:1 → 3:1, rechazo negativo, undo, guardado BOM/CRLF y segundo UUID intacto; test 50788592315 verde, Studio 50788592578 pendiente. Sin main/Pages.
