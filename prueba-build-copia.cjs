@@ -449,9 +449,13 @@ const prefijo="/apkc-studio/";
     });
     await disenoPng.getByText(/PNG guardado/).waitFor();
     await disenoPng.getByRole("button",{name:"Aplicar imagen",exact:true}).click();
+    await disenoPng.getByLabel("Propiedad del componente").selectOption("android:layout_marginTop");
+    await disenoPng.getByRole("textbox",{name:"Margen superior del componente",exact:true}).fill("24dp");
+    await disenoPng.getByRole("button",{name:"Aplicar margen superior",exact:true}).click();
     await disenoPng.getByRole("button",{name:"Volver al código",exact:true}).click();
     const xmlPng=await pngEditor.locator("#texto").inputValue();
     assert.match(xmlPng,/android:src="@drawable\/prueba_visual"/);
+    assert.match(xmlPng,/android:layout_marginTop="24dp"/);
     await pngEditor.getByRole("button",{name:"Guardar",exact:true}).click();
     await pngEditor.getByText("Guardado.",{exact:true}).waitFor();
     const [fuentes]=await Promise.all([pngEditor.waitForEvent("download"),
@@ -467,6 +471,12 @@ const prefijo="/apkc-studio/";
     await pngEditor.getByRole("button",{name:"Compilar",exact:true}).click();
     await pngEditor.waitForFunction(()=>document.querySelector("#estado-compilar").textContent!=="Compilando y verificando…",null,{timeout:123000});
     assert.equal(await pngEditor.locator("#estado-compilar").textContent(),"APK de prueba verificado.");
+    const [descargaPng]=await Promise.all([pngEditor.waitForEvent("download"),
+      pngEditor.getByRole("button",{name:"Descargar APK",exact:true}).click()]);
+    const xmlEmpaquetado=execFileSync(process.env.AAPT2||"aapt2",
+      ["dump","xmltree",await descargaPng.path(),"--file",layoutPng],{encoding:"utf8"});
+    assert.match(xmlEmpaquetado,/layout_marginTop[^\n]*=24(?:\.0+)?dp\b/);
+    console.log("PASS: aapt2 independiente confirma el margen superior de Diseño en la APK");
     const ejecutar=pngEditor.getByRole("button",{name:"Probar APK",exact:true});
     await ejecutar.click();
     const emuladorPng=pngEditor.getByRole("dialog");
