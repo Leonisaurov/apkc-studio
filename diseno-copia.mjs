@@ -34,7 +34,7 @@ function jerarquiaDe(raiz) {
   return elementos;
 }
 
-export function mostrarLayoutCopia(canvas, xml, rel) {
+export function mostrarLayoutCopia(canvas, xml, rel, recursos={}) {
   limpiarLienzoDiseno(canvas);
   if (!esLayoutEditable(rel) || typeof xml !== "string")
     return { mensaje:"No se pudo abrir este layout.", elementos:[] };
@@ -46,21 +46,34 @@ export function mostrarLayoutCopia(canvas, xml, rel) {
     // El pintor reutilizado recorre el árbol de forma recursiva. Se comprueba
     // el presupuesto de esta superficie antes de convertir el XML a geometría.
     const raiz=analizarXml(xml);
-    const nodos = [[raiz, 1]];
+    const nodos = [[raiz, 1]], nombresFramework=new Set();
     let cantidad = 0;
     while (nodos.length) {
       const [nodo, nivel] = nodos.pop();
       if (++cantidad > 512 || nivel > 64)
         return { mensaje:"Este layout es demasiado complejo para la vista previa.", elementos:[] };
+      for (const valor of Object.values(nodo.atributos ?? {})) {
+        const dim=/^@android:dimen\/([A-Za-z_]\w*)$/.exec(valor.trim());
+        if (dim) nombresFramework.add(dim[1]);
+      }
       for (const hijo of nodo.hijos ?? []) nodos.push([hijo, nivel + 1]);
     }
-    const resultado = diseno.pintarLayout(canvas, xml, { layout: rel });
+    // El renderer comparte el mapa de medidas entre ambos namespaces.
+    // Nunca presentar una medida local como un recurso del framework.
+    const dimenes=Object.assign(Object.create(null),recursos.dimenes);
+    for (const nombre of nombresFramework) delete dimenes[nombre];
+    const resultado = diseno.pintarLayout(canvas, xml, {
+      layout: rel, strings:recursos.strings, colores:recursos.colores, dimenes,
+    });
     if (!resultado.ok || !resultado.pintado?.valida) {
       limpiarLienzoDiseno(canvas);
       return { mensaje:"No se pudo dibujar este layout.", elementos:[] };
     }
     canvas.hidden = false;
-    return { mensaje:"Vista aproximada de solo lectura · 360 × 640 dp · Sin ejecutar la app",
+    const notas=["Vista aproximada de solo lectura · 360 × 640 dp · Sin ejecutar la app"];
+    if (resultado.modelo.sinStrings) notas.push("Textos sin resolver: "+resultado.modelo.sinStrings+".");
+    if (recursos.omitidos) notas.push("Archivos de valores omitidos: "+recursos.omitidos+".");
+    return { mensaje:notas.join(" "),
       elementos:jerarquiaDe(raiz) };
   } catch (_) {
     limpiarLienzoDiseno(canvas);

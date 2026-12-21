@@ -1,3 +1,4 @@
+import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
@@ -16,7 +17,7 @@ const vista=el("vista");
 const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
-let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false;
+let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false, lectorValores;
 const dividida=el("abrir-dividida-copia"), codigo=el("solo-codigo-copia"), vistaEnLinea=el("diseno-en-linea");
 const contenidoDiseno=el("contenido-diseno-copia"), superficieCodigo=el("superficie-codigo");
 const marcoAmplio=matchMedia("(min-width: 900px)"), main=vista.closest("main");
@@ -364,7 +365,7 @@ function actualizarModoDiseno() {
     // Habilita la escritura continua y agrupa los cambios al XML. No se
     // pinta mientras la persona compone texto ni fuera de la vista visible.
     if (!componiendo && (ultimaVistaDiseno?.rel!==rel ||
-        ultimaVistaDiseno?.xml!==actual()?.texto || ultimaVistaDiseno?.enConflicto!==!!conflicto())) {
+        ultimaVistaDiseno?.xml!==actual()?.texto || ultimaVistaDiseno?.enConflicto!==!!conflicto() || ultimaVistaDiseno?.recursos!==lectorValores?.obtener(rel))) {
       clearTimeout(timerDiseno);
       timerDiseno=setTimeout(renovarDiseno,100);
     }
@@ -399,18 +400,33 @@ function renovarDiseno() {
   const rel=layouts.value, doc=actual();
   const xml=rutasLayout.get(rel)===ruta ? doc?.texto : undefined;
   const enConflicto=xml!==undefined && !!conflicto();
+  const recursos=xml!==undefined && !enConflicto ? lectorValores?.obtener(rel) : null;
   if (ultimaVistaDiseno?.rel===rel && ultimaVistaDiseno.xml===xml &&
-      ultimaVistaDiseno.enConflicto===enConflicto) return;
-  ultimaVistaDiseno={rel,xml,enConflicto};
+      ultimaVistaDiseno.enConflicto===enConflicto && ultimaVistaDiseno.recursos===recursos) return;
+  const foto=ultimaVistaDiseno={rel,xml,enConflicto,recursos};
   if (xml===undefined || enConflicto) {
     limpiarLienzoDiseno(lienzoDiseno);
     inspector.mostrar(null);
     estadoDiseno.textContent=enConflicto ? "Resuelve el conflicto del XML para ver el layout." : "No se pudo abrir este layout.";
-  } else {
-    const {mensaje,elementos}=mostrarLayoutCopia(lienzoDiseno,xml,rel);
+    return;
+  }
+  const pintar=mapas=>{
+    if (ultimaVistaDiseno!==foto) return;
+    if (!disenoVisible() || abriendoLayout || componiendo || layouts.value!==rel ||
+        actual()?.texto!==xml || conflicto() || recursos!==lectorValores?.obtener(rel)) {
+      ultimaVistaDiseno=null;
+      return;
+    }
+    const {mensaje,elementos}=mostrarLayoutCopia(lienzoDiseno,xml,rel,mapas??undefined);
     estadoDiseno.textContent=mensaje;
     inspector.mostrar(rel,elementos);
+  };
+  if (!recursos || recursos.resultado) pintar(recursos?.resultado);
+  else {
+    estadoDiseno.textContent="Leyendo recursos base del proyecto…";
+    void recursos.promesa.then(pintar);
   }
+
 }
 
 async function elegirLayout(rel) {
@@ -486,6 +502,7 @@ try {
     programar:()=>Symbol("guardado-manual"), cancelar:()=>{},
     alCambiar(_foto,e) {
       if(e.motivo==="remoto") {
+        lectorValores?.invalidar();
         apkAnterior=!!apk;
         if(ruta && !texto.hidden && !sucio() && !conflicto()) {
           const previo=texto.value, posicion=posicionCampoEditor(texto);
@@ -515,6 +532,15 @@ try {
       layouts.add(new Option(nombre,nombre));
     }
   }
+  const utf8Valores=new TextDecoder("utf-8",{fatal:true});
+  lectorValores=crearLectorValoresDiseno({
+    entradas:[...rutasValidas].map(([ruta,rel])=>({ruta,rel})),
+    borrador:r=>documentos.estadoAutoguardado(r)?.estado==="conflicto" ? null : documentos.estado(r)?.texto,
+    async leer(r) {
+      const {bytes}=await archivos.fs.leer(r);
+      return bytes?.byteLength<=64*1024 ? utf8Valores.decode(bytes) : null;
+    },
+  });
   selector.replaceChildren(opciones);
   arbolArchivos=montarArbolArchivos(el("arbol-archivos"),
     [...rutasValidas].map(([ruta,rel])=>({ruta,rel})),abrir,{id,panel:el("explorador-archivos")});

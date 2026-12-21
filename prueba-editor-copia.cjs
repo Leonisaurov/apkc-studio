@@ -1495,6 +1495,70 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,ruta(idA)+"/"+layoutRel),xmlA);
     assert.equal(await texto(a,ruta(idB)+"/"+layoutRel),xmlB);
     console.log("PASS: Código Dividida Diseño offline comparten borrador, foco y lienzo sin tocar XML guardado");
+    const valores="res/values/preview.xml", layoutValores="res/layout/valores.xml";
+    const xmlValores=(color,dp,nombre)=>`<resources><color name="fondo">${color}</color>
+      <dimen name="ancho">${dp}dp</dimen><string name="titulo">${nombre} &amp; hola</string></resources>`;
+    const recursosA=xmlValores("#008800",100,"Proyecto A"), recursosB=xmlValores("#bb4400",60,"Proyecto B");
+    const recursosBorrador=xmlValores("#4400bb",140,"Borrador de A");
+    const xmlConValores=`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+      android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:background="#ffffff">
+      <View android:layout_width="@dimen/ancho" android:layout_height="60dp" android:background="@color/fondo" />
+      <TextView android:layout_width="match_parent" android:layout_height="60dp" android:text="@string/titulo" />
+      <TextView android:layout_width="match_parent" android:layout_height="60dp" android:text="@string/ausente" />
+      </LinearLayout>`;
+    for(const [id,contenido] of [[idA,recursosA],[idB,recursosB]]) {
+      await guardar(a,ruta(id)+"/"+valores,contenido);
+      await guardar(a,ruta(id)+"/"+layoutValores,xmlConValores);
+      await guardar(a,ruta(id)+"/res/values-land/preview.xml",xmlValores("#ff00ff",200,"Variante"));
+      await guardar(a,ruta(id)+"/build/"+valores,xmlValores("#ff00ff",200,"Salida"));
+      await guardar(a,ruta(id)+"/src/main/"+valores,xmlValores("#ff00ff",200,"Otra raíz"));
+    }
+    await guardar(a,ruta(idA)+"/res/values/roto.xml",'<resources><color name="fondo">#ff00ff</resources>');
+    // Anotación de observación del pintor, sin modificar píxeles ni el código de producción.
+    await contexto.addInitScript(()=>{
+      const pintar=CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText=function(texto,...args) {
+        if(this.canvas.id==="lienzo-diseno-copia")(this.canvas.textosPrueba??=[]).push(texto);
+        return pintar.call(this,texto,...args);
+      };
+    });
+    const conValoresA=await abrirEditor(idA), conValoresB=await abrirEditor(idB);
+    await elegir(conValoresA,valores);
+    await campo(conValoresA).fill(recursosBorrador);
+    await elegir(conValoresA,layoutValores);
+    const usarDividida=!process.env.APKC_PRUEBA_TACTIL;
+    for(const p of [conValoresA,conValoresB]) {
+      await elegir(p,layoutValores);
+      await tapTab(usarDividida ? dividir(p) : botonDiseno(p));
+      await lienzo(p).waitFor({state:"visible"});
+      await p.getByText(/Textos sin resolver: 1\./).waitFor();
+    }
+    const punto=(p,x,y)=>lienzo(p).evaluate((c,{x,y})=>[...c.getContext("2d")
+      .getImageData(Math.round(x*c.width/360),Math.round(y*c.height/640),1,1).data],{x,y});
+    assert.deepEqual(await punto(conValoresA,120,30),[68,0,187,255]);
+    assert.deepEqual(await punto(conValoresA,160,30),[255,255,255,255]);
+    assert.deepEqual(await punto(conValoresB,40,30),[187,68,0,255]);
+    assert.deepEqual(await punto(conValoresB,80,30),[255,255,255,255]);
+    assert((await lienzo(conValoresA).evaluate(c=>c.textosPrueba)).includes("Borrador de A & hola"));
+    assert((await lienzo(conValoresB).evaluate(c=>c.textosPrueba)).includes("Proyecto B & hola"));
+    await conValoresA.getByText(/Archivos de valores omitidos: 1\./).waitFor();
+    const remotoValores=await abrirEditor(idA);
+    await elegir(remotoValores,valores);
+    await campo(remotoValores).fill(xmlValores("#005555",75,"guardado remoto"));
+    await guardarVista(remotoValores);
+    // El borrador en conflicto no debe aparecer, tampoco se elige un recurso
+    // alternativo de otra raíz con el mismo nombre.
+    await conValoresA.getByText(/Archivos de valores omitidos: 2\./).waitFor();
+    assert.deepEqual(await punto(conValoresA,30,30),[255,255,255,255]);
+    if (usarDividida) await tapTab(soloCodigo(conValoresA));
+    else await tapTab(volverCodigo(conValoresA));
+    await elegir(conValoresA,valores);
+    assert.equal(await campo(conValoresA).inputValue(),recursosBorrador);
+    assert.equal(await campo(conValoresA).evaluate(c=>c.readOnly),true);
+    assert.equal(await texto(a,ruta(idA)+"/"+layoutValores),xmlConValores);
+    assert.equal(await texto(a,ruta(idB)+"/"+valores),recursosB);
+    console.log("PASS: vista de recursos offline resuelve texto color y dimensión por UUID y excluye conflictos y variantes");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
