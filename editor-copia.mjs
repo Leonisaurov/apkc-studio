@@ -1,4 +1,4 @@
-import { escribirPropiedad, insertarElemento, leerPropiedades } from "./android-diseno/layout-editor.mjs";
+import { escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
@@ -31,7 +31,9 @@ const ayudaPropiedad=el("ayuda-ancho-copia");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
 const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText"]);
-let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionNueva=null;
+const grupoOrden=el("orden-componente-copia"), subirComponente=el("subir-componente-copia");
+const bajarComponente=el("bajar-componente-copia");
+let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho});
 const id=location.hash.slice(1);
@@ -367,6 +369,10 @@ function seleccionEditable(s) {
 function sincronizarAncho() {
   botonAncho.disabled=!propiedadActual() || !seleccionEditable(seleccionAncho);
   botonPaleta.disabled=tipoComponente.disabled=!seleccionEditable(seleccionPaleta);
+  grupoOrden.hidden=!seleccionOrden;
+  const ordenVigente=seleccionEditable(seleccionOrden);
+  subirComponente.disabled=!ordenVigente || !seleccionOrden.puedeSubir;
+  bajarComponente.disabled=!ordenVigente || !seleccionOrden.puedeBajar;
   ayudaPaleta.textContent=seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
     : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
@@ -379,6 +385,9 @@ function mostrarAncho(nodo) {
   const props=nodo && foto?.xml && leerPropiedades(foto.xml,nodo.ruta);
   seleccionPaleta=nodo?.aceptaComponentes && foto?.xml
     ? {rel:foto.rel, xml:foto.xml, revision:foto.revision, ruta:nodo.ruta} : null;
+  seleccionOrden=foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
+    ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,id:nodo.id,
+        puedeSubir:nodo.puedeSubir,puedeBajar:nodo.puedeBajar} : null;
   const anterior=seleccionAncho;
   const permitidas=props?.ok ? [...PROPIEDADES_EDITABLES.keys()].flatMap(nombre=>{
     const p=props.propiedades.find(p=>p.nombre===nombre);
@@ -447,13 +456,26 @@ formPaleta.addEventListener("submit",e=>{
   if (!seleccionEditable(s) || !tiposPaleta.has(tipo)) return;
   const resultado=insertarElemento(formato.visible,{tipo,padre:s.ruta});
   if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
-  const xml=formato.textoExacto(resultado.xml);
-  const conFoco=formPaleta.contains(document.activeElement);
-  seleccionNueva={rel:s.rel,xml,ruta:resultado.ruta,id:"@+id/"+resultado.id,
-    enfocar:()=>conFoco && (formPaleta.contains(document.activeElement) || document.activeElement===document.body)};
-  aplicarCambioDiseno(xml);
-  estadoPaleta.textContent=tipo+" agregado al borrador. Aún no se ha guardado.";
+  aplicarEstructura(resultado,s,"@+id/"+resultado.id,formPaleta,
+    tipo+" agregado al borrador. Aún no se ha guardado.");
 });
+function aplicarEstructura(resultado,seleccion,id,control,aviso) {
+  const xml=formato.textoExacto(resultado.xml);
+  const conFoco=control.contains(document.activeElement);
+  seleccionNueva={rel:seleccion.rel,xml,ruta:resultado.ruta,id,
+    enfocar:()=>conFoco && (control.contains(document.activeElement) || document.activeElement===document.body)};
+  aplicarCambioDiseno(xml);
+  estadoPaleta.textContent=aviso;
+}
+function moverComponente(delta) {
+  const s=seleccionOrden;
+  if (!seleccionEditable(s) || !(delta<0 ? s.puedeSubir : s.puedeBajar)) return;
+  const resultado=reordenarHijo(formato.visible,s.ruta,s.ruta.at(-1)+delta);
+  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+  if (resultado.cambio) aplicarEstructura(resultado,s,s.id,grupoOrden,"Orden cambiado en el borrador. Aún no se ha guardado.");
+}
+subirComponente.addEventListener("click",()=>moverComponente(-1));
+bajarComponente.addEventListener("click",()=>moverComponente(1));
 
 function limpiarDiseno() {
   clearTimeout(timerDiseno);

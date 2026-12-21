@@ -18,7 +18,7 @@ export function limpiarLienzoDiseno(canvas) {
 // Los índices cuentan solo elementos, igual que las rutas del editor canónico.
 function jerarquiaDe(raiz) {
   const elementos=[];
-  const recorrer=(nodo,ruta,android,espacio)=>{
+  const recorrer=(nodo,ruta,android,espacio,padreLineal=false,cantidadHermanos=0)=>{
     android=nodo.atributos["xmlns:android"]??android;
     espacio=nodo.atributos.xmlns??espacio;
     const atributos=Object.entries(nodo.atributos);
@@ -28,11 +28,13 @@ function jerarquiaDe(raiz) {
       clave:ruta.join("."), ruta,
       numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
       nivel:ruta.length, nombre:nodo.nombre, id, atributos,
+      puedeSubir:padreLineal && ruta.at(-1)>0,
+      puedeBajar:padreLineal && ruta.at(-1)<cantidadHermanos-1,
       aceptaComponentes: !espacio && android==="http://schemas.android.com/apk/res/android" &&
         (nodo.nombre==="LinearLayout" || nodo.nombre==="FrameLayout"),
     });
-    nodo.hijos.filter(hijo=>hijo.nombre!=="#texto")
-      .forEach((hijo,i)=>recorrer(hijo,[...ruta,i],android,espacio));
+    const hijos=nodo.hijos.filter(hijo=>hijo.nombre!=="#texto");
+    hijos.forEach((hijo,i)=>recorrer(hijo,[...ruta,i],android,espacio,!espacio && nodo.nombre==="LinearLayout",hijos.length));
   };
   recorrer(raiz,[]);
   return elementos;
