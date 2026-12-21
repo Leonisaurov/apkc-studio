@@ -1469,8 +1469,9 @@ const { chromium } = require("playwright");
       }));
       assert.equal(await campo(disenoA).evaluate(t=>document.activeElement===t),true);
       await campo(disenoA).fill("<LinearLayout>");
-      await partido(disenoA).getByText("No se pudo dibujar este layout. Revisa la estructura del XML.",{exact:true}).waitFor();
-      assert.equal(await lienzo(disenoA).isVisible(),false);
+      await partido(disenoA).getByText(/^Mostrando la última vista válida/).waitFor();
+      assert.deepEqual(await pixelDiseno(disenoA),[0,255,255,255]);
+      assert.equal(await campo(disenoA).evaluate(t=>document.activeElement===t),true);
       await campo(disenoA).fill(xmlNuevo);
       await partido(disenoA).getByLabel("Layout del proyecto").selectOption(rotoRel);
       await partido(disenoA).getByText("No se pudo dibujar este layout. Revisa la estructura del XML.",{exact:true}).waitFor();
@@ -1523,10 +1524,20 @@ const { chromium } = require("playwright");
     await guardar(a,ruta(idA)+"/res/values/roto.xml",'<resources><color name="fondo">#ff00ff</resources>');
     // Anotación de observación del pintor, sin modificar píxeles ni el código de producción.
     await contexto.addInitScript(()=>{
-      const pintar=CanvasRenderingContext2D.prototype.fillText;
-      CanvasRenderingContext2D.prototype.fillText=function(texto,...args) {
-        if(this.canvas.id==="lienzo-diseno-copia")(this.canvas.textosPrueba??=[]).push(texto);
+      const textosPorLienzo=new WeakMap();
+      const pintor=CanvasRenderingContext2D.prototype;
+      const pintar=pintor.fillText, copiar=pintor.drawImage;
+      pintor.fillText=function(texto,...args) {
+        if (!textosPorLienzo.has(this.canvas)) textosPorLienzo.set(this.canvas,[]);
+        textosPorLienzo.get(this.canvas).push(texto);
         return pintar.call(this,texto,...args);
+      };
+      pintor.drawImage=function(imagen,...args) {
+        if (this.canvas.id==="lienzo-diseno-copia") {
+          this.canvas.textosPrueba=textosPorLienzo.get(imagen)??[];
+          textosPorLienzo.delete(imagen);
+        }
+        return copiar.call(this,imagen,...args);
       };
     });
     const conValoresA=await abrirEditor(idA), conValoresB=await abrirEditor(idB);
