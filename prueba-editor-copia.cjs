@@ -1675,6 +1675,80 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,ruta(idA)+"/"+relAncho),remotoAncho);
     assert.equal(await texto(a,ruta(idB)+"/"+relAncho),baseBAncho);
     console.log("PASS: inspector edita altura y texto permitidos y no aplica una ficha obsoleta tras conflicto remoto");
+    const relPaleta="res/layout/paleta.xml";
+    const xmlPaleta=(ns="http://schemas.android.com/apk/res/android")=>'\ufeff'+[
+      '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical">',
+      '    <!-- Conservar exactamente -->',
+      '    <TextView android:id="@+id/texto" android:text="Original" />',
+      '    <FrameLayout android:id="@+id/interior" android:layout_width="match_parent" android:layout_height="90dp"/>',
+      '    <FrameLayout android:id="@+id/otro" xmlns:android="'+ns+'"/>',
+      '</LinearLayout>',"",
+    ].join("\r\n");
+    const basePaleta=xmlPaleta("urn:otro");
+    const basePaletaB=xmlPaleta();
+    await guardar(a,ruta(idA)+"/"+relPaleta,basePaleta);
+    await guardar(a,ruta(idB)+"/"+relPaleta,basePaletaB);
+    const plantilla=await abrirEditor(idA);
+    const agregar=p=>p.getByRole("button",{name:"Agregar componente",exact:true});
+    const tipo=p=>p.getByLabel("Componente nuevo",{exact:true});
+    const seleccionado=p=>listaWidgets(p).locator('[aria-current="true"]');
+    const regresar=()=>tapTab(usarDividida ? soloCodigo(plantilla) : volverCodigo(plantilla));
+    const disenar=async()=>{
+      await tapTab(usarDividida ? dividir(plantilla) : botonDiseno(plantilla));
+      await lienzo(plantilla).waitFor({state:"visible"});
+      await abrirInspector(plantilla);
+    };
+    const abrirNodo=n=>tapTab(listaWidgets(plantilla).getByRole("button",{name:n,exact:true}));
+    const fuenteBase=basePaleta.slice(1).replace(/\r\n/g,"\n");
+    await elegir(plantilla,relPaleta);
+    await disenar();
+    await abrirNodo("Componente 1 · TextView · @+id/texto");
+    assert.equal(await agregar(plantilla).isDisabled(),true);
+    await plantilla.locator("#agregar-componente-copia").evaluate(f=>f.requestSubmit());
+    await abrirNodo("Componente 3 · FrameLayout · @+id/otro");
+    assert.equal(await agregar(plantilla).isDisabled(),true,"Rechaza el prefijo android redefinido");
+    assert.equal(await campo(plantilla).inputValue(),fuenteBase);
+    await abrirNodo("Componente 2 · FrameLayout · @+id/interior");
+    await tipo(plantilla).selectOption("EditText");
+    await tapTab(agregar(plantilla));
+    await seleccionado(plantilla).getByText(/EditText/).waitFor();
+    assert.match(await seleccionado(plantilla).getAttribute("aria-label"),/^Componente 2\.1 · EditText · @\+id\//);
+    const hijo=await campo(plantilla).inputValue();
+    assert.match(hijo,/<FrameLayout android:id="@\+id\/interior"[^>]*>\n +<EditText[\s\S]*?<\/FrameLayout>/);
+    assert.equal(await texto(a,ruta(idA)+"/"+relPaleta),basePaleta);
+    await regresar();
+    await tapTab(plantilla.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(plantilla).inputValue(),fuenteBase);
+    assert.equal(await plantilla.getByRole("button",{name:"Deshacer",exact:true}).isDisabled(),true);
+    await tapTab(plantilla.getByRole("button",{name:"Rehacer",exact:true}));
+    assert.equal(await campo(plantilla).inputValue(),hijo);
+    await disenar();
+    await abrirNodo("Raíz · LinearLayout");
+    await tipo(plantilla).selectOption("TextView");
+    await tapTab(agregar(plantilla));
+    await seleccionado(plantilla).getByText("TextView · @+id/texto2",{exact:true}).waitFor();
+    const dos=await campo(plantilla).inputValue();
+    assert(dos.startsWith(hijo.slice(0,hijo.lastIndexOf("</LinearLayout>"))));
+    assert.equal(await texto(a,ruta(idA)+"/"+relPaleta),basePaleta);
+    assert.equal(await texto(a,ruta(idB)+"/"+relPaleta),basePaletaB);
+    await regresar();
+    await tapTab(plantilla.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(plantilla).inputValue(),hijo);
+    await tapTab(plantilla.getByRole("button",{name:"Rehacer",exact:true}));
+    assert.equal(await campo(plantilla).inputValue(),dos);
+    await disenar();
+    await abrirNodo("Raíz · LinearLayout");
+    await tipo(plantilla).selectOption("Button");
+    await tapTab(agregar(plantilla));
+    await seleccionado(plantilla).getByText(/Button/).waitFor();
+    assert.match(await seleccionado(plantilla).getAttribute("aria-label"),/^Componente 5 · Button · @\+id\//);
+    await regresar();
+    await tapTab(plantilla.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(plantilla).inputValue(),dos);
+    await guardarVista(plantilla);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relPaleta),[...Buffer.from('\ufeff'+dos.replace(/\n/g,"\r\n"))]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relPaleta),basePaletaB);
+    console.log("PASS: paleta inserta en raiz y contenedor anidado, selecciona el nodo y conserva borrador, BOM y CRLF");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

@@ -1,4 +1,4 @@
-import { escribirPropiedad, leerPropiedades } from "./android-diseno/layout-editor.mjs";
+import { escribirPropiedad, insertarElemento, leerPropiedades } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
@@ -28,7 +28,10 @@ const panelInspector=el("panel-inspector-copia"), formAncho=el("editar-ancho-cop
 const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"), botonAncho=formAncho.querySelector("button");
 const propiedadLayout=el("propiedad-layout-copia"), etiquetaValor=el("etiqueta-valor-layout-copia");
 const ayudaPropiedad=el("ayuda-ancho-copia");
-let seleccionAncho=null, componiendoAncho=false;
+const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
+const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
+const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText"]);
+let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionNueva=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho});
 const id=location.hash.slice(1);
@@ -355,14 +358,18 @@ function cargarCampoPropiedad() {
   }
   estadoAncho.textContent="";
 }
-function anchoEditable() {
-  const s=seleccionAncho, doc=actual();
-  return !!(s && propiedadActual() && disenoVisible() && !abriendoLayout && !trabajando && !restaurando &&
+function seleccionEditable(s) {
+  const doc=actual();
+  return !!(s && disenoVisible() && !abriendoLayout && !trabajando && !restaurando &&
     !componiendo && !componiendoAncho && formato?.editable && !conflicto() &&
     s.rel===layoutActivo() && s.rel===layouts.value && s.xml===doc?.texto && s.revision===doc?.revision);
 }
 function sincronizarAncho() {
-  botonAncho.disabled=!anchoEditable();
+  botonAncho.disabled=!propiedadActual() || !seleccionEditable(seleccionAncho);
+  botonPaleta.disabled=tipoComponente.disabled=!seleccionEditable(seleccionPaleta);
+  ayudaPaleta.textContent=seleccionPaleta
+    ? "Se agrega al final del contenedor seleccionado, sin guardar."
+    : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
   propiedadLayout.disabled=botonAncho.disabled;
   // No deshabilitar durante la composición del propio campo: perdería el IME.
   campoAncho.readOnly=!componiendoAncho && botonAncho.disabled;
@@ -370,6 +377,8 @@ function sincronizarAncho() {
 function mostrarAncho(nodo) {
   const foto=ultimaVistaDiseno;
   const props=nodo && foto?.xml && leerPropiedades(foto.xml,nodo.ruta);
+  seleccionPaleta=nodo?.aceptaComponentes && foto?.xml
+    ? {rel:foto.rel, xml:foto.xml, revision:foto.revision, ruta:nodo.ruta} : null;
   const anterior=seleccionAncho;
   const permitidas=props?.ok ? [...PROPIEDADES_EDITABLES.keys()].flatMap(nombre=>{
     const p=props.propiedades.find(p=>p.nombre===nombre);
@@ -409,25 +418,41 @@ campoAncho.addEventListener("compositionend",()=>{componiendoAncho=false;sincron
 campoAncho.addEventListener("keydown",e=>{
   if ((e.isComposing || e.keyCode===229 || componiendoAncho) && e.key==="Enter") e.preventDefault();
 });
-formAncho.addEventListener("submit",e=>{
-  e.preventDefault();
-  if (!anchoEditable()) return;
-  const s=seleccionAncho;
-  const propiedad=propiedadActual().nombre, nombre=PROPIEDADES_EDITABLES.get(propiedad).nombre;
-  const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,campoAncho.value);
-  if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
-  if (!resultado.cambio) {estadoAncho.textContent=nombre+": sin cambios.";return;}
+function aplicarCambioDiseno(xml) {
   const posicion=posicionCampoEditor(texto), antes=posicionExactaCon(formato,texto.value,posicion);
-  const siguiente=formatoTexto(resultado.xml), nuevaPosicion=ajustarSeleccion(texto.value,siguiente.visible,posicion);
+  const siguiente=formatoTexto(xml), nuevaPosicion=ajustarSeleccion(texto.value,siguiente.visible,posicion);
   antesEdicion=null;
-  documentos.cambiarTexto(ruta,resultado.xml,{...posicionExactaCon(siguiente,siguiente.visible,nuevaPosicion),antes});
+  documentos.cambiarTexto(ruta,xml,{...posicionExactaCon(siguiente,siguiente.visible,nuevaPosicion),antes});
   actualizarContenido();
   restaurarCampoEditor(texto,nuevaPosicion);
   persistirVista();
   mensaje="";
   estadoUI();
   renovarDiseno();
+}
+formAncho.addEventListener("submit",e=>{
+  e.preventDefault();
+  if (!propiedadActual() || !seleccionEditable(seleccionAncho)) return;
+  const s=seleccionAncho;
+  const propiedad=propiedadActual().nombre, nombre=PROPIEDADES_EDITABLES.get(propiedad).nombre;
+  const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,campoAncho.value);
+  if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
+  if (!resultado.cambio) {estadoAncho.textContent=nombre+": sin cambios.";return;}
+  aplicarCambioDiseno(resultado.xml);
   estadoAncho.textContent=nombre+(propiedad==="android:layout_height" ? " aplicada" : " aplicado")+" al borrador. Aún no se ha guardado.";
+});
+formPaleta.addEventListener("submit",e=>{
+  e.preventDefault();
+  const s=seleccionPaleta, tipo=tipoComponente.value;
+  if (!seleccionEditable(s) || !tiposPaleta.has(tipo)) return;
+  const resultado=insertarElemento(formato.visible,{tipo,padre:s.ruta});
+  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+  const xml=formato.textoExacto(resultado.xml);
+  const conFoco=formPaleta.contains(document.activeElement);
+  seleccionNueva={rel:s.rel,xml,ruta:resultado.ruta,id:"@+id/"+resultado.id,
+    enfocar:()=>conFoco && (formPaleta.contains(document.activeElement) || document.activeElement===document.body)};
+  aplicarCambioDiseno(xml);
+  estadoPaleta.textContent=tipo+" agregado al borrador. Aún no se ha guardado.";
 });
 
 function limpiarDiseno() {
@@ -435,6 +460,8 @@ function limpiarDiseno() {
   timerDiseno=null;
   limpiarLienzoDiseno(lienzoDiseno);
   ultimaVistaDiseno=null;
+  seleccionNueva=null;
+  estadoPaleta.textContent="";
   inspector.mostrar(null);
   estadoDiseno.textContent="";
 }
@@ -520,7 +547,10 @@ function renovarDiseno() {
     }
     const {mensaje,elementos}=mostrarLayoutCopia(lienzoDiseno,xml,rel,mapas??undefined);
     estadoDiseno.textContent=mensaje;
-    inspector.mostrar(rel,elementos);
+    const destino=seleccionNueva?.rel===rel && seleccionNueva.xml===xml ? seleccionNueva : undefined;
+    seleccionNueva=null;
+    inspector.mostrar(rel,elementos,destino);
+    if (!destino) estadoPaleta.textContent="";
   };
   if (!recursos || recursos.resultado) pintar(recursos?.resultado);
   else {

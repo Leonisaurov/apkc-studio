@@ -18,7 +18,9 @@ export function limpiarLienzoDiseno(canvas) {
 // Los índices cuentan solo elementos, igual que las rutas del editor canónico.
 function jerarquiaDe(raiz) {
   const elementos=[];
-  const recorrer=(nodo,ruta)=>{
+  const recorrer=(nodo,ruta,android,espacio)=>{
+    android=nodo.atributos["xmlns:android"]??android;
+    espacio=nodo.atributos.xmlns??espacio;
     const atributos=Object.entries(nodo.atributos);
     const id=atributos.find(([k])=>k==="android:id")?.[1] ??
       atributos.find(([k])=>k.endsWith(":id"))?.[1] ?? "";
@@ -26,9 +28,11 @@ function jerarquiaDe(raiz) {
       clave:ruta.join("."), ruta,
       numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
       nivel:ruta.length, nombre:nodo.nombre, id, atributos,
+      aceptaComponentes: !espacio && android==="http://schemas.android.com/apk/res/android" &&
+        (nodo.nombre==="LinearLayout" || nodo.nombre==="FrameLayout"),
     });
     nodo.hijos.filter(hijo=>hijo.nombre!=="#texto")
-      .forEach((hijo,i)=>recorrer(hijo,[...ruta,i]));
+      .forEach((hijo,i)=>recorrer(hijo,[...ruta,i],android,espacio));
   };
   recorrer(raiz,[]);
   return elementos;
@@ -104,7 +108,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
     propiedades.replaceChildren(fragmento);
     alSeleccionar(el);
   }
-  function mostrar(rel,nuevos=[]) {
+  function mostrar(rel,nuevos=[],destino) {
     const conFoco=lista.contains(lista.ownerDocument.activeElement);
     // No reutilizar un índice de otro layout ni seleccionar un tipo diferente
     // automáticamente cuando cambió la estructura del XML.
@@ -129,14 +133,15 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
     panel.hidden=!elementos.length;
     const candidato=previo && elementos.find(el=>el.clave===previo.clave &&
       el.nombre===previo.nombre && el.id===previo.id);
-    if (elementos.length) seleccionar(candidato || elementos[0]);
+    const nuevo=destino && elementos.find(el=>el.clave===destino.ruta.join(".") && el.id===destino.id);
+    if (elementos.length) seleccionar(nuevo || candidato || elementos[0]);
     else {
       seleccionado=null;
       titulo.textContent="";
       propiedades.replaceChildren();
       alSeleccionar(null);
     }
-    if (conFoco) (botones.get(seleccionado?.clave) ?? alternativaFoco).focus({preventScroll:true});
+    if (conFoco || (nuevo && destino.enfocar?.())) (botones.get(seleccionado?.clave) ?? alternativaFoco).focus({preventScroll:true});
   }
   return { mostrar };
 }
