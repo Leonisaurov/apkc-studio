@@ -449,3 +449,8 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
 - Tipo raíz f221c50c3bc6cc2522f8bea7929e6b19951653e9 integrado CAS sin fuerza, identical; test 50808647660 y Studio 50808647672/job 156800779712 verdes con PASS. Selector 0f947fad92ba8266a6a6dd8f9cac4caeee40b47d pasó 38 comprobaciones por perfil Chromium offline: opción no edita hasta Aplicar, XML exacto, color y ancho visibles, UUID aislados. Test 50808920227 verde; Studio 50808920214 pendiente. Sin main/Pages.
 
 - Selector A4.4 0f947fad92ba8266a6a6dd8f9cac4caeee40b47d integrado CAS sin fuerza, identical; test 50808920227 y Studio 50808920214/job 156801686558 verdes con PASS explícito de raíz y selector. Sin main/Pages. Sigue conservar último render válido al teclear XML inválido solo en mismo layout y UUID; ocultar inspector viejo y limpiar por conflicto/cambio de archivo. A4/A3.5 abiertos.
+
+- A4.4 último render válido: candidato 33c35b1cf226f66709df9cafa1d8e0e4e3ffcc6b, árbol 5abe3f33e02e9f9d7a3082e4abd4e885c9509b2f, work/dots/A4-render-valido, hijo de 0f947fad92ba8266a6a6dd8f9cac4caeee40b47d. Retiene solo imagen del mismo layout, sin inspector ni mutación sobre XML inválido; conflicto o cambio de archivo limpia. No promover hasta verificar pruebas locales y:
+  - suites exactas test y Studio evolution checks;
+  - marcador «PASS: diseño conserva solo el ultimo render valido del layout y bloquea edicion con XML invalido» en workspace.
+  Sin main/Pages; coordinar atributos por lado con API canónica, sin modificar espejos.
