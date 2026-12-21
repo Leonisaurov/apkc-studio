@@ -2,7 +2,7 @@ import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, l
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
-import { crearInventarioCopia, MAX_RESULTADOS_ARCHIVOS } from "./inventario-copia.mjs";
+import { crearInventarioCopia, vigilarInventarioCopia, MAX_RESULTADOS_ARCHIVOS } from "./inventario-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
@@ -19,7 +19,7 @@ const vista=el("vista");
 const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
-let archivosCopia, inventario, importandoPng=false;
+let archivosCopia, inventario, vigilanciaInventario, importandoPng=false, revisionInventario=0;
 let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false, lectorValores;
 const dividida=el("abrir-dividida-copia"), codigo=el("solo-codigo-copia"), vistaEnLinea=el("diseno-en-linea");
 const contenidoDiseno=el("contenido-diseno-copia"), superficieCodigo=el("superficie-codigo");
@@ -284,11 +284,15 @@ async function abrir(rutaNueva, origen) {
 let regresoBuscador=null;
 function pintarBusquedaArchivos() {
   const {archivos:encontrados,total:n}=inventario.buscar(consulta.value);
+  const foco=resultados.contains(document.activeElement) ? document.activeElement.dataset.rel : null;
+  let conservarFoco;
   const fragmento=document.createDocumentFragment();
   for(const f of encontrados) {
     const li=document.createElement("li"), b=document.createElement("button");
     const nombre=document.createElement("span"), carpeta=document.createElement("small");
     b.type="button";
+    b.dataset.rel=f.rel;
+    if (f.rel===foco) conservarFoco=b;
     nombre.textContent=f.nombre;
     carpeta.textContent=f.carpeta || "Raíz del proyecto";
     b.append(nombre,carpeta);
@@ -304,6 +308,7 @@ function pintarBusquedaArchivos() {
     li.append(b);fragmento.append(li);
   }
   resultados.replaceChildren(fragmento);
+  if (foco) (conservarFoco??consulta).focus({preventScroll:true});
   resumenBusqueda.textContent=n===0 ? "No se encontraron archivos." :
     n===1 ? "1 archivo encontrado." :
     n>MAX_RESULTADOS_ARCHIVOS ? "Mostrando "+MAX_RESULTADOS_ARCHIVOS+" de "+n+" archivos. Escribe más para acotar." : n+" archivos encontrados.";
@@ -502,10 +507,8 @@ archivoPng.addEventListener("change",async()=>{
   try {
     const rel=await archivosCopia.importarPng(seleccion.rel,nombre,f,vigente);
     if (!rel) return;
-    const entrada=registrarArchivoEnVista(rel,selector);
-    if (entrada) arbolArchivos.agregar(entrada);
-    apkAnterior=!!apk;
-    estadoUI();
+    incorporarPng([rel]);
+    vigilanciaInventario?.publicar();
     if (vigente()) {
       cargarRecursosPropiedad(propiedadActual());
       campoAncho.value="@drawable/"+nombre;
@@ -834,6 +837,22 @@ function registrarArchivoEnVista(rel, destino) {
   return entrada;
 }
 
+function incorporarPng(lista) {
+  const entradas=[];
+  for (const rel of lista) {
+    if (!/^(?:src\/main\/)?res\/drawable\/[a-z][a-z0-9_]{0,47}\.png$/.test(rel)) continue;
+    const entrada=registrarArchivoEnVista(rel,selector);
+    if (entrada) entradas.push(entrada);
+  }
+  if (!entradas.length) return;
+  ++revisionInventario;
+  arbolArchivos.agregarTodos(entradas);
+  if (buscador.open) pintarBusquedaArchivos();
+  if (propiedadActual()?.nombre==="android:src") cargarRecursosPropiedad(propiedadActual());
+  apkAnterior=!!apk;
+  estadoUI();
+}
+
 try {
   const archivos=archivosCopia=await abrirArchivosEditables(id);
   inventario=crearInventarioCopia(archivos.ruta);
@@ -863,7 +882,7 @@ try {
       estadoUI();
     },
   });
-  const lista=await archivos.listar();
+  const lista=await archivos.listarActual();
   if (!lista.length) throw new Error("No quedaron archivos editables en este proyecto.");
   const opciones=document.createDocumentFragment();
   for (const rel of lista) registrarArchivoEnVista(rel,opciones);
@@ -908,6 +927,11 @@ try {
     estadoUI();
   }
   restaurando=false;
+  vigilanciaInventario=vigilarInventarioCopia(archivos.contexto.generacion,archivos.listarActual,incorporarPng);
+  vigilanciaInventario.iniciar();
+  addEventListener("pagehide",vigilanciaInventario.pausar);
+  addEventListener("pageshow",()=>{vigilanciaInventario.iniciar();vigilanciaInventario.releer();});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)vigilanciaInventario.releer();});
   persistirVista();
   estadoUI();
 
@@ -1125,13 +1149,13 @@ try {
   });
   compilar.addEventListener("click",async()=>{
     if(compilar.disabled || documentosPendientes().length) return;
-    const elegido=sdk.value;
+    const elegido=sdk.value, revision=revisionInventario;
     ++versionRecibo;
     trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
     try {
       const m=await cargarModuloBuild();
       apk=await m.compilarCopiaDebug(id,elegido);
-      apkAnterior=false; descarga.hidden=false; estadoApk.hidden=true;
+      apkAnterior=revisionInventario!==revision; descarga.hidden=false; estadoApk.hidden=true;
       estadoBuild.textContent="APK de prueba verificado.";
     } catch(e) {
       apkAnterior=!!apk;

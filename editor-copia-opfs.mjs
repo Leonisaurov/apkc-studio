@@ -108,6 +108,14 @@ export async function abrirArchivosEditables(id, {
     },
   });
   return Object.freeze({contexto, fs, listar,
+    listarActual() {
+      // No observar un archivo recién creado mientras se escriben sus bytes.
+      return locks.request(contexto.candado,{mode:"shared"},async()=>{
+        const actual=await leerContextoProyectoEditable(id,{storage,errorSiPapelera:true});
+        if (actual?.rutas.raiz!==raiz) throw new Error("El proyecto ya no está disponible.");
+        return listar();
+      });
+    },
     async importarPng(layout, nombre, imagen, vigente) {
       if (!esLayoutEditable(layout) || !/^[a-z][a-z0-9_]{0,47}$/.test(nombre))
         throw new Error("Usa de 1 a 48 letras minúsculas, números o guiones bajos; empieza por letra.");

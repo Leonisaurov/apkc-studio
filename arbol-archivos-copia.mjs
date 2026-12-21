@@ -102,10 +102,14 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
   panel?.addEventListener("toggle",persistir);
   return {
     persistir,
-    agregar(archivo) {
-      if (ancestros.has(archivo.ruta)) return;
+    agregarTodos(archivos) {
+      const nuevos=archivos.filter(archivo=>!ancestros.has(archivo.ruta));
+      if (!nuevos.length) return;
+      const foco=doc.activeElement;
+      const rutaFoco=[...botones].find(([,b])=>b===foco)?.[0];
+      const carpetaFoco=[...renderizadas].find(([,n])=>n.detalle.firstElementChild===foco)?.[0];
       const abiertas=[...renderizadas.values()].filter(n=>n.detalle.open).map(n=>n.ruta);
-      insertar(archivo);
+      for (const archivo of nuevos) insertar(archivo);
       botones.clear();renderizadas.clear();contenedor.replaceChildren();listar(raiz,contenedor);
       for (const r of abiertas) {
         const rama=[];
@@ -113,6 +117,7 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
         for (const n of rama.reverse()) listar(n,n.lista);
         carpetas.get(r).detalle.open=true;
       }
+      (botones.get(rutaFoco)??renderizadas.get(carpetaFoco)?.detalle.firstElementChild)?.focus({preventScroll:true});
       persistir();
     },
     actualizar(ruta, pendientes, bloqueado, restaurando=false) {

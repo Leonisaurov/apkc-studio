@@ -29,3 +29,44 @@ export function crearInventarioCopia(rutaDe) {
     listar:()=>[...indice.values()].map(f=>f.datos),
   });
 }
+
+// Solo invalidación: el canal no recibe ni devuelve rutas. Un aviso durante
+// una lectura deja otra pendiente, sin acumular una cola por cada mensaje.
+export function vigilarInventarioCopia(clave, leer, incorporar) {
+  const aviso="inventario actualizado";
+  let canal=null, activo=false, pendiente=false, leyendo=false, timer=null;
+  let generacion=0;
+  function programar() {
+    if (!activo || !pendiente || leyendo || timer!==null) return;
+    timer=setTimeout(async()=>{
+      timer=null;
+      const version=generacion;
+      pendiente=false;leyendo=true;
+      try {
+        const lista=await leer();
+        if (activo && version===generacion) incorporar(lista);
+      } catch { /* La próxima invalidación o vuelta a la vista vuelve a leer. */ }
+      finally { leyendo=false;programar(); }
+    },100);
+  }
+  function releer() { pendiente=true;programar(); }
+  function iniciar() {
+    if (activo) return;
+    activo=true;
+    try {
+      canal=new BroadcastChannel(clave+"/inventario");
+      canal.onmessage=e=>{if (e.data===aviso) releer();};
+    } catch { /* Sin canal, se relee al volver a la página. */ }
+    releer();
+  }
+  function pausar() {
+    activo=false;generacion++;
+    if(timer!==null) clearTimeout(timer);
+    timer=null;pendiente=false;
+    canal?.close();canal=null;
+  }
+  function publicar() {
+    try { canal?.postMessage(aviso); } catch { /* El guardado ya terminó. */ }
+  }
+  return Object.freeze({iniciar,pausar,releer,publicar});
+}
