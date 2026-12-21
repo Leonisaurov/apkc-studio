@@ -44,7 +44,7 @@ const prefijo="/apkc-studio/";
     await context.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
     const a=await context.newPage(), b=await context.newPage();
     await Promise.all([a.goto(url+"fixture.html"),b.goto(url+"fixture.html")]);
-    const inicial=await a.evaluate(async()=>{
+    const sembrarCopias=p=>p.evaluate(async()=>{
       const root=await navigator.storage.getDirectory();
       async function archivo(ruta,datos){
         const p=ruta.split("/");
@@ -128,6 +128,7 @@ const prefijo="/apkc-studio/";
       return {copies,legacy:await digest("proyecto/AndroidManifest.xml"),
         fuentes:await Promise.all(copies.map(x=>digest("proyectos/"+x.fuente+"/AndroidManifest.xml")))};
     });
+    const inicial=await sembrarCopias(a);
     const [uno,dos]=inicial.copies;
     const build=(p,id,sdk="google-34")=>p.evaluate(async({id,sdk})=>
       (await import("./build-copia-opfs.mjs")).compilarCopiaDebug(id,sdk),{id,sdk});
@@ -404,5 +405,92 @@ const prefijo="/apkc-studio/";
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
     console.log("PASS: el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real, cancelación durante apertura y limpieza");
+    // La última fase sigue un drawable real desde el inspector hasta la APK y
+    // el mismo compositor de Android que utiliza el emulador de la copia.
+    const contextoPng=await browser.newContext();
+    await contextoPng.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
+    const fixturePng=await contextoPng.newPage();
+    await fixturePng.goto(url+"fixture.html");
+    const {copies:[copiaPng]}=await sembrarCopias(fixturePng);
+    const inicializadorPng=await contextoPng.newPage();
+    await inicializadorPng.goto(url);
+    await inicializadorPng.waitForFunction(()=>crossOriginIsolated && !!navigator.serviceWorker.controller);
+    const pngEditor=await contextoPng.newPage();
+    await pngEditor.addInitScript(()=>{
+      const Original=window.Worker;
+      globalThis.modelosPng=[];
+      window.Worker=class extends Original {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message",({data})=>{
+            if(data.tipo==="android-sesion-v1" && typeof data.consola==="string") modelosPng.push(data.consola);
+          });
+        }
+      };
+    });
+    const png=await fixturePng.evaluate(async()=>{
+      const c=document.createElement("canvas");
+      c.width=c.height=6;
+      const ctx=c.getContext("2d");ctx.fillStyle="#1166aa";ctx.fillRect(0,0,6,6);
+      const blob=await new Promise(r=>c.toBlob(r,"image/png"));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    });
+    const layoutPng="res/layout/main.xml", rutaPng="res/drawable/prueba_visual.png";
+    await pngEditor.goto(url+"editor-copia.html#"+copiaPng.id);
+    await pngEditor.getByLabel("Archivo",{exact:true}).selectOption(layoutPng);
+    await pngEditor.getByRole("button",{name:"Diseño de layouts",exact:true}).click();
+    const disenoPng=pngEditor.getByRole("dialog",{name:"Diseño de layouts",exact:true});
+    await disenoPng.getByLabel("Componente nuevo").selectOption("ImageView");
+    await disenoPng.getByRole("button",{name:"Agregar componente",exact:true}).click();
+    await disenoPng.getByLabel("Propiedad del componente").selectOption("android:src");
+    await disenoPng.getByLabel("Nombre del recurso PNG").fill("prueba_visual");
+    await disenoPng.locator("#archivo-drawable-copia").setInputFiles({
+      name:"prueba.png",mimeType:"image/png",buffer:Buffer.from(png),
+    });
+    await disenoPng.getByText(/PNG guardado/).waitFor();
+    await disenoPng.getByRole("button",{name:"Aplicar imagen",exact:true}).click();
+    await disenoPng.getByRole("button",{name:"Volver al código",exact:true}).click();
+    const xmlPng=await pngEditor.locator("#texto").inputValue();
+    assert.match(xmlPng,/android:src="@drawable\/prueba_visual"/);
+    await pngEditor.getByRole("button",{name:"Guardar",exact:true}).click();
+    await pngEditor.getByText("Guardado.",{exact:true}).waitFor();
+    const [fuentes]=await Promise.all([pngEditor.waitForEvent("download"),
+      pngEditor.getByRole("button",{name:"Exportar proyecto guardado (.zip)",exact:true}).click()]);
+    const entradas=await pngEditor.evaluate(async zip=>{
+      const {normalizarEntradas,leerZip}=await import("./proyecto.js");
+      return Object.fromEntries(normalizarEntradas(await leerZip(Uint8Array.from(zip)))
+        .filter(e=>!e.dir).map(e=>[e.ruta,[...e.datos]]));
+    },[...await readFile(await fuentes.path())]);
+    assert.deepEqual(entradas[rutaPng],png);
+    assert.deepEqual(entradas[layoutPng],[...Buffer.from(xmlPng)]);
+    await pngEditor.getByText("Compilar APK de prueba",{exact:true}).click();
+    await pngEditor.getByRole("button",{name:"Compilar",exact:true}).click();
+    await pngEditor.waitForFunction(()=>document.querySelector("#estado-compilar").textContent!=="Compilando y verificando…",null,{timeout:123000});
+    assert.equal(await pngEditor.locator("#estado-compilar").textContent(),"APK de prueba verificado.");
+    const ejecutar=pngEditor.getByRole("button",{name:"Probar APK",exact:true});
+    await ejecutar.click();
+    const emuladorPng=pngEditor.getByRole("dialog");
+    await emuladorPng.getByRole("button",{name:"Abrir APK",exact:true}).click();
+    await emuladorPng.getByText("Android en ejecución",{exact:true}).waitFor({timeout:120000});
+    await pngEditor.waitForFunction(async()=>{
+      const {modeloDeSalida}=await import("./vista-previa.js");
+      const modelo=modeloDeSalida(modelosPng.at(-1));
+      const contiene=n=>n?.imagen?.pixeles?.includes("#1166aaff") ||
+        (n?.hijos??[]).some(contiene);
+      return contiene(modelo?.raiz);
+    },null,{timeout:20000});
+    await pngEditor.waitForFunction(()=>{
+      const c=document.querySelector("#montaje-emulador canvas:not([hidden])");
+      if (!c?.width || !c.height) return false;
+      const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+      for(let i=0;i<d.length;i+=4) {
+        if (d[i]===17 && d[i+1]===102 && d[i+2]===170 && d[i+3]===255) return true;
+      }
+      return false;
+    },null,{timeout:20000});
+    console.log("PASS: recorrido Diseño PNG, ZIP exacto, APK verificado y píxeles del drawable en ejecución");
+    await emuladorPng.getByRole("button",{name:"Volver al editor",exact:true}).click();
+    await emuladorPng.waitFor({state:"hidden"});
+    await contextoPng.close();
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
