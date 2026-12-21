@@ -2,7 +2,8 @@ import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, l
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
-import { crearInventarioCopia, vigilarInventarioCopia, MAX_RESULTADOS_ARCHIVOS } from "./inventario-copia.mjs";
+import { crearInventarioCopia, vigilarInventarioCopia } from "./inventario-copia.mjs";
+import { montarBuscadorArchivos } from "./buscador-archivos-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
@@ -279,73 +280,15 @@ async function abrir(rutaNueva, origen) {
   finally { trabajando=false; estadoUI(); }
 }
 
-// Solo se buscan rutas de la lista editable del proyecto, no se accede a OPFS
-// desde la búsqueda. Cada resultado muestra su carpeta, incluso si el nombre se repite.
-let regresoBuscador=null;
-function pintarBusquedaArchivos() {
-  const {archivos:encontrados,total:n}=inventario.buscar(consulta.value);
-  const foco=resultados.contains(document.activeElement) ? document.activeElement.dataset.rel : null;
-  let conservarFoco;
-  const fragmento=document.createDocumentFragment();
-  for(const f of encontrados) {
-    const li=document.createElement("li"), b=document.createElement("button");
-    const nombre=document.createElement("span"), carpeta=document.createElement("small");
-    b.type="button";
-    b.dataset.rel=f.rel;
-    if (f.rel===foco) conservarFoco=b;
-    nombre.textContent=f.nombre;
-    carpeta.textContent=f.carpeta || "Raíz del proyecto";
-    b.append(nombre,carpeta);
-    b.addEventListener("click",async()=>{
-      if(trabajando || restaurando || !buscador.open)return;
-      const origen=regresoBuscador;
-      regresoBuscador=null;
-      buscador.close();
-      if(esPng(f.ruta)) {void abrir(f.ruta,origen);return;}
-      if(f.ruta===ruta || await abrir(f.ruta))texto.focus({preventScroll:true});
-      else (origen?.isConnected && !origen.disabled ? origen : rapido).focus({preventScroll:true});
-    });
-    li.append(b);fragmento.append(li);
-  }
-  resultados.replaceChildren(fragmento);
-  if (foco) (conservarFoco??consulta).focus({preventScroll:true});
-  resumenBusqueda.textContent=n===0 ? "No se encontraron archivos." :
-    n===1 ? "1 archivo encontrado." :
-    n>MAX_RESULTADOS_ARCHIVOS ? "Mostrando "+MAX_RESULTADOS_ARCHIVOS+" de "+n+" archivos. Escribe más para acotar." : n+" archivos encontrados.";
-}
-function mostrarBuscador() {
-  if(rapido.disabled || document.querySelector("dialog[open]"))return;
-  regresoBuscador=document.activeElement;
-  consulta.value="";
-  pintarBusquedaArchivos();
-  buscador.showModal();
-  consulta.focus();
-}
-rapido.addEventListener("click",mostrarBuscador);
-el("cancelar-buscador-archivos").addEventListener("click",()=>buscador.close());
-buscador.addEventListener("close",()=>{
-  if(buscador.open)return;
-  const origen=regresoBuscador;
-  regresoBuscador=null;
-  if(origen)(origen.isConnected && !origen.disabled ? origen : rapido).focus({preventScroll:true});
-});
-consulta.addEventListener("input",pintarBusquedaArchivos);
-buscador.addEventListener("keydown",e=>{
-  if(e.defaultPrevented || e.isComposing || e.keyCode===229 || e.ctrlKey || e.metaKey || e.altKey)return;
-  // Escape should dismiss the picker, not just clear a filled search field.
-  if(e.key==="Escape") {e.preventDefault();buscador.close();return;}
-  const botones=Array.from(resultados.querySelectorAll("button"));
-  const i=botones.indexOf(e.target);
-  if(e.target===consulta && e.key==="Enter") {e.preventDefault();botones[0]?.click();return;}
-  if(!botones.length || (e.target!==consulta && i<0))return;
-  if(e.key==="ArrowDown") {e.preventDefault();botones[Math.min(i+1,botones.length-1)].focus();}
-  if(e.key==="ArrowUp" && i>=0) {e.preventDefault();(botones[i-1]??consulta).focus();}
-});
-vista.addEventListener("keydown",e=>{
-  if(rapido.disabled || e.defaultPrevented || e.isComposing || e.keyCode===229 ||
-    e.altKey || e.shiftKey || e.ctrlKey===e.metaKey || e.key.toLowerCase()!=="p" ||
-    document.querySelector("dialog[open]"))return;
-  e.preventDefault();mostrarBuscador();
+const busquedaArchivos=montarBuscadorArchivos({
+  vista,boton:rapido,buscador,consulta,resultados,resumenBusqueda,cancelar:el("cancelar-buscador-archivos"),
+  buscar:q=>inventario.buscar(q),
+  async abrirEntrada(archivo,origen) {
+    if(esPng(archivo.ruta)) {void abrir(archivo.ruta,origen);return true;}
+    if(archivo.ruta!==ruta && !await abrir(archivo.ruta)) return false;
+    texto.focus({preventScroll:true});
+    return true;
+  },
 });
 
 const PROPIEDADES_EDITABLES=new Map([
@@ -847,7 +790,7 @@ function incorporarPng(lista) {
   if (!entradas.length) return;
   ++revisionInventario;
   arbolArchivos.agregarTodos(entradas);
-  if (buscador.open) pintarBusquedaArchivos();
+  busquedaArchivos.actualizar();
   if (propiedadActual()?.nombre==="android:src") cargarRecursosPropiedad(propiedadActual());
   apkAnterior=!!apk;
   estadoUI();
