@@ -2,6 +2,7 @@ import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, l
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
+import { crearInventarioCopia, MAX_RESULTADOS_ARCHIVOS } from "./inventario-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
@@ -18,7 +19,7 @@ const vista=el("vista");
 const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
-let archivosCopia, importandoPng=false;
+let archivosCopia, inventario, importandoPng=false;
 let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false, lectorValores;
 const dividida=el("abrir-dividida-copia"), codigo=el("solo-codigo-copia"), vistaEnLinea=el("diseno-en-linea");
 const contenidoDiseno=el("contenido-diseno-copia"), superficieCodigo=el("superficie-codigo");
@@ -280,20 +281,11 @@ async function abrir(rutaNueva, origen) {
 
 // Solo se buscan rutas de la lista editable del proyecto, no se accede a OPFS
 // desde la búsqueda. Cada resultado muestra su carpeta, incluso si el nombre se repite.
-const normalizarBusqueda=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
-const MAX_RESULTADOS=80;
-let indiceArchivos=[], regresoBuscador=null;
+let regresoBuscador=null;
 function pintarBusquedaArchivos() {
-  const q=normalizarBusqueda(consulta.value.trim());
-  const terminos=q.split(/\s+/).filter(Boolean);
-  const encontrados=indiceArchivos.filter(f=>terminos.every(t=>f.clave.includes(t)));
-  if(q) {
-    const orden=f=>f.nombreClave===q ? 0 : f.nombreClave.startsWith(q) ? 1 :
-      f.nombreClave.includes(q) ? 2 : f.clave.startsWith(q) ? 3 : 4;
-    encontrados.sort((a,b)=>orden(a)-orden(b));
-  }
+  const {archivos:encontrados,total:n}=inventario.buscar(consulta.value);
   const fragmento=document.createDocumentFragment();
-  for(const f of encontrados.slice(0,MAX_RESULTADOS)) {
+  for(const f of encontrados) {
     const li=document.createElement("li"), b=document.createElement("button");
     const nombre=document.createElement("span"), carpeta=document.createElement("small");
     b.type="button";
@@ -312,10 +304,9 @@ function pintarBusquedaArchivos() {
     li.append(b);fragmento.append(li);
   }
   resultados.replaceChildren(fragmento);
-  const n=encontrados.length;
   resumenBusqueda.textContent=n===0 ? "No se encontraron archivos." :
     n===1 ? "1 archivo encontrado." :
-    n>MAX_RESULTADOS ? "Mostrando "+MAX_RESULTADOS+" de "+n+" archivos. Escribe más para acotar." : n+" archivos encontrados.";
+    n>MAX_RESULTADOS_ARCHIVOS ? "Mostrando "+MAX_RESULTADOS_ARCHIVOS+" de "+n+" archivos. Escribe más para acotar." : n+" archivos encontrados.";
 }
 function mostrarBuscador() {
   if(rapido.disabled || document.querySelector("dialog[open]"))return;
@@ -377,7 +368,7 @@ function cargarRecursosPropiedad(p) {
   const tipo=tiposReferencia.get(p?.tipo);
   const mapa=tipo && ultimaVistaDiseno?.recursos?.resultado?.[tipo[1]];
   const refs=p?.nombre==="android:src" && seleccionAncho
-    ? referenciasPngBase(seleccionAncho.rel,opcionesArchivo.values())
+    ? referenciasPngBase(seleccionAncho.rel,inventario.listar())
     : Object.keys(mapa??{}).sort().map(n=>"@"+tipo[0]+"/"+n);
   grupoRecurso.hidden=!refs.length;
   recursoPropiedad.replaceChildren(new Option("Elegir referencia…",""),
@@ -490,7 +481,7 @@ recursoPropiedad.addEventListener("change",()=>{
   const seleccion=recursoPropiedad.value;
   if (seleccion && seleccionEditable(seleccionAncho) && !recursoPropiedad.disabled &&
       (propiedadActual()?.nombre==="android:src"
-        ? referenciasPngBase(seleccionAncho.rel,opcionesArchivo.values()).includes(seleccion)
+        ? referenciasPngBase(seleccionAncho.rel,inventario.listar()).includes(seleccion)
         : ultimaVistaDiseno?.recursos===lectorValores?.obtener(seleccionAncho.rel))) {
     campoAncho.value=seleccion;
     estadoAncho.textContent="Referencia preparada. Pulsa Aplicar para cambiar el borrador.";
@@ -511,13 +502,8 @@ archivoPng.addEventListener("change",async()=>{
   try {
     const rel=await archivosCopia.importarPng(seleccion.rel,nombre,f,vigente);
     if (!rel) return;
-    const opcion=new Option(rel,rel), nuevaRuta=archivosCopia.ruta(rel);
-    opcionesArchivo.set(nuevaRuta,{opcion,rel});
-    const basename=rel.split("/").at(-1);
-    indiceArchivos.push({ruta:nuevaRuta,rel,nombre:basename,carpeta:rel.slice(0,rel.lastIndexOf("/")),
-      nombreClave:normalizarBusqueda(basename),clave:normalizarBusqueda(rel)});
-    selector.add(opcion);
-    arbolArchivos.agregar({rel,ruta:nuevaRuta});
+    const entrada=registrarArchivoEnVista(rel,selector);
+    if (entrada) arbolArchivos.agregar(entrada);
     apkAnterior=!!apk;
     estadoUI();
     if (vigente()) {
@@ -835,8 +821,22 @@ function descargarCopia(archivo,rel) {
   finally { enlace.remove();setTimeout(()=>URL.revokeObjectURL(url),30000); }
 }
 
+function registrarArchivoEnVista(rel, destino) {
+  const entrada=inventario.agregar(rel);
+  if (!entrada) return null;
+  const o=new Option(rel,rel);
+  opcionesArchivo.set(entrada.ruta,{opcion:o,rel});
+  destino.append(o);
+  if (esLayoutEditable(rel)) {
+    rutasLayout.set(rel,entrada.ruta);
+    layouts.add(new Option(rel,rel));
+  }
+  return entrada;
+}
+
 try {
   const archivos=archivosCopia=await abrirArchivosEditables(id);
+  inventario=crearInventarioCopia(archivos.ruta);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
     nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen,
     botonDescarga:el("descargar-png"),descargar:descargarCopia});
@@ -865,23 +865,12 @@ try {
   });
   const lista=await archivos.listar();
   if (!lista.length) throw new Error("No quedaron archivos editables en este proyecto.");
-  const opciones=document.createDocumentFragment(), rutasValidas=new Map();
-  for(const nombre of lista){
-    const o=new Option(nombre,nombre), rutaArchivo=archivos.ruta(nombre);
-    opcionesArchivo.set(rutaArchivo,{opcion:o,rel:nombre});
-    rutasValidas.set(rutaArchivo,nombre);
-    const corte=nombre.lastIndexOf("/"), base=nombre.slice(corte+1);
-    indiceArchivos.push({ruta:rutaArchivo,nombre:base,carpeta:nombre.slice(0,Math.max(0,corte)),
-      clave:normalizarBusqueda(nombre),nombreClave:normalizarBusqueda(base)});
-    opciones.append(o);
-    if (esLayoutEditable(nombre)) {
-      rutasLayout.set(nombre,rutaArchivo);
-      layouts.add(new Option(nombre,nombre));
-    }
-  }
+  const opciones=document.createDocumentFragment();
+  for (const rel of lista) registrarArchivoEnVista(rel,opciones);
+  const entradas=inventario.listar(), rutas=entradas.map(e=>e.ruta);
   const utf8Valores=new TextDecoder("utf-8",{fatal:true});
   lectorValores=crearLectorValoresDiseno({
-    entradas:[...rutasValidas].map(([ruta,rel])=>({ruta,rel})),
+    entradas,
     borrador:r=>documentos.estadoAutoguardado(r)?.estado==="conflicto" ? null : documentos.estado(r)?.texto,
     async leer(r) {
       const {bytes}=await archivos.fs.leer(r);
@@ -890,8 +879,8 @@ try {
   });
   selector.replaceChildren(opciones);
   arbolArchivos=montarArbolArchivos(el("arbol-archivos"),
-    [...rutasValidas].map(([ruta,rel])=>({ruta,rel})),abrir,{id,panel:el("explorador-archivos")});
-  sesion=crearSesionVistaEditor(id,[...rutasValidas.keys()].filter(r=>!esPng(r)));
+    entradas,abrir,{id,panel:el("explorador-archivos")});
+  sesion=crearSesionVistaEditor(id,rutas.filter(r=>!esPng(r)));
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const anteriores=sesion.abiertas, ultima=sesion.ultima;
   el("vista").hidden=false;
@@ -904,10 +893,10 @@ try {
   const recuperadas=documentos.pestanas();
   const elegibles=anteriores?.length===0 ? [] :
     recuperadas.length ? [recuperadas.includes(ultima) ? ultima : recuperadas[0]] :
-    [...new Set([rutasValidas.has(ultima) ? ultima : archivos.ruta(predeterminado),
-      archivos.ruta(predeterminado),...rutasValidas.keys()])];
+    [...new Set([inventario.obtener(ultima) ? ultima : archivos.ruta(predeterminado),
+      archivos.ruta(predeterminado),...rutas])];
   for(const r of elegibles) {
-    selector.value=rutasValidas.get(r);
+    selector.value=inventario.obtener(r)?.rel;
     if(await abrir(r)) {
       void registrarAperturaProyectoEditable(id).catch(()=>{});
       break;

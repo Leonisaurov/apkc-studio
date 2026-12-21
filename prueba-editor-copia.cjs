@@ -2298,8 +2298,14 @@ const { chromium } = require("playwright");
     const bytesImagen=rel=>[...entradasImagen.find(e=>e.ruta===rel).datos];
     assert.deepEqual(bytesImagen(recursoImagen),verdeImagen);
     assert.deepEqual(bytesImagen(relImagen),[...Buffer.from(layoutAplicado)]);
-    await elegir(imagenA,recursoImagen);
+    // Un recurso nuevo aparece de inmediato en Abrir rápido, además de Diseño.
+    await tapTab(imagenA.getByRole("button",{name:"Abrir archivo rápido",exact:true}));
+    await consultaArchivo(imagenA).fill("ILUSTRACION.PNG");
+    await tapTab(imagenA.getByRole("button",{name:"ilustracion.png res/drawable",exact:true}));
     await imagenA.getByRole("dialog",{name:"Vista previa de PNG"}).waitFor({state:"visible"});
+    assert.equal(await selector(imagenA).inputValue(),relImagen);
+    assert.equal(await selector(imagenA).locator('option[value="res/drawable/ilustracion.png"]').count(),1);
+    console.log("PASS: inventario único ofrece el PNG nuevo en búsqueda y selector sin cambiar el archivo activo");
     const dialogoPngImportado=imagenA.getByRole("dialog",{name:"Vista previa de PNG"});
     await tapTab(dialogoPngImportado.getByRole("button",{name:"Volver al archivo",exact:true}));
     await seleccionarImagen(imagenA,layoutAlt);
