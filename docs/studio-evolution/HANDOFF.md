@@ -454,3 +454,5 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
   - suites exactas test y Studio evolution checks;
   - marcador «PASS: diseño conserva solo el ultimo render valido del layout y bloquea edicion con XML invalido» en workspace.
   Sin main/Pages; coordinar atributos por lado con API canónica, sin modificar espejos.
+
+- No promover 33c35b1cf226f66709df9cafa1d8e0e4e3ffcc6b (arnés previo esperaba vaciar el lienzo del mismo layout, y medía el texto en el destino en vez de observar el búfer que pinta). Candidato sucesor 59dbe38f8f91eb8b41ed38d84065e20aa40b4737, árbol 739e51613ea2fc8223e0cb77aee3e5033f8bcb86, misma rama y base de integración 0f947fad92ba8266a6a6dd8f9cac4caeee40b47d. Pruebas locales/CI pendientes al registrar. A4.5: pruebas actuales separadas cubren jerarquía, toque, ZIP y build→runtime con Contador; falta unir edición visual→ZIP→build→runtime e importar PNG desde la UI, además de auditar zoom y solapes.
