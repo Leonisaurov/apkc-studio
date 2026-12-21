@@ -503,7 +503,7 @@ quitarComponente.addEventListener("click",()=>{
   if (!s.tieneHijos) {quitarSeleccion(s,grupoQuitar);return;}
   solicitudQuitar=s;
   confirmarQuitar.hidden=false;
-  aceptarQuitar.focus({preventScroll:true});
+  cancelarQuitar.focus();
 });
 aceptarQuitar.addEventListener("click",()=>quitarSeleccion(solicitudQuitar,confirmarQuitar));
 cancelarQuitar.addEventListener("click",()=>{

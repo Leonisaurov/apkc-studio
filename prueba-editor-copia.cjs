@@ -1786,7 +1786,15 @@ const { chromium } = require("playwright");
     await abrirNodo("Componente 1 · FrameLayout · @+id/interior");
     const confirmacion=plantilla.getByRole("group",{name:"Confirmar eliminación"});
     await tapTab(quitar(plantilla));
-    await tapTab(confirmacion.getByRole("button",{name:"Cancelar",exact:true}));
+    const cancelarQuitar=confirmacion.getByRole("button",{name:"Cancelar",exact:true});
+    assert.equal(await cancelarQuitar.evaluate(el=>el===el.ownerDocument.activeElement),true);
+    await plantilla.waitForFunction(()=>{
+      const boton=document.getElementById("cancelar-quitar-copia");
+      const fin=boton.getBoundingClientRect().bottom;
+      const dialogo=boton.closest("dialog");
+      return fin<=innerHeight && (!dialogo?.open || fin<=dialogo.getBoundingClientRect().bottom);
+    });
+    await tapTab(cancelarQuitar);
     assert.equal(await campo(plantilla).inputValue(),ordenado);
     assert.equal(await confirmacion.isVisible(),false);
     await tapTab(quitar(plantilla));
