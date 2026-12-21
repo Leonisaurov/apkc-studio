@@ -722,17 +722,16 @@ function renovarDiseno() {
   const vigente=()=>ultimaVistaDiseno===foto && disenoVisible() && !abriendoLayout && !componiendo &&
     layouts.value===rel && ruta===rutaRender && actual()?.texto===xml && !conflicto() &&
     recursos===lectorValores?.obtener(rel);
-  const pintar=async mapas=>{
-    if (!vigente()) return;
-    const prefijo=rel.startsWith("src/main/") ? "src/main/" : "";
-    const {mensaje,elementos}=await mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined,{
-      vigente,
-      leerPng:nombre=>archivosCopia.leerImagen(archivosCopia.ruta(prefijo+"res/drawable/"+nombre+".png")),
-    });
+  const pintar=mapas=>{
     if (!vigente()) {
       if (ultimaVistaDiseno===foto) ultimaVistaDiseno=null;
       return;
     }
+    const prefijo=rel.startsWith("src/main/") ? "src/main/" : "";
+    const {mensaje,elementos,actualizarImagenes}=mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined,{
+      vigente,
+      leerPng:nombre=>archivosCopia.leerImagen(archivosCopia.ruta(prefijo+"res/drawable/"+nombre+".png")),
+    });
     if (!elementos.length) {
       seleccionNueva=null;
       estadoPaleta.textContent="";
@@ -743,10 +742,13 @@ function renovarDiseno() {
       } else estadoDiseno.textContent=mensaje;
       return;
     }
-    lienzoDiseno.width=lienzoAuxiliarDiseno.width;
-    lienzoDiseno.height=lienzoAuxiliarDiseno.height;
-    lienzoDiseno.getContext("2d").drawImage(lienzoAuxiliarDiseno,0,0);
-    limpiarLienzoDiseno(lienzoAuxiliarDiseno);
+    const copiarLienzo=()=>{
+      lienzoDiseno.width=lienzoAuxiliarDiseno.width;
+      lienzoDiseno.height=lienzoAuxiliarDiseno.height;
+      lienzoDiseno.getContext("2d").drawImage(lienzoAuxiliarDiseno,0,0);
+      limpiarLienzoDiseno(lienzoAuxiliarDiseno);
+    };
+    copiarLienzo();
     lienzoDiseno.removeAttribute("aria-describedby");
     lienzoDiseno.hidden=false;
     rutaUltimoRenderDiseno=rutaRender;
@@ -755,6 +757,11 @@ function renovarDiseno() {
     seleccionNueva=null;
     inspector.mostrar(rel,elementos,destino);
     if (!destino) estadoPaleta.textContent="";
+    if (actualizarImagenes) void actualizarImagenes().then(nota=>{
+      if (!nota || !vigente()) return;
+      copiarLienzo();
+      estadoDiseno.textContent=nota;
+    });
   };
   if (!recursos || recursos.resultado) pintar(recursos?.resultado);
   else {
