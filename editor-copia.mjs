@@ -1,3 +1,4 @@
+import { escribirPropiedad, leerPropiedades } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
@@ -23,9 +24,11 @@ const contenidoDiseno=el("contenido-diseno-copia"), superficieCodigo=el("superfi
 const marcoAmplio=matchMedia("(min-width: 900px)"), main=vista.closest("main");
 const layoutActivo=()=>opcionesArchivo.get(ruta)?.rel;
 const disenoVisible=()=>diseno.open || !vistaEnLinea.hidden;
-const panelInspector=el("panel-inspector-copia");
+const panelInspector=el("panel-inspector-copia"), formAncho=el("editar-ancho-copia");
+const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"), botonAncho=formAncho.querySelector("button");
+let seleccionAncho=null, componiendoAncho=false;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
-  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts});
+  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho});
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -193,6 +196,7 @@ function estadoUI() {
   emulador.textContent=apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK";
   descarga.textContent=apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK";
   actualizarModoDiseno();
+  sincronizarAncho();
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
@@ -329,6 +333,68 @@ vista.addEventListener("keydown",e=>{
   e.preventDefault();mostrarBuscador();
 });
 
+const PROPIEDAD_ANCHO="android:layout_width";
+function anchoEditable() {
+  const s=seleccionAncho, doc=actual();
+  return !!(s && disenoVisible() && !abriendoLayout && !trabajando && !restaurando &&
+    !componiendo && !componiendoAncho && formato?.editable && !conflicto() &&
+    s.rel===layoutActivo() && s.rel===layouts.value && s.xml===doc?.texto && s.revision===doc?.revision);
+}
+function sincronizarAncho() {
+  botonAncho.disabled=!anchoEditable();
+  // No deshabilitar durante la composición del propio campo: perdería el IME.
+  campoAncho.readOnly=!componiendoAncho && botonAncho.disabled;
+}
+function mostrarAncho(nodo) {
+  const foto=ultimaVistaDiseno;
+  const props=nodo && foto?.xml && leerPropiedades(foto.xml,nodo.ruta);
+  const anterior=seleccionAncho;
+  seleccionAncho=props?.ok ? { rel:foto.rel, xml:foto.xml, revision:foto.revision, ruta:nodo.ruta } : null;
+  formAncho.hidden=!seleccionAncho;
+  if (!seleccionAncho) componiendoAncho=false;
+  if (!anterior || !seleccionAncho || anterior.rel!==foto.rel || anterior.xml!==foto.xml ||
+      anterior.revision!==foto.revision || anterior.ruta.join(".")!==nodo.ruta.join(".")) {
+    campoAncho.value=props?.ok ? props.valores[PROPIEDAD_ANCHO] : "";
+    estadoAncho.textContent="";
+  }
+  sincronizarAncho();
+}
+function ajustarSeleccion(original, nuevo, posicion) {
+  let inicio=0, fin=original.length, finNuevo=nuevo.length;
+  while(inicio<fin && inicio<finNuevo && original[inicio]===nuevo[inicio]) inicio++;
+  while(fin>inicio && finNuevo>inicio && original[fin-1]===nuevo[finNuevo-1]) {fin--;finNuevo--;}
+  const mover=i=>i<inicio ? i : i>=fin ? i+finNuevo-fin : inicio+Math.min(i-inicio,finNuevo-inicio);
+  return {...posicion,inicio:mover(posicion.inicio),fin:mover(posicion.fin)};
+}
+function posicionExactaCon(fuente, campo, p) {
+  const exacta=i=>fuente.textoExacto(campo.slice(0,i)).length;
+  return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba]};
+}
+campoAncho.addEventListener("compositionstart",()=>{componiendoAncho=true;sincronizarAncho();});
+campoAncho.addEventListener("compositionend",()=>{componiendoAncho=false;sincronizarAncho();});
+campoAncho.addEventListener("keydown",e=>{
+  if ((e.isComposing || e.keyCode===229 || componiendoAncho) && e.key==="Enter") e.preventDefault();
+});
+formAncho.addEventListener("submit",e=>{
+  e.preventDefault();
+  if (!anchoEditable()) return;
+  const s=seleccionAncho;
+  const resultado=escribirPropiedad(s.xml,s.ruta,PROPIEDAD_ANCHO,campoAncho.value);
+  if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
+  if (!resultado.cambio) {estadoAncho.textContent="El ancho no cambió.";return;}
+  const posicion=posicionCampoEditor(texto), antes=posicionExactaCon(formato,texto.value,posicion);
+  const siguiente=formatoTexto(resultado.xml), nuevaPosicion=ajustarSeleccion(texto.value,siguiente.visible,posicion);
+  antesEdicion=null;
+  documentos.cambiarTexto(ruta,resultado.xml,{...posicionExactaCon(siguiente,siguiente.visible,nuevaPosicion),antes});
+  actualizarContenido();
+  restaurarCampoEditor(texto,nuevaPosicion);
+  persistirVista();
+  mensaje="";
+  estadoUI();
+  renovarDiseno();
+  estadoAncho.textContent="Ancho aplicado al borrador. Aún no se ha guardado.";
+});
+
 function limpiarDiseno() {
   clearTimeout(timerDiseno);
   timerDiseno=null;
@@ -365,7 +431,7 @@ function actualizarModoDiseno() {
     // Habilita la escritura continua y agrupa los cambios al XML. No se
     // pinta mientras la persona compone texto ni fuera de la vista visible.
     if (!componiendo && (ultimaVistaDiseno?.rel!==rel ||
-        ultimaVistaDiseno?.xml!==actual()?.texto || ultimaVistaDiseno?.enConflicto!==!!conflicto() || ultimaVistaDiseno?.recursos!==lectorValores?.obtener(rel))) {
+        ultimaVistaDiseno?.xml!==actual()?.texto || ultimaVistaDiseno?.revision!==actual()?.revision || ultimaVistaDiseno?.enConflicto!==!!conflicto() || ultimaVistaDiseno?.recursos!==lectorValores?.obtener(rel))) {
       clearTimeout(timerDiseno);
       timerDiseno=setTimeout(renovarDiseno,100);
     }
@@ -402,8 +468,8 @@ function renovarDiseno() {
   const enConflicto=xml!==undefined && !!conflicto();
   const recursos=xml!==undefined && !enConflicto ? lectorValores?.obtener(rel) : null;
   if (ultimaVistaDiseno?.rel===rel && ultimaVistaDiseno.xml===xml &&
-      ultimaVistaDiseno.enConflicto===enConflicto && ultimaVistaDiseno.recursos===recursos) return;
-  const foto=ultimaVistaDiseno={rel,xml,enConflicto,recursos};
+      ultimaVistaDiseno.enConflicto===enConflicto && ultimaVistaDiseno.recursos===recursos && ultimaVistaDiseno.revision===doc?.revision) return;
+  const foto=ultimaVistaDiseno={rel,xml,enConflicto,recursos,revision:doc?.revision};
   if (xml===undefined || enConflicto) {
     limpiarLienzoDiseno(lienzoDiseno);
     inspector.mostrar(null);
@@ -581,9 +647,7 @@ try {
   addEventListener("pagehide",persistirVistas);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVistas();});
   function posicionExacta() {
-    const p=posicionCampoEditor(texto);
-    const exacta=i=>formato.textoExacto(texto.value.slice(0,i)).length;
-    return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba]};
+    return posicionExactaCon(formato,texto.value,posicionCampoEditor(texto));
   }
   function aplicarHistorial(accion) {
     if(!ruta || restaurando || texto.readOnly || componiendo || document.querySelector("dialog[open]"))return;

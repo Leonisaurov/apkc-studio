@@ -1565,6 +1565,68 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,ruta(idA)+"/"+layoutValores),xmlConValores);
     assert.equal(await texto(a,ruta(idB)+"/"+valores),recursosB);
     console.log("PASS: vista de recursos offline resuelve texto color y dimensión por UUID y excluye conflictos y variantes");
+    const relAncho="res/layout/tamano.xml", relMixto="res/layout/tamano_mixto.xml";
+    const xmlAncho=(w,n)=>'\ufeff'+`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+      xmlns:custom="urn:studio:test" android:orientation="vertical"
+      android:layout_width="match_parent" android:layout_height="match_parent">
+      <!-- No borrar este comentario -->
+      <TextView android:layout_width='60dp' android:layout_height="wrap_content" android:text="Hermano" />
+      <TextView custom:extra="intacto &amp; exacto" android:layout_width = '${w}'
+        android:layout_height="wrap_content" android:text="${n}" />
+      </LinearLayout>
+`.replace(/\n/g,"\r\n");
+    const baseAncho=xmlAncho("70dp","Segundo A"), nuevoAncho=xmlAncho("120dp","Segundo A");
+    const baseBAncho=xmlAncho("85dp","Segundo B");
+    await guardar(a,ruta(idA)+"/"+relAncho,baseAncho);
+    await guardar(a,ruta(idB)+"/"+relAncho,baseBAncho);
+    await guardar(a,ruta(idA)+"/"+relMixto,baseAncho.replace("\r\n","\n"));
+    const anchoA=await abrirEditor(idA), anchoB=await abrirEditor(idB);
+    const anchoCampo=p=>p.getByRole("textbox",{name:"Ancho del componente"});
+    const aplicarAncho=p=>p.getByRole("button",{name:"Aplicar ancho",exact:true});
+    const segundoWidget=p=>listaWidgets(p).getByRole("button",{name:"Componente 2 · TextView",exact:true});
+    await elegir(anchoA,relAncho);
+    const posAncho=await colocar(anchoA,3,12,0,0);
+    await tapTab(usarDividida ? dividir(anchoA) : botonDiseno(anchoA));
+    await lienzo(anchoA).waitFor({state:"visible"});
+    await abrirInspector(anchoA);
+    await tapTab(segundoWidget(anchoA));
+    assert.equal(await anchoCampo(anchoA).inputValue(),"70dp");
+    await anchoCampo(anchoA).fill("sin unidades válidas");
+    await tapTab(aplicarAncho(anchoA));
+    await anchoA.locator("#estado-ancho-copia").getByText(/no es un valor válido/).waitFor();
+    assert.equal(await campo(anchoA).inputValue(),baseAncho.slice(1).replace(/\r\n/g,"\n"));
+    await anchoCampo(anchoA).fill("120dp");
+    await tapTab(aplicarAncho(anchoA));
+    await anchoA.getByText("Ancho aplicado al borrador. Aún no se ha guardado.",{exact:true}).waitFor();
+    assert.equal(await campo(anchoA).inputValue(),nuevoAncho.slice(1).replace(/\r\n/g,"\n"));
+    assert.equal(await texto(a,ruta(idA)+"/"+relAncho),baseAncho);
+    assert.equal(await texto(a,ruta(idB)+"/"+relAncho),baseBAncho);
+    if (usarDividida) await tapTab(soloCodigo(anchoA));
+    else await tapTab(volverCodigo(anchoA));
+    assert.deepEqual(await estadoVista(anchoA),posAncho);
+    await tapTab(anchoA.getByRole("button",{name:"Deshacer",exact:true}));
+    assert.equal(await campo(anchoA).inputValue(),baseAncho.slice(1).replace(/\r\n/g,"\n"));
+    assert.equal(await anchoA.getByRole("button",{name:"Deshacer",exact:true}).isDisabled(),true);
+    await tapTab(anchoA.getByRole("button",{name:"Rehacer",exact:true}));
+    assert.equal(await campo(anchoA).inputValue(),nuevoAncho.slice(1).replace(/\r\n/g,"\n"));
+    await guardarVista(anchoA);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relAncho),[...Buffer.from(nuevoAncho)]);
+    await elegir(anchoB,relAncho);
+    await tapTab(usarDividida ? dividir(anchoB) : botonDiseno(anchoB));
+    await lienzo(anchoB).waitFor({state:"visible"});
+    await abrirInspector(anchoB);
+    await tapTab(segundoWidget(anchoB));
+    assert.equal(await anchoCampo(anchoB).inputValue(),"85dp");
+    if (usarDividida) await tapTab(soloCodigo(anchoB));
+    else await tapTab(volverCodigo(anchoB));
+    await elegir(anchoA,relMixto);
+    await tapTab(usarDividida ? dividir(anchoA) : botonDiseno(anchoA));
+    await lienzo(anchoA).waitFor({state:"visible"});
+    await abrirInspector(anchoA);
+    assert.equal(await aplicarAncho(anchoA).isDisabled(),true);
+    if (usarDividida) await tapTab(soloCodigo(anchoA));
+    else await tapTab(volverCodigo(anchoA));
+    console.log("PASS: inspector edita un ancho reversible en el borrador sin perder BOM CRLF cursor ni otros atributos");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");

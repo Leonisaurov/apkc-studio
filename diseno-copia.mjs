@@ -23,7 +23,7 @@ function jerarquiaDe(raiz) {
     const id=atributos.find(([k])=>k==="android:id")?.[1] ??
       atributos.find(([k])=>k.endsWith(":id"))?.[1] ?? "";
     elementos.push({
-      clave:ruta.join("."),
+      clave:ruta.join("."), ruta,
       numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
       nivel:ruta.length, nombre:nodo.nombre, id, atributos,
     });
@@ -70,7 +70,7 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}) {
       return { mensaje:"No se pudo dibujar este layout.", elementos:[] };
     }
     canvas.hidden = false;
-    const notas=["Vista aproximada de solo lectura · 360 × 640 dp · Sin ejecutar la app"];
+    const notas=["Vista aproximada · 360 × 640 dp · Sin ejecutar la app"];
     if (resultado.modelo.sinStrings) notas.push("Textos sin resolver: "+resultado.modelo.sinStrings+".");
     if (recursos.omitidos) notas.push("Archivos de valores omitidos: "+recursos.omitidos+".");
     return { mensaje:notas.join(" "),
@@ -83,7 +83,7 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}) {
 
 // Lista navegable de elementos e inspector: todo el contenido XML se monta
 // como texto; ningún nombre o valor se usa como HTML ni como atributo del DOM.
-export function montarInspectorCopia({ panel, lista, titulo, propiedades, alternativaFoco }) {
+export function montarInspectorCopia({ panel, lista, titulo, propiedades, alternativaFoco, alSeleccionar=()=>{} }) {
   let archivo, seleccionado, preferido, elementos=[], botones=new Map();
   const crear=(tipo,texto)=>{
     const nodo=lista.ownerDocument.createElement(tipo);
@@ -102,6 +102,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
       fragmento.append(crear("dt",nombre),crear("dd",valor==="" ? "“”" : valor));
     }
     propiedades.replaceChildren(fragmento);
+    alSeleccionar(el);
   }
   function mostrar(rel,nuevos=[]) {
     const conFoco=lista.contains(lista.ownerDocument.activeElement);
@@ -133,6 +134,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
       seleccionado=null;
       titulo.textContent="";
       propiedades.replaceChildren();
+      alSeleccionar(null);
     }
     if (conFoco) (botones.get(seleccionado?.clave) ?? alternativaFoco).focus({preventScroll:true});
   }

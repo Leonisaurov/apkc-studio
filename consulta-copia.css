@@ -113,3 +113,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   #diseno-en-linea #panel-inspector-copia { margin-block-start:.65rem; }
   .columna-codigo { min-inline-size:0; }
 }
+
+#editar-ancho-copia:not([hidden]) { margin-block-start:.7rem; padding-block-start:.65rem; border-block-start:1px solid ButtonBorder; }
+#ancho-layout-copia { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.35rem .45rem; }
+#ayuda-ancho-copia, #estado-ancho-copia { font-size:.85rem; margin-block:.35rem; }
