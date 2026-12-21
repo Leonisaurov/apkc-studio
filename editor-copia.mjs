@@ -291,6 +291,7 @@ const busquedaArchivos=montarBuscadorArchivos({
   },
 });
 
+const ladosEspaciado=[["Left","izquierdo"],["Top","superior"],["Right","derecho"],["Bottom","inferior"]];
 const PROPIEDADES_EDITABLES=new Map([
   ["android:layout_width",{nombre:"Ancho",aplicar:"Aplicar ancho"}],
   ["android:layout_height",{nombre:"Altura",aplicar:"Aplicar altura",femenina:true}],
@@ -302,6 +303,12 @@ const PROPIEDADES_EDITABLES=new Map([
   ["android:orientation",{nombre:"Orientación",aplicar:"Aplicar orientación",femenina:true}],
   ["android:padding",{nombre:"Relleno",aplicar:"Aplicar relleno",valida:n=>contenedorGeometria(n.nombre)}],
   ["android:layout_margin",{nombre:"Margen",aplicar:"Aplicar margen",valida:n=>contenedorGeometria(n.tipoPadre)}],
+  ...ladosEspaciado.flatMap(([lado,etiqueta])=>[
+    ["android:padding"+lado,{nombre:"Relleno "+etiqueta,aplicar:"Aplicar relleno "+etiqueta,
+      valida:n=>contenedorGeometria(n.nombre)}],
+    ["android:layout_margin"+lado,{nombre:"Margen "+etiqueta,aplicar:"Aplicar margen "+etiqueta,
+      valida:n=>contenedorGeometria(n.tipoPadre)}],
+  ]),
   ["android:layout_weight",{nombre:"Peso",aplicar:"Aplicar peso",valida:n=>n.tipoPadre==="LinearLayout"}],
   ["android:gravity",{nombre:"Alineación del contenido",aplicar:"Aplicar alineación del contenido",
     femenina:true,valida:n=>n.nombre==="LinearLayout"}],
@@ -332,7 +339,9 @@ function cargarCampoPropiedad() {
       ? "Texto literal o @string/nombre. Vacío quita el atributo del XML."
       : p.tipo==="gravedad"
         ? "Ejemplos: center, top|left o bottom|right. Se aplica al borrador. La vista no admite fill ni clip."
-        : p.ayuda+". Se aplica al borrador.";
+        : p.ayuda+". Se aplica al borrador."+
+          (p.nombre==="android:padding" || p.nombre==="android:layout_margin"
+            ? " Quita el valor general si quieres editar cada lado por separado." : "");
   }
   cargarRecursosPropiedad(p);
   panelImportarPng.hidden=p?.nombre!=="android:src";
