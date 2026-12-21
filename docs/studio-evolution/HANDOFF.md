@@ -445,3 +445,5 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
 
 - Tipo raíz f221c50c3bc6cc2522f8bea7929e6b19951653e9 pasó 37 comprobaciones Chromium por perfil offline. Test 50808647660 verde y Studio 50808647672 pendiente.
 - A4.4 selector de recursos 0f947fad92ba8266a6a6dd8f9cac4caeee40b47d, árbol 195966b24c76fdab8804d94044903c9f675189a1, work/dots/A4-selector-recursos, hijo de f221c50c3bc6cc2522f8bea7929e6b19951653e9. Opciones de string/color/dimensión con recursos base del UUID (ninguna escritura al elegir); validar con PASS "selector de recursos ofrece string color y dimension". Exigir suites exactas, promover solo tras el tipo raíz. Sin main/Pages.
+
+- Tipo raíz f221c50c3bc6cc2522f8bea7929e6b19951653e9 integrado CAS sin fuerza, identical; test 50808647660 y Studio 50808647672/job 156800779712 verdes con PASS. Selector 0f947fad92ba8266a6a6dd8f9cac4caeee40b47d pasó 38 comprobaciones por perfil Chromium offline: opción no edita hasta Aplicar, XML exacto, color y ancho visibles, UUID aislados. Test 50808920227 verde; Studio 50808920214 pendiente. Sin main/Pages.
