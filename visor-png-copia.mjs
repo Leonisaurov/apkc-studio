@@ -18,6 +18,18 @@ export async function medirPng(archivo) {
   return {ancho,alto};
 }
 
+export async function decodificarPng(archivo) {
+  const {ancho,alto}=await medirPng(archivo);
+  let imagen;
+  try { imagen=await createImageBitmap(archivo.slice(0,archivo.size,"image/png")); }
+  catch { throw new Error("No se pudo decodificar este PNG."); }
+  if (imagen.width!==ancho || imagen.height!==alto) {
+    imagen.close();
+    throw new Error("El PNG no coincide con sus dimensiones declaradas.");
+  }
+  return imagen;
+}
+
 export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer,botonDescarga,descargar}) {
   let version=0, copia=null;
   botonDescarga.addEventListener("click",()=>{
@@ -43,12 +55,10 @@ export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer,botonDes
     let imagen;
     try {
       const archivo=await leer(ruta);
-      const {ancho,alto}=await medirPng(archivo);
       if(!vigente())return;
-      try { imagen=await createImageBitmap(archivo.slice(0,archivo.size,"image/png")); }
-      catch { throw new Error("No se pudo decodificar este PNG."); }
+      imagen=await decodificarPng(archivo);
       if(!vigente())return;
-      if(imagen.width!==ancho || imagen.height!==alto)throw new Error("El PNG no coincide con sus dimensiones declaradas.");
+      const {width:ancho,height:alto}=imagen;
       canvas.width=ancho;canvas.height=alto;
       canvas.getContext("2d").drawImage(imagen,0,0);
       canvas.hidden=false;

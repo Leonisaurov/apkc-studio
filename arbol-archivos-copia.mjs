@@ -7,7 +7,7 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
   const raiz={carpetas:new Map(),archivos:[]};
   const ancestros=new Map(), botones=new Map();
   const carpetas=new Map();
-  for(const {rel,ruta} of archivos) {
+  function insertar({rel,ruta}) {
     const partes=rel.split("/"), nombre=partes.pop();
     let nodo=raiz;
     const rama=[];
@@ -25,6 +25,8 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
     nodo.archivos.push({rel,ruta,nombre});
     ancestros.set(ruta,rama);
   }
+
+  for(const archivo of archivos) insertar(archivo);
 
   const doc=contenedor.ownerDocument;
   let activa=null, ocupada=false, marcas=new Map(), anterior=null;
@@ -100,6 +102,19 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
   panel?.addEventListener("toggle",persistir);
   return {
     persistir,
+    agregar(archivo) {
+      if (ancestros.has(archivo.ruta)) return;
+      const abiertas=[...renderizadas.values()].filter(n=>n.detalle.open).map(n=>n.ruta);
+      insertar(archivo);
+      botones.clear();renderizadas.clear();contenedor.replaceChildren();listar(raiz,contenedor);
+      for (const r of abiertas) {
+        const rama=[];
+        for (let n=carpetas.get(r);n!==raiz;n=n.padre) rama.push(n);
+        for (const n of rama.reverse()) listar(n,n.lista);
+        carpetas.get(r).detalle.open=true;
+      }
+      persistir();
+    },
     actualizar(ruta, pendientes, bloqueado, restaurando=false) {
       activa=ruta;ocupada=bloqueado;
       marcas=new Map(pendientes.map(p=>[p.ruta,p.conflicto?" · Conflicto":" · Sin guardar"]));

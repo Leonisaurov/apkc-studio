@@ -106,6 +106,13 @@
               <label for="recurso-propiedad-copia">Recurso base del proyecto</label>
               <select id="recurso-propiedad-copia"></select>
             </div>
+            <div id="importar-imagen-copia" hidden>
+              <label for="nombre-drawable-copia">Nombre del recurso PNG</label>
+              <input id="nombre-drawable-copia" type="text" maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <input id="archivo-drawable-copia" type="file" accept=".png,image/png" hidden>
+              <p class="acciones-copia"><button id="elegir-png-copia" type="button">Importar PNG…</button></p>
+              <p id="estado-png-importado-copia" role="status"></p>
+            </div>
             <p id="ayuda-ancho-copia">Ejemplos: 120dp, wrap_content o match_parent. Se aplica al borrador.</p>
             <p class="acciones-copia"><button type="submit">Aplicar ancho</button></p>
             <p id="estado-ancho-copia" role="status"></p>
@@ -125,6 +132,7 @@
               <option value="TextView">Texto (TextView)</option>
               <option value="Button">Botón (Button)</option>
               <option value="EditText">Campo de texto (EditText)</option>
+              <option value="ImageView">Imagen (ImageView)</option>
             </select>
             <p id="ayuda-paleta-copia"></p>
             <p class="acciones-copia"><button type="submit">Agregar componente</button></p>

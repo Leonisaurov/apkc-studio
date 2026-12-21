@@ -18,6 +18,7 @@ const vista=el("vista");
 const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
+let archivosCopia, importandoPng=false;
 let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false, lectorValores;
 const dividida=el("abrir-dividida-copia"), codigo=el("solo-codigo-copia"), vistaEnLinea=el("diseno-en-linea");
 const contenidoDiseno=el("contenido-diseno-copia"), superficieCodigo=el("superficie-codigo");
@@ -33,7 +34,9 @@ const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color",
 const formRaiz=el("cambiar-raiz-copia"), tipoRaiz=el("tipo-raiz-copia"), botonRaiz=formRaiz.querySelector("button");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
-const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText"]);
+const panelImportarPng=el("importar-imagen-copia"), nombrePng=el("nombre-drawable-copia");
+const archivoPng=el("archivo-drawable-copia"), botonImportarPng=el("elegir-png-copia"), estadoPng=el("estado-png-importado-copia");
+const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText","ImageView"]);
 const grupoOrden=el("orden-componente-copia"), subirComponente=el("subir-componente-copia");
 const bajarComponente=el("bajar-componente-copia");
 const grupoQuitar=el("quitar-componente-copia"), quitarComponente=el("pedir-quitar-componente-copia");
@@ -355,6 +358,7 @@ const PROPIEDADES_EDITABLES=new Map([
   ["android:text",{nombre:"Texto",aplicar:"Aplicar texto"}],
   ["android:background",{nombre:"Fondo",aplicar:"Aplicar fondo"}],
   ["android:textColor",{nombre:"Color del texto",aplicar:"Aplicar color del texto"}],
+  ["android:src",{nombre:"Imagen",aplicar:"Aplicar imagen",femenina:true}],
   ["android:hint",{nombre:"Pista",aplicar:"Aplicar pista",femenina:true}],
   ["android:orientation",{nombre:"Orientación",aplicar:"Aplicar orientación",femenina:true}],
   ["android:padding",{nombre:"Relleno",aplicar:"Aplicar relleno",valida:n=>contenedorGeometria(n.nombre)}],
@@ -390,6 +394,9 @@ function cargarCampoPropiedad() {
         : p.ayuda+". Se aplica al borrador.";
   }
   cargarRecursosPropiedad(p);
+  panelImportarPng.hidden=p?.nombre!=="android:src";
+  nombrePng.value="";
+  estadoPng.textContent="";
   estadoAncho.textContent="";
 }
 function seleccionEditable(s) {
@@ -400,6 +407,7 @@ function seleccionEditable(s) {
 }
 function sincronizarAncho() {
   botonAncho.disabled=!propiedadActual() || !seleccionEditable(seleccionAncho);
+  botonImportarPng.disabled=nombrePng.disabled=botonAncho.disabled || importandoPng;
   botonPaleta.disabled=tipoComponente.disabled=!seleccionEditable(seleccionPaleta);
   formRaiz.hidden=!seleccionRaiz;
   tipoRaiz.disabled=!seleccionEditable(seleccionRaiz);
@@ -484,6 +492,37 @@ recursoPropiedad.addEventListener("change",()=>{
     estadoAncho.textContent="Referencia preparada. Pulsa Aplicar para cambiar el borrador.";
   }
   recursoPropiedad.value="";
+});
+botonImportarPng.addEventListener("click",()=>{
+  if (botonImportarPng.disabled || panelImportarPng.hidden) return;
+  archivoPng.value="";
+  archivoPng.click();
+});
+archivoPng.addEventListener("change",async()=>{
+  const f=archivoPng.files?.[0], seleccion=seleccionAncho;
+  if (!f || botonImportarPng.disabled || panelImportarPng.hidden) return;
+  const nombre=nombrePng.value.trim();
+  const vigente=()=>seleccionAncho===seleccion && seleccionEditable(seleccion) && propiedadActual()?.nombre==="android:src";
+  importandoPng=true;sincronizarAncho();estadoPng.textContent="Importando PNG…";
+  try {
+    const rel=await archivosCopia.importarPng(seleccion.rel,nombre,f,vigente);
+    if (!rel) return;
+    const opcion=new Option(rel,rel), nuevaRuta=archivosCopia.ruta(rel);
+    opcionesArchivo.set(nuevaRuta,{opcion,rel});
+    const basename=rel.split("/").at(-1);
+    indiceArchivos.push({ruta:nuevaRuta,rel,nombre:basename,carpeta:rel.slice(0,rel.lastIndexOf("/")),
+      nombreClave:normalizarBusqueda(basename),clave:normalizarBusqueda(rel)});
+    selector.add(opcion);
+    arbolArchivos.agregar({rel,ruta:nuevaRuta});
+    apkAnterior=!!apk;
+    estadoUI();
+    if (vigente()) {
+      campoAncho.value="@drawable/"+nombre;
+      estadoPng.textContent="PNG guardado. Pulsa Aplicar imagen para cambiar el borrador.";
+    }
+  } catch(e) {
+    if (vigente()) estadoPng.textContent=e?.message || "No se pudo importar el PNG.";
+  } finally { importandoPng=false;sincronizarAncho(); }
 });
 campoAncho.addEventListener("compositionstart",()=>{componiendoAncho=true;sincronizarAncho();});
 campoAncho.addEventListener("compositionend",()=>{componiendoAncho=false;sincronizarAncho();});
@@ -680,14 +719,20 @@ function renovarDiseno() {
   }
   const rutaRender=ruta;
   if (rutaUltimoRenderDiseno!==rutaRender) limpiarRenderDiseno();
-  const pintar=mapas=>{
-    if (ultimaVistaDiseno!==foto) return;
-    if (!disenoVisible() || abriendoLayout || componiendo || layouts.value!==rel ||
-        ruta!==rutaRender || actual()?.texto!==xml || conflicto() || recursos!==lectorValores?.obtener(rel)) {
-      ultimaVistaDiseno=null;
+  const vigente=()=>ultimaVistaDiseno===foto && disenoVisible() && !abriendoLayout && !componiendo &&
+    layouts.value===rel && ruta===rutaRender && actual()?.texto===xml && !conflicto() &&
+    recursos===lectorValores?.obtener(rel);
+  const pintar=async mapas=>{
+    if (!vigente()) return;
+    const prefijo=rel.startsWith("src/main/") ? "src/main/" : "";
+    const {mensaje,elementos}=await mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined,{
+      vigente,
+      leerPng:nombre=>archivosCopia.leerImagen(archivosCopia.ruta(prefijo+"res/drawable/"+nombre+".png")),
+    });
+    if (!vigente()) {
+      if (ultimaVistaDiseno===foto) ultimaVistaDiseno=null;
       return;
     }
-    const {mensaje,elementos}=mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined);
     if (!elementos.length) {
       seleccionNueva=null;
       estadoPaleta.textContent="";
@@ -779,7 +824,7 @@ function descargarCopia(archivo,rel) {
 }
 
 try {
-  const archivos=await abrirArchivosEditables(id);
+  const archivos=archivosCopia=await abrirArchivosEditables(id);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
     nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen,
     botonDescarga:el("descargar-png"),descargar:descargarCopia});

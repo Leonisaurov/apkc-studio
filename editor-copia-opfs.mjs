@@ -3,6 +3,9 @@
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
 
+import {esLayoutEditable} from "./diseno-copia.mjs";
+import {decodificarPng} from "./visor-png-copia.mjs";
+
 const MAX_ARCHIVO = 512 * 1024;
 const MAX_NODOS = 10000;
 const CON_CONTROL = /[\u0000-\u001f\u007f\\]/;
@@ -105,6 +108,42 @@ export async function abrirArchivosEditables(id, {
     },
   });
   return Object.freeze({contexto, fs, listar,
+    async importarPng(layout, nombre, imagen, vigente) {
+      if (!esLayoutEditable(layout) || !/^[a-z][a-z0-9_]{0,47}$/.test(nombre))
+        throw new Error("Usa de 1 a 48 letras minúsculas, números o guiones bajos; empieza por letra.");
+      const bitmap=await decodificarPng(imagen);
+      bitmap.close();
+      return locks.request(contexto.candado,async()=>{
+        if (!vigente()) return null;
+        const actual=await leerContextoProyectoEditable(id,{storage,errorSiPapelera:true});
+        if (actual?.rutas.raiz!==raiz) throw new Error("El proyecto ya no está disponible.");
+        const prefijo=layout.startsWith("src/main/") ? "src/main/" : "";
+        const base=await carpeta();
+        let res=base;
+        for (const parte of (prefijo+"res").split("/")) res=await res.getDirectoryHandle(parte);
+        const rutas=await listar();
+        const dirBase=prefijo+"res/";
+        for (const rel of rutas) {
+          if (!rel.startsWith(dirBase)) continue;
+          const [dir,archivo]=rel.slice(dirBase.length).split("/");
+          if (/^drawable(?:-|$)/.test(dir) && archivo?.split(".")[0]===nombre)
+            throw new Error("Ya existe un drawable con ese nombre. Elige otro.");
+        }
+        if (!vigente()) return null;
+        const dir=await res.getDirectoryHandle("drawable",{create:true});
+        const fichero=nombre+".png";
+        // La elección y escritura comparten el candado de guardado/exportación.
+        const h=await dir.getFileHandle(fichero,{create:true});
+        let w;
+        try { w=await h.createWritable();await w.write(imagen);await w.close(); }
+        catch(e) {
+          try { await w?.abort(); } catch { /* cerrado */ }
+          try { await dir.removeEntry(fichero); } catch { /* conservar error de escritura */ }
+          throw e;
+        }
+        return dirBase+"drawable/"+fichero;
+      });
+    },
     async leerTextoGuardado(ruta, esperado) {
       return locks.request(contexto.candado,{mode:"shared"},async()=>{
         const h=await archivo(ruta);

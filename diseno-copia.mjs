@@ -1,6 +1,8 @@
 import { analizarXml, crearDisenoAndroid } from "./android-diseno/index.mjs";
 import * as render from "./vista-previa.js";
 
+import {decodificarPng,medirPng} from "./visor-png-copia.mjs";
+
 const pantalla = { x: 0, y: 0, ancho: 360, alto: 640 };
 const diseno = crearDisenoAndroid({
   ...render, pintarModelo: (canvas, modelo) => render.pintarModelo(canvas, modelo, pantalla),
@@ -40,7 +42,7 @@ function jerarquiaDe(raiz) {
   return elementos;
 }
 
-export function mostrarLayoutCopia(canvas, xml, rel, recursos={}) {
+export async function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigente=()=>true}={}) {
   limpiarLienzoDiseno(canvas);
   if (!esLayoutEditable(rel) || typeof xml !== "string")
     return { mensaje:"No se pudo abrir este layout.", elementos:[] };
@@ -68,16 +70,47 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}) {
     // Nunca presentar una medida local como un recurso del framework.
     const dimenes=Object.assign(Object.create(null),recursos.dimenes);
     for (const nombre of nombresFramework) delete dimenes[nombre];
-    const resultado = diseno.pintarLayout(canvas, xml, {
+    const resultado=diseno.modeloDeLayout(xml, {
       layout: rel, strings:recursos.strings, colores:recursos.colores, dimenes,
     });
-    if (!resultado.ok || !resultado.pintado?.valida) {
+    const imagenes=new Map();
+    let sinImagenes=0, pintado;
+    try {
+      if (resultado.ok && leerPng) {
+        let presupuesto=4*1024*1024;
+        const pendientes=[resultado.modelo.raiz];
+        while (pendientes.length && vigente()) {
+          const nodo=pendientes.pop();
+          pendientes.push(...(nodo.hijos??[]));
+          const nombre=/^@drawable\/([a-z][a-z0-9_]{0,47})$/.exec(nodo.recurso??"")?.[1];
+          if (!nombre) continue;
+          if (!imagenes.has(nombre) && imagenes.size<8) {
+            let imagen=null;
+            try {
+              const archivo=await leerPng(nombre);
+              const {ancho,alto}=await medirPng(archivo);
+              if (vigente() && ancho*alto<=presupuesto) {
+                presupuesto-=ancho*alto;
+                imagen=await decodificarPng(archivo);
+              }
+            } catch { /* La vista puede dibujar sin ese drawable. */ }
+            imagenes.set(nombre,imagen);
+          }
+          nodo.imagen=imagenes.get(nombre);
+          if (!nodo.imagen) sinImagenes++;
+        }
+      }
+      if (!vigente()) return {mensaje:"",elementos:[]};
+      if (resultado.ok) pintado=render.pintarModelo(canvas,resultado.modelo,pantalla);
+    } finally { for (const imagen of imagenes.values()) imagen?.close(); }
+    if (!pintado?.valida) {
       limpiarLienzoDiseno(canvas);
       return { mensaje:"No se pudo dibujar este layout.", elementos:[] };
     }
     canvas.hidden = false;
     const notas=["Vista aproximada · 360 × 640 dp · Sin ejecutar la app"];
     if (resultado.modelo.sinStrings) notas.push("Textos sin resolver: "+resultado.modelo.sinStrings+".");
+    if (sinImagenes) notas.push("Imágenes PNG sin resolver: "+sinImagenes+".");
     if (recursos.omitidos) notas.push("Archivos de valores omitidos: "+recursos.omitidos+".");
     return { mensaje:notas.join(" "),
       elementos:jerarquiaDe(raiz) };

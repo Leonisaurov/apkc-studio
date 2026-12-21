@@ -2218,6 +2218,65 @@ const { chromium } = require("playwright");
     await tapTab(volverCodigo(zoom));
     assert.equal(await campo(zoom).inputValue(),pintadoVerde);
     console.log("PASS: diseño ajusta ancho efectivo de zoom y movil sin solapes ni perder borrador");
+    const relImagen="res/layout/prueba_drawable.xml", recursoImagen="res/drawable/ilustracion.png";
+    const layoutImagen='<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"'+
+      ' android:layout_width="match_parent" android:layout_height="match_parent" android:background="#ffffff">'+
+      '<ImageView android:layout_width="40dp" android:layout_height="40dp"/></LinearLayout>';
+    const verdeImagen=await png(40,40,"#00ff00"), azulImagen=await png(40,40,"#0000ff");
+    for (const id of [idA,idB]) await guardar(a,ruta(id)+"/"+relImagen,layoutImagen);
+    await acceso(a,ruta(idB)+"/"+recursoImagen,azulImagen);
+    const imagenA=await abrirEditor(idA), imagenB=await abrirEditor(idB);
+    const seleccionarImagen=async p=>{
+      await entrarPintado(p,relImagen);
+      await lienzo(p).waitFor({state:"visible"});
+      await abrirInspector(p);
+      await tapTab(listaWidgets(p).getByRole("button",{name:"Componente 1 · ImageView",exact:true}));
+      await ficha(p).selectOption("android:src");
+    };
+    const pickerPng=(p,bytes)=>p.locator("#archivo-drawable-copia").setInputFiles({
+      name:"imagen.png",mimeType:"image/png",buffer:Buffer.from(bytes),
+    });
+    const estadoPng=p=>p.locator("#estado-png-importado-copia");
+    await seleccionarImagen(imagenA);
+    await imagenA.getByLabel("Nombre del recurso PNG").fill("ilustracion");
+    await pickerPng(imagenA,[23,45,67]);
+    await estadoPng(imagenA).filter({hasText:"no es un PNG válido"}).waitFor();
+    assert.equal(await acceso(a,ruta(idA)+"/"+recursoImagen),null);
+    await pickerPng(imagenA,verdeImagen);
+    await estadoPng(imagenA).filter({hasText:"PNG guardado"}).waitFor();
+    assert.equal(await campo(imagenA).inputValue(),layoutImagen);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+recursoImagen),verdeImagen);
+    await pickerPng(imagenA,azulImagen);
+    await estadoPng(imagenA).filter({hasText:"Ya existe un drawable"}).waitFor();
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+recursoImagen),verdeImagen);
+    assert.equal(await campo(imagenA).inputValue(),layoutImagen);
+    await tapTab(imagenA.getByRole("button",{name:"Aplicar imagen",exact:true}));
+    const layoutAplicado=await campo(imagenA).inputValue();
+    assert.match(layoutAplicado,/android:src="@drawable\/ilustracion"/);
+    assert.equal(layoutAplicado.replace(/ android:src="@drawable\/ilustracion"/,""),layoutImagen);
+    const coincideImagen=async(p,verde)=>p.waitForFunction(verde=>{
+      const c=document.querySelector("#lienzo-diseno-copia");
+      if (!c.width) return false;
+      const data=c.getContext("2d").getImageData(Math.round(20*c.width/360),Math.round(20*c.height/640),1,1).data;
+      return data[0]===0 && data[1]===(verde?255:0) && data[2]===(verde?0:255) && data[3]===255;
+    },verde);
+    await coincideImagen(imagenA,true);
+    await seleccionarImagen(imagenB);
+    await imagenB.getByRole("textbox",{name:"Imagen del componente"}).fill("@drawable/ilustracion");
+    await tapTab(imagenB.getByRole("button",{name:"Aplicar imagen",exact:true}));
+    await coincideImagen(imagenB,false);
+    await codigoPintado(imagenA);
+    await guardarVista(imagenA);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relImagen),[...Buffer.from(layoutAplicado)]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relImagen),layoutImagen);
+    assert.deepEqual(await acceso(a,ruta(idB)+"/"+recursoImagen),azulImagen);
+    const [zipImagen]=await Promise.all([imagenA.waitForEvent("download"),pulsarExportar(imagenA)]);
+    const entradasImagen=await revisar(imagenA,zipImagen);
+    assert.deepEqual(entradasImagen[recursoImagen],verdeImagen);
+    assert.deepEqual(entradasImagen[relImagen],[...Buffer.from(layoutAplicado)]);
+    await elegir(imagenA,recursoImagen);
+    await imagenA.getByRole("dialog",{name:"Vista previa de PNG"}).waitFor({state:"visible"});
+    console.log("PASS: Diseño importa PNG sin sobrescribir; XML explícito, píxeles por UUID y bytes exactos en el ZIP");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
