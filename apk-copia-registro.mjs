@@ -39,12 +39,12 @@ function validar(contexto, fila) {
   if(fila.version!==1 || fila.proyecto!==id || fila.paquete!==paquete ||
       fila.ruta!==contexto.ultimaApk || !UUID.test(fila.publicacion) ||
       !/^b1-[0-9a-f]{16}$/.test(fila.solicitud) || !SHA.test(fila.sha256) ||
-      !SHA.test(fila.revisionProyecto) || typeof fila.sdk!=="string" || !fila.sdk ||
+      !SHA.test(fila.revisionProyecto) || typeof fila.sdk!=="string" || !/^[a-z0-9._-]{1,128}$/i.test(fila.sdk) ||
       !Number.isSafeInteger(fila.bytes) || fila.bytes<1 || fila.bytes>MAX_APK ||
       !(fila.blob instanceof Blob) || fila.blob.type!==TIPO || fila.blob.size!==fila.bytes)
     throw new Error("No se puede verificar el APK guardado de esta copia.");
-  const {ruta,solicitud,sha256,bytes,publicacion}=fila;
-  return Object.freeze({proyecto:id,ruta,solicitud,sha256,bytes,publicacion});
+  const {ruta,solicitud,sha256,bytes,publicacion,revisionProyecto,sdk}=fila;
+  return Object.freeze({proyecto:id,ruta,solicitud,sha256,bytes,publicacion,revisionProyecto,sdk});
 }
 
 async function verificarBytes(fila) {

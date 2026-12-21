@@ -4448,3 +4448,5 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #papelera-proyectos li button { min-block-size:44px; margin-inline-start:auto; }
 #mover-proyecto-editable { overflow-wrap:anywhere; }
 #mover-proyecto-editable button { min-block-size:44px; }
+
+#ficha-apk-copia dd { overflow-wrap: anywhere; margin-inline-start: 0; }

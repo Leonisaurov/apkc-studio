@@ -74,6 +74,15 @@
       <p id="estado-compilar" role="status"></p>
       <p id="estado-apk" role="status" hidden></p>
       <p>La APK es un artefacto generado, no un archivo fuente. No se incluye en el ZIP del proyecto.</p>
+      <details id="ficha-apk-copia" hidden>
+        <summary>Origen de la APK</summary>
+        <dl>
+          <dt>SDK usado</dt><dd id="ficha-sdk-copia"></dd>
+          <dt>Revisión de las fuentes guardadas</dt><dd id="ficha-revision-copia"></dd>
+          <dt>Huella SHA-256 de la APK</dt><dd id="ficha-huella-copia"></dd>
+          <dt>Tamaño</dt><dd id="ficha-tamano-copia"></dd>
+        </dl>
+      </details>
       <label for="sdk-copia">SDK de compilación</label>
       <select id="sdk-copia"></select>
       <p class="acciones-copia">

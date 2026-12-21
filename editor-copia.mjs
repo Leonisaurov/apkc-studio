@@ -65,7 +65,8 @@ let siguientePestana=0;
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
-const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk");
+const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk"), fichaApk=el("ficha-apk-copia");
+const camposFichaApk=["sdk","revision","huella","tamano"].map(c=>el("ficha-"+c+"-copia"));
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, arbolArchivos, visorPng, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="", antesEdicion=null, componiendo=false;
@@ -194,6 +195,15 @@ cerrarActivo.addEventListener("click",()=>{void cerrarPestana(ruta);});
 
 function cargarModuloBuild() {
   return moduloBuild ??= import("./build-copia-opfs.mjs").catch(e=>{moduloBuild=null;throw e;});
+}
+
+function asignarApk(nueva) {
+  apk=nueva;
+  fichaApk.hidden=!nueva;
+  if (!nueva) fichaApk.open=false;
+  descarga.hidden=!nueva;
+  const valores=nueva ? [nueva.sdk,nueva.revisionProyecto,nueva.sha256,nueva.bytes+" bytes"] : [];
+  for (const [i,campo] of camposFichaApk.entries()) campo.textContent=valores[i]??"";
 }
 
 function estadoUI() {
@@ -1057,13 +1067,13 @@ try {
         const ultima=await m.localizarUltimoApkDeCopia(id);
         if(version!==versionSdk || recibo!==versionRecibo)return;
         if(ultima?.publicacion!==apk?.publicacion) {
-          apk=ultima; apkAnterior=!!ultima; descarga.hidden=!ultima;
+          asignarApk(ultima); apkAnterior=!!ultima;
         }
         estadoApk.textContent=ultima ? "Último APK verificado guardado en este navegador." :
           "Todavía no hay un APK verificado guardado para esta copia.";
       }catch(e){
         if(version!==versionSdk || recibo!==versionRecibo)return;
-        apk=null; descarga.hidden=true; estadoApk.hidden=false;
+        asignarApk(null); estadoApk.hidden=false;
         estadoApk.textContent=e?.message||"No se pudo recuperar el APK guardado.";
       }
       estadoUI();
@@ -1114,8 +1124,8 @@ try {
     trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
     try {
       const m=await cargarModuloBuild();
-      apk=await m.compilarCopiaDebug(id,elegido);
-      apkAnterior=revisionInventario!==revision; descarga.hidden=false; estadoApk.hidden=true;
+      asignarApk(await m.compilarCopiaDebug(id,elegido));
+      apkAnterior=revisionInventario!==revision; estadoApk.hidden=true;
       estadoBuild.textContent="APK de prueba verificado.";
     } catch(e) {
       apkAnterior=!!apk;

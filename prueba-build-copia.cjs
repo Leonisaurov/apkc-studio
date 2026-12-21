@@ -239,6 +239,17 @@ const prefijo="/apkc-studio/";
     const bytes=await readFile(await descarga.path());
     const digest=require("node:crypto").createHash("sha256").update(bytes).digest("hex");
     assert.equal(digest,await a.evaluate(x=>globalThis.huellaApk(x.id),dos));
+    const metadatos=await a.evaluate(async x=>{
+      const r=await registroApk(x.id);
+      return [r.sdk,r.revisionProyecto,r.sha256,r.bytes+" bytes"];
+    },dos);
+    async function comprobarFicha(p) {
+      const ficha=p.locator("#ficha-apk-copia");
+      await ficha.getByText("Origen de la APK",{exact:true}).click();
+      assert.deepEqual(await ficha.locator("dd").allTextContents(),metadatos);
+      assert.equal(await ficha.locator("#ficha-huella-copia").textContent(),digest);
+    }
+    await comprobarFicha(editor);
     assert.deepEqual(errores,[]);
     await campo.fill(xml);
     assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
@@ -285,6 +296,9 @@ const prefijo="/apkc-studio/";
     await editor.getByText("Compilar APK de prueba",{exact:true}).click();
     await editor.getByText("Último APK verificado guardado en este navegador.",{exact:true}).waitFor();
     assert.equal(editor.workers().length,0);
+    await comprobarFicha(editor);
+    assert.equal(editor.workers().length,0);
+    console.log("PASS: ficha de APK conserva SDK, revisión y huella exactos al recargar sin conexión");
     const [offline]=await Promise.all([editor.waitForEvent("download"),
       editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).click()]);
     assert.deepEqual(await readFile(await offline.path()),bytes);
