@@ -1,6 +1,7 @@
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
+import { montarRutaArchivo } from "./ruta-archivo-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { crearInventarioCopia, vigilarInventarioCopia } from "./inventario-copia.mjs";
 import { montarBuscadorArchivos } from "./buscador-archivos-copia.mjs";
@@ -12,7 +13,12 @@ import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } fro
 
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
-const descargarArchivo=el("descargar-archivo");
+const descargarArchivo=el("descargar-archivo"), rutaArchivo=el("ruta-archivo");
+const mostrarRutaArchivo=montarRutaArchivo({dialogo:el("dialogo-ruta-archivo"),campo:el("valor-ruta-archivo"),
+  estado:el("estado-ruta-archivo"),copiar:el("copiar-ruta-archivo"),cerrar:el("cerrar-ruta-archivo")});
+rutaArchivo.addEventListener("click",()=>{
+  if(!rutaArchivo.disabled)mostrarRutaArchivo(opcionesArchivo.get(ruta)?.rel,rutaArchivo);
+});
 const deshacer=el("deshacer"), rehacer=el("rehacer");
 const rapido=el("abrir-archivo-rapido"), buscador=el("buscador-archivos"), consulta=el("buscar-archivo");
 const resultados=el("resultados-archivos"), resumenBusqueda=el("resumen-buscador-archivos");
@@ -198,7 +204,8 @@ function estadoUI() {
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
-  descargarArchivo.disabled=trabajando || !actual() || !!conflicto();
+  rutaArchivo.disabled=trabajando || !actual();
+  descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
@@ -810,7 +817,8 @@ try {
   inventario=crearInventarioCopia(archivos.ruta);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
     nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen,
-    botonDescarga:el("descargar-png"),descargar:descargarCopia});
+    botonDescarga:el("descargar-png"),descargar:descargarCopia,
+    botonRuta:el("ruta-png"),mostrarRuta:mostrarRutaArchivo});
   el("titulo").textContent=archivos.contexto.identidad.nombre;
   el("paquete").textContent=archivos.contexto.identidad.package;
   documentos=crearDocumentosEditor({
@@ -990,7 +998,7 @@ try {
     await abrir(r);
   });
   document.addEventListener("keydown",e=>{
-    if(!buscador.open && !el("visor-png").open && !diseno.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
+    if(!document.querySelector("dialog[open]") && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });

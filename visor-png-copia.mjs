@@ -30,15 +30,19 @@ export async function decodificarPng(archivo) {
   return imagen;
 }
 
-export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer,botonDescarga,descargar}) {
+export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer,botonDescarga,descargar,botonRuta,mostrarRuta}) {
   let version=0, copia=null;
   botonDescarga.addEventListener("click",()=>{
     if(!dialogo.open || !copia)return;
     try { descargar(copia.archivo,copia.rel); }
     catch { estado.textContent="No se pudo descargar el PNG guardado."; }
   });
+  botonRuta?.addEventListener("click",()=>{
+    if(dialogo.open && copia)mostrarRuta(copia.rel,botonRuta);
+  });
   function limpiar() {
     version++;copia=null;botonDescarga.disabled=true;
+    if(botonRuta)botonRuta.disabled=true;
     canvas.hidden=true;canvas.width=0;canvas.height=0;
   }
   cerrar.addEventListener("click",()=>dialogo.close());
@@ -64,6 +68,7 @@ export function crearVisorPng({dialogo,canvas,nombre,estado,cerrar,leer,botonDes
       canvas.hidden=false;
       copia={archivo:archivo.slice(0,archivo.size,"application/octet-stream"),rel};
       botonDescarga.disabled=false;
+      if(botonRuta)botonRuta.disabled=false;
       estado.textContent=ancho+" × "+alto+" px · Solo lectura";
     } catch(e) {
       if(vigente())estado.textContent=e?.message || "No se pudo mostrar la imagen.";

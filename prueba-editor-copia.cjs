@@ -1310,6 +1310,23 @@ const { chromium } = require("playwright");
     }
     await elegir(descargaA,historiaRuta);
     await campo(descargaA).fill("esto es solo un borrador\n");
+    const rutaDialogo=p=>p.getByRole("dialog",{name:"Ruta relativa al proyecto",exact:true});
+    const campoRuta=p=>rutaDialogo(p).getByRole("textbox",{name:"Ruta del archivo",exact:true});
+    const cerrarRuta=p=>rutaDialogo(p).getByRole("button",{name:"Cerrar ruta",exact:true});
+    const copiarRuta=p=>rutaDialogo(p).getByRole("button",{name:"Copiar ruta",exact:true});
+    const botonRutaA=descargaA.getByRole("button",{name:"Ruta relativa",exact:true});
+    await descargaA.evaluate(()=>{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        async writeText(ruta){globalThis.rutaCopiada=ruta;},
+      }});
+    });
+    await tapTab(botonRutaA);
+    assert.equal(await campoRuta(descargaA).inputValue(),historiaRuta);
+    await tapTab(copiarRuta(descargaA));
+    await rutaDialogo(descargaA).getByText("Ruta relativa copiada.",{exact:true}).waitFor();
+    assert.equal(await descargaA.evaluate(()=>globalThis.rutaCopiada),historiaRuta);
+    await tapTab(cerrarRuta(descargaA));
+    assert.equal(await botonRutaA.evaluate(el=>el===document.activeElement),true);
     await obtenerDescarga(descargaA,descargarArchivo(descargaA),"historia.txt","\ufeffversión remota\r\n");
     assert.equal(await campo(descargaA).inputValue(),"esto es solo un borrador\n");
     assert.equal(await descargaA.locator("#guardar").isEnabled(),true);
@@ -1326,12 +1343,29 @@ const { chromium } = require("playwright");
     await canvasPng(descargaB).waitFor({state:"visible"});
     const descargarPng=p=>dialogoPng(p).getByRole("button",{name:"Descargar PNG guardado",exact:true});
     await obtenerDescarga(descargaB,descargarPng(descargaB),"ejemplo.png",azul);
+    const botonRutaPng=dialogoPng(descargaB).getByRole("button",{name:"Ruta relativa",exact:true});
+    await descargaB.evaluate(()=>{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        async writeText(){throw new DOMException("Permiso denegado","NotAllowedError");},
+      }});
+    });
+    await tapTab(botonRutaPng);
+    assert.equal(await campoRuta(descargaB).inputValue(),imagenRuta);
+    await tapTab(copiarRuta(descargaB));
+    await rutaDialogo(descargaB).getByText(/La ruta está seleccionada/).waitFor();
+    assert.deepEqual(await campoRuta(descargaB).evaluate(el=>[
+      el.readOnly,el.selectionStart,el.selectionEnd,document.activeElement===el,
+    ]),[true,0,imagenRuta.length,true]);
+    await tapTab(cerrarRuta(descargaB));
+    assert.equal(await botonRutaPng.evaluate(el=>el===document.activeElement),true);
+    assert.deepEqual(await colorPng(descargaB),[0,0,255,255]);
     await tapTab(volverPng(descargaB));
     assert.equal(await selector(descargaB).inputValue(),historiaRuta);
     await selector(descargaA).selectOption(falsaRuta);
     await dialogoPng(descargaA).getByText("Este archivo no es un PNG válido.",{exact:true}).waitFor();
     assert.equal(await descargarPng(descargaA).isDisabled(),true);
     await tapTab(volverPng(descargaA));
+    console.log("PASS: ruta relativa de texto y PNG sin conexión, con retorno de foco y copia manual si no hay permiso");
     console.log("PASS: descarga individual offline conserva bytes y nombre, separa UUID y no guarda borradores ni conflictos");
     const layoutRel="res/layout/pantalla.xml", rotoRel="res/layout/roto.xml";
     const soloB="res/layout-land-pixel/solo_b.xml", ajenoRel="res/xml/no_es_una_pantalla.xml";

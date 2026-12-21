@@ -50,6 +50,7 @@
       <p class="acciones-copia">
       <button id="deshacer" type="button" aria-keyshortcuts="Control+Z Meta+Z" disabled>Deshacer</button>
       <button id="rehacer" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Rehacer</button>
+      <button id="ruta-archivo" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
       <button id="descargar-archivo" type="button" disabled>Descargar versión guardada</button>
       <button id="guardar" type="button">Guardar</button>
       <button id="descartar" type="button" hidden>Descartar mi borrador</button>
@@ -165,8 +166,19 @@
     <p id="estado-png" role="status"></p>
     <canvas id="imagen-png" width="0" height="0" role="img" aria-labelledby="nombre-png" hidden></canvas>
     <p class="acciones-copia">
+      <button id="ruta-png" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
       <button id="descargar-png" type="button" disabled>Descargar PNG guardado</button>
       <button id="cerrar-png" type="button" autofocus>Volver al archivo</button>
+    </p>
+  </dialog>
+  <dialog id="dialogo-ruta-archivo" aria-labelledby="titulo-ruta-archivo">
+    <h2 id="titulo-ruta-archivo">Ruta relativa al proyecto</h2>
+    <label for="valor-ruta-archivo">Ruta del archivo</label>
+    <input id="valor-ruta-archivo" type="text" readonly>
+    <p id="estado-ruta-archivo" role="status"></p>
+    <p class="acciones-copia">
+      <button id="copiar-ruta-archivo" type="button">Copiar ruta</button>
+      <button id="cerrar-ruta-archivo" type="button">Cerrar ruta</button>
     </p>
   </dialog>
   <dialog id="ventana-android" aria-labelledby="titulo-emulador">
