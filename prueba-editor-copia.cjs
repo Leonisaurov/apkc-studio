@@ -2178,6 +2178,46 @@ const { chromium } = require("playwright");
     await errorPintado(pintado).waitFor();
     assert.equal(await lienzo(pintado).isVisible(),false);
     console.log("PASS: diseño conserva solo el ultimo render valido del layout y bloquea edicion con XML invalido");
+    // 640 CSS px es el ancho efectivo de un viewport de 1280 al 200%.
+    // Probamos reflujo por ancho efectivo, no simulamos la lupa del navegador.
+    const relZoom="res/layout/pintado.xml";
+    const zoom=await abrirEditor(idA);
+    await elegir(zoom,relZoom);
+    await campo(zoom).fill(pintadoVerde);
+    const comprobarCajas=async (p,modo)=>{
+      const cajas=await p.evaluate(modo=>{
+        const caja=id=>document.getElementById(id).getBoundingClientRect().toJSON();
+        const contenedor=modo==="dividida" ? "diseno-en-linea" : "diseno-copia";
+        return {ancho:innerWidth, pagina:document.documentElement.scrollWidth,
+          contenedor:caja(contenedor), editor:caja("texto"), lienzo:caja("lienzo-diseno-copia"),
+          panel:caja("panel-inspector-copia")};
+      },modo);
+      assert(cajas.pagina<=cajas.ancho+1,"Sin desplazamiento horizontal de toda la página");
+      assert(cajas.lienzo.width>0);
+      assert(cajas.lienzo.left>=cajas.contenedor.left && cajas.lienzo.right<=cajas.contenedor.right);
+      assert(cajas.panel.left>=cajas.contenedor.left && cajas.panel.right<=cajas.contenedor.right);
+      const noSolapa=(a,b)=>a.right<=b.left+1 || b.right<=a.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1;
+      assert(noSolapa(cajas.lienzo,cajas.panel),"El inspector no tapa el layout");
+      if (modo==="dividida") assert(noSolapa(cajas.editor,cajas.contenedor),"El código no se superpone a Diseño");
+    };
+    if (usarDividida) {
+      await zoom.setViewportSize({width:900,height:720});
+      await tapTab(dividir(zoom));
+      await lienzo(zoom).waitFor({state:"visible"});
+      await abrirInspector(zoom);
+      await comprobarCajas(zoom,"dividida");
+      await zoom.setViewportSize({width:640,height:480});
+      await partido(zoom).waitFor({state:"hidden"});
+      assert.equal(await dividir(zoom).isVisible(),false);
+    } else await zoom.setViewportSize({width:320,height:568});
+    await tapTab(botonDiseno(zoom));
+    await lienzo(zoom).waitFor({state:"visible"});
+    await abrirInspector(zoom);
+    await comprobarCajas(zoom,"modal");
+    assert.deepEqual(await pixelDiseno(zoom),[0,255,0,255]);
+    await tapTab(volverCodigo(zoom));
+    assert.equal(await campo(zoom).inputValue(),pintadoVerde);
+    console.log("PASS: diseño ajusta ancho efectivo de zoom y movil sin solapes ni perder borrador");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
