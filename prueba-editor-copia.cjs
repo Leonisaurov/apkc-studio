@@ -716,10 +716,16 @@ const { chromium } = require("playwright");
     await a.waitForFunction(id=>document.activeElement?.id===id,movil?"proyectos-abrir-movil":"proyectos-abrir-barra");
 
     await abrirSelector();
+    await enlaces.first().waitFor();
+    await a.evaluate(id=>{
+      document.querySelector("#selector-proyectos").close();
+      document.getElementById(id).click();
+    },movil?"proyectos-abrir-movil":"proyectos-abrir-barra");
     await buscar.fill("mapa edicion");
     await enlaces.first().waitFor();
     assert.equal(await enlaces.count(),1);
     assert.equal(await enlaces.first().getAttribute("href"),"./editor-copia.html#"+idA);
+    console.log("PASS: un cierre tardío no deja el selector reabierto buscando indefinidamente");
     const antesSelector=await estadoOrden(a);
     const destino=a.waitForEvent("popup");
     if(movil) await enlaces.first().tap();

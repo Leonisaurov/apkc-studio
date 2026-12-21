@@ -63,6 +63,9 @@ function montarSelectorProyectos() {
   });
   cerrar.addEventListener("click",()=>dialogo.close());
   dialogo.addEventListener("close",()=>{
+    // El evento se encola. Otra apertura puede haber iniciado una lectura
+    // nueva antes de recibir el cierre anterior.
+    if(dialogo.open)return;
     ++revisar;
     if(focoAnterior instanceof HTMLElement && focoAnterior.isConnected)focoAnterior.focus({preventScroll:true});
   });
