@@ -16,7 +16,12 @@ const vista=el("vista");
 const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
-let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null;
+let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false;
+const dividida=el("abrir-dividida-copia"), codigo=el("solo-codigo-copia"), vistaEnLinea=el("diseno-en-linea");
+const contenidoDiseno=el("contenido-diseno-copia"), superficieCodigo=el("superficie-codigo");
+const marcoAmplio=matchMedia("(min-width: 900px)"), main=vista.closest("main");
+const layoutActivo=()=>opcionesArchivo.get(ruta)?.rel;
+const disenoVisible=()=>diseno.open || !vistaEnLinea.hidden;
 const panelInspector=el("panel-inspector-copia");
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts});
@@ -186,7 +191,7 @@ function estadoUI() {
   emulador.disabled=trabajando || !crossOriginIsolated;
   emulador.textContent=apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK";
   descarga.textContent=apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK";
-  renovarDiseno();
+  actualizarModoDiseno();
   estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
 }
@@ -227,6 +232,7 @@ async function abrir(rutaNueva, origen) {
     return false;
   }
   persistirVista();
+  if (!vistaEnLinea.hidden) limpiarDiseno();
   aviso("");
   trabajando=true;
   ruta=null; formato=null; antesEdicion=null; componiendo=false;
@@ -322,8 +328,74 @@ vista.addEventListener("keydown",e=>{
   e.preventDefault();mostrarBuscador();
 });
 
+function limpiarDiseno() {
+  clearTimeout(timerDiseno);
+  timerDiseno=null;
+  limpiarLienzoDiseno(lienzoDiseno);
+  ultimaVistaDiseno=null;
+  inspector.mostrar(null);
+  estadoDiseno.textContent="";
+}
+
+function actualizarModoDiseno() {
+  const rel=layoutActivo(), esLayout=rutasLayout.has(rel);
+  const mostrar=quiereDividida && marcoAmplio.matches &&
+    (esLayout || trabajando && !vistaEnLinea.hidden) && !diseno.open;
+  dividida.hidden=!marcoAmplio.matches;
+  dividida.disabled=!esLayout || trabajando || restaurando || componiendo;
+  dividida.setAttribute("aria-pressed",String(mostrar));
+  codigo.setAttribute("aria-pressed",String(!mostrar));
+  if (mostrar===vistaEnLinea.hidden) {
+    const focoEnVista=vistaEnLinea.contains(document.activeElement);
+    vistaEnLinea.hidden=!mostrar;
+    superficieCodigo.classList.toggle("dividida",mostrar);
+    main.classList.toggle("edicion-ancha",mostrar);
+    if (mostrar) {
+      vistaEnLinea.append(contenidoDiseno);
+      panelInspector.open=false;
+    } else {
+      diseno.insertBefore(contenidoDiseno,cerrarDiseno.parentElement);
+      limpiarDiseno();
+      if (focoEnVista) (texto.hidden ? selector : texto).focus({preventScroll:true});
+    }
+  }
+  if (mostrar && esLayout && !abriendoLayout) {
+    layouts.value=rel;
+    // Habilita la escritura continua y agrupa los cambios al XML. No se
+    // pinta mientras la persona compone texto ni fuera de la vista visible.
+    if (!componiendo && (ultimaVistaDiseno?.rel!==rel ||
+        ultimaVistaDiseno?.xml!==actual()?.texto || ultimaVistaDiseno?.enConflicto!==!!conflicto())) {
+      clearTimeout(timerDiseno);
+      timerDiseno=setTimeout(renovarDiseno,100);
+    }
+  } else if (diseno.open) renovarDiseno();
+}
+
+dividida.addEventListener("click",()=>{
+  if (dividida.disabled || diseno.open) return;
+  const posicion=posicionCampoEditor(texto);
+  quiereDividida=true;
+  actualizarModoDiseno();
+  renovarDiseno();
+  restaurarCampoEditor(texto,posicion);
+  texto.focus({preventScroll:true});
+});
+codigo.addEventListener("click",()=>{
+  const posicion=posicionCampoEditor(texto);
+  quiereDividida=false;
+  actualizarModoDiseno();
+  if (!texto.hidden) {
+    restaurarCampoEditor(texto,posicion);
+    texto.focus({preventScroll:true});
+  }
+});
+marcoAmplio.addEventListener("change",()=>{
+  if (!marcoAmplio.matches) quiereDividida=false;
+  actualizarModoDiseno();
+});
+
 function renovarDiseno() {
-  if (!diseno.open || abriendoLayout) return;
+  if (!disenoVisible() || abriendoLayout || componiendo) return;
   const rel=layouts.value, doc=actual();
   const xml=rutasLayout.get(rel)===ruta ? doc?.texto : undefined;
   const enConflicto=xml!==undefined && !!conflicto();
@@ -343,7 +415,7 @@ function renovarDiseno() {
 
 async function elegirLayout(rel) {
   const objetivo=rutasLayout.get(rel);
-  if (!objetivo || abriendoLayout || !diseno.open) return;
+  if (!objetivo || abriendoLayout || !disenoVisible() || trabajando || componiendo) return;
   if (objetivo===ruta) { renovarDiseno();return; }
   abriendoLayout=true;
   // aria-disabled mantiene el foco en el selector mientras se abre el XML.
@@ -367,6 +439,8 @@ async function elegirLayout(rel) {
 
 lanzarDiseno.addEventListener("click",()=>{
   if (lanzarDiseno.disabled || document.querySelector("dialog[open]")) return;
+  quiereDividida=false;
+  actualizarModoDiseno();
   regresoDiseno=lanzarDiseno;
   const actualRel=opcionesArchivo.get(ruta)?.rel;
   layouts.value=rutasLayout.has(actualRel) ? actualRel : rutasLayout.keys().next().value;
@@ -375,17 +449,14 @@ lanzarDiseno.addEventListener("click",()=>{
   void elegirLayout(layouts.value);
 });
 layouts.addEventListener("change",()=>{
-  if (abriendoLayout) return;
+  if (abriendoLayout || trabajando || componiendo) { layouts.value=layoutActivo()??"";return; }
   void elegirLayout(layouts.value);
 });
 cerrarDiseno.addEventListener("click",()=>{ if (!abriendoLayout) diseno.close(); });
 diseno.addEventListener("cancel",e=>{ if (abriendoLayout) e.preventDefault(); });
 diseno.addEventListener("close",()=>{
   if (diseno.open) return;
-  limpiarLienzoDiseno(lienzoDiseno);
-  ultimaVistaDiseno=null;
-  inspector.mostrar(null);
-  estadoDiseno.textContent="";
+  limpiarDiseno();
   regresoDiseno?.focus({preventScroll:true});
   regresoDiseno=null;
 });

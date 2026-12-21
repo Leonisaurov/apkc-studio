@@ -18,8 +18,12 @@
   <section id="vista" aria-label="Archivos del proyecto editable" hidden>
     <p class="acciones-copia">
       <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
-      <button id="abrir-diseno-copia" type="button" aria-haspopup="dialog" disabled>Diseño de layouts</button>
     </p>
+    <div class="acciones-copia modos-layout" role="group" aria-label="Vista del layout">
+      <button id="solo-codigo-copia" type="button" aria-pressed="true">Código</button>
+      <button id="abrir-dividida-copia" type="button" aria-controls="diseno-en-linea" aria-pressed="false" disabled>Dividida</button>
+      <button id="abrir-diseno-copia" type="button" aria-haspopup="dialog" disabled>Diseño de layouts</button>
+    </div>
     <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">
       <h2 id="titulo-buscador-archivos">Abrir archivo rápido</h2>
       <label for="buscar-archivo">Nombre o ruta del archivo</label>
@@ -50,8 +54,13 @@
       <button id="guardar" type="button">Guardar</button>
       <button id="descartar" type="button" hidden>Descartar mi borrador</button>
       </p>
+      <div id="superficie-codigo">
+      <div class="columna-codigo">
       <label for="texto" class="solo-lectores">Contenido del archivo</label>
       <textarea id="texto" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
+      </div>
+      <aside id="diseno-en-linea" aria-label="Vista previa del layout" hidden></aside>
+      </div>
     </div>
   </section>
   <section id="exportacion" aria-label="Copia del código fuente" hidden>
@@ -74,6 +83,7 @@
   </section>
   <dialog id="diseno-copia" aria-labelledby="titulo-diseno-copia">
     <h2 id="titulo-diseno-copia">Diseño de layouts</h2>
+    <div id="contenido-diseno-copia">
     <label for="layout-copia">Layout del proyecto</label>
     <select id="layout-copia" autofocus></select>
     <p id="estado-diseno-copia" role="status"></p>
@@ -88,6 +98,7 @@
           <dl id="atributos-copia"></dl>
         </section>
       </details>
+    </div>
     </div>
     <p class="acciones-copia"><button id="cerrar-diseno-copia" type="button">Volver al código</button></p>
   </dialog>

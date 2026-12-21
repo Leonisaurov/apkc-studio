@@ -100,3 +100,16 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   .cuerpo-diseno-copia { display:grid; grid-template-columns:minmax(0,1fr) minmax(15rem,1.1fr); align-items:start; gap:1rem; }
   #panel-inspector-copia { margin:0; }
 }
+
+.modos-layout [aria-pressed="true"] { border-block-end:3px solid Highlight; font-weight:650; }
+#diseno-en-linea [aria-disabled="true"] { opacity:.6; }
+@media (min-width:900px) {
+  main.edicion-ancha { max-inline-size:78rem; }
+  #superficie-codigo.dividida { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(20rem,1fr);
+    gap:1rem; align-items:start; }
+  #diseno-en-linea { box-sizing:border-box; min-inline-size:0; padding:.8rem;
+    border:1px solid ButtonBorder; border-radius:.45rem; }
+  #diseno-en-linea .cuerpo-diseno-copia { display:block; }
+  #diseno-en-linea #panel-inspector-copia { margin-block-start:.65rem; }
+  .columna-codigo { min-inline-size:0; }
+}

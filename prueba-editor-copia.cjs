@@ -1424,6 +1424,77 @@ const { chromium } = require("playwright");
     await tapTab(volverCodigo(disenoB));
     assert.equal(await texto(a,ruta(idB)+"/"+layoutRel),xmlB);
     console.log("PASS: Diseño offline renderiza layouts por UUID y borrador, excluye otras raíces y no escribe XML");
+    const dividir=p=>p.getByRole("button",{name:"Dividida",exact:true});
+    const soloCodigo=p=>p.getByRole("button",{name:"Código",exact:true});
+    const partido=p=>p.locator("#diseno-en-linea");
+    const xmlNuevo=jerarquiaXml("#00ffff","revisión en vivo");
+    if (process.env.APKC_PRUEBA_TACTIL) {
+      assert.equal(await dividir(disenoA).isVisible(),false);
+      await campo(disenoA).fill(xmlNuevo);
+      assert.equal(await lienzo(disenoA).evaluate(c=>c.width),0);
+      const antesMovil=await colocar(disenoA,8,16,0,0);
+      await tapTab(botonDiseno(disenoA));
+      await lienzo(disenoA).waitFor({state:"visible"});
+      assert.deepEqual(await pixelDiseno(disenoA),[0,255,255,255]);
+      await tapTab(volverCodigo(disenoA));
+      assert.deepEqual(await estadoVista(disenoA),antesMovil);
+      assert.equal(await campo(disenoA).inputValue(),xmlNuevo);
+    } else {
+      const antesDividida=await colocar(disenoA,4,13,0,0);
+      await tapTab(dividir(disenoA));
+      await partido(disenoA).waitFor({state:"visible"});
+      assert.equal(await dividir(disenoA).getAttribute("aria-pressed"),"true");
+      assert.equal(await soloCodigo(disenoA).getAttribute("aria-pressed"),"false");
+      const [editorCaja,previewCaja]=await Promise.all([campo(disenoA).boundingBox(),partido(disenoA).boundingBox()]);
+      assert(editorCaja.x+editorCaja.width<=previewCaja.x);
+      assert.equal(await campo(disenoA).evaluate(t=>document.activeElement===t),true);
+      assert.deepEqual(await estadoVista(disenoA),antesDividida);
+      assert.deepEqual(await pixelDiseno(disenoA),[0,255,0,255]);
+      await campo(disenoA).fill(xmlNuevo);
+      await lienzo(disenoA).evaluate(c=>new Promise((resolve,reject)=>{
+        const inicio=performance.now();
+        function verificar(){
+          if(c.width && c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[0]===0 &&
+              c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[2]===255) return resolve();
+          if(performance.now()-inicio>3000)return reject(new Error("No se pintó la edición en vivo"));
+          requestAnimationFrame(verificar);
+        }
+        verificar();
+      }));
+      assert.equal(await campo(disenoA).evaluate(t=>document.activeElement===t),true);
+      await campo(disenoA).fill("<LinearLayout>");
+      await partido(disenoA).getByText("No se pudo dibujar este layout. Revisa la estructura del XML.",{exact:true}).waitFor();
+      assert.equal(await lienzo(disenoA).isVisible(),false);
+      await campo(disenoA).fill(xmlNuevo);
+      await partido(disenoA).getByLabel("Layout del proyecto").selectOption(rotoRel);
+      await partido(disenoA).getByText("No se pudo dibujar este layout. Revisa la estructura del XML.",{exact:true}).waitFor();
+      assert.equal(await selector(disenoA).inputValue(),rotoRel);
+      await elegir(disenoA,homonimo);
+      await partido(disenoA).waitFor({state:"hidden"});
+      assert.equal(await campo(disenoA).inputValue(),"otro borrador que queda en Código\n");
+      await elegir(disenoA,layoutRel);
+      await lienzo(disenoA).waitFor({state:"visible"});
+      assert.deepEqual(await pixelDiseno(disenoA),[0,255,255,255]);
+      assert.equal(await campo(disenoA).inputValue(),xmlNuevo);
+      const antesCodigo=await colocar(disenoA,9,23,0,0);
+      await tapTab(soloCodigo(disenoA));
+      assert.equal(await partido(disenoA).isVisible(),false);
+      assert.equal(await soloCodigo(disenoA).getAttribute("aria-pressed"),"true");
+      assert.equal(await campo(disenoA).evaluate(t=>document.activeElement===t),true);
+      assert.deepEqual(await estadoVista(disenoA),antesCodigo);
+      await campo(disenoA).fill(xmlNuevo+" ");
+      assert.equal(await lienzo(disenoA).evaluate(c=>c.width),0);
+      await tapTab(dividir(disenoB));
+      await lienzo(disenoB).waitFor({state:"visible"});
+      assert.deepEqual(await pixelDiseno(disenoB),[0,0,255,255]);
+      await disenoB.setViewportSize({width:390,height:720});
+      await partido(disenoB).waitFor({state:"hidden"});
+      assert.equal(await dividir(disenoB).isVisible(),false);
+      assert.equal(await campo(disenoB).inputValue(),xmlB);
+    }
+    assert.equal(await texto(a,ruta(idA)+"/"+layoutRel),xmlA);
+    assert.equal(await texto(a,ruta(idB)+"/"+layoutRel),xmlB);
+    console.log("PASS: Código Dividida Diseño offline comparten borrador, foco y lienzo sin tocar XML guardado");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
