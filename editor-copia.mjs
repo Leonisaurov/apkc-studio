@@ -28,6 +28,8 @@ const panelInspector=el("panel-inspector-copia"), formAncho=el("editar-ancho-cop
 const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"), botonAncho=formAncho.querySelector("button");
 const propiedadLayout=el("propiedad-layout-copia"), etiquetaValor=el("etiqueta-valor-layout-copia");
 const ayudaPropiedad=el("ayuda-ancho-copia");
+const grupoRecurso=el("recursos-propiedad-copia"), recursoPropiedad=el("recurso-propiedad-copia");
+const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]]]);
 const formRaiz=el("cambiar-raiz-copia"), tipoRaiz=el("tipo-raiz-copia"), botonRaiz=formRaiz.querySelector("button");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
@@ -367,6 +369,14 @@ const contenedorGeometria=nombre=>nombre==="LinearLayout" || nombre==="FrameLayo
 function propiedadActual() {
   return seleccionAncho?.permitidas.find(p=>p.nombre===propiedadLayout.value);
 }
+function cargarRecursosPropiedad(p) {
+  const tipo=tiposReferencia.get(p?.tipo);
+  const mapa=tipo && ultimaVistaDiseno?.recursos?.resultado?.[tipo[1]];
+  const nombres=Object.keys(mapa??{}).sort();
+  grupoRecurso.hidden=!nombres.length;
+  recursoPropiedad.replaceChildren(new Option("Elegir referencia…",""),
+    ...nombres.map(n=>{const ref="@"+tipo[0]+"/"+n;return new Option(ref,ref);}));
+}
 function cargarCampoPropiedad() {
   const p=propiedadActual(), ui=PROPIEDADES_EDITABLES.get(p?.nombre);
   campoAncho.value=seleccionAncho?.valores[p?.nombre]??"";
@@ -379,6 +389,7 @@ function cargarCampoPropiedad() {
         ? "Ejemplos: center, top|left o bottom|right. Se aplica al borrador. La vista no admite fill ni clip."
         : p.ayuda+". Se aplica al borrador.";
   }
+  cargarRecursosPropiedad(p);
   estadoAncho.textContent="";
 }
 function seleccionEditable(s) {
@@ -403,7 +414,7 @@ function sincronizarAncho() {
   ayudaPaleta.textContent=seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
     : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
-  propiedadLayout.disabled=botonAncho.disabled;
+  recursoPropiedad.disabled=propiedadLayout.disabled=botonAncho.disabled;
   // No deshabilitar durante la composición del propio campo: perdería el IME.
   campoAncho.readOnly=!componiendoAncho && botonAncho.disabled;
 }
@@ -450,7 +461,7 @@ function mostrarAncho(nodo) {
     propiedadLayout.replaceChildren(...permitidas.map(p=>new Option(PROPIEDADES_EDITABLES.get(p.nombre).nombre,p.nombre)));
     propiedadLayout.value=permitidas.some(p=>p.nombre===previa) ? previa : permitidas[0].nombre;
     cargarCampoPropiedad();
-  }
+  } else cargarRecursosPropiedad(propiedadActual());
   sincronizarAncho();
 }
 function ajustarSeleccion(original, nuevo, posicion) {
@@ -465,6 +476,15 @@ function posicionExactaCon(fuente, campo, p) {
   return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba]};
 }
 propiedadLayout.addEventListener("change",()=>{cargarCampoPropiedad();sincronizarAncho();});
+recursoPropiedad.addEventListener("change",()=>{
+  const seleccion=recursoPropiedad.value;
+  if (seleccion && seleccionEditable(seleccionAncho) && !recursoPropiedad.disabled &&
+      ultimaVistaDiseno?.recursos===lectorValores?.obtener(seleccionAncho.rel)) {
+    campoAncho.value=seleccion;
+    estadoAncho.textContent="Referencia preparada. Pulsa Aplicar para cambiar el borrador.";
+  }
+  recursoPropiedad.value="";
+});
 campoAncho.addEventListener("compositionstart",()=>{componiendoAncho=true;sincronizarAncho();});
 campoAncho.addEventListener("compositionend",()=>{componiendoAncho=false;sincronizarAncho();});
 campoAncho.addEventListener("keydown",e=>{

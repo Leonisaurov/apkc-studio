@@ -2056,6 +2056,56 @@ const { chromium } = require("playwright");
     assert.equal(await cambiarRaiz.isVisible(),false,"No convertir un autocierre si conservaría una orientación inerte");
     assert.equal(await texto(a,ruta(idA)+"/"+relAutoRaiz),xmlAuto);
     console.log("PASS: cambio de contenedor raiz preserva hijos, namespace, historial y bytes sin autoguardar");
+    const relPicker="res/layout/referencias.xml", relValoresPicker="res/values/referencias.xml";
+    const xmlPicker='\ufeff'+[
+      '<LinearLayout xmlns:a="http://schemas.android.com/apk/res/android" a:layout_width="match_parent" a:layout_height="match_parent">',
+      '    <TextView a:layout_width="40dp" a:layout_height="40dp" a:background="#ff0000" a:text="Original"/>',
+      '</LinearLayout>',"",
+    ].join("\r\n");
+    const valoresPicker=(id,color)=>'<resources><string name="picker_texto_'+id+'">Proyecto '+id+'</string>'+
+      '<color name="picker_color_'+id+'">'+color+'</color><dimen name="picker_ancho_'+id+'">80dp</dimen></resources>';
+    await guardar(a,ruta(idA)+"/"+relPicker,xmlPicker);
+    await guardar(a,ruta(idB)+"/"+relPicker,xmlPicker);
+    await guardar(a,ruta(idA)+"/"+relValoresPicker,valoresPicker("a","#00ff00"));
+    await guardar(a,ruta(idB)+"/"+relValoresPicker,valoresPicker("b","#0000ff"));
+    const pickerA=await abrirEditor(idA), pickerB=await abrirEditor(idB);
+    const elegirRecursos=async p=>{
+      await elegir(p,relPicker);
+      await tapTab(usarDividida ? dividir(p) : botonDiseno(p));
+      await lienzo(p).waitFor({state:"visible"});
+      await abrirInspector(p);
+      await tapTab(listaWidgets(p).getByRole("button",{name:"Componente 1 · TextView",exact:true}));
+    };
+    const menuRecursos=p=>p.getByLabel("Recurso base del proyecto",{exact:true});
+    const opcionesRecursos=p=>menuRecursos(p).locator('option').evaluateAll(xs=>xs.map(x=>x.value));
+    await elegirRecursos(pickerA);
+    for(const [prop,ref] of [["android:text","@string/picker_texto_a"],["android:background","@color/picker_color_a"],["android:layout_width","@dimen/picker_ancho_a"]]) {
+      await ficha(pickerA).selectOption(prop);
+      const opciones=await opcionesRecursos(pickerA);
+      assert(opciones.includes(ref)&&!opciones.includes(ref.replace(/a$/,"b")));
+      const antes=await campo(pickerA).inputValue();
+      await menuRecursos(pickerA).selectOption(ref);
+      assert.equal(await pickerA.locator("#ancho-layout-copia").inputValue(),ref);
+      assert.equal(await campo(pickerA).inputValue(),antes,"Elegir no modifica el borrador");
+      await tapTab(aplicar(pickerA));
+    }
+    assert.deepEqual(await lienzo(pickerA).evaluate(c=>[...c.getContext("2d").getImageData(55,30,1,1).data]),[0,255,0,255]);
+    const xmlReferencias=xmlPicker.replace('a:text="Original"','a:text="@string/picker_texto_a"')
+       .replace('a:background="#ff0000"','a:background="@color/picker_color_a"')
+       .replace('a:layout_width="40dp"','a:layout_width="@dimen/picker_ancho_a"');
+    assert.equal(await texto(a,ruta(idA)+"/"+relPicker),xmlPicker);
+    await elegirRecursos(pickerB);
+    await ficha(pickerB).selectOption("android:text");
+    assert((await opcionesRecursos(pickerB)).includes("@string/picker_texto_b"));
+    assert(!(await opcionesRecursos(pickerB)).includes("@string/picker_texto_a"));
+    if (usarDividida) await tapTab(soloCodigo(pickerA));else await tapTab(volverCodigo(pickerA));
+    await tapTab(pickerA.getByRole("button",{name:"Deshacer",exact:true}));
+    assert(!(await campo(pickerA).inputValue()).includes("@dimen/picker_ancho_a"));
+    await tapTab(pickerA.getByRole("button",{name:"Rehacer",exact:true}));
+    await guardarVista(pickerA);
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+relPicker),[...Buffer.from(xmlReferencias)]);
+    assert.equal(await texto(a,ruta(idB)+"/"+relPicker),xmlPicker);
+    console.log("PASS: selector de recursos ofrece string color y dimension del UUID actual sin cambiar hasta Aplicar");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
     assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
