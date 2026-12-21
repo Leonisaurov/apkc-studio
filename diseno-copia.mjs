@@ -18,23 +18,23 @@ export function limpiarLienzoDiseno(canvas) {
 // Los índices cuentan solo elementos, igual que las rutas del editor canónico.
 function jerarquiaDe(raiz) {
   const elementos=[];
-  const recorrer=(nodo,ruta,android,espacio,padreLineal=false,cantidadHermanos=0)=>{
+  const recorrer=(nodo,ruta,android,espacio,padreLineal=false,cantidadHermanos=0,idPadre="")=>{
     android=nodo.atributos["xmlns:android"]??android;
     espacio=nodo.atributos.xmlns??espacio;
     const atributos=Object.entries(nodo.atributos);
     const id=atributos.find(([k])=>k==="android:id")?.[1] ??
       atributos.find(([k])=>k.endsWith(":id"))?.[1] ?? "";
+    const hijos=nodo.hijos.filter(hijo=>hijo.nombre!=="#texto");
     elementos.push({
       clave:ruta.join("."), ruta,
       numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
-      nivel:ruta.length, nombre:nodo.nombre, id, atributos,
+      nivel:ruta.length, nombre:nodo.nombre, id, idPadre, atributos, tieneHijos:hijos.length>0,
       puedeSubir:padreLineal && ruta.at(-1)>0,
       puedeBajar:padreLineal && ruta.at(-1)<cantidadHermanos-1,
       aceptaComponentes: !espacio && android==="http://schemas.android.com/apk/res/android" &&
         (nodo.nombre==="LinearLayout" || nodo.nombre==="FrameLayout"),
     });
-    const hijos=nodo.hijos.filter(hijo=>hijo.nombre!=="#texto");
-    hijos.forEach((hijo,i)=>recorrer(hijo,[...ruta,i],android,espacio,!espacio && nodo.nombre==="LinearLayout",hijos.length));
+    hijos.forEach((hijo,i)=>recorrer(hijo,[...ruta,i],android,espacio,!espacio && nodo.nombre==="LinearLayout",hijos.length,id));
   };
   recorrer(raiz,[]);
   return elementos;

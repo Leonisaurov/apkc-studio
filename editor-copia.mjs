@@ -1,4 +1,4 @@
-import { escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
+import { borrarElemento, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
 import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
@@ -33,7 +33,11 @@ const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-pa
 const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText"]);
 const grupoOrden=el("orden-componente-copia"), subirComponente=el("subir-componente-copia");
 const bajarComponente=el("bajar-componente-copia");
+const grupoQuitar=el("quitar-componente-copia"), quitarComponente=el("pedir-quitar-componente-copia");
+const confirmarQuitar=el("confirmar-quitar-componente-copia");
+const aceptarQuitar=el("confirmar-quitar-copia"), cancelarQuitar=el("cancelar-quitar-copia");
 let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
+let seleccionQuitar=null, solicitudQuitar=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho});
 const id=location.hash.slice(1);
@@ -373,6 +377,9 @@ function sincronizarAncho() {
   const ordenVigente=seleccionEditable(seleccionOrden);
   subirComponente.disabled=!ordenVigente || !seleccionOrden.puedeSubir;
   bajarComponente.disabled=!ordenVigente || !seleccionOrden.puedeBajar;
+  grupoQuitar.hidden=!seleccionQuitar;
+  quitarComponente.disabled=!seleccionEditable(seleccionQuitar);
+  if (quitarComponente.disabled || seleccionQuitar!==solicitudQuitar) ocultarConfirmarQuitar();
   ayudaPaleta.textContent=seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
     : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
@@ -388,6 +395,9 @@ function mostrarAncho(nodo) {
   seleccionOrden=foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
     ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,id:nodo.id,
         puedeSubir:nodo.puedeSubir,puedeBajar:nodo.puedeBajar} : null;
+  seleccionQuitar=nodo?.ruta.length && foto?.xml
+    ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,idPadre:nodo.idPadre,tieneHijos:nodo.tieneHijos}
+    : null;
   const anterior=seleccionAncho;
   const permitidas=props?.ok ? [...PROPIEDADES_EDITABLES.keys()].flatMap(nombre=>{
     const p=props.propiedades.find(p=>p.nombre===nombre);
@@ -476,6 +486,30 @@ function moverComponente(delta) {
 }
 subirComponente.addEventListener("click",()=>moverComponente(-1));
 bajarComponente.addEventListener("click",()=>moverComponente(1));
+
+function ocultarConfirmarQuitar() {
+  solicitudQuitar=null;
+  confirmarQuitar.hidden=true;
+}
+function quitarSeleccion(s,control) {
+  if (s!==seleccionQuitar || !seleccionEditable(s)) return;
+  const resultado=borrarElemento(formato.visible,s.ruta);
+  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+  aplicarEstructura(resultado,s,s.idPadre,control,"Componente quitado del borrador. Aún no se ha guardado.");
+}
+quitarComponente.addEventListener("click",()=>{
+  const s=seleccionQuitar;
+  if (!seleccionEditable(s)) return;
+  if (!s.tieneHijos) {quitarSeleccion(s,grupoQuitar);return;}
+  solicitudQuitar=s;
+  confirmarQuitar.hidden=false;
+  aceptarQuitar.focus({preventScroll:true});
+});
+aceptarQuitar.addEventListener("click",()=>quitarSeleccion(solicitudQuitar,confirmarQuitar));
+cancelarQuitar.addEventListener("click",()=>{
+  ocultarConfirmarQuitar();
+  quitarComponente.focus({preventScroll:true});
+});
 
 function limpiarDiseno() {
   clearTimeout(timerDiseno);

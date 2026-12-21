@@ -120,6 +120,16 @@
             <button type="button" id="subir-componente-copia">Subir componente</button>
             <button type="button" id="bajar-componente-copia">Bajar componente</button>
           </div>
+          <p id="quitar-componente-copia" class="acciones-copia" hidden>
+            <button type="button" id="pedir-quitar-componente-copia">Quitar componente</button>
+          </p>
+          <div id="confirmar-quitar-componente-copia" hidden role="group" aria-label="Confirmar eliminación">
+            <p>Esto quitará también los componentes que contiene. Puedes deshacerlo antes o después de guardar.</p>
+            <p class="acciones-copia">
+              <button type="button" id="confirmar-quitar-copia">Quitar componente y sus hijos</button>
+              <button type="button" id="cancelar-quitar-copia">Cancelar</button>
+            </p>
+          </div>
           <p id="estado-paleta-copia" role="status"></p>
         </section>
       </details>
