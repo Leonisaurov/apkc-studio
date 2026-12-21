@@ -429,3 +429,5 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
 
 - Arrastre e09abcfc0f8de0873cb5addd449f5627c87a10a3 integrado CAS sin fuerza, identidad verificada; test 50767913637, Studio 50767913623/job 156663113892, marca PASS exacta. 33 comprobaciones desktop y táctil offline.
 - Estilo 6ed6de088db0170b905f2c8879604763e63ab038: 34 comprobaciones por perfil en Chromium offline. Se verificó el cambio visual rojo→verde en canvas, namespace alternativo a:, ámbito de orientación/pista, rechazo de color inválido, undo/redo y bytes BOM/CRLF. Espera test 50768328981 y Studio 50768328897; no promover hasta ambos verdes y PASS explícito. Sin main/Pages.
+
+- Estilo 6ed6de088db0170b905f2c8879604763e63ab038 integrado CAS sin fuerza, identidad verificada. Test 50768328981 y Studio 50768328897/job 156664499076 verdes; PASS explícitos de arrastre y estilo. 34 comprobaciones en cada perfil Chromium offline. Sin main/Pages. Sigue geometría de inspector canónico (relleno, margen y gravedad cuando aplican); A4/A3.5 abiertos.
