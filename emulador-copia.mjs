@@ -84,7 +84,7 @@ export function montarEmuladorApk(root,{clave,leerApk,paqueteEsperado,obtenerRef
       if(!d?.valida || d.modelo?.dialogoVista || d.modelo?.ejecucion?.menu?.abierto)return null;
       const arriba=d.decor?.arriba||0, abajo=d.decor?.abajo||0;
       if(y<arriba || y>=d.alto-abajo)return null;
-      return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-arriba)?.idRef??null;
+      return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-arriba,d.desplazamiento||0,0,d.rects)?.idRef??null;
     },
   });
 }

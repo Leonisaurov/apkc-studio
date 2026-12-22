@@ -151,6 +151,13 @@ jobs:
           (cd web/apkc; GOWORK=off GOTOOLCHAIN=local APKC_ANDROID_JAR="$SDK_JAR" DIALOG_FIXTURE="$RUNNER_TEMP/studio-evolution-caret/dialog.apk" go test -mod=readonly -count=1 -run '^TestEmitSavedDialogFixture$' .)
           node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
+          rm -f -- "$fixture"
+          fixture="web/apkc/pages_scroll_fixture_test.go"
+          test ! -e "$fixture"
+          cp emulator-ui/laboratorio/pages/saved-scroll-fixture.go.txt "$fixture"
+          (cd web/apkc; GOWORK=off GOTOOLCHAIN=local APKC_ANDROID_JAR="$SDK_JAR" SCROLL_FIXTURE="$RUNNER_TEMP/studio-evolution-caret/list.apk" go test -mod=readonly -count=1 -run '^TestEmitSavedScrollFixture$' .)
+          node studio/prueba-biblioteca-scroll-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-scroll-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
       - name: Verify isolated debug builds and APKs in Chromium
         shell: bash
         run: |

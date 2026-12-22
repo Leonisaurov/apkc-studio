@@ -16,6 +16,7 @@ RUTAS = {
     "android-reproductor.mjs": "android-reproductor.mjs",
     "android-session.mjs": "android-session.mjs",
     "android-superficie.mjs": "android-superficie.mjs",
+    "desplazamiento-guardado.mjs": "desplazamiento-guardado.mjs",
     "vendor/lienzo.js": "lienzo.js",
     "vendor/vista-previa.js": "vista-previa.js",
     "menu-app.js": "menu-app.js",

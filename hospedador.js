@@ -9,9 +9,9 @@ import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-
 //
 // wasm_exec.js viene del GOROOT de quien construyó el binario y lo sirve servidor.js desde
 // /wasm_exec.js: no se copia ni se versiona (regla 2 del repo).
-import { catalogoIconosAndroid,dialogoModeloAndroid,dialogoAutorizaAccion } from "./shared-emulator.mjs";
+import { catalogoIconosAndroid,dialogoModeloAndroid,dialogoAutorizaAccion,destinoFilaAndroid } from "./shared-emulator.mjs";
 import { crearFs } from "./fs-fragmento.js";
-import {modeloDeSalida} from "./vista-previa.js";
+import {modeloDeSalida,autorizaFilaGuardada} from "./vista-previa.js";
 import {menuAutorizaItem} from "./menu-app.js";
 import {campoModeloGuardado,textoGuardadoValido} from "./campo-editable.js";
 
@@ -431,7 +431,15 @@ async function operacionAndroidGuardada(m) {
        c.valor!==m.esperado||!textoGuardadoValido(m.texto))return resultadoAndroidGuardado("campo-obsoleto");
     args=["--escribir",c.vista+"/"+m.texto];
   }
-  else if (m.accion === "pulsar" && !anterior?.dialogo && !anterior?.menu?.abierto && typeof m.vista === "string" &&
+  else if(m.accion==="pulsar-fila"){
+    if(!anterior||anterior.dialogo||anterior.menu?.abierto||
+       !Number.isSafeInteger(m.revisionCampo)||anterior.revisionCampo!==m.revisionCampo||
+       anterior.paquete!==m.paquete||anterior.actividad!==m.actividad||
+       !destinoFilaAndroid(m.vista)||!autorizaFilaGuardada(anterior.modelo,m.vista))
+       return resultadoAndroidGuardado("fila-obsoleta");
+    args=["--pulsar",m.vista];
+  }
+  else if (m.accion === "pulsar" && !destinoFilaAndroid(m.vista) && !anterior?.dialogo && !anterior?.menu?.abierto && typeof m.vista === "string" &&
       /^[a-zA-Z0-9_][a-zA-Z0-9_:/.-]{0,127}$/.test(m.vista) && !m.vista.startsWith("dialogo/")) args = ["--pulsar", m.vista];
   else return resultadoAndroidGuardado("orden-invalida");
   // usarSesion no pasa por ninguna espera cuando ya tiene exactamente este

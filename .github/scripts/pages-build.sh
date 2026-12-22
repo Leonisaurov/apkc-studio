@@ -8,7 +8,7 @@ shared="${4:-}"
 test ! -e "$dest"
 if [ -n "$shared" ]; then
   module="$(realpath "$shared")/laboratorio/shared-emulator.mjs"
-  printf '%s  %s\n' 5506199d2ebc5829310d824e44fe66846147bf9bdac995661eaa1643023125b2 "$module" | sha256sum -c -
+  printf '%s  %s\n' 420a924075077b0ec1a6d1ec60d868ae9b6e5cc5e93c358b5295016ed1ad1aee "$module" | sha256sum -c -
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -44,11 +44,11 @@ if [ -n "$shared" ]; then
   shared_dir="$(dirname "$module")"
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
-    6d49d74fbe7a9f5bc0ce5b3dc31c5be1022b1e50a1f492d93754e8214830dd75 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+    07fba0fb47d3e30f904c8cc67ee00e3cb402f6756b0edf69b906e2474eeb5a29 "$shared_dir/android-superficie.mjs" | sha256sum -c -
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
-  printf '%s  %s\n' 773c8394ba89beb2e67f8f7a1b496a32824deecdc685fe9ec5fc369075115e38 "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
+  printf '%s  %s\n' ff50ba8e4aa31916d905b2632cb20cfb33f174025d183b803f4ce0b4cab4f8a5 "$shared_dir/vendor/vista-previa.js" | sha256sum -c -
   cmp "$shared_dir/vendor/vista-previa.js" "$studio/vista-previa.js"
   cp "$shared_dir/vendor/vista-previa.js" "$scratch/dist/"
   cmp "$shared_dir/vendor/lienzo.js" "$studio/lienzo.js"
@@ -71,7 +71,9 @@ if [ -n "$shared" ]; then
   cmp "$module" "$studio/shared-emulator.mjs"
   cmp "$shared_dir/android-session.mjs" "$studio/android-session.mjs"
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"
-  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs} "$scratch/dist/"
+  printf '%s  %s\n' 3ef54155491ed1b3e7873597ed166341c34a68bc23ccad94e543305d7c41060c "$shared_dir/desplazamiento-guardado.mjs" | sha256sum -c -
+  cmp "$shared_dir/desplazamiento-guardado.mjs" "$studio/desplazamiento-guardado.mjs"
+  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs} "$scratch/dist/"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
   printf '%s  %s\n' \
     352c722460f69e99ee6285a8e4211b877d7bbc8c84e255d341c7e7f3d7019493 "$shared_dir/archivo-compartido.mjs" \

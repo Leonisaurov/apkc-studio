@@ -19,7 +19,7 @@ const mount=montarSuperficieAndroid(root,{
     if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto) return null;
     const arriba=d.decor?.arriba||0, abajo=d.decor?.abajo||0;
     if(y<arriba||y>=d.alto-abajo) return null;
-    return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-arriba)?.idRef??null;
+    return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-arriba,d.desplazamiento||0,0,d.rects)?.idRef??null;
   },
 });
 const visible=()=>mount.visible(details.open&&!panel.hidden&&!document.hidden&&document.body.dataset.vista==="vista");
