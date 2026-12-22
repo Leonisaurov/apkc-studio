@@ -206,3 +206,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 16:25 UTC — Web 31,421 aprobadas
 [Checkpoint 16:25](checkpoints/2026-12-22-1625-APKC-web-full.md): nueva batería completa sin regresiones; aridad + SDK29/30 ronda2 compuesto, matriz en curso, Studio pin LayoutParams en CI. Sin publicación.
+
+
+### 16:38 UTC — Web aridad full verde y edición estructural
+[Checkpoint 16:38](checkpoints/2026-12-22-1638-APKC-continuacion.md): 31,443 pruebas Web sin fallos; SDK29/30 y matriz exactos. A3 edición estructural en CI, PNG pendiente de reversión; Java slider y estilos texto candidatos. Sin despliegue.
