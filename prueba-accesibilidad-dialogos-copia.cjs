@@ -85,6 +85,7 @@ const { chromium } = require("playwright");
       for(const [button,dialog] of [
         ["#abrir-archivo-rapido","#buscador-archivos"],
         ["#buscar-texto-copia","#dialogo-buscar-texto-copia"],
+        ["#renombrar-recurso-copia","#dialogo-renombre-copia"],
         ["#ir-linea-copia","#dialogo-linea-copia"],
         ["#ruta-archivo","#dialogo-ruta-archivo"],
         ["#reemplazar-seleccion-copia","#dialogo-reemplazo-copia"],
@@ -166,9 +167,9 @@ const { chromium } = require("playwright");
     }
     assert.deepEqual(errores,[]);
     assert.deepEqual(externas,[]);
-    assert.equal(samples.length,40);
+    assert.equal(samples.length,45);
     console.log(JSON.stringify(samples,null,2));
-    console.log("PASS: 40 modal/profile pairs, focus/Tab/Escape, dimensions, scroll width and text contrast; root font 32px is text enlargement, not browser zoom");
+    console.log("PASS: 45 modal/profile pairs, focus/Tab/Escape, dimensions, scroll width and text contrast; root font 32px is text enlargement, not browser zoom");
   } finally {
     await navegador?.close();
     await new Promise(r=>servidor.close(r));

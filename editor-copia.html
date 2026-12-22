@@ -27,6 +27,7 @@
     </div>
     <p class="acciones-copia">
       <button id="buscar-texto-copia" type="button" aria-haspopup="dialog" disabled>Buscar texto guardado</button>
+      <button id="renombrar-recurso-copia" type="button" aria-haspopup="dialog" disabled>Renombrar recurso XML</button>
     </p>
     <dialog id="dialogo-buscar-texto-copia" aria-labelledby="titulo-buscar-texto-copia">
       <h2 id="titulo-buscar-texto-copia">Buscar texto en el proyecto</h2>
@@ -49,6 +50,24 @@
           <ul id="cambios-lote-copia"></ul>
           <button id="aplicar-lote-copia" type="button">Aplicar a los borradores</button>
         </section>
+      </section>
+    </dialog>
+    <dialog id="dialogo-renombre-copia" aria-labelledby="titulo-renombre-copia">
+      <h2 id="titulo-renombre-copia">Renombrar recurso XML</h2>
+      <p>Declaraciones y referencias XML literales locales. No resuelve símbolos Java, referencias dinámicas ni dependencias binarias. Guarda antes los borradores y revisa la propuesta.</p>
+      <form id="form-renombre-copia">
+        <label for="tipo-renombre-copia">Tipo de recurso</label>
+        <select id="tipo-renombre-copia"><option value="string">string</option><option value="color">color</option><option value="dimen">dimen</option></select>
+        <label for="anterior-renombre-copia">Nombre actual</label>
+        <input id="anterior-renombre-copia" type="text" maxlength="48" spellcheck="false" autocomplete="off" required autofocus>
+        <label for="nuevo-renombre-copia">Nombre nuevo</label>
+        <input id="nuevo-renombre-copia" type="text" maxlength="48" spellcheck="false" autocomplete="off" required>
+        <p class="acciones-copia"><button id="revisar-renombre-copia" type="submit">Previsualizar renombre</button><button id="cerrar-renombre-copia" type="button">Cancelar</button></p>
+      </form>
+      <p id="estado-renombre-copia" role="status"></p>
+      <section id="preview-renombre-copia" aria-label="Cambios del renombre" hidden>
+        <ul id="cambios-renombre-copia"></ul>
+        <p class="acciones-copia"><button id="aplicar-renombre-copia" type="button">Aplicar a los borradores</button></p>
       </section>
     </dialog>
     <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">

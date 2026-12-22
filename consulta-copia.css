@@ -197,7 +197,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 /* Source-tool dialogs: keep the border box inside a narrow viewport even
    with larger text; use their own scroll instead of clipping the controls.
    Do not apply these rules to the shared Android or layout-design surfaces. */
-:is(#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
+:is(#dialogo-renombre-copia,#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
     #dialogo-esquema-copia,#dialogo-reemplazo-copia,#dialogo-linea-copia,#dialogo-ruta-archivo) {
   box-sizing:border-box;
   max-inline-size:min(36rem,calc(100vw - 1rem));
@@ -209,7 +209,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   background:Canvas;
 }
 #dialogo-formato-copia { max-inline-size:min(56rem,calc(100vw - 1rem)); }
-:is(#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
+:is(#dialogo-renombre-copia,#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
     #dialogo-esquema-copia,#dialogo-reemplazo-copia,#dialogo-linea-copia,#dialogo-ruta-archivo)
   :is(button,input:not([type="checkbox"]),textarea,select) {
   box-sizing:border-box;
@@ -218,7 +218,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   font:inherit;
   overflow-wrap:anywhere;
 }
-:is(#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
+:is(#dialogo-renombre-copia,#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
     #dialogo-esquema-copia,#dialogo-reemplazo-copia,#dialogo-linea-copia,#dialogo-ruta-archivo)
   :is(button,input,textarea,select):focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
 :is(#consulta-texto-copia,#numero-linea-copia,#valor-ruta-archivo) { display:block; inline-size:100%; margin-block-end:.5rem; }
@@ -245,3 +245,8 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 @media(pointer:coarse){.apkc-controles-marco select{min-height:44px}}
 .apkc-superficie-guardada> :not(.apkc-marco-visual){align-self:start}
 .apkc-superficie-guardada>.apkc-marco-visual{align-self:center}
+
+#dialogo-renombre-copia { inline-size:min(36rem,calc(100vw - 1rem)); }
+#form-renombre-copia input { display:block; inline-size:100%; }
+#cambios-renombre-copia { max-block-size:36dvh; overflow:auto; padding-inline-start:1.1rem; }
+#cambios-renombre-copia pre { padding:.45rem; margin:.35rem 0; overflow-wrap:anywhere; }

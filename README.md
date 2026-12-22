@@ -51,7 +51,7 @@ desplegar. No confundas su resultado con la actualización de la página públic
    **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
    **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las
    sugerencias son locales, acotados y no un compilador ni un servidor LSP.
-   El formato XML y los reemplazos permiten revisar antes/después; aplicarlos
+   **Renombrar recurso XML** propone cambios literales de recursos locales string, color y dimen; no renombra símbolos Java ni resuelve referencias dinámicas. El formato XML y los reemplazos permiten revisar antes/después; aplicarlos
    cambia borradores, no el disco. La búsqueda de todo el proyecto usa solo texto guardado.
 5. **Diseño de layouts** abre un inspector para operaciones XML acotadas; **Dividida**
    muestra código y diseño juntos (distinto de dividir dos documentos). No promete

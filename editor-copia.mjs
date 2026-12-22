@@ -7,6 +7,7 @@ import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
+import { rutasParaRenombreXml,previsualizarRenombreXml,verificarRenombreXml } from "./renombre-recurso-copia.mjs";
 import { crearIndiceTextoCopia } from "./indice-texto-copia.mjs";
 import { buscarTextoGuardado, coincidenciaSigueVisible } from "./busqueda-texto-copia.mjs";
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
@@ -638,6 +639,7 @@ function estadoUI() {
   selector.disabled=trabajando || restaurando || plegado.componiendo || componiendo;
   rapido.disabled=selector.disabled || componiendo;
   botonBuscarTexto.disabled=rapido.disabled;
+  botonRenombre.disabled=rapido.disabled || hayPendientes || !archivosCopia;
   botonDeshacerLote.hidden=!ticketLote;
   botonDeshacerLote.disabled=trabajando || componiendo || !documentos?.puedeDeshacerLote(ticketLote);
   botonDeshacerLote.title=botonDeshacerLote.disabled
@@ -952,6 +954,125 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
     if (control===busquedaTexto && dialogoBuscarTexto.open) estadoBuscarTexto.textContent=
       e instanceof TypeError ? "Escribe entre 1 y 120 caracteres en una sola línea." : "No se pudieron consultar los archivos.";
   }
+});
+// Reutiliza el lock del proyecto y el lote de DocumentStore. Captura también
+// los archivos no modificados: una nueva definición/ref en otra pestaña torna
+// obsoleta la propuesta. No se toman candados anidados.
+const botonRenombre=el("renombrar-recurso-copia"), dialogoRenombre=el("dialogo-renombre-copia");
+const formRenombre=el("form-renombre-copia"), tipoRenombre=el("tipo-renombre-copia");
+const anteriorRenombre=el("anterior-renombre-copia"), nuevoRenombre=el("nuevo-renombre-copia");
+const revisarRenombre=el("revisar-renombre-copia"), aplicarRenombre=el("aplicar-renombre-copia");
+const estadoRenombre=el("estado-renombre-copia"), previewRenombre=el("preview-renombre-copia");
+const cambiosRenombre=el("cambios-renombre-copia");
+let operacionRenombre=null, propuestaRenombre=null, renombreAplicado=false;
+function invalidarRenombre() {
+  operacionRenombre?.abort();operacionRenombre=null;propuestaRenombre=null;
+  previewRenombre.hidden=true;cambiosRenombre.replaceChildren();
+  revisarRenombre.disabled=false;aplicarRenombre.disabled=false;
+}
+function puedeRenombrar() {
+  return !trabajando&&!restaurando&&!componiendo&&!plegado.componiendo&&!documentosPendientes().length;
+}
+async function capturarRenombre(usar,signal) {
+  if(!puedeRenombrar())throw Error("Guarda o resuelve todos los borradores antes de renombrar.");
+  return archivosCopia.conLecturaBusqueda(async(lista,leer)=>{
+    const documentosGuardados=[], decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+    let total=0;
+    for(const rel of rutasParaRenombreXml(lista)) {
+      signal.throwIfAborted();
+      const r=archivosCopia.ruta(rel), leido=await leer(r,signal);
+      if(!leido?.bytes)throw Error("Archivo no legible: "+rel);
+      if((total+=leido.bytes.byteLength)>4*1024*1024)throw Error("Inventario XML/código supera 4 MiB.");
+      documentosGuardados.push({rel,texto:decoder.decode(leido.bytes)});
+    }
+    signal.throwIfAborted();
+    if(!puedeRenombrar())throw Error("Un borrador o conflicto apareció. Repite la revisión.");
+    return usar(documentosGuardados);
+  },signal);
+}
+function pintarRenombre(plan) {
+  for(const c of plan.cambios) {
+    const li=document.createElement("li"), titulo=document.createElement("strong");
+    titulo.textContent=c.rel;li.append(titulo);
+    for(const f of c.fragmentos) {
+      const antes=document.createElement("pre"), despues=document.createElement("pre");
+      const izq=c.antes.slice(Math.max(0,f.inicio-40),f.inicio);
+      const der=c.antes.slice(f.fin, f.fin+40);
+      antes.textContent="− "+izq+f.antes+der;
+      despues.textContent="+ "+izq+f.despues+der;
+      li.append(antes,despues);
+    }
+    cambiosRenombre.append(li);
+  }
+  previewRenombre.hidden=false;
+}
+botonRenombre.addEventListener("click",()=>{
+  if(botonRenombre.disabled||document.querySelector("dialog[open]"))return;
+  invalidarRenombre();renombreAplicado=false;formRenombre.reset();estadoRenombre.textContent="";
+  dialogoRenombre.showModal();
+});
+el("cerrar-renombre-copia").addEventListener("click",()=>dialogoRenombre.close());
+dialogoRenombre.addEventListener("close",()=>{
+  if(dialogoRenombre.open)return;
+  invalidarRenombre();
+  if(!renombreAplicado)botonRenombre.focus({preventScroll:true});
+});
+formRenombre.addEventListener("input",()=>{invalidarRenombre();estadoRenombre.textContent="";});
+formRenombre.addEventListener("submit",async e=>{
+  e.preventDefault();invalidarRenombre();
+  if(!dialogoRenombre.open)return;
+  const control=operacionRenombre=new AbortController(),signal=control.signal;
+  const tipo=tipoRenombre.value,anterior=anteriorRenombre.value,nuevo=nuevoRenombre.value;
+  revisarRenombre.disabled=true;estadoRenombre.textContent="Revisando inventario guardado…";
+  try {
+    const p=await capturarRenombre(docs=>previsualizarRenombreXml({
+      raiz:archivosCopia.contexto.rutas.raiz,tipo,anterior,nuevo,documentos:docs,
+    }),signal);
+    if(signal.aborted||operacionRenombre!==control||!dialogoRenombre.open)return;
+    propuestaRenombre=p;pintarRenombre(p);
+    estadoRenombre.textContent=p.coincidencias+" cambios en "+p.cambios.length+
+      " archivos. Revisa los cambios literales; no se resolverá código Java ni se guardará el disco.";
+  }catch(e){
+    if(!signal.aborted&&dialogoRenombre.open)estadoRenombre.textContent=e?.message||"No se pudo revisar el renombre.";
+  }finally{if(operacionRenombre===control)revisarRenombre.disabled=false;}
+});
+aplicarRenombre.addEventListener("click",async()=>{
+  const p=propuestaRenombre;if(!p||!dialogoRenombre.open||aplicarRenombre.disabled)return;
+  const control=operacionRenombre=new AbortController(),signal=control.signal;
+  aplicarRenombre.disabled=true;revisarRenombre.disabled=true;
+  estadoRenombre.textContent="Revalidando inventario y archivos…";
+  try {
+    await capturarRenombre(async docs=>{
+      const vigente=()=>!signal.aborted&&operacionRenombre===control&&dialogoRenombre.open&&propuestaRenombre===p&&puedeRenombrar();
+      if(!vigente()||!verificarRenombreXml(p,archivosCopia.contexto.rutas.raiz,docs))throw Error("Vista previa obsoleta.");
+      if(p.cambios.some(c=>!opcionesArchivo.has(c.ruta)))throw Error("Actualiza el inventario del editor.");
+      // Shared lock is already held by capturarRenombre. Use the canonical
+      // revision reader, not a new hash or a nested lock.
+      await documentos.conInstantaneaGuardada(p.cambios.map(c=>c.ruta),tarea=>tarea(),leer=>{
+        if(!vigente())throw Error("Vista previa obsoleta.");
+        const lote=p.cambios.map(c=>{
+          const d=documentoMezclado(leer,c.ruta);
+          if(!d||d.texto!==c.antes)throw Error("Archivo obsoleto o en conflicto.");
+          return {...c,revision:d.revision};
+        });
+        const ticket=documentos.aplicarLoteBorradores(lote);
+        if(!ticket)throw Error("No se pudo aplicar el lote completo.");
+        ticketLote=ticket;renombreAplicado=true;dialogoRenombre.close();
+        if(!ruta)void abrir(documentos.activa());
+        else {
+          actualizarContenido();
+          const doc=actual();
+          if(doc&&p.cambios.some(c=>c.ruta===ruta))restaurarCampoEditor(texto,posicionVisibleDe(doc));
+        }
+        persistirVista();mensaje="Renombre aplicado a "+ticket.archivos+" borradores. No se guardó ningún archivo.";
+        estadoUI();if(!texto.hidden)plegado.enfocar();
+      });
+    },signal);
+  }catch {
+    if(!signal.aborted&&dialogoRenombre.open&&operacionRenombre===control){
+      invalidarRenombre();estadoRenombre.textContent="La revisión caducó o no se puede aplicar. No se cambió ningún borrador.";
+    }
+  }finally{if(operacionRenombre===control){aplicarRenombre.disabled=false;revisarRenombre.disabled=false;}}
 });
 const busquedaArchivos=montarBuscadorArchivos({
   vista,boton:rapido,buscador,consulta,resultados,resumenBusqueda,cancelar:el("cancelar-buscador-archivos"),

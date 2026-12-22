@@ -19,7 +19,7 @@ function validarEntidades(s) {
     i=s.indexOf("&",i+m[0].length);
   }
 }
-function escanear(fuente) {
+function escanear(fuente, observar) {
   validarCaracteres(fuente);
   const sinCRLF=fuente.replace(/\r\n/g,"");
   if(sinCRLF.includes("\r")||(fuente.includes("\r\n")&&sinCRLF.includes("\n")))
@@ -70,7 +70,9 @@ function escanear(fuente) {
       const t=fuente.slice(i,fin);
       if(!pila.length&&[...t].some(c=>!espacio(c)))fallo("Texto fuera del elemento raíz");
       if(t.includes("]]>"))fallo("Cierre CDATA en texto ordinario");
-      validarEntidades(t);i=fin;continue;
+      validarEntidades(t);
+      observar?.({tipo:"texto",inicio:i,fin,valor:t,padre:pila.at(-1)?.inicio});
+      i=fin;continue;
     }
     if(fuente.startsWith("<!--",i)) {
       const fin=finBloque("-->",i+4),t=fuente.slice(i+4,fin);
@@ -79,7 +81,9 @@ function escanear(fuente) {
     }
     if(fuente.startsWith("<![CDATA[",i)) {
       if(!pila.length)fallo("CDATA fuera del elemento raíz");
-      i=finBloque("]]>",i+9)+3;continue;
+      const fin=finBloque("]]>",i+9);
+      observar?.({tipo:"cdata",inicio:i+9,fin,valor:fuente.slice(i+9,fin),padre:pila.at(-1)?.inicio});
+      i=fin+3;continue;
     }
     if(fuente.startsWith("<?",i)) {
       const inicio=i;
@@ -117,7 +121,7 @@ function escanear(fuente) {
       if(raiz)fallo("Más de un elemento raíz");
       raiz=true;
     }
-    const q=leerNombre(),attrs=new Map();
+    const q=leerNombre(),attrs=new Map(),posiciones=observar?[]:null;
     let autocierre=false;
     for(;;) {
       const desde=i;
@@ -140,7 +144,7 @@ function escanear(fuente) {
       const fin=finBloque(comilla,i+1),valor=fuente.slice(i+1,fin);
       if(valor.includes("<"))fallo("Apertura de etiqueta en atributo");
       validarEntidades(valor);
-      attrs.set(atributo,valor);i=fin+1;
+      attrs.set(atributo,valor);posiciones?.push({nombre:atributo,valor,inicio:i+1,fin});i=fin+1;
       if(attrs.size>512)fallo("Demasiados atributos");
     }
     const ns=new Map(pila.at(-1)?.ns??[["xml",NS_XML]]);
@@ -165,9 +169,10 @@ function escanear(fuente) {
       if(expandidos.has(clave))fallo("Atributo duplicado por namespace");
       expandidos.add(clave);
     }
+    observar?.({tipo:"elemento",nombre:q,inicio,fin:i,padre:pila.at(-1)?.inicio,atributos:posiciones});
     if(!autocierre) {
       if(pila.length===MAX_PROFUNDIDAD)fallo("Demasiados niveles XML");
-      pila.push({q,ns});
+      pila.push({q,ns,inicio});
     }
   }
   if(!raiz||pila.length)fallo("Elemento raíz ausente o sin cerrar");
@@ -179,6 +184,19 @@ function escanear(fuente) {
   salida+=fuente.slice(cursor);
   if(salida.length>MAX_TEXTO)fallo("Salida supera la cota del editor");
   return {salida,cambios};
+}
+
+// Posiciones exactas del mismo subconjunto XML estricto que utiliza el
+// formato. Nunca devuelve eventos parciales de una fuente inválida.
+export function examinarFuenteXml(texto) {
+  if(typeof texto!=="string" || texto.length>MAX_TEXTO)throw Error("Fuente XML fuera de la cota.");
+  const eventos=[];
+  escanear(texto,e=>{
+    if(eventos.length>=32768)throw Error("Demasiados fragmentos XML para examinar.");
+    eventos.push(Object.freeze({...e,
+      ...(e.atributos?{atributos:Object.freeze(e.atributos.map(Object.freeze))}:{})}));
+  });
+  return Object.freeze(eventos);
 }
 
 // Contrato de previsualización: no escribe, no aplica automáticamente y
