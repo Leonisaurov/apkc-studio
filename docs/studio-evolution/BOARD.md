@@ -154,3 +154,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 14:03 UTC — cierre WASM regresión
 - 0bdfe86 exact WASM regression **126/126 PASS**, 64 positives invocation descriptors exact javap, 62 negatives no .class. Summary apkc-dec22/combined-0bdfe86-regression-oracle/summary.json SHA b3ce6417936e3ab3f07c1aaf8a8255d3f71bfe7de42360cb7b998e567895390f. Utility28/28, corners18/26 (8 valid rejected, no false positives): reportado al usuario 08:03 MX. Siguiente corregir ancestor/wild-upper/wild-lower usando formal Collector real post-inferencia y destino como cota, no igualdad del contexto sintético; fixed-argument-poly separate static no receiver contextual propagation. No tratar JLS18 completa. Matriz real templates99 del candidato nuevo iniciada por agente **session67024**, comando cd apkc-dec22 && python3 run-0bdfe86-gates.py --phase templates --wasm web-0bdfe86-combined-exact.wasm --sha 08bb53e314c4e7b208644741493477609805e6eacfaa7c75834a5698089cff76 --output combined-0bdfe86-templates-oracle > combined-0bdfe86-templates.log 2>&1. Poll/read summary progressive; no duplicar, no editar combined mientras corre. 99/99 anteriores f176380 ya confirmadas. Next wake 08:05 MX hourly. User informed. No Web push/Pages.
+
+
+### 14:24 UTC — integración 4464131
+[Checkpoint 14:24](checkpoints/2026-12-22-1424-A3-A8-RTL.md) — Studio 4464131 integrado; A81 409ac y registro 936728 en CI; Emulator a5a6f1d terminal verde, RTL 1a8661a en CI; Web 9642bef focal/WASM 180/180, utilidad2 en revisión sin publicación.
