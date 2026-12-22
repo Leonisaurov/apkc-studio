@@ -1,15 +1,15 @@
 // Sólo se carga por superposición del servidor de pruebas. Nunca queda
 // seleccionado por URL ni se publica como módulo del shell de Studio.
-import {abrirEscritorSnapshotFixture} from "./escritor-snapshot-fixture.mjs";
+import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs";
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
-import {crearIdentidadProyecto} from "./almacen-proyectos.mjs";
 import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
-export const ID_EDITOR_FIXTURE="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 export async function abrirProveedorEditorFixture(id){
-  if(id!==ID_EDITOR_FIXTURE)throw Error("UUID no autorizado por fixture.");
-  const identidad=crearIdentidadProyecto({id,package:"com.ejemplo.fixture",nombre:"Editor fixture"});
-  const host=abrirEscritorSnapshotFixture(id,{version:2,certificarAlcance:a=>a.proyecto===id&&a.version===2&&a.espacio==="apkc-escritor-snapshot-fixture-v2"});
+  // La sustitución de módulo del servidor de test es la selección explícita
+  // de este registro aislado. El hash de URL sólo identifica un registro
+  // v2 listo; no crea ni activa un proveedor por sí mismo.
+  const registro=abrirRegistroNuevosV2Fixture({version:1,certificarAlcance:a=>a.version===1&&a.espacio==="apkc-registro-nuevos-v2-fixture-v1"});
+  const {identidad,host}=await registro.seleccionar(id,2);
   const raiz=identidad.root,decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
   let fallido=false,documentos=null;
   let resolver,rechazar,soltar;
@@ -22,8 +22,7 @@ export async function abrirProveedorEditorFixture(id){
   Promise.resolve(p).catch(rechazar);
   await obtenida;
   addEventListener("pagehide",()=>soltar(),{once:true});
-  const c=await host.catalogo();
-  if(c.instalacion!==null)throw Error("Fixture migrado no habilitado.");
+  await host.catalogo();
   function rel(r){
     if(typeof r!=="string"||!r.startsWith(raiz+"/"))throw Error("Ruta fuera del fixture.");
     const p=r.slice(raiz.length+1);

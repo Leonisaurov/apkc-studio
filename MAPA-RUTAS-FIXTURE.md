@@ -865,3 +865,83 @@ final el ancho de scroll de raíz coincide con su ancho visible,
 No se usa clic forzado ni se ocultan datos. No se ejecutó el APK
 en dispositivo real; el emulador sigue deshabilitado en fixture.
 No hay publicación ni transición a proveedor real de usuario.
+
+## Registro persistente para proyectos nuevos v2, sin migración
+
+Se elimina el UUID fijo de la prueba de página real. El módulo
+`registro-proyectos-v2-fixture.mjs` define un registro de proyectos
+nuevos explícito y separado, con versión de registro 1 y versión de
+lector v2. Sólo el servidor de prueba que sustituye estáticamente
+`proveedor-editor-copia.mjs` usa este registro. El hash de URL
+identifica una entrada existente, **no** elige proveedor, crea
+registro ni convierte una raíz legacy. El módulo predeterminado
+OPFS permanece byte a byte sin cambios. Los nuevos módulos fixture
+siguen excluidos de `git archive` por atributo.
+
+- El método `crearDesdeZip` usa el importador de fuentes canónico
+  `leerProyectoZip`: manifiesto/API y filtros de entradas privados
+  habituales. Valida que el inventario sea representable en v2,
+  incluyendo directorios derivados, rechaza directorios vacíos,
+  nombres fuera de ámbito y cotas excesivas (64 archivos, 1 MiB).
+  Genera el UUID y la identidad con el constructor canónico,
+  sin aceptar UUID ni proveedor de los datos importados. Conserva
+  fecha, nombre, paquete, ajustes y raíz canónicos en el registro.
+- Confirma una reserva `pendiente` en IDB estricta con operación
+  UUID, huella exacta de inventario y bytes de preparación acotados
+  (máximo 8 registros de laboratorio). Instala catálogo y objetos
+  v2 mediante el marcador durable de la operación, verificando
+  propiedad, identidades y bytes de todas las entradas. Bajo un
+  candado exclusivo de creación por UUID, el CAS pasa a `listo`
+  solo si candidato y reserva coinciden; sustituye los bytes
+  temporales del registro por metadata del catálogo inicial.
+  Ninguna operación abre/toca el árbol OPFS ni registro legacy.
+- `listar` permite descubrir la reserva sin tener el UUID en una
+  respuesta perdida. `reanudar` recupera la misma reserva o
+  verifica un registro listo; no crea otro UUID ni adopta un
+  candidato ajeno. `seleccionar(id,2)` requiere registro listo,
+  versión y certificado explícitos, valida instalación/proveedor
+  del catálogo y su propiedad; en revisión 0 coteja el catálogo
+  inicial exacto, y para revisiones posteriores revalida los
+  objetos actuales con el escritor. Si no existe registro listo
+  o candidato verificable no hay fallback a legacy.
+- La reserva y el escritor son dos bases IDB coordinadas por
+  protocolo de laboratorio. No se afirma transacción global entre
+  las dos ni protección de código ajeno al protocolo certificado.
+  El backend real de nuevos proyectos de Studio todavía registra
+  OPFS; no se expone aquí selector nuevo a la persona.
+
+```sh
+node --test prueba-registro-proyectos-v2-fixture.mjs prueba-inspeccion-copia-guardada.mjs prueba-escritor-snapshot-fixture.mjs prueba-migracion-proyectos.mjs prueba-documentos-snapshot-fixture.mjs prueba-servicio-build.mjs
+CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+CHROME=/ruta/chromium node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+```
+
+Resultados locales: 41/41 Node. Chromium escritorio y táctil
+emulado con SDK34 exacto, y escritorio sin SDK, pasan. Se crea
+un proyecto sintético por ZIP canónico; durante la creación se
+cierra la ventana después de instalar candidato pero antes de
+confirmar registro. La página real con UUID pendiente rechaza
+abrirlo. Otra ventana descubre reserva, reanuda y se cierra
+después de confirmar listo antes de entregar respuesta. La
+siguiente selecciona la identidad exacta y el mismo UUID.
+Un catálogo v2 preexistente no registrado (creado sólo por el
+test) no abre en la página; un lector de versión anterior también
+queda vetado. Se prueban abrir/editar/guardar, renombrar, ZIP,
+build real Debug con SDK exacto, conflicto y cierre/reapertura
+de la página real con identidad persistida (fecha incluida),
+documento estable y revisión 4. El borrador conflictivo del
+test se abandona explícitamente al cerrar para verificar la
+reapertura de los datos durables, no se simula recuperación de
+ese borrador. ZIP SHA-256 exacto en ambos perfiles
+`15ee01e0c5ad83d5ce66f8d6ee20e8720ad65d26837f6c83edec04cf7a4466d9`,
+APK de escritorio
+`17eaf5ecbbad527555920f144d2805a4573606671cbf89cf4f76cb943990476a`,
+táctil
+`e524e69b2d538773187a40384a29556bde612f572e59c04f2c8366b71dbeee07`.
+Son APK locales verificadas de sesión con claves distintas, no
+publicadas. El test verifica recurso renombrado exacto, sin nombre
+antiguo, protección dirty/conflict/stale, staging vacío y ausencia
+de raíz OPFS de proyectos reales. Caso sin SDK exporta ZIP y
+mantiene compilación no disponible. No hay migración ni activación
+del proveedor experimental en distribución.

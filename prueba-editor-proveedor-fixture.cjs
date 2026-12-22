@@ -5,7 +5,7 @@ const {resolve,sep,extname}=require("node:path");
 const {chromium}=require("playwright");
 const {createHash}=require("node:crypto");
 const sha=b=>createHash("sha256").update(b).digest("hex");
-const pid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",prefix="/apkc-studio/";
+const prefix="/apkc-studio/";
 (async()=>{
  const dist=await realpath(process.argv[2]),jar=process.env.GOOGLE_JAR_34?await readFile(process.env.GOOGLE_JAR_34):null;
  if(jar){assert.equal(jar.length,26361808);assert.equal(sha(jar),"6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad");}
@@ -29,19 +29,53 @@ const pid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",prefix="/apkc-studio/";
    const touch=!!process.env.APKC_PRUEBA_TACTIL,ctx=await browser.newContext(touch?{viewport:{width:390,height:720},hasTouch:true,isMobile:true}:{});
    const url="http://127.0.0.1:"+server.address().port+prefix,externas=[],errores=[];
    await ctx.route("**/*",r=>r.request().url().startsWith(url)?r.continue():(externas.push(r.request().url()),r.abort()));
-   const control=await ctx.newPage();control.on("pageerror",e=>errores.push(e.message));await control.goto(url+"fixture.html");
-   await control.evaluate(async ({pid,withJar})=>{
-     const w=await import("./escritor-snapshot-fixture.mjs"),enc=s=>new TextEncoder().encode(s);
-     window.host=w.abrirEscritorSnapshotFixture(pid,{version:2,certificarAlcance:x=>x.proyecto===pid&&x.version===2&&x.espacio==="apkc-escritor-snapshot-fixture-v2"});
-     const {buildProject}=await import("./app.js");
+   async function abrirControl(){
+     const page=await ctx.newPage();page.on("pageerror",e=>errores.push(e.message));await page.goto(url+"fixture.html");
+     await page.evaluate(async()=>{
+       const reg=await import("./registro-proyectos-v2-fixture.mjs");
+       window.registro=reg.abrirRegistroNuevosV2Fixture({version:1,certificarAlcance:a=>a.version===1&&a.espacio==="apkc-registro-nuevos-v2-fixture-v1",
+         alFase:async(fase,identidad)=>{if(fase===window.pausar){window.pausa={fase,identidad};await new Promise(r=>window.resume=r);}}});
+     });return page;
+   }
+   let control=await abrirControl();
+   await control.evaluate(async withJar=>{
+     const {buildProject}=await import("./app.js"),{zipDelArbol}=await import("./proyecto.js"),enc=s=>new TextEncoder().encode(s);
      const {files}=buildProject({name:"Editor fixture",package:"com.ejemplo.fixture",template:"hola",minsdk:"21",targetsdk:"34"});
      delete files[".gitignore"];files["res/raw/a.txt"]="primero\nsegundo\n";files["res/raw/otra.txt"]="otra";
-     await host.instalar(Object.entries(files).map(([ruta,v])=>[ruta,enc(v)]));
      if(withJar){
        const bytes=await (await fetch("./fixture-sdk.jar")).arrayBuffer(),root=await navigator.storage.getDirectory();
        const d=await root.getDirectoryHandle("apkc-sdk-fixture-debug-v2",{create:true}),h=await d.getFileHandle("google34.jar",{create:true}),wr=await h.createWritable();await wr.write(bytes);await wr.close();
      }
-   },{pid,withJar:!!jar});
+     window.pausar="candidato";
+     window.creacion=registro.crearDesdeZip(new Blob([zipDelArbol(Object.entries(files).map(([r,v])=>[r,enc(v)]))]),{nombre:"Editor fixture",api:34}).catch(e=>window.error=e.message);
+   },!!jar);
+   await control.waitForFunction(()=>window.pausa?.fase==="candidato"||!!window.error);
+   assert.equal(await control.evaluate(()=>window.pausa?.fase),"candidato",await control.evaluate(()=>window.error));
+   const identidad=await control.evaluate(()=>window.pausa.identidad),pid=identidad.id;
+   const observer=await abrirControl();
+   assert.deepEqual(await observer.evaluate(()=>registro.listar()),[{identidad,estado:"pendiente",proveedor:"v2"}]);
+   await assert.rejects(observer.evaluate(id=>registro.seleccionar(id,2),pid),/pendiente/);
+   const pending=await ctx.newPage();await pending.goto(url+"editor-copia.html#"+pid);
+   await pending.waitForFunction(()=>document.querySelector("#estado").textContent.includes("pendiente"));assert.equal(await pending.locator("#vista").isVisible(),false);await pending.close();
+   await control.close();
+   // Resume candidate after close; then close after durable ready CAS.
+   await observer.evaluate(id=>{window.pausar="listo";window.creacion=registro.reanudar(id).catch(e=>window.error=e.message);},pid);
+   await observer.waitForFunction(()=>window.pausa?.fase==="listo"||!!window.error);
+   assert.equal(await observer.evaluate(()=>window.pausa?.fase),"listo",await observer.evaluate(()=>window.error));
+   await observer.close();
+   control=await abrirControl();
+   const persisted=await control.evaluate(async id=>{const x=await registro.seleccionar(id,2);window.host=x.host;return {identidad:x.identidad,cat:await host.catalogo()};},pid);
+   assert.deepEqual(persisted.identidad,identidad);assert.equal(persisted.cat.proyecto,pid);assert.equal(persisted.cat.revision,0);
+   await assert.rejects(control.evaluate(id=>registro.seleccionar(id,1),pid),/desconocida/);
+   // A valid but unregistered IDB v2 catalog is not a selection record.
+   const unknown=await control.evaluate(async()=>{
+     const w=await import("./escritor-snapshot-fixture.mjs"),id=crypto.randomUUID();
+     const h=w.abrirEscritorSnapshotFixture(id,{version:2,certificarAlcance:a=>a.proyecto===id});
+     await h.instalar([["AndroidManifest.xml",new TextEncoder().encode("<manifest/>")]]);return id;
+   });
+   await assert.rejects(control.evaluate(id=>registro.seleccionar(id,2),unknown),/no registrado/);
+   const denied=await ctx.newPage();await denied.goto(url+"editor-copia.html#"+unknown);
+   await denied.waitForFunction(()=>document.querySelector("#estado").textContent.includes("no registrado"));assert.equal(await denied.locator("#vista").isVisible(),false);await denied.close();
    const page=await ctx.newPage();page.on("pageerror",e=>errores.push(e.message));
    await page.goto(url+"editor-copia.html#"+pid);
    await page.locator("#texto").waitFor({state:"visible"});
@@ -123,8 +157,8 @@ const pid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",prefix="/apkc-studio/";
    // Real fixture DocumentStore peer sends a normal observation event.
    await page.locator("#texto").fill("borrador local\neditado\n");
    await control.evaluate(async pid=>{
-     const {abrirDocumentosSnapshotFixture}=await import("./documentos-snapshot-fixture.mjs"),{crearIdentidadProyecto}=await import("./almacen-proyectos.mjs");
-     const identidad=crearIdentidadProyecto({id:pid,package:"com.ejemplo.fixture",nombre:"Editor fixture"});
+     const {abrirDocumentosSnapshotFixture}=await import("./documentos-snapshot-fixture.mjs");
+     const {identidad}=await registro.seleccionar(pid,2);
      window.peer=abrirDocumentosSnapshotFixture({version:2,identidad,host,programar:()=>1,cancelar:()=>{}});
      const ruta=identidad.root+"/res/raw/c.txt";await peer.abrirRuta(ruta);peer.cambiarTexto(ruta,"remoto nuevo\neditado\n");
      const res=await peer.guardar(ruta);if(!res.ok)throw Error(JSON.stringify(res));
@@ -133,6 +167,26 @@ const pid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",prefix="/apkc-studio/";
    assert.equal(await page.locator("#texto").inputValue(),"borrador local\neditado\n");assert.equal(await page.locator("#guardar").isDisabled(),true);
    assert.equal(await page.locator('[role="tab"][aria-selected="true"]').textContent(),"c.txt · Conflicto");
    assert.equal(await page.locator("#exportar-copia").isDisabled(),true);assert.equal(await page.locator("#compilar-copia").isDisabled(),true);
+   // Test-only close drops the deliberately conflicting local draft; the
+   // new real page must resolve the same persisted provider/identity.
+   await page.close();
+   const fresh=await ctx.newPage();fresh.on("pageerror",e=>errores.push(e.message));
+   const deadline=Date.now()+5000;
+   while(true){
+     await fresh.goto(url+"editor-copia.html#"+pid);
+     await fresh.waitForFunction(()=>!document.querySelector("#texto").hidden||document.querySelector("#estado").textContent.includes("Otra página fixture abierta"));
+     if(await fresh.locator("#texto").isVisible())break;
+     if(Date.now()>deadline)throw Error("Lease fixture did not release.");
+     await new Promise(r=>setTimeout(r,40));
+   }
+   await fresh.locator("#archivos").selectOption("res/raw/c.txt");
+   await fresh.waitForFunction(()=>document.querySelector("#texto").value==="remoto nuevo\neditado\n");
+   const after=await control.evaluate(async id=>{const x=await registro.seleccionar(id,2);return {identidad:x.identidad,cat:await x.host.catalogo()};},pid);
+   assert.deepEqual(after.identidad,identidad);
+   assert.equal(after.cat.revision,4);
+   assert.equal(after.cat.filas.find(f=>f.ruta==="res/raw/c.txt").documento,savedRef.documento);
+   assert.equal(await fresh.locator("#titulo").textContent(),"Editor fixture");
+
    const roots=await control.evaluate(async()=>{const out=[];for await(const n of (await navigator.storage.getDirectory()).keys())out.push(n);return out.sort();});
    assert.deepEqual(roots,jar?["apkc-build-fixture-v2","apkc-sdk-fixture-debug-v2"]:[]);
    if(jar)assert.deepEqual(await control.evaluate(async()=>{const d=await (await navigator.storage.getDirectory()).getDirectoryHandle("apkc-build-fixture-v2"),o=[];for await(const n of d.keys())o.push(n);return o;}),[]);
