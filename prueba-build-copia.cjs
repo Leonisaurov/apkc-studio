@@ -72,6 +72,13 @@ const prefijo="/apkc-studio/";
           if(app==="dos")await root.removeEntry("proyecto",{recursive:true});
           const minSdk=app==="uno"?21:23, targetSdk=app==="uno"?33:34;
           const {files}=buildProject({name:"Copia "+app,package:pkg,template:"contador",minsdk:String(minSdk),targetsdk:String(targetSdk),button:true});
+          if(app==="dos") {
+            const java="src/"+pkg.replaceAll(".","/")+"/MainActivity.java";
+            const original=files[java], cambiado=original.replace('Log.d("Contador"',
+              'MainActivity.this.getSystemService("power");\n                Log.d("Contador"');
+            if(cambiado===original) throw Error("No se pudo generar el testigo de limitaciones.");
+            files[java]=cambiado;
+          }
           for(const [p,v] of Object.entries(files))await archivo("proyecto/"+p,v);
           let lectura;
           const fs={
@@ -413,11 +420,23 @@ const prefijo="/apkc-studio/";
       });
       assert.equal(modelo.paquete,copia.pkg);
       assert.match(JSON.stringify(modelo),/Pulsos: 0/);
+      const diagnostico=dialogo.getByRole("button",{name:/^Limitaciones/});
+      assert.equal(await diagnostico.isVisible(),false);
       const lienzo=dialogo.locator("canvas");
       const caja=await lienzo.boundingBox();
       await lienzo.click({position:{x:caja.width/2,y:caja.height*332/640}});
       await e.waitForFunction(()=>/Pulsos: 1/.test(globalThis.modelosPrueba.at(-1)||""),null,{timeout:20000});
+      if(copia===dos) {
+        await diagnostico.waitFor({state:"visible"});
+        await diagnostico.click();
+        const causas=dialogo.getByRole("region",{name:"Limitaciones de esta sesión",exact:true});
+        await causas.getByText("La app usó funciones de Android que el emulador simula parcialmente.",{exact:true}).waitFor();
+        assert.doesNotMatch(await causas.textContent(),/PowerManager|getSystemService/);
+        await diagnostico.click();
+        await causas.waitFor({state:"hidden"});
+      } else assert.equal(await diagnostico.isVisible(),false);
       await dialogo.getByRole("button",{name:"Volver al editor",exact:true}).click();
+      assert.equal(await diagnostico.count(),0);
       await dialogo.waitFor({state:"hidden"});
       await e.waitForFunction(async()=>{
         const root=await navigator.storage.getDirectory();
@@ -429,6 +448,7 @@ const prefijo="/apkc-studio/";
       await e.close();
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
+    console.log("PASS: Studio usa diagnóstico compartido; servicio aproximado visible y sin mensajes de la app");
     console.log("PASS: el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real, cancelación durante apertura y limpieza");
     // La última fase sigue un drawable real desde el inspector hasta la APK y
     // el mismo compositor de Android que utiliza el emulador de la copia.
