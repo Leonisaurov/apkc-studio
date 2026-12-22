@@ -83,7 +83,7 @@ jobs:
       - name: Check consistent source search adapter
         run: node --test studio/prueba-lectura-busqueda-copia.mjs
       - name: Check portable dependency inventory
-        run: node --test studio/prueba-inventario-dependencias-copia.mjs studio/prueba-plan-activacion-dependencias.mjs studio/prueba-catalogo-dependencias-copia.mjs studio/prueba-procedencia-lock-copia.mjs
+        run: node --test studio/prueba-inventario-dependencias-copia.mjs studio/prueba-inventario-dependencias-proveedor.mjs studio/prueba-plan-activacion-dependencias.mjs studio/prueba-catalogo-dependencias-copia.mjs studio/prueba-procedencia-lock-copia.mjs
       - name: Check dependency consent revocation with inert doubles
         run: |
           node studio/prueba-wisp-gates.mjs
@@ -124,6 +124,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-arbol-estable.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-busqueda-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-catalogo-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-procedencia-lock-copia.cjs "$RUNNER_TEMP/apkc-studio"

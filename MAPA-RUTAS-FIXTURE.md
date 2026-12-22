@@ -1134,3 +1134,66 @@ APKC: `89dd599ac1c2c1b8e00de65bc1c1d112bba3f7facbdc4f22436bfdc69a982c73`).
 Son proyectos sintéticos y artefactos de prueba, sin red externa,
 sin redistribuir ningún JAR, sin migración/publicación externa ni activación
 del proveedor v2 de producto.
+
+## A3: inventario de dependencias y lock desde el proveedor versionado
+
+Se mantiene una sola página `dependencias-copia.html`, con su modelo
+canónico `inventariarDependencias` y la misma interpretación de SHA-256,
+procedencia y transitivas declaradas. La nueva frontera
+`leerInventarioDependenciasProyecto` exige UUID y raíz de identidad
+registrada; acepta captura legacy obtenida bajo candado (sin inventar
+contador) o captura versionada con número de revisión y comprobación
+de vigencia antes/después de leer las huellas. El proveedor v2 fixture
+usa el selector de registro ya existente, captura de mapa lógico y
+`inspeccionarCopiaGuardada` / `fuentesVerificadas` canónicas, sin
+leer otra raíz OPFS ni usar red.
+
+`proveedor-dependencias-copia.mjs` conserva OPFS de forma explícita;
+delegan al mismo código las operaciones de guardar/actualizar lock y
+activar dependencias. Sólo el servidor de laboratorio sustituye ese
+módulo por `proveedor-dependencias-copia-fixture.mjs`, que ofrece
+inventario, filtro y exportación de propuesta, **no escritura**.
+La página explica la restricción y deshabilita guardar/actualizar
+lock, activación y catálogo. El módulo fixture también rechaza
+las operaciones de escritura aunque se le llamara directamente.
+No se interpreta el hash de URL como autoridad para cambiar proveedor
+ni se activa una opción del producto; el enlace en editor sigue su
+comportamiento previo.
+
+La exportación vuelve a capturar, compara UUID, revisión (cuando
+existe), hash del lock previo y los bytes de la propuesta. Esto
+rechaza un cambio en el lock incluso cuando dos locks corruptos
+producen la misma propuesta descriptiva. Un lock corrupto no aporta
+coordenadas ni reemplaza nada automáticamente. Un archivo ZIP/JAR
+homónimo de otro proyecto no se mezcla. No se afirma que las
+transitivas declaradas estén verificadas.
+
+El módulo público se añadió a allowlist de servidor y ambos precaches.
+La comprobación del grafo de dependencia encontró una carencia previa
+del SW de desarrollo (`android-diseno/vista-xml.mjs`, ya existía
+en el precache publicado); se incluyó en desarrollo para que toda la
+ruta sea accesible offline. El grafo 23/23 módulos desde la página está
+cubierto; no afirma igualdad de toda la lista global de SW. El fixture
+no pertenece al grafo público ni se incluye en `git archive`.
+
+```sh
+node --test prueba-inventario-dependencias-proveedor.mjs prueba-inventario-dependencias-copia.mjs prueba-plan-activacion-dependencias.mjs prueba-procedencia-lock-copia.mjs
+CHROME=/ruta/chromium node prueba-dependencias-proveedores.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-dependencias-proveedores.cjs /ruta/paquete-studio
+```
+
+30/30 Node focales y de regresión; Chromium escritorio y táctil
+emulado, ambas páginas reales con UUID propios (cuatro combinaciones).
+Se cargan JAR sintéticos ZIP válidos de mismo tamaño pero diferente
+contenido, recurso y lock exacto. Se prueban filtro, otra identidad,
+lock corrupto, descarga exacta offline, cambio de JAR de igual tamaño
+rechaza la propuesta anterior, nueva exportación coteja hash, y el
+lock y demás UUID permanecen intactos. Se usa modo offline real del
+contexto después de cargar la página fixture; no se afirma que el SW
+público distribuya el fixture. La prueba legacy existente crea
+una única vez el lock y verifica ZIP exacto al navegar offline en
+ambos perfiles, con módulo nuevo precacheado; la regresión de
+procedencia/lock en escritorio pasa cancelación, stale de dos ventanas,
+DocumentStore limpio/conflictivo y corrupción no reemplazada.
+No se modifican proyectos de usuario, no hay escritura v2 desde UI,
+ni red externa, migración ni publicación.

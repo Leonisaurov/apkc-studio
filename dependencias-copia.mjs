@@ -1,5 +1,5 @@
-import {capturarFuentesGuardadas,crearLockDependenciasCopia,activarDependenciasCopia,actualizarLockDependenciasCopia} from "./proyecto-editable-opfs.mjs";
-import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
+import {proveedorDependenciasCopia as proveedor} from "./proveedor-dependencias-copia.mjs";
+import {leerInventarioDependenciasProyecto,mismaPropuestaDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
 import {planificarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
 import {crearCatalogoDependenciasCopia,esActivableCatalogo} from "./catalogo-dependencias-copia.mjs";
 const el=id=>document.getElementById(id);
@@ -9,15 +9,20 @@ const ESTADOS={"sin-ficha":"Sin ficha de procedencia","coincide-legado":"Huella 
   "coincide-lock":"Huella coincide con el lock","nuevo":"No figura en el lock",
   "cambiado":"Bytes distintos del lock","ausente":"Falta el archivo"};
 const estado=el("estado"), lista=el("archivos"), avisos=el("avisos"), filtro=el("filtrar");
-let control=null, foto=null, limite=50;
+const soloLectura=proveedor.escritura!==true;
+let control=null, foto=null, fotoCaptura=null, limite=50;
 let plan=null, preparacion=null, ocupadoActivacion=false, limiteActivacion=50, procedenciaPlan=null;
 let revisionLock=null,ocupadoLock=false,controlLock=null,limiteLock=50;
 let indiceCatalogo=null,fichaCatalogo=null,archivoCatalogo=null,controlCatalogo=null,
   ocupadoCatalogo=false,limiteCatalogo=50;
 let catalogo=null;
-try{catalogo=crearCatalogoDependenciasCopia();}catch{/* origen no apto; solo importación local */}
+try{if(proveedor.catalogo===true)catalogo=crearCatalogoDependenciasCopia();}catch{/* origen no apto; solo importación local */}
 const estadoCatalogo=el("estado-catalogo"), estadoArchivoCatalogo=el("estado-archivo-catalogo");
 const seleccion=el("seleccion-dependencias"), estadoActivacion=el("estado-activacion");
+if(soloLectura){
+  el("modo-dependencias-lectura").hidden=false;
+  el("catalogo-dependencias").hidden=true;el("activacion-local").hidden=true;
+}
 const texto=(tag,valor)=>{const n=document.createElement(tag);n.textContent=valor;return n;};
 function actualizarCatalogo() {
   el("consultar-catalogo").disabled=!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
@@ -30,7 +35,7 @@ function actualizarCatalogo() {
   el("descargar-artefacto-catalogo").disabled=!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
   el("preparar-catalogo").disabled=!foto||!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
   el("cerrar-ficha-catalogo").disabled=ocupadoActivacion||ocupadoLock;
-  if(!catalogo)estadoCatalogo.textContent="El catálogo necesita un origen HTTP(S) propio; la importación local sigue disponible.";
+  if(!catalogo&&!soloLectura)estadoCatalogo.textContent="El catálogo necesita un origen HTTP(S) propio; la importación local sigue disponible.";
 }
 function renderCatalogo() {
   const lista=el("lista-catalogo");lista.replaceChildren();
@@ -164,22 +169,22 @@ function render() {
 }
 async function obtener() {
   if(!ocupadoLock)descartarRevisionLock();
-  control?.abort();const actual=new AbortController();control=actual;foto=null;limite=50;
+  control?.abort();const actual=new AbortController();control=actual;foto=null;fotoCaptura=null;limite=50;
   filtro.disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;avisos.replaceChildren();render();actualizarActivacion();
   if(!valido){estado.textContent="Proyecto inválido.";return null;}
   estado.textContent="Leyendo archivos guardados…";
   try {
-    const captura=await capturarFuentesGuardadas(id,actual.signal);
-    const resultado=await inventariarDependencias(captura.entradas,{signal:actual.signal});
+    const captura=await leerInventarioDependenciasProyecto({id,capturar:proveedor.capturar,signal:actual.signal});
+    const resultado=captura.inventario;
     if(control!==actual||actual.signal.aborted)return null;
-    foto=resultado;el("nombre-proyecto").textContent=captura.identidad.nombre;
+    foto=resultado;fotoCaptura=captura;el("nombre-proyecto").textContent=captura.identidad.nombre;
     estado.textContent=foto.coincide?"El lock coincide con los archivos guardados.":
       foto.lockPresente?"El lock guardado no coincide o no es válido. Revisa los avisos.":
         "No hay lock guardado. Puedes exportar una propuesta descriptiva.";
     for(const a of foto.avisos)avisos.append(texto("li",a));
     for(const a of foto.inconsistencias)avisos.append(texto("li",a.ruta+": "+ESTADOS[a.estado]));
     seleccion.disabled=ocupadoActivacion; actualizarActivacion();
-    filtro.disabled=false;el("crear-lock").disabled=foto.lockPresente||ocupadoActivacion;el("exportar-lock").disabled=false;render();return foto;
+    filtro.disabled=false;el("crear-lock").disabled=soloLectura||foto.lockPresente||ocupadoActivacion;el("exportar-lock").disabled=false;render();return foto;
   }catch(e) {
     if(control===actual&&!actual.signal.aborted)estado.textContent="No se pudo leer el proyecto: "+(e?.message??"error de lectura");
     return null;
@@ -190,11 +195,11 @@ el("actualizar").addEventListener("click",obtener);
 filtro.addEventListener("input",()=>{limite=50;render();});
 el("mas").addEventListener("click",()=>{limite+=50;render();});
 el("crear-lock").addEventListener("click",async()=>{
-  if(!foto||foto.lockPresente||ocupadoLock)return;
+  if(soloLectura||!foto||foto.lockPresente||ocupadoLock)return;
   const propuesta=foto.propuesta.slice();
   el("crear-lock").disabled=true;el("exportar-lock").disabled=true;el("actualizar").disabled=true;
   try {
-    await crearLockDependenciasCopia(id,propuesta);
+    await proveedor.crearLock(id,propuesta);
     await obtener();
     estado.textContent="Lock guardado en este proyecto. Las dependencias no se modificaron.";
   } catch(e) {
@@ -204,9 +209,9 @@ el("crear-lock").addEventListener("click",async()=>{
 });
 el("exportar-lock").addEventListener("click",async()=>{
   // No descargar un snapshot obsoleto tras una actualización de otra pestaña.
-  const antes=foto?.propuesta;if(!antes)return;
+  const antes=fotoCaptura;if(!antes)return;
   const nueva=await obtener();if(!nueva)return;
-  if(antes.length!==nueva.propuesta.length||!antes.every((b,i)=>b===nueva.propuesta[i])) {
+  if(!mismaPropuestaDependencias(antes,fotoCaptura)) {
     estado.textContent="Los archivos cambiaron. Revisa el inventario actualizado antes de exportar de nuevo.";return;
   }
   // Generar solo metadatos del proyecto: nunca descargar la dependencia por
@@ -217,9 +222,9 @@ el("exportar-lock").addEventListener("click",async()=>{
   estado.textContent="Propuesta exportada; no se modificó el proyecto.";
 });
 function actualizarRevisionLock() {
-  el("revisar-lock").disabled=!foto?.lockPresente||!foto.lockValido||!foto.diferenciasLock?.length||
+  el("revisar-lock").disabled=soloLectura||!foto?.lockPresente||!foto.lockValido||!foto.diferenciasLock?.length||
     ocupadoLock||ocupadoActivacion||ocupadoCatalogo;
-  el("confirmar-revision-lock").disabled=!revisionLock||ocupadoLock||ocupadoActivacion||ocupadoCatalogo;
+  el("confirmar-revision-lock").disabled=soloLectura||!revisionLock||ocupadoLock||ocupadoActivacion||ocupadoCatalogo;
   el("cancelar-revision-lock").disabled=ocupadoLock;
   el("mas-revision-lock").disabled=ocupadoLock;
 }
@@ -254,12 +259,12 @@ el("revisar-lock").addEventListener("click",()=>{
 el("mas-revision-lock").addEventListener("click",()=>{limiteLock+=50;mostrarRevisionLock();});
 el("cancelar-revision-lock").addEventListener("click",()=>{descartarRevisionLock();estado.textContent="Actualización del lock cancelada. No se escribió nada.";});
 el("confirmar-revision-lock").addEventListener("click",async()=>{
-  if(!revisionLock||ocupadoLock||ocupadoActivacion||ocupadoCatalogo)return;
+  if(soloLectura||!revisionLock||ocupadoLock||ocupadoActivacion||ocupadoCatalogo)return;
   const aprobado=revisionLock,actual=new AbortController();controlLock=actual;ocupadoLock=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
   let mensaje;
   try{
-    await actualizarLockDependenciasCopia(id,aprobado.propuesta,aprobado.hash,{signal:actual.signal});
+    await proveedor.actualizarLock(id,aprobado.propuesta,aprobado.hash,{signal:actual.signal});
     mensaje="Lock actualizado tras verificar la revisión. No se modificaron las dependencias.";
   }catch(e){mensaje=e?.message??"No se pudo actualizar el lock.";}
   finally{
@@ -268,10 +273,10 @@ el("confirmar-revision-lock").addEventListener("click",async()=>{
   }
 });
 function actualizarActivacion() {
-  el("preparar-activacion").disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!seleccion.files.length;
-  el("confirmar-activacion").disabled=ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!plan||!(plan.nuevos||plan.metadatosNuevos);
+  el("preparar-activacion").disabled=soloLectura||!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!seleccion.files.length;
+  el("confirmar-activacion").disabled=soloLectura||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!plan||!(plan.nuevos||plan.metadatosNuevos);
   el("cancelar-activacion").disabled=ocupadoActivacion;
-  seleccion.disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock;
+  seleccion.disabled=soloLectura||!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock;
   actualizarCatalogo();actualizarRevisionLock();
 }
 function descartarPlan() {
@@ -307,13 +312,13 @@ el("cancelar-activacion").addEventListener("click",()=>{
   descartarPlan();seleccion.value="";estadoActivacion.textContent="Selección descartada. No se escribió nada.";actualizarActivacion();
 });
 async function prepararPlan(cargarFuentes,procedencia=null) {
-  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock)return;
+  if(soloLectura||!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock)return;
   descartarPlan();const actual=new AbortController();preparacion=actual;
   ocupadoActivacion=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
   estadoActivacion.textContent="Preparando rutas y huellas…";
   try{
-    const captura=await capturarFuentesGuardadas(id,actual.signal);
+    const captura=await proveedor.capturar(id,actual.signal);
     const fuentes=await cargarFuentes(actual.signal);
     const nuevo=await planificarActivacionDependencias(captura,fuentes,{signal:actual.signal});
     if(preparacion!==actual||actual.signal.aborted)return;
@@ -323,11 +328,11 @@ async function prepararPlan(cargarFuentes,procedencia=null) {
   }catch(e){if(preparacion===actual&&!actual.signal.aborted)estadoActivacion.textContent=e?.message??"No se pudo preparar la selección.";}
   finally{
     if(preparacion===actual){ocupadoActivacion=false;actualizarActivacion();el("actualizar").disabled=false;
-      el("crear-lock").disabled=!foto||foto.lockPresente;el("exportar-lock").disabled=!foto;}
+      el("crear-lock").disabled=soloLectura||!foto||foto.lockPresente;el("exportar-lock").disabled=!foto;}
   }
 }
 el("preparar-activacion").addEventListener("click",()=>{
-  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!seleccion.files.length)return;
+  if(soloLectura||!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!seleccion.files.length)return;
   const archivos=[...seleccion.files];
   void prepararPlan(async signal=>{
     if(archivos.length>9999||archivos.some(a=>!a.size)||archivos.reduce((s,a)=>s+a.size,0)>32*1024*1024)
@@ -338,13 +343,13 @@ el("preparar-activacion").addEventListener("click",()=>{
   });
 });
 el("confirmar-activacion").addEventListener("click",async()=>{
-  if(!(plan?.nuevos||plan?.metadatosNuevos)||ocupadoActivacion||ocupadoCatalogo||ocupadoLock)return;
+  if(soloLectura||!(plan?.nuevos||plan?.metadatosNuevos)||ocupadoActivacion||ocupadoCatalogo||ocupadoLock)return;
   const aprobado=plan;const actual=new AbortController();preparacion=actual;
   ocupadoActivacion=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
   estadoActivacion.textContent="Verificando el proyecto y guardando solo rutas nuevas…";
   try{
-    const r=await activarDependenciasCopia(id,aprobado,{signal:actual.signal});
+    const r=await proveedor.activar(id,aprobado,{signal:actual.signal});
     estadoActivacion.textContent=r.creadas.length?r.creadas.length+(r.creadas.length===1?" archivo activado.":" archivos activados.")+" No se reemplazó el lock.":
       "Procedencia registrada sin reescribir archivos. No se reemplazó el lock.";
     seleccion.value="";

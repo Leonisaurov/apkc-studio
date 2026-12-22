@@ -2,6 +2,7 @@
 // captura guardada. La coordenada y las transitivas no se deducen de nombres.
 // Los bytes de proyecto son la fuente; una ficha legado solo aporta procedencia
 // declarada cuando ruta, longitud y huella coinciden. Sin red ni escrituras.
+import {validarIdentidadProyecto} from "./almacen-proyectos.mjs";
 import {parsearCoordenada} from "./deps-coordenada.js";
 import {ficheroDelOrigenSeguro} from "./indice-dependencias.js";
 
@@ -198,4 +199,34 @@ export async function inventariarDependencias(entradas,{signal}={}) {
     // Sin permiso implícito de instalación/escritura o actualización. Una
     // vista puede exportar estos bytes como propuesta para revisión explícita.
     propuesta};
+}
+
+// Frontera compartida de sólo lectura. El proveedor entrega una captura
+// propia de la identidad registrada. Una revisión versionada requiere
+// revalidación antes y después de interpretar sus bytes; legacy captura
+// bajo su candado, sin atribuirle un contador que no tiene.
+export async function leerInventarioDependenciasProyecto({id,capturar,signal}={}){
+  if(typeof id!=="string"||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/).test(id)||typeof capturar!=="function")
+    throw Error("UUID o lector de dependencias inválido.");
+  signal?.throwIfAborted();
+  const c=await capturar(id,signal),identidad=validarIdentidadProyecto(c?.identidad);
+  if(identidad.id!==id||identidad.root!=="/proyectos/"+id)throw Error("Captura de dependencias de otro UUID.");
+  const revision=c.revision??null;
+  if(revision!==null&&(!Number.isSafeInteger(revision)||revision<0||typeof c.sigueVigente!=="function"))
+    throw Error("Revisión de dependencias inválida.");
+  async function vigente(){
+    signal?.throwIfAborted();
+    if(revision!==null&&(c.revision!==revision||await c.sigueVigente()!==true))throw Error("La revisión de dependencias cambió.");
+    signal?.throwIfAborted();
+  }
+  await vigente();
+  const inventario=await inventariarDependencias(c.entradas,{signal});
+  await vigente();
+  return Object.freeze({identidad,revision,inventario});
+}
+export function mismaPropuestaDependencias(a,b){
+  if(!a||!b||a.identidad.id!==b.identidad.id||a.revision!==b.revision||
+     a.inventario.lockSha256!==b.inventario.lockSha256)return false;
+  const x=a.inventario.propuesta,y=b.inventario.propuesta;
+  return x.length===y.length&&x.every((v,i)=>v===y[i]);
 }
