@@ -250,3 +250,16 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #form-renombre-copia input { display:block; inline-size:100%; }
 #cambios-renombre-copia { max-block-size:36dvh; overflow:auto; padding-inline-start:1.1rem; }
 #cambios-renombre-copia pre { padding:.45rem; margin:.35rem 0; overflow-wrap:anywhere; }
+
+/* La ficha contiene hashes largos sin espacios. En la página independiente
+   deben ajustarse a su columna sin ampliar el viewport táctil. */
+#ficha-apk-copia dd {
+  min-inline-size:0;
+  margin-inline-start:0;
+  overflow-wrap:anywhere;
+}
+#comparar-fuentes-copia {
+  max-inline-size:100%;
+  min-block-size:44px;
+  white-space:normal;
+}

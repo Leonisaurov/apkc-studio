@@ -3,6 +3,7 @@
 import {abrirEscritorSnapshotFixture} from "./escritor-snapshot-fixture.mjs";
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
 import {crearIdentidadProyecto} from "./almacen-proyectos.mjs";
+import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 export const ID_EDITOR_FIXTURE="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 export async function abrirProveedorEditorFixture(id){
@@ -10,7 +11,7 @@ export async function abrirProveedorEditorFixture(id){
   const identidad=crearIdentidadProyecto({id,package:"com.ejemplo.fixture",nombre:"Editor fixture"});
   const host=abrirEscritorSnapshotFixture(id,{version:2,certificarAlcance:a=>a.proyecto===id&&a.version===2&&a.espacio==="apkc-escritor-snapshot-fixture-v2"});
   const raiz=identidad.root,decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
-  let fallido=false;
+  let fallido=false,documentos=null;
   let resolver,rechazar,soltar;
   const obtenida=new Promise((r,j)=>{resolver=r;rechazar=j;});
   const retenida=new Promise(r=>{soltar=r;});
@@ -44,9 +45,12 @@ export async function abrirProveedorEditorFixture(id){
     async leerTextoGuardado(r,esperado){const x=await host.leerDocumento(rel(r));if(!x||decoder.decode(x.datos)!==esperado)throw Error("El texto guardado cambió.");return x.datos;},
     async leerImagen(){throw Error("Imágenes no conectadas al proveedor fixture.");},
   });
+  const servicios=crearServiciosEditorFixture({identidad,host,documentos:()=>documentos,exigir});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    crearDocumentos(opciones){return abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});},
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:false}),
+    crearDocumentos(opciones){documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});return documentos;},
+    ...servicios,
     registrarApertura:async()=>{}, // No registro real en este fixture.
     async renombrarLimpio(documentos,de,a){
       exigir();const cat=await host.catalogo(),anterior=cat.filas.find(f=>f.ruta===rel(de)),doc=documentos.estado(de);

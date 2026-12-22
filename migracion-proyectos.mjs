@@ -405,6 +405,19 @@ export async function inspeccionarProyectoLegacy(fs) {
 
 // Lee solo el subárbol registrado: no toma el contenido nuevo de /proyecto. La huella
 // de la copia se verifica en los mismos bytes que recibiría el empaquetador.
+// Lee una captura explícita para obtener la huella de revisión revisada.
+// No registra una copia ni modifica datos. El llamador debe fijar la
+// instantánea y volver a cotejar vigencia antes de publicar.
+export async function inspeccionarCopiaGuardada({fs,identidad}={}){
+  comprobarFs(fs,{soloLectura:true});
+  const actual=validarIdentidadProyecto(identidad);
+  if(actual.root!==RAIZ_PROYECTOS+"/"+actual.id)throw new TypeError("Raíz de copia incorrecta.");
+  const foto=await tomarSnapshot(fs,actual.root,"No se pudo inspeccionar la copia");
+  if(!foto.existeRaiz||!foto.raizEsDirectorio||!foto.entradas.some(e=>!e.dir&&e.ruta===RUTA_MANIFIESTO))
+    throw errorMigracion("COPIA_CAMBIO","La copia guardada falta.");
+  return Object.freeze({huella:foto.huella,ficheros:foto.ficheros,directorios:foto.directorios,bytes:foto.bytes});
+}
+
 export async function leerCopiaVerificada({ fs, identidad, huella } = {}) {
   comprobarFs(fs, { soloLectura:true });
   const actual = validarIdentidadProyecto(identidad);

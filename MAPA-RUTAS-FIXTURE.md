@@ -785,3 +785,83 @@ script de paquete Web archiva todos los archivos rastreados antes de
 podar las pruebas por nombre. Los checkouts de CI conservan los
 módulos para sus pruebas y superposiciones locales. Sólo el selector
 estático OPFS de producto entra al grafo público/precache.
+
+## Servicios ZIP y compilación Debug en la página fixture real
+
+La frontera de proveedor añade `exportar()` y `cargarBuild()`.
+El proveedor OPFS predeterminado llama a los mismos módulos
+`exportar-copia-opfs.mjs` y `build-copia-opfs.mjs` existentes:
+sin cambios al registro/publicación legacy. La página conserva
+sus botones, detalles, feedback y descarga; en el proveedor v2
+de fixture se conectan únicamente ZIP y debug de sesión verificados.
+No se habilitan gestor SDK, firma release, dependencias, diseño/PNG,
+emulador, división ni búsqueda en todo el proyecto.
+
+`servicios-editor-proveedor-fixture.mjs` usa el escritor v2,
+`capturarLecturaMapaFixture`, la inspección de huella canónica
+`inspeccionarCopiaGuardada` (envoltura de la misma función interna de
+migración, no duplica su algoritmo), `leerCopiaVerificada` y
+`abrirFuenteSnapshotBuild`. Antes y después de la operación
+comprueba vigencia de la captura, identidad de proyecto y referencias
+exactas de cada documento abierto, revisión derivada del blob y
+bytes de texto guardados. Borradores/conflictos/guardado pendiente
+vetan; una pestaña limpia que no recibió un aviso y quedó obsoleta
+también veta antes de generar o entregar el archivo. No basta un
+hash de contenido ni se interpreta la ausencia de un aviso como
+actualidad.
+
+El ZIP se entrega con el escritor/nombre canónico y nombres
+lógicos; no incluye objetos privados. Para compilar se requiere
+exclusivamente un JAR API34 local presembrado por el test, con
+tamaño y SHA-256 cotejados con el descriptor canónico. Sigue la
+validación de manifiesto/SDK y materializa la fuente compartida
+en staging descartable propio, dentro del namespace fixture y
+con **mismo UUID** en la raíz del trabajador. Usa el hospedador,
+`crearSolicitudBuild`, argumentos BuildService, creación de
+clave debug temporal, compilación, `verify` y
+`crearArtefactoBuild` existentes. Sólo tras verificación y
+vigencia conserva el Blob en memoria de la sesión; descarta el
+staging y no altera el árbol virtual real, ni publica APK ni crea
+registro durable o historial de APK. La descarga vuelve a verificar
+SHA exacta y revisión actual. La comparación de fuentes usa la
+misma función de revisión BuildService. Una APK de otra sesión,
+o revisión obsoleta, no se entrega. Si no hay SDK presembrado se
+ofrece ZIP pero no compilación, sin descarga automática ni enlace
+al gestor de SDK de producción. La exclusión de distribución
+`*-fixture.mjs export-ignore` también cubre este módulo.
+
+```sh
+node --test prueba-inspeccion-copia-guardada.mjs prueba-migracion-proyectos.mjs prueba-servicio-build.mjs prueba-fuente-snapshot-build.mjs prueba-lectura-mapa-fixture.mjs
+CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+CHROME=/ruta/chromium node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+```
+
+Resultados observados: 39/39 Node; Chromium escritorio/táctil
+emulado con API34 exacto ambos **compilan y verifican un APK real**
+mediante los botones de la página existente. Después de guardar
+y renombrar `a.txt` a `c.txt`, el ZIP descargado coincide en ambos
+perfiles SHA-256
+`15ee01e0c5ad83d5ce66f8d6ee20e8720ad65d26837f6c83edec04cf7a4466d9`.
+El APK descargado contiene el recurso `res/raw/c.txt` con los
+bytes editados exactos y no `a.txt`. La UI muestra la SHA real y
+la comparación de fuentes guardadas coincide. APK escritorio
+`3c406469a12bfa2c54f52de038ca8b2f3a47824567f1da40e4066481198bad2d`,
+táctil
+`4183f419c9139e977f95666e30cc8720cea972433585a24451602923f63964a7`
+(claves temporales distintas). Se verifica veto de ZIP/build
+con borrador/conflicto y también con pestaña limpia obsoleta
+tras commit externo no anunciado; staging final vacío y no hay
+raíz OPFS real de proyectos. Caso sin SDK pasa: ZIP exacto,
+build no disponible.
+
+La ficha APK reveló un problema móvil al desplegar hashes largos:
+en pruebas anteriores el toque del botón de comparación quedaba
+interceptado por otros elementos. Se acotó el texto sin espacios
+de `dd` y el botón a la anchura de la ficha, con altura mínima
+44px en la hoja de la página independiente. En el gate táctil
+final el ancho de scroll de raíz coincide con su ancho visible,
+`elementFromPoint` en el botón coincide y el tap real funciona.
+No se usa clic forzado ni se ocultan datos. No se ejecutó el APK
+en dispositivo real; el emulador sigue deshabilitado en fixture.
+No hay publicación ni transición a proveedor real de usuario.

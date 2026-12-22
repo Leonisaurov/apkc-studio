@@ -611,7 +611,7 @@ pestanasArchivos.addEventListener("focusout",()=>queueMicrotask(()=>pintarPestan
 cerrarActivo.addEventListener("click",()=>{void cerrarPestana(ruta);});
 
 function cargarModuloBuild() {
-  return moduloBuild ??= import("./build-copia-opfs.mjs").catch(e=>{moduloBuild=null;throw e;});
+  return moduloBuild ??= proveedorEditor.cargarBuild().catch(e=>{moduloBuild=null;throw e;});
 }
 
 function asignarApk(nueva) {
@@ -695,13 +695,13 @@ function estadoUI() {
   rehacer.disabled=texto.readOnly || componiendo || !doc?.puedeRehacer;
   compilar.disabled=trabajando || componiendo || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
-  descarga.disabled=trabajando;
+  descarga.disabled=trabajando || esProveedorFixture() && hayPendientes;
   compararFuentes.disabled=trabajando || !!comparando || !apk;
-  exportar.disabled=esProveedorFixture() || trabajando || componiendo || plegado.componiendo || hayPendientes;
-  estadoExportar.textContent=esProveedorFixture() ? "Exportación de la página aún no conectada al proveedor fixture." : hayPendientes
+  exportar.disabled=esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true || trabajando || componiendo || plegado.componiendo || hayPendientes;
+  estadoExportar.textContent=esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true ? "Exportación de la página aún no conectada al proveedor fixture." : hayPendientes
     ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
-  emulador.hidden=!apk;
-  emulador.disabled=trabajando || !crossOriginIsolated;
+  emulador.hidden=esProveedorFixture() || !apk;
+  emulador.disabled=esProveedorFixture() || trabajando || !crossOriginIsolated;
   emulador.textContent=apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK";
   descarga.textContent=apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK";
   actualizarModoDiseno();
@@ -1738,9 +1738,10 @@ try {
 
   if(esProveedorFixture()){
     const avisoProveedor=document.createElement("p");
-    avisoProveedor.textContent="Proveedor v2 experimental aislado: búsqueda de texto/recurso, división, SDK, diseño/PNG, dependencias, ZIP y compilación de esta página no están conectados.";
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug de sesión verificables; sin publicación durable, emulador, firma release, gestor SDK, búsqueda de texto/recurso, división, diseño/PNG ni dependencias.";
     el("vista").prepend(avisoProveedor);
     el("dependencias-proyecto-copia").remove();
+    el("firma-release-enlace").remove();
     botonRenombreArchivoFixture=document.createElement("button");
     botonRenombreArchivoFixture.id="renombrar-archivo-fixture";
     botonRenombreArchivoFixture.type="button";
@@ -1907,7 +1908,7 @@ try {
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
 
-  el("exportacion").hidden=esProveedorFixture();
+  el("exportacion").hidden=esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true;
   exportar.addEventListener("click",async()=>{
     if (exportar.disabled || documentosPendientes().length) return;
     trabajando=true;
@@ -1915,8 +1916,7 @@ try {
     estadoUI();
     let url;
     try {
-      const m=await import("./exportar-copia-opfs.mjs");
-      const {nombre,bytes}=await m.exportarCopiaGuardada(id);
+      const {nombre,bytes}=await proveedorEditor.exportar();
       url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
       const a=document.createElement("a");
       a.href=url;a.download=nombre;a.click();
@@ -1928,7 +1928,7 @@ try {
     }
   });
 
-  el("compilacion").hidden=esProveedorFixture();
+  el("compilacion").hidden=esProveedorFixture() && proveedorEditor.capacidades?.build!==true;
   const build=el("compilacion").querySelector("details");
   const claveSdk=archivos.contexto.ajustesSdk;
   let sdkEnEstaPestana;
@@ -1960,10 +1960,10 @@ try {
         const m=await cargarModuloBuild();
         const ultima=await m.localizarUltimoApkDeCopia(id);
         if(version!==versionSdk || recibo!==versionRecibo)return;
-        if(ultima?.publicacion!==apk?.publicacion) {
+        if(esProveedorFixture()?ultima!==apk:ultima?.publicacion!==apk?.publicacion) {
           asignarApk(ultima); apkAnterior=!!ultima;
         }
-        estadoApk.textContent=ultima ? "Último APK verificado guardado en este navegador." :
+        estadoApk.textContent=esProveedorFixture() ? (ultima ? "APK verificado de esta sesión, no publicado." : "No hay APK verificado en esta sesión.") : ultima ? "Último APK verificado guardado en este navegador." :
           "Todavía no hay un APK verificado guardado para esta copia.";
       }catch(e){
         if(version!==versionSdk || recibo!==versionRecibo)return;
@@ -1990,7 +1990,9 @@ try {
       if(recuperado)sdk.value=preferido;
       else if(preferido===null && fichas.length===1)sdk.value=fichas[0].id;
       estadoSdk="listo";
-      if(preferido!==null && !recuperado) {
+      if(esProveedorFixture() && !fichas.length){
+        estadoBuild.textContent="No hay SDK34 presembrado en el fixture. No se descargará ningún SDK.";
+      } else if(preferido!==null && !recuperado) {
         estadoBuild.textContent=fichas.length
           ? "El SDK guardado no está disponible. Elige otro SDK para este proyecto."
           : "El SDK guardado no está disponible. Instala un SDK de API "+api+" en el gestor de APKC Studio.";
@@ -2021,7 +2023,7 @@ try {
       const m=await cargarModuloBuild();
       asignarApk(await m.compilarCopiaDebug(id,elegido));
       apkAnterior=revisionInventario!==revision; estadoApk.hidden=true;
-      estadoBuild.textContent="APK de prueba verificado.";
+      estadoBuild.textContent=esProveedorFixture() ? "APK de prueba verificado de esta sesión (no publicado)." : "APK de prueba verificado.";
     } catch(e) {
       apkAnterior=!!apk;
       estadoBuild.textContent=e?.message || "No se pudo compilar.";

@@ -13,5 +13,7 @@ export async function abrirProveedorEditorCopia(id){
       bloqueos:archivos.bloqueos,...opciones,
     });},
     registrarApertura:()=>registrarAperturaProyectoEditable(id),
+    async exportar(){return (await import("./exportar-copia-opfs.mjs")).exportarCopiaGuardada(id);},
+    cargarBuild:()=>import("./build-copia-opfs.mjs"),
   });
 }
