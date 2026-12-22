@@ -66,6 +66,8 @@ jobs:
         run: node --test studio/prueba-migracion-proyectos.mjs
       - name: Check the SDK catalog contract
         run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs studio/prueba-seleccion-sdk-pestana.mjs studio/prueba-gestor-sdk.mjs studio/prueba-migracion-sdk-opfs.mjs
+      - name: Check the inert recovery contract for filename changes
+        run: node --test studio/prueba-journal-renombre-copia.mjs
       - name: Check the DocumentStore contract
         run: node --test studio/prueba-documentos-proyecto.mjs
       - name: Check the DocumentStore persistence adapter
