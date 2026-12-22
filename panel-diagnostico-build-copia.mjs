@@ -1,5 +1,5 @@
 export function montarFallosBuildCopia({panel,lista,nota,navegar}) {
-  let actual=null,turno=0;
+  let actual=null,turno=0,navegacion=0;
   function limpiar() {turno++;actual=null;panel.hidden=true;lista.replaceChildren();nota.textContent="";}
   function mostrar(informe) {
     limpiar();if(!informe?.avisos?.length)return;
@@ -13,14 +13,15 @@ export function montarFallosBuildCopia({panel,lista,nota,navegar}) {
       if(x.ruta) {
         const b=document.createElement("button");b.type="button";b.textContent=label;
         b.addEventListener("click",async()=>{
-          const vigente=()=>actual===informe&&turno===version;
-          if(!vigente())return;
+          if(actual!==informe||turno!==version)return;
+          const intento=++navegacion;
+          const vigente=()=>actual===informe&&turno===version&&navegacion===intento;
           b.disabled=true;
           try {
             const r=await navegar(x,informe,vigente);
             if(vigente())nota.textContent=r;
           } catch {if(vigente())nota.textContent="No se pudo comprobar el archivo de esta compilación.";}
-          finally{if(vigente())b.disabled=false;}
+          finally{if(actual===informe&&turno===version)b.disabled=false;}
         });
         li.append(b);
       } else li.textContent=label;

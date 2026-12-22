@@ -151,6 +151,10 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   margin-block:.35rem; min-block-size:44px; }
 #resultados-texto-copia span { display:block; white-space:pre-wrap; }
 
+#dialogo-completar-copia { max-inline-size:min(36rem,88vw); max-block-size:85dvh; }
+#lista-completar-copia { max-block-size:48dvh; overflow:auto; padding-inline-start:1rem; }
+#lista-completar-copia button { min-block-size:44px; font:inherit; max-inline-size:100%; text-align:start; overflow-wrap:anywhere; }
+#lista-completar-copia small { display:block; }
 #dialogo-esquema-copia { max-inline-size:min(34rem,88vw); max-block-size:85dvh; }
 #simbolos-esquema-copia { max-block-size:48dvh; overflow:auto; padding-inline-start:1rem; }
 #simbolos-esquema-copia button { min-block-size:44px; max-inline-size:82%; overflow-wrap:anywhere; text-align:start; }

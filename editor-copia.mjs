@@ -1,3 +1,6 @@
+import { montarCompletadoCopia } from "./panel-completado-copia.mjs";
+import { CATALOGO_SDK,crearSeleccionSdk } from "./catalogo-sdk.mjs";
+import { recursosDeRutas } from "./autocompletado-datos.js";
 import { montarFallosBuildCopia } from "./panel-diagnostico-build-copia.mjs";
 import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
@@ -129,16 +132,72 @@ const fallosBuild=montarFallosBuildCopia({
       return "El archivo guardado cambió desde esa compilación. Compila de nuevo.";
     if(!vigente()||trabajando)return "El intento ya no está disponible.";
     if(r!==ruta && !await abrir(r))return "No se pudo abrir el archivo de la compilación.";
+    const comprobada=actual()?.texto;
     if(!vigente() || ruta!==r || trabajando || sucio() || conflicto() ||
-       await hash(new TextEncoder().encode(actual()?.texto??""))!==aviso.digest)
+       typeof comprobada!=="string" || await hash(new TextEncoder().encode(comprobada))!==aviso.digest)
       return "El documento actual difiere del que se compiló.";
-    if(!vigente()||ruta!==r||trabajando||sucio()||conflicto())return "El documento cambió durante la comprobación.";
+    if(!vigente()||ruta!==r||trabajando||sucio()||conflicto()||actual()?.texto!==comprobada)
+      return "El documento cambió durante la comprobación.";
     const lineas=texto.value.split("\n");
     if(aviso.numero<1 || aviso.numero>lineas.length)return "La línea reportada no existe en la vista actual.";
     let offset=0;for(let i=1;i<aviso.numero;i++)offset+=lineas[i-1].length+1;
     llevarEditorA(offset);
     return "Línea reportada "+aviso.numero+" en la fuente verificada.";
   },
+});
+const completadoCopia=montarCompletadoCopia({
+  boton:el("completar-copia"),dialogo:el("dialogo-completar-copia"),
+  estado:el("estado-completar-copia"),lista:el("lista-completar-copia"),cerrar:el("cerrar-completar-copia"),
+  obtener:()=>{
+    if(!editableSeleccion() || !actual() || !archivosCopia || componiendo)return null;
+    const pos=posicionCampoEditor(texto),doc=actual();
+    if(pos.inicio!==pos.fin)return null;
+    let preferido=sdk.value;
+    if(estadoSdk==="pendiente") {
+      try {preferido=localStorage.getItem(archivosCopia.contexto.ajustesSdk)??"";} catch {/* selección no disponible */}
+    }
+    let seleccion=null;
+    try {
+      if(preferido)seleccion=crearSeleccionSdk({proyectoId:id,descriptorId:preferido,
+        ...archivosCopia.contexto.identidad.build});
+    } catch {/* incompatible: no sugerir otro SDK */}
+    return {proyectoId:id,ruta,texto:texto.value,cursor:pos.inicio,fin:pos.fin,
+      revision:doc.revision,contexto:revisionInventario,seleccion};
+  },
+  leerJar:async seleccion=>{
+    const ficha=CATALOGO_SDK.porId(seleccion.descriptorId);
+    if(!ficha)return null;
+    const ruta=CATALOGO_SDK.rutaCanonica(ficha);
+    const tramos=ruta.slice(1).split("/");
+    try {
+      let dir=await navigator.storage.getDirectory();
+      for(const x of tramos.slice(0,-1))dir=await dir.getDirectoryHandle(x);
+      const file=await (await dir.getFileHandle(tramos.at(-1))).getFile();
+      if(file.size>64*1024*1024)return null;
+      return {ruta,bytes:new Uint8Array(await file.arrayBuffer())};
+    }catch(e){if(e.name==="NotFoundError")return null;throw e;}
+  },
+  recursos:async foto=>{
+    const mapa=recursosDeRutas(inventario.listar().map(x=>x.ruta),Object.create(null));
+    const carga=lectorValores?.obtener(opcionesArchivo.get(foto.ruta)?.rel??"");
+    const res=await carga?.promesa;
+    for(const [tipo,categoria] of tiposReferencia.values()) {
+      if(res?.[categoria])mapa[tipo]=new Set([...(mapa[tipo]??[]),...Object.keys(res[categoria])]);
+    }
+    return {proyectoId:id,contexto:foto.contexto,recursos:mapa};
+  },
+  insertar:(foto,desde,hasta,valor)=>{
+    if(ruta!==foto.ruta || texto.value!==foto.texto || actual()?.revision!==foto.revision || !editableSeleccion())return;
+    plegado.expandirTodo();
+    const posicion=posicionCampoEditor(texto),previa=posicionExactaCon(formato,texto.value,posicion);
+    const siguiente=foto.texto.slice(0,desde)+valor+foto.texto.slice(hasta),cursor=desde+valor.length;
+    const destino={...posicion,inicio:cursor,fin:cursor,direccion:"none"};
+    texto.value=siguiente;restaurarCampoEditor(texto,destino);
+    documentos.cambiarTexto(ruta,formato.textoExacto(siguiente),{...posicionExactaCon(formato,siguiente,destino),antes:previa});
+    actualizarContenido();plegado.enfocar();restaurarCampoEditor(texto,destino);
+    mensaje="Sugerencia aplicada al borrador. No se guardó automáticamente.";persistirVista();estadoUI();
+  },
+  enfocar:()=>plegado.enfocar(),
 });
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
 const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
@@ -469,6 +528,7 @@ function estadoUI() {
   texto.readOnly=trabajando || !formato?.editable || conflicto();
   plegado.actualizar();
   diagnosticoCopia.actualizar();
+  completadoCopia.actualizar();
   botonReemplazo.disabled=!seleccionReemplazable();
   const doc=actual();
   deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
@@ -1375,7 +1435,8 @@ try {
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
   for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
   for(const evento of ["select","keyup","pointerup"])
-    texto.addEventListener(evento,()=>{botonReemplazo.disabled=!seleccionReemplazable();});
+    texto.addEventListener(evento,()=>{botonReemplazo.disabled=!seleccionReemplazable();completadoCopia.actualizar();});
+  el("texto-plegado-copia").addEventListener("select",()=>completadoCopia.actualizar());
   const persistirVistas=()=>{persistirVista();arbolArchivos?.persistir();};
   addEventListener("pagehide",persistirVistas);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVistas();});
@@ -1478,6 +1539,10 @@ try {
     await abrir(r);
   });
   document.addEventListener("keydown",e=>{
+    if(!document.querySelector("dialog[open]") && e.ctrlKey && e.code==="Space" && !e.isComposing &&
+        (document.activeElement===texto||document.activeElement===el("texto-plegado-copia"))){
+      e.preventDefault();void completadoCopia.abrir();return;
+    }
     if(!document.querySelector("dialog[open]") && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
