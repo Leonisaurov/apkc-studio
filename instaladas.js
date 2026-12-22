@@ -171,7 +171,7 @@ async function borrarSiPuede(hospedador, sesion, ruta) {
 // es el mismo Web Lock que usa el editor para que dos ventanas no se pisen el manifiesto.
 // Devuelve `{ficha, cambio, manifiesto}` con cambio en "nueva", "reemplazo" o "sin-cambios".
 export async function registrar({
-  hospedador, sesion, bytes, sha256, modelo, archivo, conBloqueo, fecha,
+  hospedador, sesion, bytes, sha256, modelo, archivo, conBloqueo, fecha, soloEtiqueta = false,
 } = {}) {
   if (!hospedador || typeof hospedador.leer !== "function" ||
       typeof hospedador.escribir !== "function") {
@@ -191,8 +191,22 @@ export async function registrar({
     const manifiesto = await leerManifiesto(hospedador, id);
     const anterior = manifiesto.apps.find((a) => a && a.paquete === identidad.paquete);
     if (anterior && anterior.sha256 === suma) {
+      // Corrige únicamente la etiqueta provisional de un APK que siga en
+      // disco, verificando tanto la reapertura como la copia instalada.
+      if (anterior.origen === "preview" && anterior.nombre === anterior.paquete &&
+          identidad.origen === "preview" && identidad.nombre !== identidad.paquete &&
+          anterior.ruta === ruta && anterior.bytes === datos.length &&
+          await hashSha256(datos) === suma && !await motivoNoDisponible(hospedador, id, anterior)) {
+        const ficha = { ...anterior, nombre: identidad.nombre };
+        const nuevo = { ...manifiesto, apps: manifiesto.apps.map(a => a === anterior ? ficha : a) };
+        await escribirBytes(hospedador, id, rutaManifiesto(id), new TextEncoder().encode(JSON.stringify(nuevo)));
+        return { ficha, cambio: "etiqueta", manifiesto: nuevo };
+      }
       return { ficha: anterior, cambio: "sin-cambios", manifiesto };
     }
+    // Abrir desde la biblioteca nunca añade ni reemplaza APKs, incluso si
+    // otra pestaña cambió la ficha entre la lectura y tomar el candado.
+    if (soloEtiqueta) return { ficha: anterior ?? null, cambio: "sin-cambios", manifiesto };
     const ficha = {
       paquete: identidad.paquete,
       actividad: identidad.actividad,

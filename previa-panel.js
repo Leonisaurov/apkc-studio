@@ -3301,7 +3301,7 @@ export function crearPreviaPanel({
   // launcher abre una copia ya registrada y no debe volver a escribir el manifiesto.
   // Una apk válida sin `res/layout` se publica como frontera con el motivo de `preview`; no se
   // finge una pantalla vacía. Todo el camino deja rastro en el teléfono, el estado y el registro.
-  async function abrirBytesApk(bytes, nombre, { registrarFicha = false, etiqueta = "APK soltado",
+  async function abrirBytesApk(bytes, nombre, { registrarFicha = false, repararEtiqueta = false, etiqueta = "APK soltado",
     token, fallar, paquetePermisos, hashPermisos } = {}) {
     if (!fallar) ({ token, fallar } = prepararApertura(nombre));
     const rechazo = mensajeApkRechazado(nombre, bytes);
@@ -3368,13 +3368,15 @@ export function crearPreviaPanel({
         }
         hidratarPermisos();
       }
-      if (registrarFicha) {
+      if (registrarFicha || repararEtiqueta) {
         // El hash se midió AQUÍ, en la página: dentro del worker `crypto` es de solo lectura. Un
         // fallo del registro no invalida una preview correcta, pero sí se dice en el registro.
         try {
-          await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256: hash, modelo,
-            archivo: nombre, conBloqueo: conBloqueoInstaladas, fecha: new Date().toISOString() });
-          if (typeof document !== "undefined" && typeof CustomEvent === "function") {
+          const registro = await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256: hash, modelo,
+            archivo: nombre, conBloqueo: conBloqueoInstaladas, fecha: new Date().toISOString(),
+            soloEtiqueta: !registrarFicha });
+          if ((registrarFicha || registro.cambio === "etiqueta") &&
+              typeof document !== "undefined" && typeof CustomEvent === "function") {
             document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
           }
         } catch (e) {
@@ -3443,7 +3445,8 @@ export function crearPreviaPanel({
       return fallar("hash distinto: la apk registrada cambió y no se reescribe nada");
     }
     return abrirBytesApk(bytes, nombre,
-      { registrarFicha: false, etiqueta: "APK de instaladas", token: preparado.token, fallar,
+      { repararEtiqueta: ficha.origen === "preview" && ficha.nombre === ficha.paquete,
+        etiqueta: "APK de instaladas", token: preparado.token, fallar,
         paquetePermisos: ficha.paquete, hashPermisos: medido });
   }
 
