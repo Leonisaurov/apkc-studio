@@ -315,3 +315,82 @@ Aún falta conectar esta frontera a la selección real de almacenamiento
 por versión, integrar validación semántica/exactitud de captura y CAS
 de publicación bajo el candado del proyecto real, y adaptar el resto de
 consumidores. El gate de activación permanece cerrado.
+
+## Lectura compartida de editor/explorador y CAS de edición en fixture
+
+La fuente de compilación explícita expone ahora inventario ordenado
+`listarRutas()` y `abrirArchivo(rutaRelativa)` de **la misma captura
+verificada** que procesa BuildService. No se lee un segundo árbol,
+ni se reconsulta OPFS cuando el editor abre un documento.
+`lectura-editor-snapshot.mjs` ofrece una vista versionada (v1) de
+sólo lectura con `listar/ruta/fs.refrescar/fs.leer`, forma que usan
+editor/explorador. Comparte la función `bytesTexto` del adaptador de
+editor actual (sólo export adicional, cuerpo intacto) para límite de
+512 KiB, UTF-8 fatal, rechazo de binarios y conservación del BOM; usa
+`formatoTexto` existente para conservar CRLF y detectar finales
+mixtos. No monta un DocumentStore ni le entrega una interfaz
+de escritura ficticia. No cambia el proveedor físico por defecto.
+
+`confirmarEdicionPresembrada` añade a la referencia fixture un CAS
+explícito de edición: exige revisión del catálogo, ruta lógica,
+referencia física anterior y bytes anteriores exactos, valida la
+longitud/huella de una referencia externa ya preparada, y modifica
+sólo el registro IDB bajo CAS estricto. Mantiene los objetos antiguos;
+no reutiliza una referencia física existente en el catálogo ni
+intenta escribir OPFS por el nombre lógico. Esta fase no implementa
+el escritor de objetos ni gestión de huérfanos. Los candidatos son
+presembrados por el test para aislar el protocolo. La identidad
+estable de documento más allá de un cambio de objeto todavía debe
+ser independiente de la clave física (no se confunde UUID de proyecto,
+ruta lógica y blob). Tampoco se aplica automáticamente validación
+semántica de cambios al manifiesto ni metadata reservada: no se
+habilita guardar en producción.
+
+```sh
+node --test prueba-lectura-editor-snapshot.mjs prueba-fuente-snapshot-build.mjs prueba-documentos-editor.mjs
+CHROME=/ruta/chromium node prueba-lectura-editor-snapshot.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-lectura-editor-snapshot.cjs
+```
+
+Resultado observado: 13/13 Node incluidas regresiones de la fachada
+DocumentStore; dos ventanas Chromium en escritorio y táctil emulado
+pasan. El lector desconocido es rechazado. La revisión 0 del mismo
+UUID enumera `a.txt`, tras CAS revisión 1 enumera `c.txt`; las
+capturas anteriores conservan nombres/bytes pero quedan obsoletas.
+El editor verifica BOM y CRLF exactos. Rechaza edición con bytes
+previos diferentes del mismo tamaño o digest incorrecto. Dos
+ventanas ofrecen dos objetos preparados distintos sobre la revisión
+1: una sola confirma revisión 2; se cierran ambas y al abrir otra
+ventana, catálogo, editor y huella BuildService coinciden con aquella
+edición. Los cuatro objetos presembrados conservan exactamente sus
+identidades, bytes, longitudes y timestamps. No se creó
+`/proyectos` real; sólo el namespace fixture. La huella tras edición
+puede variar según cuál CAS ganó. La regresión adicional de frontera
+BuildService sigue encontrando idéntica revisión por proveedor lógico
+y físico (sin repetir compilación real en este bloque).
+
+### Transición mínima que falta para un editor real
+
+- Introducir selección versionada en el registro del proyecto, no en
+  parámetros de URL; no entregar un DocumentStore a un proveedor
+  desconocido. Mantener cliente físico antiguo aislado y no usar
+  fallback físico en un proyecto lógico.
+- Generalizar la preparación de nuevos objetos inmutables y conservar
+  identidad estable de documento; publicar cambio con CAS de
+  catálogo/referencia+revisión compartida. Validar contenidos de
+  manifiesto/metadata con las reglas canónicas existentes. Coordinar
+  exclusión y recuperación de reserva; no eliminar huérfanos hasta
+  demostrar propiedad y ausencia de lectores.
+- Adaptar `crearDocumentosEditor`/`documentos-adaptador` al token
+  de revisión y lectura fresca por versión, preservar conflictos,
+  borradores, autoguardado y guardado explícito. El canal existente
+  debe revalidar catálogo antes de actualizar pestaña, y renombrar
+  exige remapear ruta sin perder identidad, selección ni scroll.
+  La vista estática de este ensayo no pretende ser esa fachada.
+- Inventario de explorador/búsqueda, vista previa, recursos, ZIP,
+  firma y BuildService deben obtener la misma captura y revisar
+  vigencia/CAS antes de publicación. Pruebas reales de dos pestañas,
+  IME/borrador y versión antigua siguen siendo gates; aún no se
+  certifica un cliente no cooperativo.
+
+**No activar ni anunciar renombre real por este avance.**

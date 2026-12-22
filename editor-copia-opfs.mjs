@@ -51,7 +51,7 @@ async function listarDesde(raiz, signal) {
   return rutas.sort();
 }
 
-async function bytesTexto(h, signal) {
+export async function bytesTexto(h, signal) {
   signal?.throwIfAborted();
   const f=await h.getFile();
   signal?.throwIfAborted();

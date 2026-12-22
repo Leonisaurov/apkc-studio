@@ -17,7 +17,7 @@ function camino(r){
 }
 function arbolVerificado(entradas){
   if(!Array.isArray(entradas)||entradas.length>MAX_NODOS)throw fallo("Inventario de fuentes fuera de cota.");
-  const root={hijos:new Map}, vistos=new Set;let total=0,nodos=0;
+  const root={hijos:new Map}, vistos=new Set, archivos=new Map;let total=0,nodos=0;
   for(const e of entradas){
     const [ruta,bytes]=Array.isArray(e)?e:[];
     const p=camino(ruta),dir=ruta.endsWith("/"),canonica=p.join("/");
@@ -35,6 +35,7 @@ function arbolVerificado(entradas){
       if(!!hijo.hijos!==esDir)throw fallo("Colisión archivo/directorio.");
       actual=hijo;
     }
+    if(!dir)archivos.set(canonica,actual.datos);
   }
   if(!root.hijos.get("AndroidManifest.xml")?.datos)throw fallo("Falta manifiesto.");
   function directorio(nodo){
@@ -47,7 +48,18 @@ function arbolVerificado(entradas){
       }
     }});
   }
-  return directorio(root);
+  return Object.freeze({
+    arbol:directorio(root),
+    listar:()=>[...archivos.keys()].sort(),
+    archivo(ruta){
+      camino(ruta);
+      if(ruta.endsWith("/"))throw fallo("Ruta de archivo inválida.");
+      const datos=archivos.get(ruta);
+      return datos===undefined?null:Object.freeze({async getFile(){
+        return {size:datos.length,arrayBuffer:async()=>datos.slice().buffer};
+      }});
+    },
+  });
 }
 export async function abrirFuenteSnapshotBuild({version,captura,huella,proyecto}={}){
   if(version!==VERSION_FUENTE_SNAPSHOT_BUILD||typeof captura?.fuentesVerificadas!=="function"||
@@ -65,7 +77,9 @@ export async function abrirFuenteSnapshotBuild({version,captura,huella,proyecto}
     // La función canónica calcula exactamente la revisión BuildService y, si
     // se da un staging, materializa los nombres lógicos. El llamador debe
     // suministrar una carpeta de staging vacía propia (no raíz de proyecto).
-    procesar(destino=null,mapaFuentes=null){return procesarFuentes(arbol,destino,mapaFuentes);},
+    procesar(destino=null,mapaFuentes=null){return procesarFuentes(arbol.arbol,destino,mapaFuentes);},
+    listarRutas:arbol.listar,
+    abrirArchivo:arbol.archivo,
     async sigueVigente(){try{return captura.revision===revision&&await captura.sigueVigente()===true;}catch{return false;}},
   });
 }

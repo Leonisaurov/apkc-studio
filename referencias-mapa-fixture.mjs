@@ -94,6 +94,27 @@ export function abrirReferenciasMapaFixture(proyecto,{
       const r=await operar("readonly",actual=>{if(!actual)throw error("Mapa fixture no instalado.");return actual;});
       return resolver(r);
     },
+    async confirmarEdicionPresembrada(revision,ruta,{fisicaAnterior,antes,nueva}={}){
+      const r=await operar("readonly",actual=>{if(!actual)throw error("Mapa fixture no instalado.");return actual;});
+      const foto=await resolver(r);
+      const previo=foto.filas.find(f=>f.ruta===ruta);
+      if(revision!==r.revision||!previo||previo.fisica!==fisicaAnterior||
+        !(antes instanceof Uint8Array)||antes.length!==previo.datos.length||
+        !antes.every((b,i)=>b===previo.datos[i]))
+        throw error("Conflicto de revisión, identidad o bytes previos.");
+      if(!nueva||nueva.ruta!==ruta||r.filas.some(f=>f.fisica===nueva.fisica))
+        throw error("Referencia nueva no exclusiva en el catálogo.");
+      const siguiente=normalizar({...r,revision:r.revision+1,anterior:null,
+        filas:r.filas.map(f=>f.ruta===ruta?nueva:f)},proyecto);
+      // El fixture externo preparó y verificó el objeto nuevo. El adaptador
+      // sólo vuelve a verificar ambos conjuntos y publica el catálogo;
+      // jamás escribe, borra ni mueve ningún objeto.
+      await resolver(siguiente);
+      return operar("readwrite",actual=>{
+        if(JSON.stringify(actual)!==JSON.stringify(r))throw error("Mapa fixture cambió; revisión obsoleta.");
+        return siguiente;
+      });
+    },
     async renombrar(revision,origen,destino){
       const r=await operar("readonly",actual=>{if(!actual)throw error("Mapa fixture no instalado.");return actual;});
       const foto=await resolver(r);
