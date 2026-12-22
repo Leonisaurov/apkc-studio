@@ -714,3 +714,74 @@ coordinación de borradores/IME en varias sesiones sin exigir lease
 ni una clase de CSS; debe provenir de un registro de proyecto
 versionado y verificado. No hay producción ni UI pública nueva,
 ni renombre real habilitado.
+
+## Frontera en la página real editor-copia
+
+`proveedor-editor-copia.mjs` extrae la selección de proveedor,
+apertura e instancia de DocumentStore, y registro de apertura. La
+implementación de producto es estática: llama al mismo
+`abrirArchivosEditables`, `crearDocumentosEditor` y
+`registrarAperturaProyectoEditable` del proveedor OPFS registrado.
+No interpreta parámetros, flags de URL ni datos de almacenamiento
+para elegir otro proveedor. Se añade el módulo al servidor y
+precache offline. La página real usa la frontera; las llamadas y
+capacidad del proveedor físico se conservan.
+
+La prueba sirve la página **editor-copia.html real**, sustituyendo
+solamente desde el servidor local del test el módulo estático de
+selección por `proveedor-editor-copia-fixture.mjs`. Ese módulo
+acepta exclusivamente el UUID sintético instalado de v2, toma
+lease de una única página y no toca OPFS ni registro de proyectos.
+No se publica en el shell real ni se agrega al precache. No
+consulta un parámetro de UI para activarse. La fachada real
+DocumentStore abre, lee, edita, guarda, observa revisiones y
+remapea, con el escritor v2 de fixture. La página conserva sus
+controles reales, pestañas, árbol, editor, guardado, selección
+y avisos; no se duplicó la interfaz.
+
+En modo **sólo fixture** el editor muestra un aviso explícito y
+deshabilita búsqueda de texto/recurso, división, SDK, diseño/PNG,
+dependencias, ZIP de la página y compilación. Esas funciones aún
+tienen accesos directos a OPFS o servicios reales, no se simulan
+ni se declaran migradas. La descarga textual guardada puede leer
+el archivo fixture exacto. El botón de renombrar de laboratorio
+sólo existe en este modo (el proveedor real lo omite): exige
+ruta limpia sin IME/borradores, verifica el token de revisión y
+blob y, tras el CAS del catálogo, remapea la pestaña existente
+con DocumentStore y recompone el inventario/explorador, conservando
+la selección activa. Si tras CAS falla el remapeo o reconstrucción,
+se bloquea la vista fixture hasta recargar. No se intenta deshacer
+un CAS por copia/move destructivos.
+
+```sh
+CHROME=/ruta/chromium node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-editor-proveedor-fixture.cjs /ruta/paquete-studio
+```
+
+Ambos perfiles Chromium pasan sobre el HTML de editor real:
+abrir dos rutas, teclear un borrador, veto de renombre hasta
+guardar, guardado real, evento de composición simulado y veto,
+renombre limpio conserva UUID de documento/blob, pestaña activa
+y selección [1,5], sustituye ruta en el explorador y lista real.
+Una edición externa de fixture sin aviso deja la vista obsoleta
+y el renombre se rechaza (sin cambiar el catálogo); un segundo
+DocumentStore de fixture envía aviso real, el editor marca
+conflicto y retiene el borrador sin permitir guardarlo. No se
+crearon entradas OPFS. Los cierres/IME no son pruebas físicas.
+
+Falta conectar las operaciones que aún se deshabilitan en el
+fixture, integración completa de divisiones/vistas persistidas
+por identidad y negociación de varias páginas con borradores
+ante renombre, y un selector real certificado de proveedor.
+**No hay activación en el producto ni publicación de proyecto
+real**. La prueba integral legacy del editor se ejecuta por
+separado sobre un paquete previo con los módulos modificados
+y precache actualizado; su gate de paquete oficial sigue siendo
+responsabilidad de integración, no de este fixture.
+
+Los proveedores de laboratorio `*-fixture.mjs` y este documento se
+excluyen además de `git archive` mediante `.gitattributes`, porque el
+script de paquete Web archiva todos los archivos rastreados antes de
+podar las pruebas por nombre. Los checkouts de CI conservan los
+módulos para sus pruebas y superposiciones locales. Sólo el selector
+estático OPFS de producto entra al grafo público/precache.

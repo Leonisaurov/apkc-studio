@@ -1,0 +1,4 @@
+# El sitio se materializa con git archive. Los adaptadores de laboratorio
+# se ejecutan desde el checkout de tests, no son proveedores distribuidos.
+*-fixture.mjs export-ignore
+MAPA-RUTAS-FIXTURE.md export-ignore

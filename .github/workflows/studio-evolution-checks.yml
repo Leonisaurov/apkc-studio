@@ -155,6 +155,10 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-sesion-editor-proveedor-fixture.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-sesion-editor-proveedor-fixture.cjs
+          node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          git -C studio archive HEAD | tar tf - > "$RUNNER_TEMP/studio-archive-paths.txt"
+          if grep -E "(^|/)[^/]+-fixture\.mjs$" "$RUNNER_TEMP/studio-archive-paths.txt"; then echo "Fixture inesperado en el archivo de distribución" >&2; exit 1; fi
       - name: Set up JDK 17 for the synthetic Android fixture
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:

@@ -19,10 +19,9 @@ import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { crearInventarioCopia, vigilarInventarioCopia } from "./inventario-copia.mjs";
 import { montarBuscadorArchivos } from "./buscador-archivos-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
-import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
-import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
+import { formatoTexto } from "./editor-copia-opfs.mjs";
+import { abrirProveedorEditorCopia } from "./proveedor-editor-copia.mjs";
 import { crearDivisionEditorCopia } from "./division-editor-copia.mjs";
-import { crearDocumentosEditor } from "./documentos-editor.mjs";
 import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } from "./sesion-vista-editor.mjs";
 
 const el = id => document.getElementById(id);
@@ -652,8 +651,13 @@ compararFuentes.addEventListener("click",async()=>{
 });
 
 function estadoUI() {
+  if(falloProveedorVista){
+    el("vista").hidden=true;
+    estado.textContent="Sesión fixture incoherente tras el cambio de ruta. Recarga para releer el catálogo.";
+    return;
+  }
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
-  selector.disabled=trabajando || restaurando || plegado.componiendo || componiendo;
+  selector.disabled=proveedorEditor?.fallido===true || trabajando || restaurando || plegado.componiendo || componiendo;
   rapido.disabled=selector.disabled || componiendo;
   botonBuscarTexto.disabled=rapido.disabled;
   botonRenombre.disabled=rapido.disabled || hayPendientes || !archivosCopia;
@@ -667,14 +671,20 @@ function estadoUI() {
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
   pintarDivision();
+  if(esProveedorFixture()){
+    botonDivision.disabled=true;
+    botonBuscarTexto.disabled=true;
+    botonRenombre.disabled=true;
+    if(botonRenombreArchivoFixture)botonRenombreArchivoFixture.disabled=bloqueadoDivision()||!ruta;
+  }
   irLinea.disabled=!textoVisible();
   esquema.actualizar();
   rutaArchivo.disabled=trabajando || !actual();
   descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
-  guardar.disabled=trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable;
+  guardar.disabled=proveedorEditor?.fallido===true || trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando || plegado.componiendo;
-  texto.readOnly=trabajando || !formato?.editable || conflicto();
+  texto.readOnly=proveedorEditor?.fallido===true || trabajando || !formato?.editable || conflicto();
   plegado.actualizar();
   diagnosticoCopia.actualizar();
   completadoCopia.actualizar();
@@ -687,8 +697,8 @@ function estadoUI() {
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
   compararFuentes.disabled=trabajando || !!comparando || !apk;
-  exportar.disabled=trabajando || componiendo || plegado.componiendo || hayPendientes;
-  estadoExportar.textContent=hayPendientes
+  exportar.disabled=esProveedorFixture() || trabajando || componiendo || plegado.componiendo || hayPendientes;
+  estadoExportar.textContent=esProveedorFixture() ? "Exportación de la página aún no conectada al proveedor fixture." : hayPendientes
     ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
   emulador.hidden=!apk;
   emulador.disabled=trabajando || !crossOriginIsolated;
@@ -1598,7 +1608,7 @@ function registrarArchivoEnVista(rel, destino) {
   const o=new Option(rel,rel);
   opcionesArchivo.set(entrada.ruta,{opcion:o,rel});
   destino.append(o);
-  if (esLayoutEditable(rel)) {
+  if (!esProveedorFixture() && esLayoutEditable(rel)) {
     rutasLayout.set(rel,entrada.ruta);
     layouts.add(new Option(rel,rel));
   }
@@ -1621,12 +1631,14 @@ function incorporarPng(lista) {
   estadoUI();
 }
 
-let presenciaEditor=null;
+let presenciaEditor=null, proveedorEditor=null, remapeandoProveedor=false, falloProveedorVista=false, botonRenombreArchivoFixture=null;
+const esProveedorFixture=()=>proveedorEditor?.modo==="fixture-v2";
 try {
   // Presencia cooperativa antes de leer/abrir el DocumentStore. No se
   // libera al cambiar de archivo, ni al ocultar/suspender esta ventana.
   presenciaEditor=await adquirirPresenciaEditor(id);
-  const archivos=archivosCopia=await abrirArchivosEditables(id);
+  proveedorEditor=await abrirProveedorEditorCopia(id);
+  const archivos=archivosCopia=proveedorEditor.archivos;
   inventario=crearInventarioCopia(archivos.ruta);
   indiceTexto=crearIndiceTextoCopia(archivos.contexto.rutas.raiz);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
@@ -1635,12 +1647,11 @@ try {
     botonRuta:el("ruta-png"),mostrarRuta:mostrarRutaArchivo});
   el("titulo").textContent=archivos.contexto.identidad.nombre;
   el("paquete").textContent=archivos.contexto.identidad.package;
-  documentos=crearDocumentosEditor({
-    proyectoId:archivos.contexto.documento, fs:archivos.fs, revisiones:archivos.revisiones,
-    bloqueos:archivos.bloqueos,
+  documentos=proveedorEditor.crearDocumentos({
     // Guardado solamente por acción de la persona; no se ejecuta la tarea de debounce.
     programar:()=>Symbol("guardado-manual"), cancelar:()=>{},
     alCambiar(_foto,e) {
+      if(remapeandoProveedor)return;
       if(e.motivo==="remoto") {
         lectorValores?.invalidar();
         apkAnterior=!!apk;
@@ -1693,7 +1704,7 @@ try {
   for(const r of elegibles) {
     selector.value=inventario.obtener(r)?.rel;
     if(await abrir(r)) {
-      void registrarAperturaProyectoEditable(id).catch(()=>{});
+      void proveedorEditor.registrarApertura().catch(()=>{});
       break;
     }
   }
@@ -1724,6 +1735,52 @@ try {
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)vigilanciaInventario.releer();});
   persistirVista();
   estadoUI();
+
+  if(esProveedorFixture()){
+    const avisoProveedor=document.createElement("p");
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: búsqueda de texto/recurso, división, SDK, diseño/PNG, dependencias, ZIP y compilación de esta página no están conectados.";
+    el("vista").prepend(avisoProveedor);
+    el("dependencias-proyecto-copia").remove();
+    botonRenombreArchivoFixture=document.createElement("button");
+    botonRenombreArchivoFixture.id="renombrar-archivo-fixture";
+    botonRenombreArchivoFixture.type="button";
+    botonRenombreArchivoFixture.textContent="Renombrar archivo (fixture)";
+    el("vista").querySelector(".acciones-copia").append(botonRenombreArchivoFixture);
+    botonRenombreArchivoFixture.addEventListener("click",async()=>{
+      if(proveedorEditor.fallido||!ruta||bloqueadoDivision()||documentosPendientes().length||document.querySelector("dialog[open]")){
+        aviso("Guarda o resuelve los borradores antes de renombrar.");return;
+      }
+      const anterior=ruta,rel=opcionesArchivo.get(ruta).rel,partes=rel.split("/");
+      const nombre=prompt("Nuevo nombre de archivo",partes.at(-1));
+      if(nombre===null||!nombre||nombre.includes("/")||nombre===partes.at(-1))return;
+      partes[partes.length-1]=nombre;
+      const destino=archivos.ruta(partes.join("/")),pos=posicionCampoEditor(texto);
+      trabajando=true;remapeandoProveedor=true;
+      let commitVista=false;
+      try{
+        await proveedorEditor.renombrarLimpio(documentos,anterior,destino);
+        commitVista=true;
+        arbolArchivos?.persistir();
+        inventario=crearInventarioCopia(archivos.ruta);opcionesArchivo.clear();rutasLayout.clear();layouts.replaceChildren();
+        const fragmento=document.createDocumentFragment();
+        for(const archivo of await archivos.listarActual())registrarArchivoEnVista(archivo,fragmento);
+        selector.replaceChildren(fragmento);
+        el("arbol-archivos").replaceChildren();
+        arbolArchivos=montarArbolArchivos(el("arbol-archivos"),inventario.listar(),abrir,{id,panel:el("explorador-archivos")});
+        controlesPestana.clear();pestanasArchivos.replaceChildren();
+        ruta=destino;selector.value=partes.join("/");
+        division=crearDivisionEditorCopia({proyectoId:archivos.contexto.documento,documentos,inicial:ruta});
+        sesion=crearSesionVistaEditor(id,inventario.listar().map(x=>x.ruta).filter(r=>!esPng(r)));
+        indiceTexto=crearIndiceTextoCopia(archivos.contexto.rutas.raiz);++revisionInventario;
+        actualizarContenido();restaurarCampoEditor(texto,pos);
+        mensaje="Archivo renombrado.";aviso("");
+      }catch(e){
+        if(commitVista||proveedorEditor.fallido)falloProveedorVista=true;
+        aviso(e?.message||"No se pudo renombrar.");
+      }
+      finally{trabajando=false;remapeandoProveedor=false;if(!falloProveedorVista)persistirVista();estadoUI();}
+    });
+  }
 
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
   for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
@@ -1850,7 +1907,7 @@ try {
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
 
-  el("exportacion").hidden=false;
+  el("exportacion").hidden=esProveedorFixture();
   exportar.addEventListener("click",async()=>{
     if (exportar.disabled || documentosPendientes().length) return;
     trabajando=true;
@@ -1871,7 +1928,7 @@ try {
     }
   });
 
-  el("compilacion").hidden=false;
+  el("compilacion").hidden=esProveedorFixture();
   const build=el("compilacion").querySelector("details");
   const claveSdk=archivos.contexto.ajustesSdk;
   let sdkEnEstaPestana;
