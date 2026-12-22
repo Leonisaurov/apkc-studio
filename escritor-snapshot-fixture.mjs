@@ -23,7 +23,8 @@ function catalogo(c,p){
   }
   const estructura=validarEstadoMapaFixture({proyecto:p,revision:c.revision,anterior:null,
     filas:c.filas.map(f=>({ruta:f.ruta,fisica:"objetos/"+f.blob,datos:new Uint8Array()}))});
-  return {version:2,proyecto:p,revision:estructura.revision,filas:[...c.filas].sort((a,b)=>a.ruta<b.ruta?-1:a.ruta>b.ruta?1:0)
+  if(c.instalacion!==undefined&&c.instalacion!==null&&!valido(c.instalacion))throw error("Instalación de catálogo inválida.");
+  return {version:2,proyecto:p,revision:estructura.revision,instalacion:c.instalacion??null,filas:[...c.filas].sort((a,b)=>a.ruta<b.ruta?-1:a.ruta>b.ruta?1:0)
     .map(({ruta,documento,blob,bytes,sha256})=>({ruta,documento,blob,bytes,sha256}))};
 }
 function objeto(o,p,ref){
@@ -88,15 +89,16 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
     return {c,filas};
   }
   return Object.freeze({
-    async instalar(entradas){
+    async instalar(entradas,{operacion=null}={}){
+      if(operacion!==null&&!valido(operacion))throw error("Operación de instalación inválida.");
       if(!Array.isArray(entradas)||!entradas.length||entradas.length>64||entradas.some(e=>!Array.isArray(e)||!(e[1] instanceof Uint8Array))||
         entradas.reduce((n,e)=>n+e[1].length,0)>MAX_BYTES)throw error("Inventario fixture fuera de cota.");
       const filas=[],objetos=[];
       for(const [ruta,datos] of entradas){
         const documento=crypto.randomUUID(),blob=crypto.randomUUID(),copia=datos.slice(),sha256=await sha(copia);
-        filas.push({ruta,documento,blob,bytes:copia.length,sha256});objetos.push({proyecto,id:blob,documento,sha256,datos:copia,propietario:"instalacion"});
+        filas.push({ruta,documento,blob,bytes:copia.length,sha256});objetos.push({proyecto,id:blob,documento,sha256,datos:copia,propietario:operacion??"instalacion"});
       }
-      const cat=catalogo({version:2,proyecto,revision:0,filas},proyecto);
+      const cat=catalogo({version:2,proyecto,revision:0,instalacion:operacion,filas},proyecto);
       return tx("readwrite",({c,o,next,ret})=>next(c.get(proyecto),prev=>{
         if(prev!==undefined)throw error("Fixture ya instalado.");
         next(o.getAll(),lista=>{
@@ -112,6 +114,15 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
       return validarEstadoMapaFixture({proyecto,revision:c.revision,anterior:null,filas});
     },
     async catalogo(){return (await foto()).c;},
+    async consultarInstalacion(){
+      const c=await tx("readonly",({c,next,ret})=>next(c.get(proyecto),r=>ret(r===undefined?null:catalogo(r,proyecto))));
+      if(c===null)return null;
+      for(const f of c.filas){
+        const o=await leerObjeto(f);
+        if(c.revision===0&&c.instalacion!==null&&o.propietario!==c.instalacion)throw error("Objeto de instalación ajeno.");
+      }
+      return c;
+    },
     async leerDocumento(ruta){
       const {c,filas}=await foto(),f=filas.find(x=>x.ruta===ruta);
       return f?{revision:c.revision,ruta:f.ruta,documento:f.documento,blob:f.blob,

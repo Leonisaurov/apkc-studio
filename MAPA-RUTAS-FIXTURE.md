@@ -543,3 +543,94 @@ conserva su decisión de conflicto). Los locks y el catálogo
 fixture son cooperativos, no una certificación del resto de
 clientes. No hay cambio del proveedor OPFS por defecto, ni
 registro editable real, ni transición automática a v2.
+
+## Selección de proveedor y transición de una copia importada (fixture)
+
+`seleccion-proveedor-fixture.mjs` ensaya la transición sobre un UUID
+sintético **registrado por el importador oficial**. Exige versión de
+selector 1, certificación explícita de ámbito y exclusión de editores
+cooperativos con `crearGuardaPresenciaRenombre` real. Debajo adquiere
+el candado UUID existente mediante `conCapturaGuardada`. No escribe
+en OPFS, no mueve, elimina ni sustituye el árbol previo. La captura
+de fuentes guardadas del importador se valida contra los límites de
+v2; cualquier directorio vacío o nombre no representable aborta
+(no se descarta silenciosamente). Las fuentes capturadas excluyen
+según las reglas canónicas salidas/metadata privada: este ensayo
+no migra esos espacios, ni pretende que la copia v2 sea un
+sustituto completo de un proyecto real.
+
+El registro selector se guarda en otra base **exclusiva del fixture**,
+con una operación UUID, huella de inventario (ruta, longitud, SHA),
+fase y proveedor. Sus cambios CAS exigen transacción IDB estricta
+y confirmación `oncomplete`. Estado inicial/puntero no confirmado
+se lee como físico *solamente* a través de la API versionada y
+certificada. La transición ocurre así:
+
+1. Confirma journal `intencion` antes de instalar candidato.
+2. Instala el catálogo/objetos v2 del **mismo UUID** con marcador
+   de instalación de la operación (nuevo campo opcional del
+   almacén fixture v2, no modifica sus instalaciones previas).
+   Los registros de objeto inicial poseídos por esa operación se
+   verifican junto con sus digests. Si ya existe un candidato sin
+   journal o incompatible, no se adopta ni sobrescribe.
+3. Relee catálogo/objetos y coteja exactamente todas las entradas
+   y bytes con la captura OPFS; persiste catálogo esperado y
+   `preparado` bajo CAS. Aún selecciona físico.
+4. Revalida origen y candidato bajo la misma exclusión, cambia el
+   puntero a v2, fase `confirmado` mediante CAS, y espera commit
+   IDB. Seleccionar explícitamente v2 devuelve el host v2
+   certificado y verifica su instalación; si falta no vuelve al
+   nombre físico. Nunca activa ningún selector de Studio.
+
+Hay recuperación explícita: repetir preparación con el mismo
+journal de intención revalida origen e instalación (no vuelve a
+crear UUID/objetos); un candidato ya preparado vuelve a verificar
+y espera confirmación explícita. El cambio del origen invalida
+la confirmación, conserva tanto el puntero original como el
+candidato. Seleccionar después de un commit durable no requiere
+que la ventana que inició la operación siga viva.
+
+Las bases del selector y escritor **no son una transacción
+atómica entre sí**. En este ensayo se serializan con ámbitos
+certificados, presencia exclusiva y candado UUID. No se puede
+afirmar que un cliente antiguo o código no cooperativo no acceda
+directamente a OPFS o IDB. El puntero no está conectado al
+registro real, y la comprobación de la copia histórica sigue
+funcionando después de confirmar. Para una transición de
+producción es necesario versionar ese registro real y dar a todos
+los consumidores la única selección sin fallback, impedir clientes
+antiguos/no cooperantes de escribir cuando se activa la versión
+nueva, y coordinar una publicación de catálogo/selector transaccional
+o recuperación inequívoca bajo exclusión real. También faltan
+metadata privada, nombres especiales y directorios vacíos del
+modo general, remapeo/IME y avisos tras cambios de proveedor.
+No se afirma durabilidad física de dispositivo ni se habilita UI.
+
+```sh
+node --test prueba-seleccion-proveedor-fixture.mjs prueba-escritor-snapshot-fixture.mjs prueba-documentos-snapshot-fixture.mjs prueba-documentos-adaptador.mjs prueba-documentos-editor.mjs prueba-documentos-proyecto.mjs prueba-lectura-editor-snapshot.mjs prueba-fuente-snapshot-build.mjs
+CHROME=/ruta/chromium node prueba-seleccion-proveedor-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-seleccion-proveedor-fixture.cjs /ruta/paquete-studio
+```
+
+Resultado observado: 66/66 Node; Chromium escritorio/táctil
+emulado ambos pasan. Paquete preconstruido con importador y
+editor UUID reales: la plantilla sintética importa 14 entradas
+(6 archivos); un editor con borrador sucio bloquea la preparación
+y conserva el borrador y bytes guardados. Se cierra el editor;
+durante preparación se cierra la ventana justo después de
+instalar candidato y antes de preparar el puntero. Otra ventana
+recupera intención, valida mismos IDs y bytes, confirma preparado
+y verifica que el selector sigue físico. Después se cierra
+justo tras confirmar CAS del puntero v2, antes de entregar
+respuesta; una nueva ventana selecciona v2, conserva UUID,
+marcador/identidades documentales y blobs únicos, y verifica
+todas las entradas exactas. Se comparó árbol OPFS completo
+antes/después (incluidos bytes y timestamps), intacto. Una
+segunda copia sintética cambia una fuente del mismo tamaño
+después de preparar: confirmar se rechaza y puntero permanece
+físico; los datos alterados deliberadamente no se reparan ni
+sobrescriben. Un lector desconocido y la certificación ausente
+se rechazan. El lector histórico aún accede al árbol antiguo
+intacto: no se disfraza como frontera global. Regresión
+adicional del DocumentStore real de fixture pasa en escritorio.
+Ningún proyecto del usuario ni servicio externo se abrió.
