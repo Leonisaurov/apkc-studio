@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **89d18c25eb9edd3e1c2838998a897b1e6a493e78**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **61768be9a70c9c15ad739638237aca8a3bb21130**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -182,3 +182,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 15:43 UTC — Diseño, estilos y Java
 [Checkpoint 15:43](checkpoints/2026-12-22-1543-APKC-integracion.md): 99/99 APK nuevas exactas, SDK rondas5/6, Diseño snapshot y Emulator estilos/JCheckBox en CI, varargs validación en curso. Sin despliegue.
+
+
+### 15:56 UTC — firma e inspector integrados
+[Checkpoint 15:56](checkpoints/2026-12-22-1556-APKC-integracion.md): firma y RTL CI verdes, ciclo de vida, Design, estilos, búsqueda, recuperación candidatos; terminal emoji en CI; Web Arrays y varargs 210/210, matriz exacta 99/99, full en curso. Sin despliegue.
