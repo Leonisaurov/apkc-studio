@@ -1,7 +1,7 @@
 // A7.1: planificación de dependencia local sobre una captura UUID guardada.
 // Sin red, ejecución, DOM ni OPFS. El anfitrión autoriza explícitamente y
 // obtiene el candado de la misma raíz antes de revalidar/aplicar.
-import {planDeJar,planDeAar,planDePaquete,unirPlanes,tipoDeFichero,destinoDeRutaDePaquete,sha256Hex} from "./deps.js";
+import {planDeJar,planDeAar,planDePaquete,unirPlanes,tipoDeFichero,destinoDeRutaDePaquete,sha256Hex} from "./planes-dependencias.js";
 import {leerZip} from "./proyecto.js";
 import {tipoDependencia} from "./inventario-dependencias-copia.mjs";
 
