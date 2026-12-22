@@ -47,10 +47,13 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
   const renderizadas=new Map();
   const ordenar=new Intl.Collator("es",{numeric:true,sensitivity:"base"}).compare;
   function actualizarBoton(b,ruta) {
-    if(ruta===activa)b.setAttribute("aria-current","true");
-    else b.removeAttribute("aria-current");
-    if(ocupada)b.setAttribute("aria-disabled","true");
-    else b.removeAttribute("aria-disabled");
+    const marcar=(nombre,estado)=>{
+      if(estado) {
+        if(b.getAttribute(nombre)!=="true")b.setAttribute(nombre,"true");
+      } else if(b.hasAttribute(nombre))b.removeAttribute(nombre);
+    };
+    marcar("aria-current",ruta===activa);
+    marcar("aria-disabled",ocupada);
     const marca=marcas.get(ruta)??"";
     if(b.lastElementChild.textContent!==marca)b.lastElementChild.textContent=marca;
   }
@@ -121,7 +124,8 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
       persistir();
     },
     actualizar(ruta, pendientes, bloqueado, restaurando=false) {
-      activa=ruta;ocupada=bloqueado;
+      const previa=activa, ocupadaAntes=ocupada, marcasAntes=marcas;
+      activa=ruta;ocupada=!!bloqueado;
       marcas=new Map(pendientes.map(p=>[p.ruta,p.conflicto?" · Conflicto":" · Sin guardar"]));
       // Al entrar por el selector, búsqueda o pestaña, revela la rama del archivo.
       // No reabre una carpeta que se cerró manualmente mientras se escribía.
@@ -134,7 +138,17 @@ export function montarArbolArchivos(contenedor, archivos, abrir, {id,panel,almac
         }
         anterior=ruta;
       }
-      for(const [r,b] of botones)actualizarBoton(b,r);
+      // Only changing the global disabled state needs to visit every rendered
+      // button. Keystrokes with identical dirty state touch none; new rows
+      // get the latest state in listar rather than relying on a diff.
+      if(ocupadaAntes!==ocupada)for(const [r,b] of botones)actualizarBoton(b,r);
+      else {
+        const cambios=new Set();
+        if(previa!==activa){cambios.add(previa);cambios.add(activa);}
+        for(const [r,marca] of marcasAntes)if(marcas.get(r)!==marca)cambios.add(r);
+        for(const [r,marca] of marcas)if(marcasAntes.get(r)!==marca)cambios.add(r);
+        for(const r of cambios){const b=botones.get(r);if(b)actualizarBoton(b,r);}
+      }
     },
   };
 }
