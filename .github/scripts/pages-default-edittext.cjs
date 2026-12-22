@@ -64,13 +64,29 @@ const server=http.createServer((req,res)=>{
           await p.locator('#previa-modo-emulador').click();
         }
         const canvas=p.locator('#'+id);
-        const tap=async label=>{
+        const tap=async (label,button)=>{
           const pt=await (await p.waitForFunction(([id,label])=>
             [...inks].reverse().find(a=>a[0]===id&&a[1]===label),[id,label])).jsonValue();
           const box=await canvas.boundingBox(), x=box.x+box.width*pt[2], y=box.y+box.height*pt[3];
-          if(touch) await p.touchscreen.tap(x,y); else await p.mouse.click(x,y);
+          if(touch&&!button) await p.touchscreen.tap(x,y); else await p.mouse.click(x,y,{button:button||"left"});
           return [x,y];
         };
+        // A right/middle click, including an attached mouse in a mobile
+        // viewport, must not activate the real Android guest callback.
+        const textoBoton=side?await (await p.waitForFunction(id=>
+          [...inks].reverse().find(a=>a[0]===id&&/^RECEIVED /i.test(a[1]))?.[1],id)).jsonValue():"SEARCH";
+        const pulsosAntes=await p.evaluate(()=>PREVIA_PANEL.estado().pulsos);
+        for(const button of ["right","middle"]){
+          await tap(textoBoton,button);
+          assert.deepEqual(await p.evaluate(()=>PREVIA_PANEL.estado().pulsos),pulsosAntes,
+            JSON.stringify({button,touch,id}));
+          await p.waitForTimeout(250);
+          assert.deepEqual(await p.evaluate(()=>PREVIA_PANEL.estado().pulsos),pulsosAntes);
+          if(!side){
+            const recibido=await p.evaluate(id=>inks.filter(a=>a[0]===id&&/^RECEIVED /i.test(a[1])).map(a=>a[1]),id);
+            assert.deepEqual(recibido,[],JSON.stringify({button,touch,recibido}));
+          }
+        }
         const before=await canvas.evaluate(c=>{
           const r=c.__rectsPintados.find(r=>r.tipo==='EditText'), b=c.getBoundingClientRect();
           const sx=b.width/c.__espacio.ancho, sy=b.height/c.__espacio.alto;
@@ -79,6 +95,10 @@ const server=http.createServer((req,res)=>{
         });
         const buttons=await p.getByRole('button').count();
         const inicial=side?editado:'Edit here';
+        for(const button of ["right","middle"]){
+          await tap(inicial,button);
+          assert.equal(await field.isVisible(),false,JSON.stringify({button,touch,id}));
+        }
         const [x,y]=await tap(inicial);
         await p.waitForFunction(()=>document.activeElement?.classList.contains('previa-campo-texto'));
         const box=await field.boundingBox();

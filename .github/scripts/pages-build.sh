@@ -8,7 +8,7 @@ shared="${4:-}"
 test ! -e "$dest"
 if [ -n "$shared" ]; then
   module="$(realpath "$shared")/laboratorio/shared-emulator.mjs"
-  printf '%s  %s\n' f04ee0ba1ce18d12b7fd25678d66b86f7699f207c05404ccef6829d94c4ce315 "$module" | sha256sum -c -
+  printf '%s  %s\n' e73a1c180d57be62fbfaba1a9de704b49f5960598ccd8d26044732df2305fedd "$module" | sha256sum -c -
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
