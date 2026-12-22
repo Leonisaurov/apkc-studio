@@ -18,6 +18,9 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   font: .95rem/1.5 ui-monospace, monospace; padding:.75rem; resize:vertical; }
 .columna-codigo { position:relative; }
 #texto.fuente-plegada-copia { position:absolute; inset-inline:0; top:0; visibility:hidden; pointer-events:none; }
+#fallos-build-copia { border:1px solid ButtonBorder; padding:.55rem .7rem; }
+#lista-fallos-build-copia { max-block-size:32vh; overflow:auto; padding-inline-start:1.2rem; }
+#lista-fallos-build-copia button { font:inherit; min-block-size:44px; text-align:start; max-inline-size:100%; overflow-wrap:anywhere; }
 #diagnostico-copia { margin-block: .7rem; border:1px solid ButtonBorder; padding:.55rem .7rem; }
 #diagnostico-copia summary { cursor:pointer; min-block-size:34px; font-weight:600; }
 #avisos-diagnostico-copia { max-block-size:32vh; overflow:auto; padding-inline-start:1.2rem; margin-block:.3rem; }

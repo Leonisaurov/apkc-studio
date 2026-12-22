@@ -1,3 +1,4 @@
+import { montarFallosBuildCopia } from "./panel-diagnostico-build-copia.mjs";
 import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
@@ -113,6 +114,31 @@ const diagnosticoCopia=montarDiagnosticoCopia({
     return doc ? {proyectoId:id,ruta,texto:doc.texto,revision:doc.revision,contexto:revisionInventario} : null;
   },
   ir:llevarEditorA,
+});
+const fallosBuild=montarFallosBuildCopia({
+  panel:el("fallos-build-copia"),lista:el("lista-fallos-build-copia"),nota:el("nota-fallos-build-copia"),
+  navegar:async(aviso,informe,vigente)=>{
+    if(trabajando || !vigente() || informe.proyecto!==archivosCopia?.contexto.rutas.raiz)
+      return "El intento ya no está disponible.";
+    const r=archivosCopia.ruta(aviso.ruta),entrada=opcionesArchivo.get(r);
+    if(!entrada || documentos.estado(r)?.sucio || documentos.estadoAutoguardado(r)?.estado==="conflicto")
+      return "Hay un archivo no disponible o con borrador. Compila de nuevo cuando esté guardado.";
+    const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    const lectura=await navigator.locks.request(archivosCopia.contexto.candado,{mode:"shared"},()=>archivosCopia.fs.leer(r));
+    if(!vigente() || trabajando || !lectura?.bytes || await hash(lectura.bytes)!==aviso.digest)
+      return "El archivo guardado cambió desde esa compilación. Compila de nuevo.";
+    if(!vigente()||trabajando)return "El intento ya no está disponible.";
+    if(r!==ruta && !await abrir(r))return "No se pudo abrir el archivo de la compilación.";
+    if(!vigente() || ruta!==r || trabajando || sucio() || conflicto() ||
+       await hash(new TextEncoder().encode(actual()?.texto??""))!==aviso.digest)
+      return "El documento actual difiere del que se compiló.";
+    if(!vigente()||ruta!==r||trabajando||sucio()||conflicto())return "El documento cambió durante la comprobación.";
+    const lineas=texto.value.split("\n");
+    if(aviso.numero<1 || aviso.numero>lineas.length)return "La línea reportada no existe en la vista actual.";
+    let offset=0;for(let i=1;i<aviso.numero;i++)offset+=lineas[i-1].length+1;
+    llevarEditorA(offset);
+    return "Línea reportada "+aviso.numero+" en la fuente verificada.";
+  },
 });
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
 const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
@@ -1565,6 +1591,7 @@ try {
     if(compilar.disabled || documentosPendientes().length) return;
     const elegido=sdk.value, revision=revisionInventario;
     ++versionRecibo;
+    fallosBuild.limpiar();
     trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
     try {
       const m=await cargarModuloBuild();
@@ -1574,6 +1601,7 @@ try {
     } catch(e) {
       apkAnterior=!!apk;
       estadoBuild.textContent=e?.message || "No se pudo compilar.";
+      fallosBuild.mostrar(e?.diagnostico);
     }
     finally { compilando=false; trabajando=false; estadoUI(); }
   });

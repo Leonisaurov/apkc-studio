@@ -1,3 +1,4 @@
+import { diagnosticarFalloBuildCopia } from "./diagnostico-build-copia.mjs";
 import { abrirHospedadorCopia } from "./hospedador-copia.mjs";
 // Compilación debug de una copia registrada. El worker recibe solo el mango de
 // una carpeta de trabajo, nunca el OPFS del origen ni el del proyecto original.
@@ -40,7 +41,7 @@ async function sha256(bytes) {
     x=>x.toString(16).padStart(2,"0")).join("");
 }
 
-async function procesarFuentes(origen,destino=null) {
+async function procesarFuentes(origen,destino=null,mapaFuentes=null) {
   let suma=0, nodos=0;
   const pendientes=[[origen,destino,""]];
   const entradas=[];
@@ -59,7 +60,9 @@ async function procesarFuentes(origen,destino=null) {
         if (suma>MAX_FUENTES) throw new Error("El proyecto supera 32 MiB de fuentes y recursos.");
         const bytes=await f.arrayBuffer();
         if (dst) await escribir(dst,h.name,bytes);
-        entradas.push([ruta,await sha256(bytes)]);
+        const digest=await sha256(bytes);
+        entradas.push([ruta,digest]);
+        if(mapaFuentes && /\.(?:java|xml)$/i.test(ruta))mapaFuentes.set(ruta.slice(1),digest);
       }
     }
   }
@@ -95,7 +98,8 @@ export async function compilarCopiaDebug(id, descriptorId) {
     try {
       const origen=await carpeta(opfs,rutas.raiz);
       const destino=await carpeta(staging,rutas.raiz,true);
-      const revisionProyecto=await procesarFuentes(origen,destino);
+      const mapaFuentes=new Map();
+      const revisionProyecto=await procesarFuentes(origen,destino,mapaFuentes);
       // El mismo analizador inerte del editor evita pasar XML no confiable a
       // un sumidero de TrustedHTML. APKC valida el documento al compilar.
       const xml=analizarXml(await (await fichero(destino,MANIFEST)).text());
@@ -151,7 +155,14 @@ export async function compilarCopiaDebug(id, descriptorId) {
       }
 
       const r=await correr(argvDeSolicitud(solicitud,{storepass:DEBUG_PASS}));
-      if (!resultadoTerminadoOk(r)) throw new Error("APKC no compiló esta copia.");
+      if (!resultadoTerminadoOk(r)) {
+        const error=new Error("APKC no compiló esta copia.");
+        if(r?.tipo==="terminado" && Number.isInteger(r.codigo) && r.codigo!==0) {
+          error.diagnostico=diagnosticarFalloBuildCopia({raiz:rutas.raiz,revision:revisionProyecto,
+            archivos:mapaFuentes,consola:r.consola,codigo:r.codigo});
+        }
+        throw error;
+      }
       if (!veredictoVerificacionValido(await correr(["verify",rutaApk])))
         throw new Error("El APK de la copia no pasó la verificación.");
       const datos=await (await fichero(staging,rutaApk)).arrayBuffer();

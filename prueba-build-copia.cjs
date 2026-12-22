@@ -189,9 +189,17 @@ const prefijo="/apkc-studio/";
       (process.env.APKC_VERIFICADOR_LOCAL?"APKC nativo":"apksigner")+" valida ambas firmas");
 
     await a.evaluate(async x=>{
-      await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java","ESTO NO ES JAVA");
+      await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java",
+        "package com.copia.uno;\nclass MainActivity { int f() { return desconocido; } }");
     },uno);
-    await assert.rejects(build(a,uno.id),/no compiló/);
+    const falloFuente=await a.evaluate(async x=>{
+      try{await (await import("./build-copia-opfs.mjs")).compilarCopiaDebug(x.id,"google-34");}
+      catch(e){return {mensaje:e.message,diagnostico:e.diagnostico};}
+      return null;
+    },uno);
+    assert.match(falloFuente?.mensaje??"",/no compiló/);
+    assert.ok(falloFuente.diagnostico?.avisos.some(x=>x.ruta==="src/com/copia/uno/MainActivity.java" && x.numero===2),
+      JSON.stringify(falloFuente.diagnostico));
     await a.evaluate(async()=>{ const {sdk,jar}=fixtureJar; const copia=jar.slice(0);new Uint8Array(copia)[100]^=1;await archivo(sdk,copia); });
     await assert.rejects(build(a,dos.id),/JAR no coincide/);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]),
@@ -271,6 +279,24 @@ const prefijo="/apkc-studio/";
     await editor.getByText("Guardado.",{exact:true}).waitFor();
     assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
     console.log("PASS: editor real en subruta con CSP del Service Worker, guardado requerido y descarga de APK");
+    const editorFallo=await context.newPage();
+    await editorFallo.goto(url+"editor-copia.html#"+uno.id);
+    await editorFallo.getByText("Compilar APK de prueba",{exact:true}).click();
+    await editorFallo.getByText("Se compilan solo los cambios guardados.",{exact:true}).waitFor();
+    await editorFallo.getByRole("button",{name:"Compilar",exact:true}).click();
+    await editorFallo.getByText("APKC no compiló esta copia.",{exact:true}).waitFor({timeout:123000});
+    const vinculo=editorFallo.locator("#lista-fallos-build-copia").getByRole("button",{name:/MainActivity\.java:2/}).first();
+    await vinculo.waitFor();await vinculo.click();
+    await editorFallo.getByText("Línea reportada 2 en la fuente verificada.",{exact:true}).waitFor();
+    const javaFallo=editorFallo.locator("#texto");
+    assert.equal(await javaFallo.evaluate(e=>e.selectionStart), "package com.copia.uno;\n".length);
+    await javaFallo.fill("package com.copia.uno;\nclass MainActivity {}");
+    await vinculo.click();
+    await editorFallo.getByText(/Hay un archivo no disponible o con borrador/).waitFor();
+    assert.equal(await javaFallo.inputValue(),"package com.copia.uno;\nclass MainActivity {}");
+    assert.equal(await a.evaluate(id=>huellaApk(id),uno.id),res[0].sha256);
+    await editorFallo.close();
+    console.log("PASS: diagnóstico de compilador real abre línea de fuente verificada y rechaza borrador posterior");
     const verificadas=await a.evaluate(async x=>{
       const m=await import("./build-copia-opfs.mjs");
       const ref=await m.localizarUltimoApkDeCopia(x.id);
