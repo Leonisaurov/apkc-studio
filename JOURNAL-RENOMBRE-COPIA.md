@@ -1,10 +1,12 @@
 # Journal de respaldo para renombre de un archivo UUID — contrato preparatorio
 
 En esta fase **no hay renombrado de archivos disponible en la interfaz**.
-El módulo `journal-renombre-copia.mjs` solo contiene el contrato puro,
-asíncrono con adaptador inyectado; se prueba con almacenamiento en memoria, sin
-OPFS, IndexedDB, navegador ni disco real. No hay acceso a funciones que
-escriban, sobrescriban, muevan o borren archivos del proyecto. El término
+El módulo `journal-renombre-copia.mjs` contiene el contrato puro,
+asíncrono con adaptador inyectado. Se añade `journal-renombre-opfs.mjs`,
+un adaptador experimental real: lee únicamente el árbol OPFS del proyecto,
+y guarda el journal y respaldo privado en dos almacenes IndexedDB.
+No se importa desde ninguna pantalla. No hay acceso a funciones que escriban,
+sobrescriban, muevan o borren archivos del proyecto. El término
 «respaldo verificado» no significa renombre ejecutado.
 
 ## Por qué no se habilita todavía
@@ -59,7 +61,7 @@ destino ocupado, cambio/ausencia de origen o documento ocupado conserva
 el journal y la copia. La cancelación no borra un respaldo si el origen
 ya no coincide, porque podría ser su única recuperación.
 
-## Contrato del anfitrión, todavía no implementado en OPFS
+## Contrato del anfitrión y adaptación experimental
 
 El consumidor debe proporcionar `conCandadoProyecto` con el mismo
 candado exclusivo que los guardados y mutaciones UUID, no una cola en
@@ -68,15 +70,46 @@ distinguiendo archivo, carpeta y ausencia; y obtener guardas de documentos
 en todas las ventanas pertinentes. No se asume que un documento no
 registrado en una pestaña esté libre en las demás.
 
-`crearRegistroExclusivo` y `actualizarRegistroCAS` deben ser operaciones
-duraderas, coordinadas y exclusivas/no sobrescribibles (CAS compara la
-revisión completa del registro). Sus confirmaciones se releen. El staging
-se mantiene fuera del árbol editable, por UUID de proyecto y operación;
-`crearStagingExclusivo` no interpreta un `create:true` reutilizable como
-creación exclusiva, y debe dejar una marca duradera verificable.
+El adaptador real obtiene el mismo Web Lock exclusivo UUID utilizado por
+Studio y vuelve a comprobar su registro y raíz. No crea entradas OPFS:
+usa solo handles existentes y distingue ausencia, archivo y directorio.
+**El proveedor de guardas de documentos de todas las ventanas todavía no
+está integrado**: el valor por defecto devuelve estado desconocido y veta
+preparación/cancelación. La prueba emplea ventanas de fixture sin editor
+UUID abierto y un proveedor explícito de guardas cerradas; eso no certifica
+la coordinación real de borradores de una sesión de edición.
+
+La base local `apkc-studio-renombre-privado-v1` contiene los almacenes
+`journals` y `respaldos` por clave compuesta (UUID proyecto, UUID operación).
+`crearRegistroExclusivo`/ `crearStagingExclusivo` usan `add` en una única
+transacción que comprueba ausencia; no interpretan un `create:true` en OPFS
+como exclusividad. El respaldo contiene la marca y los bytes exactos
+(`Uint8Array`) juntos, no un archivo de proyecto. Los bytes tipados permiten
+comparar todo el contenido en el callback síncrono de la transacción;
+un hash calculado fuera de la transacción y la relectura exacta evitan
+confundir una versión de igual longitud. El CAS compara todos los campos
+del registro y, en las transiciones relevantes, relee la marca y bytes
+del respaldo dentro de la misma transacción antes de confirmar el estado.
+
+Todas las mutaciones de estos dos almacenes requieren
+`IDBDatabase.transaction(..., {durability:"strict"})`, comprueban la
+propiedad `durability` de la transacción devuelta y esperan `oncomplete`.
+Si el navegador no reconoce el modo estricto, se aborta el journal; no se
+anuncia persistencia mediante un mero `onsuccess`. Esta comprobación de
+la API del navegador no certifica almacenamiento físico frente a pérdida
+de energía. No es una frontera frente a código malicioso del mismo origen.
+
+Además del límite por archivo, se impone un máximo de 128 registros y 8
+respaldos privados, 32 MiB de bytes de respaldo en todo el origen. La cota
+se verifica en la misma transacción que añade la copia; ante cuota llena,
+error o datos ambiguos no hay limpieza automática. La preparación puede
+quedar registrada como pendiente y se inspecciona/reintenta explícitamente.
+
 `retirarStagingPropio` acepta solo el identificador de esa copia privada
-y exige la marca, SHA-256 y longitud actuales; no se proporciona ninguna
-ruta de fichero del proyecto para su eliminación.
+y exige el estado cancelando, fuente todavía exacta, destino ausente,
+guardas de documentos, marca, SHA-256 y longitud actuales. Verifica que el
+registro y los bytes de respaldo no cambiaron antes de borrarlo en su
+propio almacén IDB. No recibe una ruta del árbol editable que pueda borrar.
 
 Un adaptador futuro necesitará un protocolo de commit de nombre exclusivo
 y recuperable, una estrategia de no sobrescribir, guardas de apertura y
@@ -100,7 +133,28 @@ retirada de copia; confirmación ambigua, repetición concurrente, archivo
 binario y vacío, origen alterado de igual tamaño, colisión incluso con
 bytes idénticos, propiedad incorrecta, datos corruptos, journal perdido,
 veto de documentos desconocidos/ocupados/conflicto, y ausencia de cambios
-en la fuente y el destino durante el protocolo. Estas pruebas no sustituyen
-un test de pérdida de proceso real, Web Locks entre navegadores, persistencia
-OPFS ni recuperación con DocumentStore real; esos gates faltan para habilitar
-una UI de renombrado.
+en la fuente y el destino durante el protocolo.
+
+La prueba real usa Chromium y un paquete Studio construido (las únicas
+superposiciones locales opcionales son los dos módulos de journal):
+
+```sh
+CHROME=/ruta/chromium node prueba-journal-renombre-opfs.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-journal-renombre-opfs.cjs /ruta/paquete-studio
+```
+
+Con `APKC_JOURNAL_EXACTO=1`, exige que ambos módulos coincidan byte por
+byte con el paquete y no superpone fuentes. Las ventanas de fixture cargan
+los módulos antes de desconectarse. Se cierran tres pestañas reales de forma
+controlada después de confirmarse (1) el journal, (2) el respaldo, y
+(3) su retirada durante cancelación. Otras ventanas esperan el candado UUID,
+recuperan los estados y revalidan. Se comprueban colisión, CAS obsoleto,
+registro privado alterado o ajeno, pérdida del modo estricto inyectada,
+origen cambiado de igual tamaño, cotas y dos árboles de proyectos intactos
+excepto una colisión sembrada deliberadamente por la propia prueba.
+
+No se simula un fallo físico ni se afirma que cerrar una pestaña represente
+cualquier caída del navegador/dispositivo. El perfil táctil es emulado.
+No se prueba todavía un commit de nombre real ni el remapeo/undo de la
+sesión UUID; esos gates, y la coordinación de guardas de todas las ventanas
+de edición, faltan para habilitar una interfaz de renombrado.

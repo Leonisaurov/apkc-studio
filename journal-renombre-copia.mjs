@@ -19,6 +19,8 @@ function partes(ruta){
      p.includes("__deps")||p.some(v=>v.startsWith(".apkc-"))||protegidos.has(p.at(-1)))throw error("Ruta reservada o fuera del alcance.");
   return p;
 }
+// Reutilizadas por un anfitrión, sin perder la validación en cada frontera.
+export const partesRutaRenombre = ruta => Object.freeze(partes(ruta));
 function validarRutas(origen,destino){
   const a=partes(origen),b=partes(destino);
   if(origen===destino||a.length!==b.length||a.slice(0,-1).join("/")!==b.slice(0,-1).join("/"))
@@ -33,6 +35,7 @@ function normalizar(r){
   validarRutas(r.origen,r.destino);
   return Object.freeze(Object.fromEntries(campos.map(k=>[k,r[k]])));
 }
+export const validarRegistroRenombre=normalizar;
 const mismo=(a,b)=>campos.every(k=>a?.[k]===b?.[k]);
 function marca(r){
   // No se obtiene la propiedad del respaldo de su nombre ni de una bolsa de
@@ -40,6 +43,7 @@ function marca(r){
   return JSON.stringify({version:r.version,propietario:"renombre-copia-staging",proyecto:r.proyecto,
     operacion:r.operacion,origen:r.origen,destino:r.destino,bytes:r.bytes,sha256:r.sha256});
 }
+export const marcaRespaldoRenombre = r => marca(normalizar(r));
 async function sha(bytes){
   const d=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
   return Array.from(d,b=>b.toString(16).padStart(2,"0")).join("");
