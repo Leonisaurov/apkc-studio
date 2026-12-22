@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**09:53 UTC:** A4.3 canonical 4bde5f56 (0/8 diferencias cajas; CI no-deploy 5c9bc536 pendiente); A6.2 compacto CI verde, Studio b3cf728 pendiente segundo gate; A6.2 variantes a6e05d5 CI pendiente, opt-in; Web inferencia y escritor de recursos privados, gate completo en curso.
+
 # Tablero histórico — primeras fases
 
 | ID | Estado | Responsable | Alcance / desbloqueo |
