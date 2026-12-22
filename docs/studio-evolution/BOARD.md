@@ -202,3 +202,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 16:20 UTC — CI reparada y nueva consolidación
 [Checkpoint 16:20](checkpoints/2026-12-22-1620-APKC-recuperacion-ci.md): panel integrado; se reprodujeron y repararon dos fallos de los candidatos posteriores, nueva CI conjunta. LayoutParams CI verde; Web nested en full y aridad siguiente candidato. Sin despliegue.
+
+
+### 16:25 UTC — Web 31,421 aprobadas
+[Checkpoint 16:25](checkpoints/2026-12-22-1625-APKC-web-full.md): nueva batería completa sin regresiones; aridad + SDK29/30 ronda2 compuesto, matriz en curso, Studio pin LayoutParams en CI. Sin publicación.
