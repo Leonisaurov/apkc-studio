@@ -1,3 +1,4 @@
+import {guardarReleaseCopia,listarReleaseCopia,leerReleaseCopia,borrarReleaseCopia} from "./archivo-release-copia.mjs";
 import {opcionesFirmaReleaseGuardada,inspeccionarClaveReleaseGuardada,prepararFirmaReleaseGuardada,
   firmarReleaseGuardada,recuperarFirmasTemporalesRelease} from "./firma-release-opfs.mjs";
 import {autorizarFirmaReleaseCopia,leerArtefactoReleaseCopia} from "./firma-release-copia.mjs";
@@ -33,6 +34,7 @@ function refrescar(){
   el("firmar-release").disabled=!habilitado||!plan||!aceptar.checked||!passF.value;
   el("cancelar-release").disabled=!ocupado&&!clave.files.length&&!inspeccion&&!plan&&!artefacto;
   el("descargar-release").disabled=ocupado||!artefacto;
+  el("guardar-release-archivo").disabled=ocupado||!artefacto;
 }
 async function arrancar(){
   const aviso=el("estado-limpieza-release");
@@ -53,6 +55,7 @@ async function arrancar(){
     estado.textContent=datos.sdks.length?"Selecciona un almacén de claves.":"No hay un SDK instalado compatible. Instálalo en el editor.";
   }catch(e){estado.textContent=e?.message??"No se pudo abrir el proyecto.";}
   refrescar();
+  if(datos)await refrescarArchivo();
 }
 function mostrarHuella(){
   const i=inspeccion?.identidades[Number(selector.value)];
@@ -138,6 +141,55 @@ el("descargar-release").addEventListener("click",async e=>{
     const a=document.createElement("a");a.href=descarga;a.download=actual.nombre;a.click();
   }catch(e){estado.textContent=e?.message??"Archivo no verificable.";}
 });
-addEventListener("pagehide",()=>{control?.abort();olvidar();});
+let versionArchivo=0;
+async function refrescarArchivo(){
+  const v=++versionArchivo,lista=el("lista-release-archivo"),estado=el("estado-archivo-release");
+  try{
+    const foto=await listarReleaseCopia(id);if(v!==versionArchivo)return;
+    lista.replaceChildren();
+    estado.textContent=foto.fichas.length+" compilaciones guardadas"+(foto.invalidas?" · "+foto.invalidas+" fichas inválidas omitidas":"");
+    for(const f of foto.fichas){
+      const fila=texto("li",f.formato.toUpperCase()+" · "+f.sha256.slice(0,12)+" · "+f.bytes.toLocaleString("es")+" B");
+      fila.dataset.build=f.idBuild;
+      const detalle=texto("details",""),res=texto("summary","Identidad de compilación y certificado");
+      detalle.append(res,texto("p",f.idBuild),texto("p","SHA-256: "+f.sha256),texto("p","Certificado: "+f.certificadoSha256));
+      const b=texto("button","Descargar "+f.formato.toUpperCase());b.type="button";
+      b.addEventListener("click",async e=>{
+        if(!e.isTrusted)return;
+        b.disabled=true;
+        try{
+          const resultado=await leerReleaseCopia(f,id);
+          limpiarDescarga();descarga=URL.createObjectURL(resultado.blob);
+          const a=document.createElement("a");a.href=descarga;a.download=resultado.ficha.nombre;a.click();
+          estado.textContent="Copia local verificada por huella.";
+        }catch(e){estado.textContent=e?.message??"No se pudo verificar la copia.";}finally{b.disabled=false;}
+      });
+      const borrar=texto("button","Eliminar copia");borrar.type="button";
+      borrar.addEventListener("click",async e=>{
+        if(!e.isTrusted)return;
+        const dialogo=el("confirmar-borrar-release");if(dialogo.open)return;
+        el("detalle-borrar-release").textContent=f.formato.toUpperCase()+" · SHA-256 "+f.sha256;
+        dialogo.returnValue="cancelar";
+        const aprobado=new Promise(r=>dialogo.addEventListener("close",()=>r(dialogo.returnValue==="eliminar"),{once:true}));
+        dialogo.showModal();if(!await aprobado)return;
+        try{await borrarReleaseCopia(f,id,{confirmado:true});await refrescarArchivo();estado.textContent="Copia local eliminada.";}
+        catch(e){estado.textContent=e?.message??"No se confirmó la eliminación.";}
+      });
+      fila.append(detalle,b,borrar);lista.append(fila);
+    }
+  }catch{if(v===versionArchivo)estado.textContent="No se pudo leer el archivo release local.";}
+}
+el("actualizar-archivo-release").addEventListener("click",refrescarArchivo);
+el("guardar-release-archivo").addEventListener("click",async e=>{
+  if(!e.isTrusted||ocupado||!artefacto)return;
+  const a=artefacto;el("guardar-release-archivo").disabled=true;
+  try{
+    await guardarReleaseCopia(a,id);
+    if(artefacto===a)estado.textContent="Copia release guardada. No se guardó la clave.";
+    await refrescarArchivo();
+  }catch(e){estado.textContent=e?.message??"No se confirmó el guardado de la copia.";}
+  finally{refrescar();}
+});
+addEventListener("pagehide",()=>{++versionArchivo;control?.abort();olvidar();});
 addEventListener("hashchange",()=>{control?.abort();olvidar();location.reload();});
 arrancar();

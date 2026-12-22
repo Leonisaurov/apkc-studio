@@ -49,9 +49,22 @@
   <section id="resultado-release" hidden aria-labelledby="titulo-resultado">
     <h2 id="titulo-resultado">3. Artefacto verificado</h2>
     <dl id="datos-artefacto"></dl>
-    <p>El archivo se mantiene solo en esta página hasta que lo descargues o cierres la vista.</p>
-    <p class="acciones-copia"><button id="descargar-release" type="button">Descargar archivo firmado</button></p>
+    <p>El archivo se mantiene en esta página. Puedes descargarlo o guardar una copia local por compilación, sin guardar la clave.</p>
+    <p class="acciones-copia"><button id="descargar-release" type="button">Descargar archivo firmado</button><button id="guardar-release-archivo" type="button">Guardar copia local</button></p>
   </section>
+  <section aria-labelledby="titulo-archivo-release">
+    <h2 id="titulo-archivo-release">Versiones release guardadas</h2>
+    <p>Se verifica la huella al descargar; la firma fue verificada al generar el archivo. No incluye la clave.</p>
+    <p class="acciones-copia"><button id="actualizar-archivo-release" type="button">Actualizar lista</button></p>
+    <p id="estado-archivo-release" role="status"></p>
+    <ul id="lista-release-archivo" aria-label="Compilaciones guardadas"></ul>
+  </section>
+  <dialog id="confirmar-borrar-release" aria-labelledby="titulo-borrar-release">
+    <h2 id="titulo-borrar-release">Eliminar copia local</h2>
+    <p id="detalle-borrar-release"></p>
+    <p>No se borra la APK de depuración, el proyecto, la clave original ni archivos descargados en otro lugar.</p>
+    <form method="dialog" class="acciones-copia"><button autofocus value="cancelar">Cancelar</button><button value="eliminar">Eliminar copia</button></form>
+  </dialog>
 </main>
 </body>
 </html>

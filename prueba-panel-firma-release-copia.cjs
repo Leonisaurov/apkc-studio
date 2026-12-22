@@ -178,7 +178,7 @@ const sha=x=>createHash("sha256").update(x).digest("hex");
     assert.equal(await panel.locator("#resultado-release").isVisible(),false);
     assert.equal(await panel.locator("#clave-release").inputValue(),"");
     assert.deepEqual(await fuentes(),inicial);assert.equal(await verificarDebug(),debug.sha256);
-    const buildIds=[];
+    const buildIds=[],archivosGuardados=[];
     for(const formato of ["apk","aab"]){
       await inspeccionar(pass);await panel.getByText("Clave identificada. Revisa la compilación.",{exact:true}).waitFor();
       await revisar(formato);await confirmar(pass);
@@ -196,10 +196,38 @@ const sha=x=>createHash("sha256").update(x).digest("hex");
         assert.match(execFileSync(join(jdk,"bin","jarsigner"),["-verify",ruta],{encoding:"utf8"}),/jar verified\./i);
         assert.match(execFileSync(join(jdk,"bin","keytool"),["-printcert","-jarfile",ruta],{encoding:"utf8"}),new RegExp(certSha.match(/../g).join(":"),"i"));
       }
+      await panel.locator("#guardar-release-archivo").click();
+      await panel.getByText("Copia release guardada. No se guardó la clave.",{exact:true}).waitFor();
+      await panel.locator('[data-build="'+datos[1]+'"]').waitFor();
+      archivosGuardados.push({id:datos[1],sha:sha(bytes),formato});
+      // Idempotent same build explicit save does not create another row.
+      await panel.locator("#guardar-release-archivo").click();
+      await panel.getByText("Copia release guardada. No se guardó la clave.",{exact:true}).waitFor();
+      await panel.waitForFunction(()=>!document.querySelector("#guardar-release-archivo").disabled);
+      assert.equal(await panel.locator("#lista-release-archivo>li").count(),archivosGuardados.length);
       assert.deepEqual(await fuentes(),inicial);assert.equal(await verificarDebug(),debug.sha256);
       console.log("A7.4 panel "+formato+" verified; prior debug unchanged",sha(bytes));
     }
     assert.notEqual(buildIds[0],buildIds[1]);
+    await panel.reload();
+    await panel.locator('[data-build="'+buildIds[1]+'"]').waitFor();
+    for(const f of archivosGuardados){
+      const fila=panel.locator('[data-build="'+f.id+'"]');
+      const [download]=await Promise.all([panel.waitForEvent("download"),fila.getByRole("button",{name:"Descargar "+f.formato.toUpperCase()}).click()]);
+      assert.equal(sha(await readFile(await download.path())),f.sha);
+    }
+    const primera=panel.locator('[data-build="'+buildIds[0]+'"]');
+    await primera.getByRole("button",{name:"Eliminar copia",exact:true}).click();
+    await panel.getByRole("dialog").getByRole("button",{name:"Cancelar",exact:true}).click();
+    await primera.waitFor();
+    await primera.getByRole("button",{name:"Eliminar copia",exact:true}).click();
+    await panel.getByRole("dialog").getByRole("button",{name:"Eliminar copia",exact:true}).click();
+    await primera.waitFor({state:"detached"});
+    assert.equal(await panel.locator("#lista-release-archivo > li").count(),1);
+    await panel.reload();await panel.locator('[data-build="'+buildIds[1]+'"]').waitFor();
+    assert.equal(await panel.locator("#lista-release-archivo > li").count(),1);
+    assert.deepEqual(await fuentes(),inicial);assert.equal(await verificarDebug(),debug.sha256);
+    console.log("PASS A7.4 archivo release: APK/AAB guardadas por build, descarga exacta tras recarga, eliminación explícita sin tocar debug.");
     assert.equal(await a.evaluate(async()=>{
       const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("firmas-temporales-release");
       for await(const _ of d.values())return false;return true;
