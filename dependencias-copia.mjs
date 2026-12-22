@@ -1,6 +1,7 @@
 import {capturarFuentesGuardadas,crearLockDependenciasCopia,activarDependenciasCopia} from "./proyecto-editable-opfs.mjs";
 import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
 import {planificarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
+import {crearCatalogoDependenciasCopia,esActivableCatalogo} from "./catalogo-dependencias-copia.mjs";
 const el=id=>document.getElementById(id);
 const id=location.hash.slice(1);
 const valido=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
@@ -9,9 +10,138 @@ const ESTADOS={"sin-ficha":"Sin ficha de procedencia","coincide-legado":"Huella 
   "cambiado":"Bytes distintos del lock","ausente":"Falta el archivo"};
 const estado=el("estado"), lista=el("archivos"), avisos=el("avisos"), filtro=el("filtrar");
 let control=null, foto=null, limite=50;
-let plan=null, preparacion=null, ocupadoActivacion=false, limiteActivacion=50;
+let plan=null, preparacion=null, ocupadoActivacion=false, limiteActivacion=50, procedenciaPlan=null;
+let indiceCatalogo=null,fichaCatalogo=null,archivoCatalogo=null,controlCatalogo=null,
+  ocupadoCatalogo=false,limiteCatalogo=50;
+let catalogo=null;
+try{catalogo=crearCatalogoDependenciasCopia();}catch{/* origen no apto; solo importación local */}
+const estadoCatalogo=el("estado-catalogo"), estadoArchivoCatalogo=el("estado-archivo-catalogo");
 const seleccion=el("seleccion-dependencias"), estadoActivacion=el("estado-activacion");
 const texto=(tag,valor)=>{const n=document.createElement(tag);n.textContent=valor;return n;};
+function actualizarCatalogo() {
+  el("consultar-catalogo").disabled=!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion;
+  el("consultar-catalogo").textContent=indiceCatalogo?"Volver a consultar catálogo":"Consultar catálogo";
+  el("buscar-catalogo").disabled=ocupadoCatalogo||ocupadoActivacion;
+  el("modo-catalogo").disabled=el("buscar-catalogo").disabled;
+  for(const b of el("lista-catalogo").querySelectorAll("button"))b.disabled=ocupadoCatalogo||ocupadoActivacion;
+  el("mas-catalogo").disabled=ocupadoCatalogo||ocupadoActivacion;
+  el("obtener-artefacto-catalogo").disabled=!fichaCatalogo||!!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion;
+  el("descargar-artefacto-catalogo").disabled=!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion;
+  el("preparar-catalogo").disabled=!foto||!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||ocupadoCatalogo||ocupadoActivacion;
+  el("cerrar-ficha-catalogo").disabled=ocupadoActivacion;
+  if(!catalogo)estadoCatalogo.textContent="El catálogo necesita un origen HTTP(S) propio; la importación local sigue disponible.";
+}
+function renderCatalogo() {
+  const lista=el("lista-catalogo");lista.replaceChildren();
+  el("filtros-catalogo").hidden=!indiceCatalogo;
+  if(!indiceCatalogo){el("conteo-catalogo").textContent="";return;}
+  const filas=catalogo.buscar(indiceCatalogo,el("buscar-catalogo").value,el("modo-catalogo").value);
+  for(const a of filas.slice(0,limiteCatalogo)){
+    const li=texto("li",""),boton=texto("button",a.coordenada+" · "+a.extension.toUpperCase()+" · "+a.bytes.toLocaleString("es")+" B");
+    boton.type="button";boton.dataset.coordenada=a.coordenada;boton.setAttribute("aria-pressed",String(fichaCatalogo===a));
+    boton.addEventListener("click",()=>seleccionarFicha(a));
+    li.append(boton);lista.append(li);
+  }
+  el("conteo-catalogo").textContent="Mostrando "+Math.min(filas.length,limiteCatalogo)+" de "+filas.length+
+    (filas.length===1?" artefacto.":" artefactos.");
+  el("mas-catalogo").hidden=filas.length<=limiteCatalogo;
+  actualizarCatalogo();
+}
+function cerrarFichaCatalogo(devolverFoco=false) {
+  const anterior=fichaCatalogo?.coordenada;
+  controlCatalogo?.abort();controlCatalogo=null;ocupadoCatalogo=false;
+  if(procedenciaPlan){descartarPlan();estadoActivacion.textContent="Selección de catálogo descartada. No se escribió nada.";}
+  fichaCatalogo=null;archivoCatalogo=null;
+  el("ficha-catalogo").hidden=true;el("descriptor-catalogo").replaceChildren();estadoArchivoCatalogo.textContent="";
+  renderCatalogo();actualizarActivacion();
+  if(devolverFoco){
+    const boton=[...el("lista-catalogo").querySelectorAll("button")].find(b=>b.dataset.coordenada===anterior);
+    (boton??el("consultar-catalogo")).focus({preventScroll:true});
+  }
+}
+function seleccionarFicha(a) {
+  if(ocupadoCatalogo||ocupadoActivacion||!indiceCatalogo||!indiceCatalogo.artefactos.includes(a))return;
+  if(fichaCatalogo===a)return;
+  cerrarFichaCatalogo();
+  fichaCatalogo=a;
+  const filas=[
+    ["Coordenada exacta",a.coordenada],["Formato",a.extension.toUpperCase()],
+    ["Archivo del origen",a.fichero],["Tamaño declarado",a.bytes.toLocaleString("es")+" B"],
+    ["SHA-256 declarado",a.sha256],["Proveedor del catálogo",indiceCatalogo.origen],
+    ["Proveedor declarado",a.proveedor||"No declarado"],["Fuente declarada",a.fuente||"No declarada"],
+    ["Licencia declarada",a.licencia||"No declarada"],["URL de licencia (texto)",a.licencia_url||"No declarada"],
+    ["Fecha declarada",a.fecha||"No declarada"],["Fecha del índice",indiceCatalogo.generado||"No declarada"],
+    ["Descripción",a.descripcion||"No declarada"],["Transitivas","No verificadas ni resueltas."],
+  ];
+  if(!esActivableCatalogo(a))filas.push(["Activación",a.extension==="pom"?"POM: descriptor, no activable.":"El archivo supera la cota de 32 MiB del plan de proyecto."]);
+  el("descriptor-catalogo").replaceChildren(...filas.flatMap(([k,v])=>[texto("dt",k),texto("dd",v)]));
+  estadoArchivoCatalogo.textContent="Ficha declarada por el índice; aún no se han leído ni verificado los bytes.";
+  el("ficha-catalogo").hidden=false;renderCatalogo();actualizarCatalogo();
+  el("titulo-ficha-catalogo").focus({preventScroll:true});
+  el("ficha-catalogo").scrollIntoView({block:"nearest"});
+}
+el("consultar-catalogo").addEventListener("click",async()=>{
+  if(!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion)return;
+  cerrarFichaCatalogo();indiceCatalogo=null;limiteCatalogo=50;renderCatalogo();
+  const actual=new AbortController();controlCatalogo=actual;ocupadoCatalogo=true;actualizarActivacion();
+  estadoCatalogo.textContent="Consultando el índice del propio origen…";
+  try{
+    const indice=await catalogo.cargar(actual.signal);
+    if(controlCatalogo!==actual||actual.signal.aborted)return;
+    indiceCatalogo=indice;
+    estadoCatalogo.textContent=indice.artefactos.length+" artefactos declarados en el índice. Selecciona una ficha para revisar.";
+    renderCatalogo();
+  }catch(e){
+    if(controlCatalogo===actual&&!actual.signal.aborted)
+      estadoCatalogo.textContent="No se pudo consultar el catálogo: "+(e?.message??"error de lectura")+
+        ". Sin un índice cargado no se ofrecen artefactos; puedes importar archivos locales.";
+  }finally{
+    if(controlCatalogo===actual){controlCatalogo=null;ocupadoCatalogo=false;actualizarActivacion();}
+  }
+});
+for(const [idControl,event] of [["buscar-catalogo","input"],["modo-catalogo","change"]])
+  el(idControl).addEventListener(event,()=>{limiteCatalogo=50;renderCatalogo();});
+el("mas-catalogo").addEventListener("click",()=>{limiteCatalogo+=50;renderCatalogo();});
+el("cerrar-ficha-catalogo").addEventListener("click",()=>cerrarFichaCatalogo(true));
+el("obtener-artefacto-catalogo").addEventListener("click",async()=>{
+  if(!fichaCatalogo||!indiceCatalogo||archivoCatalogo||ocupadoCatalogo||ocupadoActivacion)return;
+  const actual=new AbortController(),ficha=fichaCatalogo,indice=indiceCatalogo;
+  controlCatalogo=actual;ocupadoCatalogo=true;actualizarActivacion();
+  estadoArchivoCatalogo.textContent="Obteniendo y comprobando tamaño y SHA-256…";
+  try{
+    const resultado=await catalogo.obtener(indice,ficha.coordenada,{signal:actual.signal});
+    if(controlCatalogo!==actual||actual.signal.aborted||ficha!==fichaCatalogo||indice!==indiceCatalogo)return;
+    archivoCatalogo=resultado;
+    estadoArchivoCatalogo.textContent=(resultado.fuente==="cache-canonica"?
+      "Archivo verificado desde la caché canónica de OPFS.":"Archivo verificado desde el propio origen." )+
+      (resultado.estadoCache==="invalido"?" La copia de caché no coincidía y no se usó ni reemplazó.":"")+
+      " Está disponible en memoria; no se escribió nada al proyecto ni se creó otra caché."+
+      (esActivableCatalogo(ficha)?" Puedes revisar las rutas antes de activar.":" No es activable por este plan de proyecto.");
+  }catch(e){
+    if(controlCatalogo===actual&&!actual.signal.aborted)
+      estadoArchivoCatalogo.textContent="No se obtuvo un archivo verificado: "+(e?.message??"error de lectura")+
+      ". No se modificó el proyecto.";
+  }finally{
+    if(controlCatalogo===actual){controlCatalogo=null;ocupadoCatalogo=false;actualizarActivacion();}
+  }
+});
+el("descargar-artefacto-catalogo").addEventListener("click",()=>{
+  if(!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion)return;
+  const url=URL.createObjectURL(archivoCatalogo.archivo);
+  const a=document.createElement("a");a.href=url;a.download=archivoCatalogo.ficha.nombre;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  estadoArchivoCatalogo.textContent="Descarga del archivo verificado iniciada. No se activó en el proyecto.";
+});
+el("preparar-catalogo").addEventListener("click",()=>{
+  if(!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||!foto||ocupadoCatalogo||ocupadoActivacion)return;
+  const aprobado=archivoCatalogo;
+  seleccion.value="";
+  void prepararPlan(async signal=>{
+    const bytes=new Uint8Array(await aprobado.archivo.arrayBuffer());signal.throwIfAborted();
+    return [{nombre:aprobado.ficha.nombre,bytes}];
+  },aprobado.ficha);
+});
+
 function render() {
   lista.replaceChildren();
   const q=filtro.value.trim().toLowerCase();
@@ -31,7 +161,7 @@ function render() {
 }
 async function obtener() {
   control?.abort();const actual=new AbortController();control=actual;foto=null;limite=50;
-  filtro.disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;avisos.replaceChildren();render();
+  filtro.disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;avisos.replaceChildren();render();actualizarActivacion();
   if(!valido){estado.textContent="Proyecto inválido.";return null;}
   estado.textContent="Leyendo archivos guardados…";
   try {
@@ -83,20 +213,26 @@ el("exportar-lock").addEventListener("click",async()=>{
   estado.textContent="Propuesta exportada; no se modificó el proyecto.";
 });
 function actualizarActivacion() {
-  el("preparar-activacion").disabled=!valido||!foto||ocupadoActivacion||!seleccion.files.length;
-  el("confirmar-activacion").disabled=ocupadoActivacion||!plan||!plan.nuevos;
+  el("preparar-activacion").disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo||!seleccion.files.length;
+  el("confirmar-activacion").disabled=ocupadoActivacion||ocupadoCatalogo||!plan||!plan.nuevos;
   el("cancelar-activacion").disabled=ocupadoActivacion;
-  seleccion.disabled=!valido||!foto||ocupadoActivacion;
+  seleccion.disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo;
+  actualizarCatalogo();
 }
 function descartarPlan() {
-  preparacion?.abort();preparacion=null;plan=null;limiteActivacion=50;
-  el("previsualizacion-activacion").hidden=true;
+  preparacion?.abort();preparacion=null;plan=null;procedenciaPlan=null;limiteActivacion=50;
+  el("previsualizacion-activacion").hidden=true;el("procedencia-activacion").hidden=true;el("procedencia-activacion").textContent="";
   el("rutas-activacion").replaceChildren();el("avisos-activacion").replaceChildren();
   actualizarActivacion();
 }
 function mostrarPlan() {
   const listado=el("rutas-activacion");listado.replaceChildren();
   if(!plan)return;
+  const procedencia=el("procedencia-activacion");
+  procedencia.hidden=!procedenciaPlan;
+  procedencia.textContent=procedenciaPlan?"Selección del catálogo: "+procedenciaPlan.coordenada+
+    " · archivo original SHA-256 "+procedenciaPlan.sha256+
+    ". El plan muestra huellas de las rutas resultantes (un AAR puede expandirse). El registro legado conserva nombres y huellas; no afirma que la licencia o las transitivas estén verificadas ni añade coordenadas al lock.":"";
   el("resumen-activacion").textContent=plan.nuevos+" archivos nuevos · "+plan.existentes+" idénticos (sin cambios) · "+
     plan.nuevosBytes.toLocaleString("es")+" B nuevos. Mostrando "+Math.min(plan.archivos.length,limiteActivacion)+" de "+plan.archivos.length+
     ". "+(plan.lockPresente?"El lock existente se conserva.":"No se crea un lock automáticamente.");
@@ -115,31 +251,39 @@ el("mas-activacion").addEventListener("click",()=>{limiteActivacion+=50;mostrarP
 el("cancelar-activacion").addEventListener("click",()=>{
   descartarPlan();seleccion.value="";estadoActivacion.textContent="Selección descartada. No se escribió nada.";actualizarActivacion();
 });
-el("preparar-activacion").addEventListener("click",async()=>{
-  if(!valido||!foto||ocupadoActivacion||!seleccion.files.length)return;
+async function prepararPlan(cargarFuentes,procedencia=null) {
+  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo)return;
   descartarPlan();const actual=new AbortController();preparacion=actual;
   ocupadoActivacion=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
   estadoActivacion.textContent="Preparando rutas y huellas…";
   try{
-    const archivos=[...seleccion.files];
-    if(archivos.length>9999||archivos.some(a=>!a.size)||archivos.reduce((s,a)=>s+a.size,0)>32*1024*1024)
-      throw new Error("Selección vacía o fuera de 32 MiB y 9,999 archivos.");
     const captura=await capturarFuentesGuardadas(id,actual.signal);
-    const fuentes=[];
-    for(const a of archivos){actual.signal.throwIfAborted();fuentes.push({nombre:a.name,bytes:new Uint8Array(await a.arrayBuffer())});}
+    const fuentes=await cargarFuentes(actual.signal);
     const nuevo=await planificarActivacionDependencias(captura,fuentes,{signal:actual.signal});
     if(preparacion!==actual||actual.signal.aborted)return;
-    plan=nuevo;mostrarPlan();
+    plan=nuevo;procedenciaPlan=procedencia;mostrarPlan();
     estadoActivacion.textContent=plan.nuevos?"Vista previa lista. Nada se ha guardado.":"Todo coincide; no hay cambios que realizar.";
+    if(procedencia)el("previsualizacion-activacion").scrollIntoView({block:"nearest"});
   }catch(e){if(preparacion===actual&&!actual.signal.aborted)estadoActivacion.textContent=e?.message??"No se pudo preparar la selección.";}
   finally{
     if(preparacion===actual){ocupadoActivacion=false;actualizarActivacion();el("actualizar").disabled=false;
       el("crear-lock").disabled=!foto||foto.lockPresente;el("exportar-lock").disabled=!foto;}
   }
+}
+el("preparar-activacion").addEventListener("click",()=>{
+  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo||!seleccion.files.length)return;
+  const archivos=[...seleccion.files];
+  void prepararPlan(async signal=>{
+    if(archivos.length>9999||archivos.some(a=>!a.size)||archivos.reduce((s,a)=>s+a.size,0)>32*1024*1024)
+      throw new Error("Selección vacía o fuera de 32 MiB y 9,999 archivos.");
+    const fuentes=[];
+    for(const a of archivos){signal.throwIfAborted();fuentes.push({nombre:a.name,bytes:new Uint8Array(await a.arrayBuffer())});}
+    return fuentes;
+  });
 });
 el("confirmar-activacion").addEventListener("click",async()=>{
-  if(!plan?.nuevos||ocupadoActivacion)return;
+  if(!plan?.nuevos||ocupadoActivacion||ocupadoCatalogo)return;
   const aprobado=plan;const actual=new AbortController();preparacion=actual;
   ocupadoActivacion=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
@@ -154,7 +298,13 @@ el("confirmar-activacion").addEventListener("click",async()=>{
     ocupadoActivacion=false;descartarPlan();el("actualizar").disabled=false;await obtener();actualizarActivacion();
   }
 });
-addEventListener("hashchange",()=>{control?.abort();preparacion?.abort();location.reload();});
-addEventListener("pageshow",e=>{if(e.persisted&&valido)obtener();});
-addEventListener("pagehide",()=>{control?.abort();preparacion?.abort();});
-if(valido)obtener();else{el("actualizar").disabled=true;estado.textContent="Proyecto inválido.";}
+addEventListener("hashchange",()=>{control?.abort();preparacion?.abort();controlCatalogo?.abort();location.reload();});
+addEventListener("pageshow",e=>{
+  if(e.persisted&&valido){
+    if(ocupadoCatalogo&&controlCatalogo?.signal.aborted){controlCatalogo=null;ocupadoCatalogo=false;
+      estadoArchivoCatalogo.textContent="Consulta interrumpida. Vuelve a obtener el archivo.";}
+    obtener();
+  }
+});
+addEventListener("pagehide",()=>{control?.abort();preparacion?.abort();controlCatalogo?.abort();});
+if(valido)obtener();else{el("actualizar").disabled=true;estado.textContent="Proyecto inválido.";actualizarCatalogo();}

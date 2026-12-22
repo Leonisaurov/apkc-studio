@@ -16,3 +16,15 @@
 #rutas-activacion li p { margin:.25rem 0; font-size:.9rem; }
 #avisos-activacion { overflow-wrap:anywhere; }
 #estado-activacion:empty,#avisos-activacion:empty { display:none; }
+
+#catalogo-dependencias { border:1px solid ButtonBorder; border-radius:.55rem; padding:.8rem; margin-block:1rem; min-inline-size:0; }
+#catalogo-dependencias h2 { margin-block:.2rem .6rem; font-size:1.1rem; }
+#buscar-catalogo { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.4rem .65rem; }
+#lista-catalogo { list-style:none; padding:0; display:grid; gap:.35rem; max-block-size:30vh; overflow:auto; }
+#lista-catalogo button { display:block; inline-size:100%; text-align:start; min-block-size:44px; padding:.45rem .6rem; font:inherit; overflow-wrap:anywhere; }
+#lista-catalogo button[aria-pressed="true"] { outline:2px solid Highlight; outline-offset:-2px; }
+#ficha-catalogo { border-block-start:1px solid ButtonBorder; margin-block-start:.8rem; overflow-wrap:anywhere; }
+#descriptor-catalogo { display:grid; grid-template-columns:minmax(0,auto) minmax(0,1fr); gap:.3rem .6rem; }
+#descriptor-catalogo dt { font-weight:600; }
+#descriptor-catalogo dd { margin:0; min-inline-size:0; overflow-wrap:anywhere; }
+#procedencia-activacion { overflow-wrap:anywhere; }

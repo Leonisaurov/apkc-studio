@@ -20,8 +20,37 @@
     <button id="crear-lock" type="button" disabled>Guardar lock en este proyecto</button>
     <button id="exportar-lock" type="button" disabled>Exportar propuesta de lock</button>
   </p>
+  <section id="catalogo-dependencias" aria-labelledby="titulo-catalogo">
+    <h2 id="titulo-catalogo">Catálogo del origen</h2>
+    <p>Consulta explícitamente el índice publicado por este sitio. No busca en Maven ni en servicios externos. Solo la activación confirmada cambia este proyecto.</p>
+    <p class="acciones-copia"><button id="consultar-catalogo" type="button" disabled>Consultar catálogo</button></p>
+    <p id="estado-catalogo" role="status">El catálogo no se ha consultado.</p>
+    <div id="filtros-catalogo" hidden>
+      <label for="modo-catalogo">Buscar por</label>
+      <select id="modo-catalogo">
+        <option value="metadatos">Metadatos</option>
+        <option value="exacta">Coordenada exacta (grupo:artefacto:versión)</option>
+      </select>
+      <label for="buscar-catalogo">Buscar en el catálogo</label>
+      <input id="buscar-catalogo" type="search" maxlength="520" autocomplete="off">
+      <p id="conteo-catalogo" role="status"></p>
+      <ul id="lista-catalogo" aria-label="Artefactos del catálogo"></ul>
+      <p class="acciones-copia"><button id="mas-catalogo" type="button" hidden>Mostrar más artefactos</button></p>
+    </div>
+    <div id="ficha-catalogo" hidden>
+      <h3 id="titulo-ficha-catalogo" tabindex="-1">Ficha del artefacto</h3>
+      <dl id="descriptor-catalogo"></dl>
+      <p id="estado-archivo-catalogo" role="status"></p>
+      <p class="acciones-copia">
+        <button id="obtener-artefacto-catalogo" type="button" disabled>Obtener y verificar archivo</button>
+        <button id="descargar-artefacto-catalogo" type="button" disabled>Descargar archivo verificado</button>
+        <button id="preparar-catalogo" type="button" disabled>Revisar activación en este proyecto</button>
+        <button id="cerrar-ficha-catalogo" type="button">Cerrar ficha</button>
+      </p>
+    </div>
+  </section>
   <section id="activacion-local" aria-labelledby="titulo-activacion">
-    <h2 id="titulo-activacion">Activar dependencias locales</h2>
+    <h2 id="titulo-activacion">Activar dependencias</h2>
     <p>Elige archivos JAR, AAR o un ZIP de dependencias. Sin red: se guardan solo rutas nuevas, nunca se sustituyen archivos ni el lock.</p>
     <label for="seleccion-dependencias">Archivos locales</label>
     <input id="seleccion-dependencias" type="file" accept=".jar,.aar,.zip" multiple disabled>
@@ -32,6 +61,7 @@
     <div id="previsualizacion-activacion" hidden>
       <h3>Revisa los cambios</h3>
       <p id="resumen-activacion"></p>
+      <p id="procedencia-activacion" hidden></p>
       <ul id="avisos-activacion" aria-label="Avisos de la selección"></ul>
       <ul id="rutas-activacion" aria-label="Archivos que se activarían"></ul>
       <p class="acciones-copia">
