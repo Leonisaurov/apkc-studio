@@ -69,10 +69,16 @@ const { chromium } = require("playwright");
     const samples=[];
     const touch=!!process.env.APKC_PRUEBA_TACTIL;
     const tap=e=>touch?e.tap():e.click();
-    for(const [width,height,scheme,rootSize] of [[320,640,"light",16],[390,720,"dark",16],[1440,900,"light",16],[320,450,"dark",32]]) {
+    for(const [width,height,scheme,rootSize,espaciado="normal"] of [
+      [320,640,"light",16],[390,720,"dark",16],[1440,900,"light",16],[320,450,"dark",32],
+      [320,450,"dark",32,".12em"]]) {
       await vista.setViewportSize({width,height});
       await vista.emulateMedia({colorScheme:scheme});
-      await vista.evaluate(size=>document.documentElement.style.fontSize=size+"px",rootSize);
+      await vista.evaluate(({size,espaciado})=>{
+        document.documentElement.style.fontSize=size+"px";
+        document.documentElement.style.letterSpacing=espaciado;
+      },{size:rootSize,espaciado});
+      const perfil={width,height,scheme,rootSize,espaciado,touch};
       const field=vista.locator("#archivos");
       await field.selectOption("AndroidManifest.xml");
       await vista.waitForFunction(()=>!document.querySelector("#archivos").disabled);
@@ -135,15 +141,34 @@ const { chromium } = require("playwright");
         await vista.waitForFunction(()=>!document.querySelector("dialog[open]"));
         const after=await vista.evaluate(()=>document.activeElement?.id);
         assert.ok([button.slice(1),"texto","texto-plegado-copia"].includes(after),dialog+" restoration "+after);
-        assert.ok(await vista.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),dialog+" page overflow");
-        samples.push({width,height,scheme,rootSize,dialog,...result,after});
+        const pagina=await vista.evaluate(()=>{
+          const raiz=document.documentElement, resumen=document.querySelector("#resumen-diagnostico-copia");
+          const candidatos=[...document.querySelectorAll("body *")]
+            .filter(e=>e.getClientRects().length && !e.closest("[hidden]"))
+            .map(e=>{
+              const r=e.getBoundingClientRect(), c=getComputedStyle(e);
+              return {id:e.id||e.tagName,izquierda:r.left,derecha:r.right,ancho:e.clientWidth,
+                contenido:e.scrollWidth,overflowX:c.overflowX};
+            }).filter(e=>e.derecha>raiz.clientWidth+1||e.izquierda<-1||
+              (e.contenido>e.ancho+1 && e.overflowX==="visible")).slice(0,20);
+          return {viewport:innerWidth,ancho:raiz.clientWidth,contenido:raiz.scrollWidth,
+            diagnostico:resumen?.getClientRects().length ? {
+              ancho:resumen.clientWidth,contenido:resumen.scrollWidth,estado:resumen.textContent
+            } : null,candidatos};
+        });
+        const evidencia=JSON.stringify({perfil,dialog,pagina});
+        assert.ok(pagina.contenido<=pagina.viewport+1,dialog+" page overflow "+evidencia);
+        assert.ok(pagina.contenido<=pagina.ancho+1,dialog+" horizontal document scroll "+evidencia);
+        if(pagina.diagnostico)assert.ok(pagina.diagnostico.contenido<=pagina.diagnostico.ancho+1,
+          dialog+" diagnostic title overflow "+evidencia);
+        samples.push({ ...perfil,dialog,...result,after,pagina });
       }
     }
     assert.deepEqual(errores,[]);
     assert.deepEqual(externas,[]);
-    assert.equal(samples.length,32);
+    assert.equal(samples.length,40);
     console.log(JSON.stringify(samples,null,2));
-    console.log("PASS: 32 modal/profile pairs, focus/Tab/Escape, dimensions, scroll width and text contrast; root font 32px is text enlargement, not browser zoom");
+    console.log("PASS: 40 modal/profile pairs, focus/Tab/Escape, dimensions, scroll width and text contrast; root font 32px is text enlargement, not browser zoom");
   } finally {
     await navegador?.close();
     await new Promise(r=>servidor.close(r));

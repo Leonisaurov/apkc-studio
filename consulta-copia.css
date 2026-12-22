@@ -223,3 +223,12 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   :is(button,input,textarea,select):focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
 :is(#consulta-texto-copia,#numero-linea-copia,#valor-ruta-archivo) { display:block; inline-size:100%; margin-block-end:.5rem; }
 #form-buscar-texto-copia button { margin-block-end:.25rem; }
+
+/* The live diagnostic title can be longer than the available text column
+   (e.g. "comprobando…" with enlarged or spaced text). Break the title
+   itself instead of allowing its list-item marker and padding to push the
+   entire editor horizontally. No overflow clipping on the page. */
+#diagnostico-copia summary {
+  min-inline-size:0;
+  overflow-wrap:anywhere;
+}
