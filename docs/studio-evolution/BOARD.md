@@ -178,3 +178,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 15:38 UTC — compilador full y ciclo de vida
 [Checkpoint 15:38](checkpoints/2026-12-22-1538-APKC-continuacion.md): 31,388 PASS/0 FAIL Web; SDK round4; Studio inspector/lifecycle candidatos; Diseño fixture y Emulator estilos/JCheckBox verificados en laboratorio, composición en curso. Sin despliegue.
+
+
+### 15:43 UTC — Diseño, estilos y Java
+[Checkpoint 15:43](checkpoints/2026-12-22-1543-APKC-integracion.md): 99/99 APK nuevas exactas, SDK rondas5/6, Diseño snapshot y Emulator estilos/JCheckBox en CI, varargs validación en curso. Sin despliegue.
