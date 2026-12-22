@@ -30,6 +30,105 @@ export function formatoTexto(texto) {
     textoExacto: visible => bom + visible.replace(/\n/g,fin)});
 }
 
+// Enumerate fresh under the caller's project lock. Abort between directory
+// records as well as before/after asynchronous file reads.
+async function listarDesde(raiz, signal) {
+  const pendientes=[["",raiz]], rutas=[];
+  let nodos=0;
+  while (pendientes.length) {
+    signal?.throwIfAborted();
+    const [base,d]=pendientes.pop();
+    for await (const h of d.values()) {
+      signal?.throwIfAborted();
+      if (++nodos>MAX_NODOS) throw new Error("El proyecto supera el límite de archivos del editor.");
+      const r=base+h.name;
+      try { partesDe(r); } catch { continue; }
+      if (h.kind==="directory") pendientes.push([r+"/",h]);
+      else rutas.push(r);
+    }
+  }
+  signal?.throwIfAborted();
+  return rutas.sort();
+}
+
+async function bytesTexto(h, signal) {
+  signal?.throwIfAborted();
+  const f=await h.getFile();
+  signal?.throwIfAborted();
+  if (f.size>MAX_ARCHIVO) throw new Error("El archivo supera 512 KiB.");
+  const bytes=new Uint8Array(await f.arrayBuffer());
+  signal?.throwIfAborted();
+  const texto=decoder.decode(bytes);
+  // Valid UTF8 alone does not establish that a file is editable text.
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(texto)) throw new Error("El archivo contiene datos binarios.");
+  return {bytes,texto};
+}
+
+// One bounded search operation, one shared project lock. Every sanctioned
+// write/export/trash operation coordinates on the same project lock. Directory
+// handles are cached only during the callback, and file handles/bytes are
+// always freshly looked up by validated path. Never reuse a revision, size,
+// timestamp, handle or byte snapshot across searches.
+export function conLecturaTextoBusqueda({locks,candado,raiz,validarRaiz,abrirRaiz,signal,usar}) {
+  if (!locks?.request || typeof usar!=="function" || typeof validarRaiz!=="function" ||
+      typeof abrirRaiz!=="function" || typeof raiz!=="string" || !raiz.startsWith("/"))
+    throw new TypeError("Lectura de búsqueda inválida.");
+  signal?.throwIfAborted();
+  const opciones=signal ? {mode:"shared",signal} : {mode:"shared"};
+  return locks.request(candado,opciones,async()=>{
+    signal?.throwIfAborted();
+    await validarRaiz();
+    signal?.throwIfAborted();
+    const dirRaiz=await abrirRaiz();
+    signal?.throwIfAborted();
+    const rutas=await listarDesde(dirRaiz,signal);
+    const permitidas=new Set(rutas), prefijo=raiz+"/";
+    // Map of directory handles, scoped to this one acquired lock. No path
+    // aliases; each descendant is reached by a validated segment of the root.
+    const espacios=new Map([["",dirRaiz]]);
+    let vigente=true;
+    function comprobar() {
+      signal?.throwIfAborted();
+      if(!vigente)throw new Error("La lectura compartida ya terminó.");
+    }
+    async function leer(ruta,signalLector) {
+      comprobar();signalLector?.throwIfAborted();
+      if(typeof ruta!=="string"||!ruta.startsWith(prefijo))throw new TypeError("Ruta fuera del proyecto editable.");
+      const rel=ruta.slice(prefijo.length), partes=partesDe(rel);
+      if(!permitidas.has(rel))return {tipo:"contenido",bytes:null};
+      try {
+        let dir=dirRaiz, acumulado="";
+        for(const parte of partes.slice(0,-1)) {
+          acumulado+=parte+"/";
+          if(espacios.has(acumulado))dir=espacios.get(acumulado);
+          else {
+            dir=await dir.getDirectoryHandle(parte);
+            comprobar();
+            espacios.set(acumulado,dir);
+          }
+        }
+        // Never keep a FileSystemFileHandle or File across route reads.
+        const h=await dir.getFileHandle(partes.at(-1));
+        comprobar();signalLector?.throwIfAborted();
+        const {bytes}=await bytesTexto(h,signal);
+        comprobar();signalLector?.throwIfAborted();
+        return {tipo:"contenido",bytes};
+      } catch(e) {
+        comprobar();signalLector?.throwIfAborted();
+        if(e.name==="NotFoundError")return {tipo:"contenido",bytes:null};
+        throw e;
+      }
+    }
+    try {
+      const resultado=await usar(Object.freeze([...rutas]),leer);
+      comprobar();
+      return resultado;
+    } finally {
+      vigente=false;espacios.clear();permitidas.clear();
+    }
+  });
+}
+
 export async function abrirArchivosEditables(id, {
   storage=globalThis.navigator?.storage, locks=globalThis.navigator?.locks,
 }={}) {
@@ -57,29 +156,12 @@ export async function abrirArchivosEditables(id, {
       return await dir.getFileHandle(partes.at(-1));
     } catch (e) { if (e.name==="NotFoundError") return null; throw e; }
   }
-  async function bytesTexto(h) {
-    const f=await h.getFile();
-    if (f.size>MAX_ARCHIVO) throw new Error("El archivo supera 512 KiB.");
-    const bytes=new Uint8Array(await f.arrayBuffer());
-    const texto=decoder.decode(bytes);
-    // No tratar bytes de formato binario válidos como UTF-8 como si fueran documentos.
-    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(texto)) throw new Error("El archivo contiene datos binarios.");
-    return {bytes,texto};
-  }
   async function listar() {
-    const pendientes=[["",await carpeta()]], rutas=[];
-    let nodos=0;
-    while (pendientes.length) {
-      const [base,d]=pendientes.pop();
-      for await (const h of d.values()) {
-        if (++nodos>MAX_NODOS) throw new Error("El proyecto supera el límite de archivos del editor.");
-        const r=base+h.name;
-        try { partesDe(r); } catch { continue; }
-        if (h.kind==="directory") pendientes.push([r+"/",h]);
-        else rutas.push(r);
-      }
-    }
-    return rutas.sort();
+    return listarDesde(await carpeta());
+  }
+  async function validarRaizActual() {
+    const actual=await leerContextoProyectoEditable(id,{storage,errorSiPapelera:true});
+    if (actual?.rutas.raiz!==raiz) throw new Error("El proyecto ya no está disponible.");
   }
   const fs = Object.freeze({
     refrescar(ruta) { relativa(ruta); return {tipo:"refrescado"}; },
@@ -111,10 +193,13 @@ export async function abrirArchivosEditables(id, {
     listarActual() {
       // No observar un archivo recién creado mientras se escriben sus bytes.
       return locks.request(contexto.candado,{mode:"shared"},async()=>{
-        const actual=await leerContextoProyectoEditable(id,{storage,errorSiPapelera:true});
-        if (actual?.rutas.raiz!==raiz) throw new Error("El proyecto ya no está disponible.");
+        await validarRaizActual();
         return listar();
       });
+    },
+    conLecturaBusqueda(usar,signal) {
+      return conLecturaTextoBusqueda({locks,candado:contexto.candado,raiz,
+        validarRaiz:validarRaizActual,abrirRaiz:carpeta,usar,signal});
     },
     async importarPng(layout, nombre, imagen, vigente) {
       if (!esLayoutEditable(layout) || !/^[a-z][a-z0-9_]{0,47}$/.test(nombre))

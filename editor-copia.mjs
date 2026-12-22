@@ -907,13 +907,12 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
   estadoBuscarTexto.textContent="Buscando…";
   try {
     // Releer el inventario una vez; el adaptador lleva el ámbito UUID y no devuelve raíces ajenas.
-    const lista=await archivosCopia.listarActual();
-    signal.throwIfAborted();
-    const entradas=lista.filter(rel=>!esPng(rel)).map(rel=>({rel,ruta:archivosCopia.ruta(rel)}))
-      .filter(e=>opcionesArchivo.has(e.ruta));
-    const r=await buscarTextoGuardado(entradas,buscar,(ruta,signal)=>
-      navigator.locks.request(archivosCopia.contexto.candado,{mode:"shared",signal},
-        ()=>archivosCopia.fs.leer(ruta)),signal,indiceTexto);
+    const r=await archivosCopia.conLecturaBusqueda((lista,leer)=>{
+      signal.throwIfAborted();
+      const entradas=lista.filter(rel=>!esPng(rel)).map(rel=>({rel,ruta:archivosCopia.ruta(rel)}))
+        .filter(e=>opcionesArchivo.has(e.ruta));
+      return buscarTextoGuardado(entradas,buscar,leer,signal,indiceTexto);
+    },signal);
     if (control!==busquedaTexto || !dialogoBuscarTexto.open) return;
     const fila=document.createDocumentFragment();
     originalesLote=r.originales;
