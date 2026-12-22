@@ -65,7 +65,7 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' b0ff478f893b39fb7a3494731e56a1e4900cba61e92818f8733c6a669c112d04 "$shared_dir/android-reproductor.mjs" | sha256sum -c -
   cmp "$shared_dir/android-reproductor.mjs" "$studio/android-reproductor.mjs"
   cmp "$shared_dir/android-reproductor.mjs" "$scratch/dist/android-reproductor.mjs"
-  printf '%s  %s\n' dab64be295736ace926d0163a8d8e966e01a0166a506ccef81d41b34852e5268 "$shared_dir/campo-editable.js" | sha256sum -c -
+  printf '%s  %s\n' eadb30698a417acaf05d2c551b17057e4ed53e001324ad78470877d078f962ac "$shared_dir/campo-editable.js" | sha256sum -c -
   cmp "$shared_dir/campo-editable.js" "$studio/campo-editable.js"
   cmp "$shared_dir/campo-editable.js" "$scratch/dist/campo-editable.js"
   cmp "$module" "$studio/shared-emulator.mjs"
