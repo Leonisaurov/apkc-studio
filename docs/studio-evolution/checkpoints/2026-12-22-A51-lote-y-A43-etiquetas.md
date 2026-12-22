@@ -17,3 +17,8 @@
 
 ### Ownership
 Dots mantiene integración. A5.2: esquema sintáctico Java/XML, navegación por declaración y delimitador, sin afirmar resolución semántica. Plegado real de código e índice incremental no se dan por hechos. Sin cambios en main, Pages, USB/Tango ni otros proyectos.
+
+### Cadena de candidatos exacta sobre Studio
+1. 9a3b0742e8c6203fdd5728e28fd8e638d223a11e es hijo de contrato 53523dc (que desciende de e421a757); promoción no forzada desde e421a757 después de gates y marcador.
+2. 8e32718109d24750600f378b88f52df199234b10 (árbol 39fb8f22fe0643c23ef2fc0928e17ba1185842c7, work/dots/A43-etiquetas-after-lote) hijo directo de 9a3b074. Es delta 54f9312/d4f7dab aplicado sin conflictos, rerun empaquetado con el pin 29afc28 probado, tanto desktop/touch `STUDIO_CANONICAL_APK_LABEL_REPAIR_REAL_PREVIEW` como Node `STUDIO_APK_ETIQUETA_REPARACION_CONFINADA_OK`. Reloj de instalación, actividad, ruta y digest originales intactos; no remueve el antiguo binario. Gates de push de la combinación: test 50962342286 y Studio 50962342235.
+3. 5fdcc6b4e611c52414bd380da0e62bb6c43fd664 (árbol 788377325f1c9daeb03d99c05e2ae2a95b18db42, work/dots/A52-esquema-after-etiquetas) hijo directo de 8e32718. Esquema sintáctico acotado Java/XML por archivo, abre el borrador activo y navega a declaración/etiqueta o al delimitador. No cambia ni guarda texto, ignora comentarios/literales conocidos, rechaza pares inválidos, preserva UTF-16, no resuelve referencias semánticas. 3 grupos Node, 52 PASS en desktop/touch sobre candidato A52 sin pin nuevo; repetir combinación exacta con CI y marcador `PASS: estructura Java/XML offline navega el borrador y empareja llaves sin editar ni guardar`. No proclamar plegado ni índice incremental.
