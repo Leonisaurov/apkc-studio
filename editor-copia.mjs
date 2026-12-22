@@ -100,7 +100,7 @@ const plegado=montarPlegadoCopia({
     });
     estadoUI();
   },
-  historial:accion=>aplicarHistorialPlegado?.(accion),
+  historial:accion=>aplicarHistorialPlegado?.(accion),irLinea:abrirIrLinea,
   composicion:valor=>{componiendo=valor;estadoUI();},recordar:programarVista,
 });
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");

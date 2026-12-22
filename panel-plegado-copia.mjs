@@ -1,7 +1,7 @@
 import {agregarPliegue,bloquearCercano,bloquesPlegables,proyectarCodigo,revalidarPliegues} from "./plegado-codigo-copia.mjs";
 import {posicionCampoEditor,restaurarCampoEditor} from "./sesion-vista-editor.mjs";
 
-export function montarPlegadoCopia({original,visor,plegar,expandir,expandirTodo,estado,obtener,aplicar,historial,composicion,recordar}) {
+export function montarPlegadoCopia({original,visor,plegar,expandir,expandirTodo,estado,obtener,aplicar,historial,irLinea,composicion,recordar}) {
   const memoria=new Map();
   let activo=null, anterior=null, enComposicion=false, ultima=null, ajustando=false, rutaMostrada=null;
   const pCampo=()=>posicionCampoEditor(visor);
@@ -99,7 +99,8 @@ export function montarPlegadoCopia({original,visor,plegar,expandir,expandirTodo,
     expandir.disabled=!activo||!disponible;
     expandirTodo.disabled=!activo||!disponible;
     if(activo&&!enComposicion) {
-      estado.textContent=activo.pliegues.length+" bloque(s) plegado(s). Ctrl+Z abre el historial de fuente.";
+      const textoEstado=activo.pliegues.length+" bloque(s) plegado(s). Ctrl+Z abre el historial de fuente.";
+      if(estado.textContent!==textoEstado)estado.textContent=textoEstado;
     }
   }
   function plegarActual() {
@@ -161,9 +162,9 @@ export function montarPlegadoCopia({original,visor,plegar,expandir,expandirTodo,
     } else {original.focus({preventScroll:true});estado.textContent="El bloque cambió y quedó expandido.";}
     recordar?.();actualizar();
   }
-  function instantanea() {
-    if(!activo)return null;
-    return {ruta:activo.ruta,fuente:activo.fuente,proyeccion:activo.proyeccion,posicion:pCampo(),posicionFuente:posicionCampoEditor(original)};
+  function instantanea(posicion=pCampo()) {
+    if(!activo||!posicion)return null;
+    return {ruta:activo.ruta,fuente:activo.fuente,proyeccion:activo.proyeccion,posicion,posicionFuente:posicionCampoEditor(original)};
   }
   visor.addEventListener("beforeinput",e=>{
     if(e.inputType==="historyUndo"||e.inputType==="historyRedo") {
@@ -175,12 +176,15 @@ export function montarPlegadoCopia({original,visor,plegar,expandir,expandirTodo,
   });
   visor.addEventListener("input",e=>{
     if(enComposicion)return;
-    const previo=anterior;anterior=null;
+    const previo=anterior??instantanea(ultima);anterior=null;
     if(e.inputType==="historyUndo"||e.inputType==="historyRedo") {
       historial?.(e.inputType==="historyUndo"?"deshacer":"rehacer");return;
     }
     if(previo)resolverEntrada(e.inputType,previo);
-    else if(activo)fijarVista(posicionCampoEditor(original));
+    else if(activo) {
+      retirar({olvidar:true,foco:true});
+      estado.textContent="Se expandió el código. Repite el cambio en el texto íntegro.";actualizar();
+    }
   });
   visor.addEventListener("compositionstart",()=>{
     if(!activo)return;
@@ -201,6 +205,9 @@ export function montarPlegadoCopia({original,visor,plegar,expandir,expandirTodo,
   visor.addEventListener("keydown",e=>{
     if(enComposicion||e.isComposing||e.altKey||e.keyCode===229||e.ctrlKey===e.metaKey)return;
     const tecla=e.key.toLowerCase();
+    if(tecla==="g"&&!e.shiftKey) {
+      e.preventDefault();irLinea?.(visor);return;
+    }
     if(tecla==="z"||tecla==="y"&&!e.shiftKey) {
       e.preventDefault();
       historial?.(tecla==="y"||e.shiftKey?"rehacer":"deshacer");

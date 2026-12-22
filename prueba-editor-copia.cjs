@@ -2648,7 +2648,28 @@ const { chromium } = require("playwright");
     await canonicoPliegue.waitFor({state:"visible"});
     assert.equal(await canonicoPliegue.inputValue(),remotaPliegue);
     assert.equal(await texto(a,ruta(idA)+"/"+rutaPliegue),exactoPliegue(remotaPliegue));
+    await selectEn(canonicoPliegue,"int x");await tapTab(botonPlegar);
+    await campoPlegado.press("Control+g");
+    const dlgLineaPlegada=editarPliegue.getByRole("dialog",{name:"Ir a línea"});
+    await dlgLineaPlegada.locator("#numero-linea-copia").fill("4");
+    await dlgLineaPlegada.locator("form").evaluate(f=>f.requestSubmit());
+    await canonicoPliegue.waitFor({state:"visible"});
+    assert.equal(await canonicoPliegue.evaluate(e=>e.selectionStart),remotaPliegue.split("\n").slice(0,3).join("\n").length+1);
+    await selectEn(canonicoPliegue,"int x");await tapTab(botonPlegar);
+    await selectEn(campoPlegado,"漢Xint y");
+    // Simula un teclado que entrega input sin beforeinput: usa la última
+    // selección verificada, sin copiar el marcador a la fuente.
+    await campoPlegado.evaluate(e=>{
+      const i=e.selectionStart;
+      e.setRangeText("!",i,i,"end");
+      e.dispatchEvent(new InputEvent("input",{inputType:"insertText",data:"!",bubbles:true}));
+    });
+    assert.equal(await canonicoPliegue.inputValue(),remotaPliegue.replace("漢Xint y","!漢Xint y"));
+    await campoPlegado.waitFor({state:"visible"});
+    await tapTab(botonExpandirTodo);
+    assert.equal(await canonicoPliegue.inputValue(),remotaPliegue.replace("漢Xint y","!漢Xint y"));
     await escritorPliegue.close();await editarPliegue.close();
+    console.log("PASS: plegado conserva Ctrl+G y entrada sin beforeinput");
     console.log("PASS: plegado de código real edita solo fuente visible, IME confirmado, BOM/CRLF, pestañas y revisión remota");
     await contexto.setOffline(false);
     assert.equal(await texto(a,ruta(idB)+"/"+rel),"borrador en papelera\n");
