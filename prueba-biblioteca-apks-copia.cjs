@@ -36,12 +36,12 @@ const {chromium}=require("playwright");
     const errores=[];
     await ctx.addInitScript(()=>{
       const Original=window.Worker;globalThis.modelosA62=[];globalThis.workersA62=0;
-      window.textosA62=new Map();const proto=CanvasRenderingContext2D.prototype,
+      window.textosA62=new Map();window.dibujosA62=0;const proto=CanvasRenderingContext2D.prototype,
         originalTexto=proto.fillText,originalClear=proto.clearRect,
         guest=c=>c.getAttribute("aria-label")==="Pantalla Android compartida";
       proto.clearRect=function(...a){if(guest(this.canvas))textosA62.clear();return originalClear.apply(this,a)};
       proto.fillText=function(t,x,y,...a){if(guest(this.canvas)){
-        const tr=this.getTransform(),m=this.measureText(String(t));if(this.textAlign==="left"||this.textAlign==="start")x+=m.width/2;
+        dibujosA62++;const tr=this.getTransform(),m=this.measureText(String(t));if(this.textAlign==="left"||this.textAlign==="start")x+=m.width/2;
         y+=(m.actualBoundingBoxDescent-m.actualBoundingBoxAscent)/2;
         textosA62.set(String(t),[(tr.a*x+tr.c*y+tr.e)/this.canvas.width,(tr.b*x+tr.d*y+tr.f)/this.canvas.height]);
       }return originalTexto.call(this,t,x,y,...a)};
@@ -88,7 +88,16 @@ const {chromium}=require("playwright");
     if(process.env.APKC_PRUEBA_TACTIL)await lienzo.tap({position:pos});else await lienzo.click({position:pos});
     await p.waitForFunction(()=>/Pulsos: 1/.test(modelosA62.at(-1)||""),null,{timeout:20000});
     const workers=await p.evaluate(()=>workersA62);
+    const montajes=()=>p.evaluate(async()=>{
+      const root=await navigator.storage.getDirectory();
+      try{const dir=await root.getDirectoryHandle("emuladores-temporales");let n=0;for await(const h of dir.values())n++;return n;}
+      catch(e){if(e.name==="NotFoundError")return 0;throw e;}
+    });
+    assert.equal(await montajes(),1);
     await p.getByRole("button",{name:"Biblioteca",exact:true}).click();
+    const dibujosAntes=await p.evaluate(()=>dibujosA62);
+    await p.waitForTimeout(250);
+    assert.equal(await p.evaluate(()=>dibujosA62),dibujosAntes,"no pintar canvas Android oculto");
     await p.getByRole("button",{name:"Android",exact:true}).click();
     assert.equal(await p.evaluate(()=>workersA62),workers);
     assert.match(JSON.stringify(await modelo()),/Pulsos: 1/);
@@ -96,14 +105,22 @@ const {chromium}=require("playwright");
     await filaB.getByRole("button",{name:"Abrir Importada · version-b.apk"}).click();
     await p.getByText("Android en ejecución",{exact:true}).waitFor({timeout:120000});
     const mB=await modelo();assert.equal(mB.paquete,mA.paquete);assert.match(JSON.stringify(mB),/Pulsos: 0/);
+    assert.equal(await montajes(),1,"el montaje de A fue retirado antes de abrir B");
     if(probarLog){
       const registro=p.locator(".apkc-registro-invitado");
       await registro.locator("summary").click();
+      await registro.locator("pre").getByText(/REGISTRO_INICIO/).waitFor();
       assert.match(await registro.locator("pre").innerText(),/REGISTRO_INICIO/);
       await registro.locator("summary").click();
     }
     await p.getByRole("button",{name:"Cerrar Android",exact:true}).click();
     await p.getByText("Android cerrado",{exact:true}).waitFor();
+    await p.waitForFunction(async()=>{
+      const root=await navigator.storage.getDirectory();
+      try{const d=await root.getDirectoryHandle("emuladores-temporales");for await(const h of d.values())return false;return true;}
+      catch(e){if(e.name==="NotFoundError")return true;throw e;}
+    });
+    assert.equal(await montajes(),0,"al cerrar se retira el montaje efímero");
     await p.getByRole("button",{name:"Biblioteca",exact:true}).click();
     await filaA.getByText(mA.paquete,{exact:true}).waitFor();
     await filaB.getByText(mB.paquete,{exact:true}).waitFor();
@@ -161,7 +178,7 @@ const {chromium}=require("playwright");
     await p.getByText("No hay APK verificadas.",{exact:true}).waitFor();
     await p.reload();await p.getByText("No hay APK verificadas.",{exact:true}).waitFor();
     assert.deepEqual(errores,[]);
-    console.log("PASS Biblioteca: rechazo ZIP, dos APK reales del mismo paquete, deduplicación, bytes exportados exactos, Android 0→1, suspensión visual sin reinicio, cambio explícito SHA, cancelación/eliminación, lote atómico, carrera obsoleta y persistencia.");
+    console.log("PASS Biblioteca: rechazo ZIP, dos APK reales del mismo paquete, deduplicación, bytes exportados exactos, Android 0→1, suspensión visual sin reinicio, cambio explícito SHA, cancelación/eliminación, lote atómico, carrera obsoleta y persistencia.\nPASS: vista oculta no redibuja, un montaje por sesión y cero temporales al cerrar.");
     await ctx.close();
   } finally {await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});
