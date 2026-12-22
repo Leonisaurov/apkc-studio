@@ -190,3 +190,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 15:59 UTC — lifecycle integrado
 CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera desktop/touch. [Integración c0e7a09](https://github.com/Leonisaurov/apkc-studio/commit/c0e7a09bce59f3cbba6fe5a740e2c749f3183909). Emulator [emoji CI51101949960](https://github.com/Leonisaurov/apkc-emulador/actions/runs/51101949960) verde, native TUI y Chromium x2. Web full191be95 en ejecución, 29998 PASS/0 FAIL parcial. Sin despliegue. Último detalle en checkpoint 1556.
+
+
+### 16:03 UTC — Web full 31,405 aprobadas
+[Checkpoint 16:03](checkpoints/2026-12-22-1603-APKC-continuacion.md): full Web 31,405/0 fallos, 17 nuevas sin regresiones; renombre XML Studio y cursor color Emulator candidatos. Sin despliegue.
