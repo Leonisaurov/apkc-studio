@@ -2,3 +2,6 @@
 # se ejecutan desde el checkout de tests, no son proveedores distribuidos.
 *-fixture.mjs export-ignore
 MAPA-RUTAS-FIXTURE.md export-ignore
+# Núcleo de selección aún no conectado a un proveedor distribuido.
+registro-proveedor-proyecto.mjs export-ignore
+selector-proveedor-proyecto.mjs export-ignore

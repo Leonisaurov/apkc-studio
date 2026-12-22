@@ -69,7 +69,7 @@ jobs:
       - name: Check the SDK catalog contract
         run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs studio/prueba-seleccion-sdk-pestana.mjs studio/prueba-gestor-sdk.mjs studio/prueba-migracion-sdk-opfs.mjs
       - name: Check the inert recovery contract for filename changes
-        run: node --test studio/prueba-journal-renombre-copia.mjs studio/prueba-mapa-rutas-fixture.mjs studio/prueba-lectura-mapa-fixture.mjs studio/prueba-fuente-snapshot-build.mjs studio/prueba-lectura-editor-snapshot.mjs studio/prueba-escritor-snapshot-fixture.mjs studio/prueba-documentos-snapshot-fixture.mjs studio/prueba-seleccion-proveedor-fixture.mjs studio/prueba-sesion-editor-proveedor-fixture.mjs studio/prueba-inspeccion-copia-guardada.mjs studio/prueba-registro-proyectos-v2-fixture.mjs
+        run: node --test studio/prueba-journal-renombre-copia.mjs studio/prueba-mapa-rutas-fixture.mjs studio/prueba-lectura-mapa-fixture.mjs studio/prueba-fuente-snapshot-build.mjs studio/prueba-lectura-editor-snapshot.mjs studio/prueba-escritor-snapshot-fixture.mjs studio/prueba-documentos-snapshot-fixture.mjs studio/prueba-seleccion-proveedor-fixture.mjs studio/prueba-sesion-editor-proveedor-fixture.mjs studio/prueba-inspeccion-copia-guardada.mjs studio/prueba-registro-proyectos-v2-fixture.mjs studio/prueba-selector-proveedor-proyecto.mjs
       - name: Check the DocumentStore contract
         run: node --test studio/prueba-documentos-proyecto.mjs
       - name: Check the DocumentStore persistence adapter
@@ -157,6 +157,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-sesion-editor-proveedor-fixture.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-sesion-editor-proveedor-fixture.cjs
+          node studio/prueba-selector-proveedor-proyecto.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-selector-proveedor-proyecto.cjs
           node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           git -C studio archive HEAD | tar tf - > "$RUNNER_TEMP/studio-archive-paths.txt"

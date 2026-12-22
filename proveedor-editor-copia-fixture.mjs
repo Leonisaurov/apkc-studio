@@ -3,13 +3,20 @@
 import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs";
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
 import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
+import {crearSelectorProveedorProyecto} from "./selector-proveedor-proyecto.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 export async function abrirProveedorEditorFixture(id){
   // La sustitución de módulo del servidor de test es la selección explícita
   // de este registro aislado. El hash de URL sólo identifica un registro
   // v2 listo; no crea ni activa un proveedor por sí mismo.
   const registro=abrirRegistroNuevosV2Fixture({version:1,certificarAlcance:a=>a.version===1&&a.espacio==="apkc-registro-nuevos-v2-fixture-v1"});
-  const {identidad,host}=await registro.seleccionar(id,2);
+  const seleccionar=crearSelectorProveedorProyecto({
+    leerLegacy:async()=>null, // namespace de laboratorio aislado; no consulta datos reales
+    abrirLegacy:async()=>{throw Error("Legacy no disponible en laboratorio.");},
+    leerVersionado:id=>registro.consultar(id),abrirVersionado:r=>registro.seleccionar(r.identidad.id,r.versionLector),
+    permitirVersionado:"laboratorio",
+  });
+  const {identidad,host}=await seleccionar(id);
   const raiz=identidad.root,decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
   let fallido=false,documentos=null;
   let resolver,rechazar,soltar;

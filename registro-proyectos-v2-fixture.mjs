@@ -4,13 +4,13 @@ import {crearIdentidadProyecto,validarIdentidadProyecto} from "./almacen-proyect
 import {leerProyectoZip} from "./zip-fuentes.mjs";
 import {abrirEscritorSnapshotFixture} from "./escritor-snapshot-fixture.mjs";
 import {entradasZipMapaFixture} from "./mapa-rutas-fixture.mjs";
-const DB="apkc-registro-nuevos-v2-fixture-v1",T="proyectos";
+import {abrirRegistroProveedor} from "./registro-proveedor-proyecto.mjs";
+const DB="apkc-registro-nuevos-v2-fixture-v1";
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const SHA=/^[a-f0-9]{64}$/;
 const error=m=>Error(m);
 const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),v=>v.toString(16).padStart(2,"0")).join("");
 const iguales=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
-const mismo=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function validarEntradas(entradas){
   if(!Array.isArray(entradas)||!entradas.length||entradas.length>10000)throw error("Inventario de proyecto fixture inválido.");
   const dirs=new Set,derivadas=new Set,vistos=new Set,files=[];let total=0;
@@ -45,28 +45,12 @@ function normalizar(r,id){
   else if(r.entradas!==null||typeof r.catalogo!=="string")throw error("Registro listo inválido.");
   return {version:1,proveedor:"v2",origen:"nuevo-zip-fixture",identidad,operacion:r.operacion,estado:r.estado,huella:r.huella,entradas,catalogo:r.catalogo};
 }
-function abrir(idb){return new Promise((res,rej)=>{
-  const q=idb.open(DB,1);let bloqueada=false;
-  q.onupgradeneeded=()=>{if(bloqueada){q.transaction.abort();return;}q.result.createObjectStore(T,{keyPath:"identidad.id"});};
-  q.onblocked=()=>{bloqueada=true;rej(error("Registro de nuevos proyectos bloqueado."));};
-  q.onerror=()=>rej(q.error);q.onsuccess=()=>{if(bloqueada){q.result.close();return;}q.result.onversionchange=()=>q.result.close();res(q.result);};
-});}
 export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>false,indexedDB=globalThis.indexedDB,locks=globalThis.navigator?.locks,alFase=()=>{}}={}){
   if(version!==1||typeof certificarAlcance!=="function"||!indexedDB?.open||!locks?.request)throw error("Registro fixture no disponible para versión.");
   async function certificar(id){if(await certificarAlcance({version,espacio:DB,proyecto:id})!==true)throw error("Registro fixture no certificado.");}
-  async function tx(modo,id,fn){
-    await certificar(id);const db=await abrir(indexedDB);
-    try{return await new Promise((res,rej)=>{
-      let t,valor,causa;
-      try{t=modo==="readonly"?db.transaction(T,modo):db.transaction(T,modo,{durability:"strict"});}catch(e){rej(e);return;}
-      t.onabort=()=>rej(causa??t.error??error("Registro fixture no confirmado."));t.oncomplete=()=>res(valor);
-      const fail=e=>{causa=e;t.abort();},next=(q,f)=>{q.onsuccess=()=>{try{f(q.result);}catch(e){fail(e);}};};
-      if(modo==="readwrite"&&t.durability!=="strict"){fail(error("Durabilidad estricta no confirmada."));return;}
-      try{fn(t.objectStore(T),next,v=>{valor=v;});}catch(e){fail(e);}
-    });}finally{db.close();}
-  }
+  const persistencia=abrirRegistroProveedor({espacio:DB,indexedDB,certificar:async id=>{await certificar(id);return true;},normalizar});
   function idValido(id){if(typeof id!=="string"||!UUID.test(id))throw error("UUID fixture inválido.");}
-  const leer=id=>{idValido(id);return tx("readonly",id,(s,next,ret)=>next(s.get(id),r=>ret(r===undefined?null:normalizar(r,id))));};
+  const leer=id=>{idValido(id);return persistencia.leer(id);};
   function hostDe(id){return abrirEscritorSnapshotFixture(id,{version:2,indexedDB,certificarAlcance:async a=>{await certificar(a.proyecto);return a.proyecto===id;}});}
   async function confirmar(id){
     idValido(id);await certificar(id);
@@ -96,10 +80,7 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
       const listo=normalizar({...r,estado:"listo",entradas:null,catalogo:JSON.stringify(cat)},id);
       // CAS sólo del registro de fixture, candidato completo antes de
       // seleccionarlo. Dos DB cooperativas, no garantía cross-DB global.
-      await tx("readwrite",id,(s,next,ret)=>next(s.get(id),actual=>{
-        if(!mismo(normalizar(actual,id),r))throw error("CAS del registro cambió.");
-        next(s.put(listo),()=>ret(listo.identidad));
-      }));
+      await persistencia.cambiar(r,listo);
       await alFase("listo",listo.identidad);
       return listo.identidad;
     });
@@ -113,16 +94,16 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
       await certificar(identidad.id);
       const r=normalizar({version:1,proveedor:"v2",origen:"nuevo-zip-fixture",identidad,
         operacion:crypto.randomUUID(),estado:"pendiente",huella:await huellaEntradas(entradas),entradas,catalogo:null},identidad.id);
-      await tx("readwrite",identidad.id,(s,next,ret)=>next(s.count(),n=>{
-        if(n>=8)throw error("Cota de nuevos proyectos fixture.");
-        next(s.add(r),()=>ret(true));
-      }));
+      await persistencia.agregar(r,8);
       await alFase("pendiente",identidad);
       return confirmar(identidad.id);
     },
     reanudar:confirmar,
     async listar(){
-      return tx("readonly",null,(s,next,ret)=>next(s.getAll(),rows=>ret(rows.map(r=>{const v=normalizar(r,r.identidad.id);return {identidad:v.identidad,estado:v.estado,proveedor:v.proveedor};}))));
+      return (await persistencia.listar()).map(v=>({identidad:v.identidad,estado:v.estado,proveedor:v.proveedor}));
+    },
+    async consultar(id){
+      const r=await leer(id);return r&&{identidad:r.identidad,estado:r.estado,proveedor:r.proveedor,versionLector:2};
     },
     async seleccionar(id,versionLector){
       idValido(id);if(versionLector!==2)throw error("Versión de lector v2 desconocida.");

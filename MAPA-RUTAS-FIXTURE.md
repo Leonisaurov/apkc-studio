@@ -945,3 +945,72 @@ antiguo, protección dirty/conflict/stale, staging vacío y ausencia
 de raíz OPFS de proyectos reales. Caso sin SDK exporta ZIP y
 mantiene compilación no disponible. No hay migración ni activación
 del proveedor experimental en distribución.
+
+## Frontera de selección y prerrequisitos de un nuevo proveedor de producto
+
+La selección de un backend no es un parámetro de URL. El UUID identifica un
+reclamo persistente; dos reclamos para el mismo UUID, una reserva pendiente,
+papelera, versión de lector desconocida, error de lectura o identidad distinta
+al abrir son motivos de rechazo, nunca de fallback. El contrato neutro
+`selector-proveedor-proyecto.mjs` consulta ambos registros inyectados y
+`registro-proveedor-proyecto.mjs` aporta persistencia IDB con exclusión de
+clave, cota y CAS estricto. No interpreta los datos ni abre el almacenamiento
+de archivos; el validador, namespace, permiso de acceso y transiciones son
+dependencias explícitas del código que lo construye. Las capacidades se
+evalúan como un prerrequisito declarado, **no constituyen una certificación**
+de compatibilidad. Sólo el servidor aislado de pruebas conecta el selector
+al registro v2, en modo laboratorio; el archivo público
+`proveedor-editor-copia.mjs` permanece idéntico. Los módulos neutros todavía
+se excluyen del archivo distribuido hasta que se conecten los servicios reales.
+
+Se añadió el lector no destructivo `leerReclamoProveedorLegacy` al registro
+canónico de OPFS. Una fila pendiente o en papelera sigue reclamando su UUID;
+el reclamo tampoco desaparece si falta la carpeta OPFS. La apertura real
+tiene que verificar el estado y la raíz de nuevo. Esto resuelve la diferencia
+entre ausencia de proyecto y fallo de apertura que
+`leerContextoProyectoEditable` (por diseño existente) no puede expresar.
+No cambia ninguna función legacy ni escribe sus filas.
+
+Bloqueantes concretos antes de publicar siquiera un proveedor opcional para
+proyectos nuevos:
+
+| Contrato | Ubicación actual | Evidencia v2 y pendiente |
+|---|---|---|
+| Identidad, creación ZIP/plantilla, listado, apertura, renombrar proyecto, papelera | `proyecto-editable-opfs.mjs`, `proyectos-inicio.mjs` | El registro fixture persiste identidad ZIP; la plantilla real genera OPFS. Falta reserva UUID común a ambos tipos, listado/estado durables, duplicación, modificación de metadatos y papelera v2. No confundir selección con migración. |
+| Lectura/edición, árbol, ruta y renombre de archivo | `proveedor-editor-copia.mjs`, `documentos-editor.mjs`, `editor-copia.mjs` | Página real de laboratorio prueba estas acciones, CAS y docID. Falta promover backend con cota de producto y recuperación de borradores/sesiones, evitar modo fixture y exponer capacidades granulares; alta/baja de archivos y directorios vacíos aún no representables. |
+| Búsqueda, lote, renombre XML | `busqueda-texto-copia.mjs`, `reemplazo-lote-copia.mjs`, `renombre-recurso-copia.mjs` | El índice y las reglas puras existen; conectar captura versionada, revalidación y aplicación íntegra de un lote, no aceptar escrituras parciales. |
+| Diseño, imágenes | `diseno-copia.mjs`, `recursos-diseno-copia.mjs`, `visor-png-copia.mjs` | Los componentes comparten DOM, pero el proveedor real lee OPFS. Falta lectura binaria y snapshot de recursos en v2, comprobar diseño y sus cambios sobre la misma revisión. |
+| SDK, dependencias y lock | `catalogo-sdk.mjs`, `dependencias-copia.mjs`, `proyecto-editable-opfs.mjs` | SDK34 fixture sembrado exacto, no administrador real; falta selector y verificación de SDK canónicos, dependencias/lock por transacción de revisión, procedencia, aviso a DocumentStore y cotas. |
+| ZIP, Debug, Release/AAB | `exportar-copia-opfs.mjs`, `build-copia-opfs.mjs`, `firma-release-copia.mjs`, `archivo-release-copia.mjs` | ZIP y APK Debug reales de sesión; no publicación durable, falta pipeline canónico de firma/release y verificación de propiedad/revisión. |
+| APK persistente y emulación | `apk-copia-registro.mjs`, `biblioteca-apks-copia.mjs`, `emulador-copia.mjs` | No habilitado en el proveedor fixture; falta registrar artefacto exacto del proyecto y conectar emulador común. |
+| Estado, presencia y cuota | `sesion-vista-editor.mjs`, `presencia-editor-renombre.mjs`, `cuota-almacenamiento.mjs` | Cierre/reapertura de catálogo y CAS comprobados; falta recuperación de borradores, compatibilidad con sesiones antiguas, GC de objetos inmutables y cuotas soportadas en producción. |
+
+La lectura de dos registros no es una transacción distribuida. El bloqueo del
+selector no certifica exclusión de creador legacy o cliente antiguo. Antes
+de activar un proveedor para proyectos nuevos hacen falta un único contrato
+durable de identidad/claim en el flujo de creación y revalidación al abrir,
+más verificación de los servicios anteriores. Para migración se necesitaría
+otro protocolo y no forma parte de esta habilitación. El producto sigue
+seleccionando exclusivamente OPFS. No se habilita un modo mediante hash,
+localStorage ni valor incluido en ZIP.
+
+Pruebas:
+
+```sh
+node --test prueba-selector-proveedor-proyecto.mjs prueba-registro-proyectos-v2-fixture.mjs
+CHROME=/ruta/chromium node prueba-selector-proveedor-proyecto.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-selector-proveedor-proyecto.cjs
+```
+
+46 pruebas Node del conjunto selector/registro/escritor/documentos/build,
+incluidas las nuevas condiciones de ausencia, registro doble, versión,
+capacidades y conflicto. Chromium escritorio y táctil emulado verifican
+creación real de un UUID legacy sintético en OPFS, reclamo en papelera,
+ausencia de raíz con reclamo retenido, selección consultando ambos registros y
+CAS IDB de dos ventanas, reabriendo una tercera. La página real del editor
+fixture también pasa en escritorio sin SDK y táctil con API34 exacta, ZIP
+`15ee01e0c5ad83d5ce66f8d6ee20e8720ad65d26837f6c83edec04cf7a4466d9`
+y APK de sesión táctil
+`31fe3b9f05b504b2bccf07849777095824af8baae8ce7a8b210c1525a11ad0ea`.
+No se modificó proyecto de usuario, no se publicó artefacto, no se ejecutó
+una migración ni se habilitó el proveedor de producto.

@@ -213,6 +213,23 @@ export async function prepararProyectoEditable(idCopia, {
   });
 }
 
+// Reclamo de identidad, no apertura: una reserva pendiente o en papelera
+// sigue ocupando el UUID. No confundir la ausencia de carpeta OPFS con
+// ausencia de registro, ni abrir un proveedor alternativo por ese motivo.
+export async function leerReclamoProveedorLegacy(id,{indexedDB=globalThis.indexedDB}={}){
+  if(typeof id!=="string"||!UUID.test(id)||!indexedDB?.open)
+    throw error("EDITABLE_ID","No se puede verificar el UUID del proveedor legacy.");
+  const db=await abrirRegistro(indexedDB);
+  try{
+    const fila=await peticion(db,"readonly",t=>t.index("proyecto").get(id));
+    if(fila===null)return null;
+    const r=valida(fila);
+    if(r.identidad.id!==id)throw error("EDITABLE_INVALIDO","UUID de registro distinto.");
+    return Object.freeze({identidad:r.identidad,proveedor:"opfs",versionLector:1,
+      estado:r.revisionPapelera%2?"bloqueado":r.estado});
+  }finally{db.close();}
+}
+
 export async function leerContextoProyectoEditable(id,{
   errorSiPapelera=false,
   indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
