@@ -158,3 +158,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 14:24 UTC — integración 4464131
 [Checkpoint 14:24](checkpoints/2026-12-22-1424-A3-A8-RTL.md) — Studio 4464131 integrado; A81 409ac y registro 936728 en CI; Emulator a5a6f1d terminal verde, RTL 1a8661a en CI; Web 9642bef focal/WASM 180/180, utilidad2 en revisión sin publicación.
+
+
+### 14:40 UTC — 409ac integrado
+[Checkpoint 14:40](checkpoints/2026-12-22-1440-APKC-integracion.md) — Web 31,348 PASS/0 FAIL y 210/210 WASM. APK Share real compilada, RTL/Kitty CI verdes, Studio PNG/selector/manifest candidatos, sin despliegue.
