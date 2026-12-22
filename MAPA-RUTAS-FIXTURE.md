@@ -1068,3 +1068,69 @@ excesivas. El borrador y selección se conservan al cerrar con botón
 (desde el buscador) y Escape, incluida dirección inversa. Las pruebas usan
 dos proyectos sintéticos por proveedor, no proyectos de usuario. Sin
 red externa, migración, activación productiva de v2 ni publicación.
+
+## A3: SDK canónico compartido por identidad de proyecto
+
+Se agregó a `gestor-sdk.mjs` una frontera de lectura
+`crearLectorSdkProyecto` para los JAR **ya instalados por el Gestor SDK
+existente**. UUID/raíz/API proceden de la identidad verificada del proveedor;
+el descriptor se resuelve únicamente contra el catálogo de esa API. Las
+rutas provienen del catálogo, no de preferencias o URLs. Inventario y
+lectura verifican longitud y SHA-256 exactos; el estado canónico se evalúa
+con `crearGestorSdk`, y la selección de build conserva el contrato
+`crearSeleccionSdk` existente. No consulta alias, no migra ni importa
+archivos en este camino; ante ausencia o daño no se sustituye el proveedor.
+El build siempre relee y valida el JAR aunque estuviera en el inventario.
+Se mejora también el inventario legado: un archivo de mismo tamaño pero
+distinta huella no aparece aunque no fuera la preferencia guardada.
+
+La compilación Debug OPFS y el servicio de compilación de la página v2
+fixture consumen ahora esta misma frontera. Se eliminó de los servicios
+fixture la dependencia de una carpeta/JAR API34 presembrados: leen las
+rutas canónicas del SDK Manager (cualquier descriptor de la API exacta).
+No se cambia el proveedor predeterminado ni la escritura/instalación del
+Gestor SDK. La UI existente continúa guardando el descriptor por UUID;
+la preferencia desconocida/ausente no habilita otro descriptor de manera
+implícita. No se declara soporte de todas las APIs ni se añade
+`sdk:true` al gate de producto: los artefactos v2 aún son de sesión y la
+selección productiva sigue deshabilitada.
+
+El test `prueba-sdk-proveedores.cjs` ejecuta el Gestor SDK real desde el
+shell de Studio, importa por su selector de archivo explícito dos JAR
+locales de catálogo (Google API34 26.361.808 bytes SHA-256
+`6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad`;
+APKC API34 3.003.638 bytes SHA-256
+`930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204`).
+Se usa el mismo namespace SDK canónico en ambas páginas reales, la
+predeterminada OPFS y la aislada v2 (seleccionada por el servidor de test),
+con UUID independientes. No se siembra SDK como parte del producto;
+la regresión anterior de editor fixture sólo adapta su setup local a la
+ruta canónica para conservar la cobertura preexistente.
+
+```sh
+node --test prueba-lector-sdk-proyecto.mjs prueba-gestor-sdk.mjs prueba-catalogo-sdk.mjs prueba-inventario-sdk.mjs prueba-captura-sdk-build.mjs
+CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/google.jar APKC_JAR_34=/ruta/apkc.jar node prueba-sdk-proveedores.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/google.jar APKC_JAR_34=/ruta/apkc.jar node prueba-sdk-proveedores.cjs /ruta/paquete-studio
+```
+
+64/64 pruebas Node focales y de regresión, página real de escritorio y
+táctil emulado. Sin SDK ambas páginas bloquean la compilación; tras
+importar por el Gestor SDK real, las dos fichas válidas aparecen y se
+recuerdan elecciones distintas al recargar. Se compilan y verifican APK
+Debug reales con Google/OPFS y APKC/v2, se descargan y cotejan huellas.
+Un cambio de un byte en el JAR APKC, después de listarlo, bloquea el build
+v2 y elimina esa opción al recargar ambas páginas; Google permanece pero
+no sustituye la preferencia APKC guardada. El manifiesto del proyecto del
+gestor, las preferencias y el otro SDK permanecen intactos. Revisión
+adicional de editor fixture sin SDK: ZIP/guardado/renombre/conflicto pasan,
+ningún SDK instalado de forma implícita.
+
+APK Debug locales verificadas (escritorio Google:
+`6558eb6e7e061ac0019aa09812672ef32e8502d8941cd9d66b07af99af727914`,
+APKC: `db6053e8e2e9da8f3de3759f49fb6fd55ef5293ab30cb7b5fe9c22c9bc29b2c0`;
+táctil Google:
+`d322567ceaca46e13880db6b67e8e334b483efde13d9ba1123bc4a8e7c9431c8`,
+APKC: `89dd599ac1c2c1b8e00de65bc1c1d112bba3f7facbdc4f22436bfdc69a982c73`).
+Son proyectos sintéticos y artefactos de prueba, sin red externa,
+sin redistribuir ningún JAR, sin migración/publicación externa ni activación
+del proveedor v2 de producto.

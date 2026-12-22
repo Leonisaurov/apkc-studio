@@ -67,7 +67,7 @@ jobs:
       - name: Check the legacy project migration contract
         run: node --test studio/prueba-migracion-proyectos.mjs
       - name: Check the SDK catalog contract
-        run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs studio/prueba-seleccion-sdk-pestana.mjs studio/prueba-gestor-sdk.mjs studio/prueba-migracion-sdk-opfs.mjs
+        run: node --test studio/prueba-catalogo-sdk.mjs studio/prueba-inventario-sdk.mjs studio/prueba-captura-sdk-build.mjs studio/prueba-seleccion-sdk-pestana.mjs studio/prueba-gestor-sdk.mjs studio/prueba-lector-sdk-proyecto.mjs studio/prueba-migracion-sdk-opfs.mjs
       - name: Check the inert recovery contract for filename changes
         run: node --test studio/prueba-journal-renombre-copia.mjs studio/prueba-mapa-rutas-fixture.mjs studio/prueba-lectura-mapa-fixture.mjs studio/prueba-fuente-snapshot-build.mjs studio/prueba-lectura-editor-snapshot.mjs studio/prueba-lectura-png-guardado.mjs studio/prueba-manifiesto-diseno-copia.mjs studio/prueba-escritor-snapshot-fixture.mjs studio/prueba-documentos-snapshot-fixture.mjs studio/prueba-seleccion-proveedor-fixture.mjs studio/prueba-sesion-editor-proveedor-fixture.mjs studio/prueba-inspeccion-copia-guardada.mjs studio/prueba-registro-proyectos-v2-fixture.mjs studio/prueba-selector-proveedor-proyecto.mjs
       - name: Check the DocumentStore contract
@@ -307,3 +307,5 @@ jobs:
           export APKC_JAR_34="$aosp/out/android-stub-34.jar"
           echo "930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204  $APKC_JAR_34" | sha256sum -c -
           node studio/prueba-sdk-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-sdk-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-sdk-proveedores.cjs "$RUNNER_TEMP/apkc-studio"

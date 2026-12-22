@@ -4,8 +4,9 @@
 // el proyecto ni `targetSdk`. La UI consume estos datos; no escribe nada por sí solo.
 import {
   CATALOGO_SDK, PROVEEDORES_SDK, inventariarSdk, planificarPreparacionSdk,
-  capturarSdkParaBuild,
+  capturarSdkParaBuild, crearSeleccionSdk,
 } from "./catalogo-sdk.mjs";
+import {validarIdentidadProyecto} from "./almacen-proyectos.mjs";
 
 export const ESTADOS_INSTALACION = Object.freeze([
   "canonica", "legacy", "invalida", "conflicto", "ausente",
@@ -393,5 +394,68 @@ export function crearGestorSdk({ catalogo = CATALOGO_SDK, archivos = [] } = {}) 
     listarApi,
     planificarAccion,
     evaluarPreflight,
+  });
+}
+
+// Lector común de los JAR que el Gestor SDK ya instaló. El UUID y API se
+// obtienen de la identidad autorizada del proveedor, no de una ruta de URL.
+// No importa, migra, descarga ni prepara alias legacy: sólo ruta canónica.
+export function crearLectorSdkProyecto({identidad,catalogo=CATALOGO_SDK,
+  storage=globalThis.navigator?.storage,abrirJar,confirmar=async()=>true}={}){
+  identidad=validarIdentidadProyecto(identidad);
+  if(identidad.root!=="/proyectos/"+identidad.id||typeof confirmar!=="function")
+    throw Error("Identidad SDK de proyecto inválida.");
+  exigirCatalogo(catalogo);
+  if(abrirJar===undefined){
+    if(!storage?.getDirectory)throw Error("No se puede consultar el Gestor SDK.");
+    abrirJar=async ruta=>{
+      let d=await storage.getDirectory();
+      const p=ruta.slice(1).split("/");
+      for(const n of p.slice(0,-1))d=await d.getDirectoryHandle(n);
+      return (await d.getFileHandle(p.at(-1))).getFile();
+    };
+  }
+  if(typeof abrirJar!=="function")throw Error("Lector SDK no disponible.");
+  const api=identidad.build.compileSdk;
+  async function vigente(id){
+    if(id!==identidad.id||await confirmar(identidad)!==true)throw Error("UUID o identidad SDK obsoleta.");
+  }
+  async function inspeccionar(ficha,conservarBytes=false){
+    const ruta=catalogo.rutaCanonica(ficha);
+    let f;
+    try{f=await abrirJar(ruta);}
+    catch(e){if(e?.name==="NotFoundError")return null;throw e;}
+    if(!f||!Number.isSafeInteger(f.size)||f.size<0)throw Error("No se pudo consultar el JAR canónico.");
+    // Evitar cargar un archivo de tamaño inesperado. No se ofrece por size.
+    if(f.size!==ficha.bytes)return {ruta,bytes:f.size,sha256:""};
+    const datos=await f.arrayBuffer();
+    if(!(datos instanceof ArrayBuffer)||datos.byteLength!==ficha.bytes)return {ruta,bytes:f.size,sha256:""};
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",datos)),x=>x.toString(16).padStart(2,"0")).join("");
+    return {ruta,bytes:datos.byteLength,sha256,...(conservarBytes&&sha256===ficha.sha256?{datos}:{})};
+  }
+  return Object.freeze({
+    async listar(id){
+      await vigente(id);
+      const fichas=catalogo.porApi(api),archivos=[];
+      for(const ficha of fichas){const x=await inspeccionar(ficha);if(x)archivos.push(x);}
+      const gestor=crearGestorSdk({catalogo,archivos});
+      const instalados=fichas.filter(f=>gestor.estadoDescriptor(f).estado==="canonica");
+      await vigente(id);return instalados;
+    },
+    async leer(id,descriptorId){
+      await vigente(id);
+      const ficha=catalogo.porId(descriptorId);
+      if(!ficha||ficha.api!==api)throw Error("Selecciona un SDK del catálogo para la API de este proyecto.");
+      const r=await inspeccionar(ficha,true);
+      if(!r?.datos)throw Error("El JAR no coincide con el SDK seleccionado.");
+      const gestor=crearGestorSdk({catalogo,archivos:[r]});
+      if(gestor.estadoDescriptor(ficha).estado!=="canonica")throw Error("El JAR no coincide con el SDK seleccionado.");
+      await vigente(id);
+      return Object.freeze({ficha,ruta:r.ruta,datos:r.datos});
+    },
+    seleccion(id,descriptorId,{minSdk,targetSdk}={}){
+      if(id!==identidad.id)throw Error("UUID SDK ajeno al proyecto.");
+      return crearSeleccionSdk({catalogo,proyectoId:identidad.root,descriptorId,compileSdk:api,minSdk,targetSdk});
+    }
   });
 }

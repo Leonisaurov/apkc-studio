@@ -1990,8 +1990,8 @@ try {
       if(recuperado)sdk.value=preferido;
       else if(preferido===null && fichas.length===1)sdk.value=fichas[0].id;
       estadoSdk="listo";
-      if(esProveedorFixture() && !fichas.length){
-        estadoBuild.textContent="No hay SDK34 presembrado en el fixture. No se descargará ningún SDK.";
+      if(esProveedorFixture() && !fichas.length && preferido===null){
+        estadoBuild.textContent="No hay un SDK canónico verificado para API "+api+". Instálalo en el gestor de APKC Studio.";
       } else if(preferido!==null && !recuperado) {
         estadoBuild.textContent=fichas.length
           ? "El SDK guardado no está disponible. Elige otro SDK para este proyecto."

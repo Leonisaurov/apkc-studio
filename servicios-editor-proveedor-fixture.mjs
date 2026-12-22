@@ -6,11 +6,11 @@ import {abrirFuenteSnapshotBuild} from "./fuente-snapshot-build.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 import {nombreDeZip,zipDelArbol} from "./proyecto.js";
 import {validarManifiestoFuentes} from "./zip-fuentes.mjs";
-import {CATALOGO_SDK,crearSeleccionSdk} from "./catalogo-sdk.mjs";
+import {crearLectorSdkProyecto} from "./gestor-sdk.mjs";
+import {CATALOGO_SDK} from "./catalogo-sdk.mjs";
 import {abrirHospedadorCopia} from "./hospedador-copia.mjs";
 import {argvDeSolicitud,crearSolicitudBuild,crearArtefactoBuild,resultadoTerminadoOk,veredictoVerificacionValido} from "./servicio-build.mjs";
 
-export const SDK_FIXTURE_DIR="apkc-sdk-fixture-debug-v2",SDK_FIXTURE_FILE="google34.jar";
 const STAGING="apkc-build-fixture-v2";
 const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
 const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
@@ -22,7 +22,8 @@ async function escribir(raiz,ruta,bytes){
   try{await w.write(bytes);await w.close();}catch(e){try{await w.abort();}catch{}throw e;}
 }
 export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
-  const id=identidad.id,raiz=identidad.root,ficha=CATALOGO_SDK.porId("google-34");
+  const id=identidad.id,raiz=identidad.root;
+  const lectorSdk=crearLectorSdkProyecto({identidad,confirmar:async()=>{exigir();return true;}});
   const verificarId=p=>{exigir();if(p!==id)throw Error("UUID ajeno al fixture.");};
   let ultimo=null;
   async function capturar(){
@@ -53,21 +54,12 @@ export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
     await vigente();
     return {cap,huella,fuente,vigente};
   }
-  async function leerSdk(){
-    const opfs=await navigator.storage.getDirectory();
-    const f=await archivo(opfs,SDK_FIXTURE_DIR+"/"+SDK_FIXTURE_FILE);
-    if(f.size!==ficha.bytes)throw Error("SDK fixture no coincide.");
-    const datos=await f.arrayBuffer();
-    if(await sha(datos)!==ficha.sha256)throw Error("SDK fixture no coincide.");
-    return datos;
-  }
   const build=Object.freeze({
-    async sdkInstaladosParaCopia(p){verificarId(p);try{await leerSdk();return [ficha];}catch(e){if(e.name==="NotFoundError")return [];throw e;}},
+    async sdkInstaladosParaCopia(p){verificarId(p);return lectorSdk.listar(p);},
     async localizarUltimoApkDeCopia(p){verificarId(p);return ultimo?.ref??null;},
     async compilarCopiaDebug(p,descriptorId){
       verificarId(p);
-      if(descriptorId!==ficha.id||identidad.build.compileSdk!==ficha.api)throw Error("Sólo API34 exacta del fixture.");
-      const snapshot=await capturar(),jar=await leerSdk(),opfs=await navigator.storage.getDirectory();
+      const snapshot=await capturar(),{ficha,ruta:rutaSdk,datos:jar}=await lectorSdk.leer(p,descriptorId),opfs=await navigator.storage.getDirectory();
       const temporales=await opfs.getDirectoryHandle(STAGING,{create:true}),nombre=crypto.randomUUID();
       try{await temporales.getDirectoryHandle(nombre);throw Error("Staging fixture ya existe; conservar.");}
       catch(e){if(e.name!=="NotFoundError")throw e;}
@@ -80,9 +72,9 @@ export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
         const datosManifest=validarManifiestoFuentes(await manifest.text(),ficha.api);
         if(datosManifest.package!==identidad.package)throw Error("El manifiesto no corresponde al fixture.");
         const {minSdk,targetSdk}=datosManifest.build;
-        const rutaSdk=CATALOGO_SDK.rutaCanonica(ficha),rutaJks="/llaves-fixture/debug.jks";
+        const rutaJks="/llaves-fixture/debug.jks";
         await escribir(stage,rutaSdk,jar);await carpeta(stage,"/llaves-fixture",true);
-        const seleccionSdk=crearSeleccionSdk({proyectoId:raiz,descriptorId,compileSdk:ficha.api,minSdk,targetSdk});
+        const seleccionSdk=lectorSdk.seleccion(p,descriptorId,{minSdk,targetSdk});
         const solicitud=crearSolicitudBuild({proyecto:raiz,revisionProyecto,tipo:"debug",incremental:false,v4:false,
           sdk:{api:ficha.api,codename:CATALOGO_SDK.plataforma(ficha.api).codename,ruta:rutaSdk,seleccionSdk},
           keystore:{ruta:rutaJks,alias:"androiddebugkey"}});

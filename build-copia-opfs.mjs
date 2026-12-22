@@ -2,7 +2,8 @@ import { diagnosticarFalloBuildCopia } from "./diagnostico-build-copia.mjs";
 import { abrirHospedadorCopia } from "./hospedador-copia.mjs";
 // Compilación debug de una copia registrada. El worker recibe solo el mango de
 // una carpeta de trabajo, nunca el OPFS del origen ni el del proyecto original.
-import { CATALOGO_SDK, crearSeleccionSdk } from "./catalogo-sdk.mjs";
+import { crearLectorSdkProyecto } from "./gestor-sdk.mjs";
+import { CATALOGO_SDK } from "./catalogo-sdk.mjs";
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
 import { existeApkPublicado, publicarApkVerificado, recuperarApkVerificado } from "./apk-copia-registro.mjs";
@@ -86,10 +87,9 @@ export async function compilarCopiaDebug(id, descriptorId) {
     if (!await leerContextoProyectoEditable(id,{errorSiPapelera:true}))
       throw new Error("El proyecto editable no está listo.");
     const opfs=await navigator.storage.getDirectory();
-    const jar=await fichero(opfs,rutaSdk);
-    if (jar.size!==ficha.bytes) throw new Error("El JAR no coincide con el SDK seleccionado.");
-    const bytesJar=await jar.arrayBuffer();
-    if (await sha256(bytesJar)!==ficha.sha256) throw new Error("El JAR no coincide con el SDK seleccionado.");
+    const lectorSdk=crearLectorSdkProyecto({identidad,abrirJar:ruta=>fichero(opfs,ruta),
+      confirmar:async x=>(await leerContextoProyectoEditable(x.id,{errorSiPapelera:true}))?.identidad.build.compileSdk===x.build.compileSdk});
+    const {datos:bytesJar}=await lectorSdk.leer(id,descriptorId);
 
     const temporales=await opfs.getDirectoryHandle("compilaciones-temporales",{create:true});
     const nombre=crypto.randomUUID();
@@ -120,9 +120,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
       if (declaraciones.length>1 || !Number.isSafeInteger(minSdk) || !Number.isSafeInteger(targetSdk) ||
           minSdk<1 || targetSdk<minSdk || targetSdk>ficha.api)
         throw new Error("El manifiesto necesita versiones mínima y objetivo válidas para este SDK.");
-      const seleccionSdk=crearSeleccionSdk({
-        proyectoId:rutas.raiz,descriptorId,compileSdk:ficha.api,minSdk,targetSdk,
-      });
+      const seleccionSdk=lectorSdk.seleccion(id,descriptorId,{minSdk,targetSdk});
       const solicitud=crearSolicitudBuild({
         proyecto:rutas.raiz,revisionProyecto,tipo:"debug",incremental:false,v4:false,
         sdk:{api:ficha.api,codename:CATALOGO_SDK.plataforma(ficha.api).codename,ruta:rutaSdk,seleccionSdk},
@@ -177,25 +175,14 @@ export async function compilarCopiaDebug(id, descriptorId) {
   });
 }
 
-// Muestra solo SDK instalados para la API del proyecto; la compilación siempre
-// relee y verifica la huella, incluso si este inventario lo encontró.
+// Inventario del catálogo canónico por API y huella exacta. La compilación
+// relee los bytes: el inventario previo nunca autoriza una revisión cambiada.
 export async function sdkInstaladosParaCopia(id,{verificarId=null}={}) {
   const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto) return [];
-  const opfs=await navigator.storage.getDirectory();
-  const compatibles=CATALOGO_SDK.porApi(contexto.identidad.build.compileSdk);
-  const instalados=[];
-  for (const ficha of compatibles) {
-    try {
-      const jar=await fichero(opfs,CATALOGO_SDK.rutaCanonica(ficha));
-      if (jar.size!==ficha.bytes)continue;
-      // Una preferencia restaurada no se habilita por tamaño solamente. Las
-      // demás opciones se verifican al compilar, como antes.
-      if (ficha.id===verificarId && await sha256(await jar.arrayBuffer())!==ficha.sha256)continue;
-      instalados.push(ficha);
-    } catch(e) { if (e.name!=="NotFoundError") throw e; }
-  }
-  return instalados;
+  return crearLectorSdkProyecto({identidad:contexto.identidad,
+    confirmar:async x=>(await leerContextoProyectoEditable(x.id,{errorSiPapelera:true}))?.identidad.build.compileSdk===x.build.compileSdk,
+  }).listar(id);
 }
 
 export async function localizarUltimoApkDeCopia(id) {

@@ -44,7 +44,11 @@ const prefix="/apkc-studio/";
      delete files[".gitignore"];files["res/raw/a.txt"]="primero\nsegundo\n";files["res/raw/otra.txt"]="otra";
      if(withJar){
        const bytes=await (await fetch("./fixture-sdk.jar")).arrayBuffer(),root=await navigator.storage.getDirectory();
-       const d=await root.getDirectoryHandle("apkc-sdk-fixture-debug-v2",{create:true}),h=await d.getFileHandle("google34.jar",{create:true}),wr=await h.createWritable();await wr.write(bytes);await wr.close();
+       // Condición inicial de esta regresión aislada; el producto no instala
+       // nada aquí. La prueba de Gestor SDK real verifica la importación UI.
+       const {CATALOGO_SDK}=await import("./catalogo-sdk.mjs"),p=CATALOGO_SDK.rutaCanonica(CATALOGO_SDK.porId("google-34")).slice(1).split("/");
+       let d=root;for(const n of p.slice(0,-1))d=await d.getDirectoryHandle(n,{create:true});
+       const h=await d.getFileHandle(p.at(-1),{create:true}),wr=await h.createWritable();await wr.write(bytes);await wr.close();
      }
      window.pausar="candidato";
      window.creacion=registro.crearDesdeZip(new Blob([zipDelArbol(Object.entries(files).map(([r,v])=>[r,enc(v)]))]),{nombre:"Editor fixture",api:34}).catch(e=>window.error=e.message);
@@ -188,7 +192,7 @@ const prefix="/apkc-studio/";
    assert.equal(await fresh.locator("#titulo").textContent(),"Editor fixture");
 
    const roots=await control.evaluate(async()=>{const out=[];for await(const n of (await navigator.storage.getDirectory()).keys())out.push(n);return out.sort();});
-   assert.deepEqual(roots,jar?["apkc-build-fixture-v2","apkc-sdk-fixture-debug-v2"]:[]);
+   assert.deepEqual(roots,jar?["apkc-build-fixture-v2","sdk"]:[]);
    if(jar)assert.deepEqual(await control.evaluate(async()=>{const d=await (await navigator.storage.getDirectory()).getDirectoryHandle("apkc-build-fixture-v2"),o=[];for await(const n of d.keys())o.push(n);return o;}),[]);
    assert.deepEqual(externas,[]);assert.deepEqual(errores,[]);
    console.log(JSON.stringify({touch,revision:final.revision,uuid:pid,zip:sha(zipBytes),apk:apkSha,result:"PASS actual editor-copia.html, fixture provider, open/edit/save/rename, real tabs/explorer/selection, dirty/IME/stale veto and conflict"}));
