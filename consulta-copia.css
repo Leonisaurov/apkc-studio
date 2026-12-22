@@ -189,3 +189,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #montaje-emulador section:is(:fullscreen,.apkc-superficie-expandida) canvas:not([hidden]) {
   inline-size:min(86vw,calc(78vh * 9 / 16)); max-inline-size:100%; block-size:auto; max-block-size:78vh; margin-inline:auto;
 }
+
+/* Campo nativo sobre la superficie Android guardada. */
+.apkc-campo-editable-compartido[hidden] { display:none; }
+.apkc-campo-editable-compartido::placeholder { color:var(--android-pista,currentColor); opacity:1; }

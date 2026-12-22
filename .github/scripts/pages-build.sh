@@ -44,7 +44,7 @@ if [ -n "$shared" ]; then
   shared_dir="$(dirname "$module")"
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
-    212f24a2ea8c7eb2591eb72033386f1742cf664b99300fe022011d92ebaa4153 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+    2f8f0da8d567aa6842455edde6b0033b7c565bc03c13c0b81f6e02cbbea03593 "$shared_dir/android-superficie.mjs" | sha256sum -c -
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
@@ -65,7 +65,7 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' b0ff478f893b39fb7a3494731e56a1e4900cba61e92818f8733c6a669c112d04 "$shared_dir/android-reproductor.mjs" | sha256sum -c -
   cmp "$shared_dir/android-reproductor.mjs" "$studio/android-reproductor.mjs"
   cmp "$shared_dir/android-reproductor.mjs" "$scratch/dist/android-reproductor.mjs"
-  printf '%s  %s\n' eadb30698a417acaf05d2c551b17057e4ed53e001324ad78470877d078f962ac "$shared_dir/campo-editable.js" | sha256sum -c -
+  printf '%s  %s\n' 447707ef94e3b540a97110ec306cee4b01fd5af0eff71d7e51a681bb5bb07c37 "$shared_dir/campo-editable.js" | sha256sum -c -
   cmp "$shared_dir/campo-editable.js" "$studio/campo-editable.js"
   cmp "$shared_dir/campo-editable.js" "$scratch/dist/campo-editable.js"
   cmp "$module" "$studio/shared-emulator.mjs"

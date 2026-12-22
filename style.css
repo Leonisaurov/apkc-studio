@@ -4453,3 +4453,7 @@ html.modo-telefono #previa-flotante { display: none !important; }
 
 .biblioteca-apks-enlace a { display:inline-flex; align-items:center; min-height:44px; padding:0 .8rem; border:1px solid currentColor; border-radius:.4rem; color:var(--texto); text-decoration:none; }
 .biblioteca-apks-enlace a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+
+/* Campo nativo sobre la superficie Android guardada. */
+.apkc-campo-editable-compartido[hidden] { display:none; }
+.apkc-campo-editable-compartido::placeholder { color:var(--android-pista,currentColor); opacity:1; }

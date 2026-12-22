@@ -47,7 +47,7 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
         } else {
           throw error(r);
         }
-        f.modelo=modelo(r);return f.modelo;
+        f.modelo=modelo(r);f.revisionCampo=r.revisionCampo;return f.modelo;
       })();
       return f.apertura;
     },
@@ -58,10 +58,16 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
       if (!f?.lease || f.cierre) throw Error("La sesión Android ya no está activa.");
       const peticion = {lease: f.lease, accion};
       if (accion === "pulsar"||accion==="menu-item") peticion.vista = datos?.vista;
+      else if(accion==="escribir"){
+        if(!Number.isSafeInteger(f.revisionCampo)||f.revisionCampo<=0)
+          throw Error("El hospedador no admite edición de texto guardada.");
+        Object.assign(peticion,{revisionCampo:f.revisionCampo,vista:datos?.vista,actividad:datos?.actividad,
+          campoTipo:datos?.tipo,recurso:datos?.recurso,esperado:datos?.esperado,texto:datos?.texto});
+      }
       else if (accion !== "atras" && accion !== "modelo" && accion !== "menu") throw TypeError("Acción Android no admitida por Studio.");
       const r=await rpc("android-sesion-orden",peticion);
       if(accion==="menu"&&r.ok===true&&r.codigo===0&&r.sinMenu===true&&f.modelo)return f.modelo;
-      f.modelo=modelo(r);return f.modelo;
+      f.modelo=modelo(r);f.revisionCampo=r.revisionCampo;return f.modelo;
     },
 
     async cerrar({sesion}) {

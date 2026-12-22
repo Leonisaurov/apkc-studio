@@ -11,6 +11,7 @@ const panel=document.getElementById("vista-emulador");
 const mount=montarSuperficieAndroid(root,{
   clave:"studio-compartida",
   pantallaCompleta:true,
+    edicionTexto:true,
   transporte:hospedador.transporteAndroidGuardado(),
   obtenerReferencia:()=>({ruta:RUTA_ULTIMA_APK}),
   pintar:(canvas,modelo,tam)=>pintarModelo(canvas,modeloConMinimos(modelo),tam),
