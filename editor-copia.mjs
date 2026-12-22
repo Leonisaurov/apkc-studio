@@ -1830,9 +1830,10 @@ try {
     }
     finally { compilando=false; trabajando=false; estadoUI(); }
   });
-  let montaje=null, revisionAndroid=0;
+  let montaje=null, cambioAndroid=null, abortoAndroid=null, revisionAndroid=0;
   function cerrarEmulador() {
     ++revisionAndroid;
+    abortoAndroid?.abort();abortoAndroid=null;cambioAndroid?.dispose();cambioAndroid=null;
     const anterior=montaje;
     montaje=null;
     if(anterior) void anterior.dispose().catch(()=>{});
@@ -1840,7 +1841,7 @@ try {
   ventanaAndroid.addEventListener("close",()=>{if(!ventanaAndroid.open)cerrarEmulador();});
   el("cerrar-emulador").addEventListener("click",()=>{cerrarEmulador();ventanaAndroid.close();});
   addEventListener("pagehide",()=>{cerrarEmulador();if(ventanaAndroid.open)ventanaAndroid.close();});
-  document.addEventListener("visibilitychange",()=>montaje?.visible(!document.hidden));
+  document.addEventListener("visibilitychange",()=>{montaje?.visible(!document.hidden);if(document.hidden)cambioAndroid?.cancelar();});
   emulador.addEventListener("click",async()=>{
     if(trabajando || !apk || ventanaAndroid.open || emulador.disabled)return;
     const referencia=apk, turno=++revisionAndroid;
@@ -1848,11 +1849,35 @@ try {
     aviso.textContent="Preparando el emulador…";
     ventanaAndroid.showModal();
     try {
-      const {montarEmuladorCopia}=await import("./emulador-copia.mjs");
-      if(turno!==revisionAndroid || !ventanaAndroid.open)return;
-      montaje=montarEmuladorCopia(el("montaje-emulador"),id,archivos.contexto.identidad.package,()=>referencia);
+      const aborto=new AbortController();abortoAndroid=aborto;
+      const [{montarEmuladorApk},{capturarApkCopia,montarActualizacionApkCopia}]=await Promise.all([
+        import("./emulador-copia.mjs"),import("./actualizacion-apk-copia.mjs")]);
+      if(turno!==revisionAndroid || !ventanaAndroid.open||aborto.signal.aborted)return;
+      let inicial=null;
+      try{inicial=await capturarApkCopia(id,{esperado:referencia,signal:aborto.signal});}
+      catch(e){if(aborto.signal.aborted)return;}
+      if(turno!==revisionAndroid || !ventanaAndroid.open||aborto.signal.aborted)return;
+      const paquete=archivos.contexto.identidad.package;
+      montaje=montarEmuladorApk(el("montaje-emulador"),{
+        clave:"copia-"+id,leerApk:r=>r.blob,paqueteEsperado:r=>r.paquete,
+        obtenerReferencia:()=>{
+          const elegida=cambioAndroid?.referencia()??inicial;
+          if(!elegida)throw Error("Busca la última APK guardada.");
+          return elegida;
+        },
+      });
       montaje.visible(!document.hidden);
-      aviso.textContent="Se probará el APK guardado, no los cambios posteriores.";
+      cambioAndroid=montarActualizacionApkCopia(ventanaAndroid,{
+        id,paquete,superficie:montaje,inicial,signal:aborto.signal,antesDe:el("montaje-emulador"),
+        alCambiar(nueva){
+          if(turno!==revisionAndroid||aborto.signal.aborted)return;
+          ++versionRecibo;
+          asignarApk(nueva);apkAnterior=true;estadoUI();
+          estadoApk.hidden=false;
+          estadoApk.textContent="APK verificada seleccionada. No se cambiaron ni se compararon las fuentes.";
+        },
+      });
+      aviso.textContent="Se probará una copia inmutable de la APK seleccionada, no los cambios posteriores.";
     } catch {
       if(turno===revisionAndroid && ventanaAndroid.open)
         aviso.textContent="No se pudo cargar el emulador. Cierra esta vista y vuelve a intentarlo.";
