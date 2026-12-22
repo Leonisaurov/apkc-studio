@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**11:22 UTC:** A8 proyecto lectura real 2→1 ambos, regresión touch faltante. Mínimos A4.3 41 cajas (10 nuevas +31 previas) y journal OPFS read-only preparatorio probado, candidato combinado local. Web enum extra privado, 83 elegibles. Weight retry en CI.
+
 **11:10 UTC:** arrays/plurals y perfil invitado Studio integrados hasta aad9630, Emulator weight green. Studio weight timeout 20m; nuevo gate29a7 con 30m, cobertura completa. A8.1 comparte IDB por turno en prueba. Web/A3/A4 en paralelo.
 
 **10:18 UTC:** Web nested imports/constructores 16/16 real SDK y 6/6 sintéticos WASM, broad pendiente. Perfil Emulator CI verde. No Pages.
