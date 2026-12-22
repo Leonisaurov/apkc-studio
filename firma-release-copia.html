@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types apkc-studio">
+<title>Firma release · APKC Studio</title>
+<link rel="stylesheet" href="./consulta-copia.css">
+<link rel="stylesheet" href="./firma-release-copia.css">
+<script type="module" src="./panel-firma-release-copia.mjs"></script>
+</head>
+<body>
+<main>
+  <a id="volver" href="./">APKC Studio</a>
+  <h1>Firmar versión release</h1>
+  <p id="proyecto-firma"></p>
+  <p>Genera una APK o AAB firmada a partir de las fuentes guardadas. La clave se usa solo en una carpeta temporal; la última APK de depuración no se reemplaza. No se publica ni instala nada.</p>
+  <p>Si el navegador se cierra de forma abrupta, el almacén cifrado puede permanecer temporalmente. Al abrir de nuevo esta vista se intentan retirar las operaciones propias que quedaron interrumpidas. No se garantiza borrado físico.</p>
+  <p id="estado-limpieza-release" role="status" hidden></p>
+  <section aria-labelledby="titulo-clave">
+    <h2 id="titulo-clave">1. Selecciona la clave</h2>
+    <label for="clave-release">Almacén local (.jks o .p12)</label>
+    <input type="file" id="clave-release" accept=".jks,.keystore,.p12,.pfx" disabled>
+    <label for="pass-inspeccion">Contraseña para identificar la clave</label>
+    <input type="password" id="pass-inspeccion" autocomplete="off" disabled>
+    <p class="acciones-copia"><button id="inspeccionar-clave" type="button" disabled>Inspeccionar clave</button></p>
+    <label for="identidad-release">Identidad de firma</label>
+    <select id="identidad-release" disabled></select>
+    <p id="huella-clave"></p>
+  </section>
+  <section aria-labelledby="titulo-revision">
+    <h2 id="titulo-revision">2. Revisa la compilación</h2>
+    <label for="sdk-release">SDK de compilación instalado</label>
+    <select id="sdk-release" disabled></select>
+    <label for="formato-release">Formato de salida</label>
+    <select id="formato-release" disabled><option value="apk">APK (instalable manualmente)</option><option value="aab">AAB (App Bundle)</option></select>
+    <p class="acciones-copia"><button id="preparar-release" type="button" disabled>Revisar firma</button></p>
+    <dl id="revision-release" hidden></dl>
+    <div id="confirmacion-release" hidden>
+      <p>La firma identifica esta versión con el certificado elegido. Comprueba la huella y guarda tu clave original. Una firma verificada no implica aceptación por una tienda ni una cadena de confianza validada.</p>
+      <label for="pass-firma">Confirma la contraseña para firmar</label>
+      <input type="password" id="pass-firma" autocomplete="off">
+      <label class="confirmar-check"><input type="checkbox" id="aceptar-release"> Confirmo el proyecto, formato y certificado mostrados.</label>
+      <p class="acciones-copia"><button id="firmar-release" type="button" disabled>Firmar localmente</button></p>
+    </div>
+    <p class="acciones-copia"><button id="cancelar-release" type="button" disabled>Cancelar / olvidar clave</button></p>
+  </section>
+  <p id="estado-release" role="status">Comprobando el proyecto…</p>
+  <section id="resultado-release" hidden aria-labelledby="titulo-resultado">
+    <h2 id="titulo-resultado">3. Artefacto verificado</h2>
+    <dl id="datos-artefacto"></dl>
+    <p>El archivo se mantiene solo en esta página hasta que lo descargues o cierres la vista.</p>
+    <p class="acciones-copia"><button id="descargar-release" type="button">Descargar archivo firmado</button></p>
+  </section>
+</main>
+</body>
+</html>

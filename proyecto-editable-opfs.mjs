@@ -427,7 +427,7 @@ export async function crearProyectoEditablePlantilla({nombre,paquete,plantilla,a
 
 // Captura el árbol guardado con el mismo candado que usa el editor. Solo
 // sale del candado con bytes propios y metadatos de una única revisión.
-async function conCapturaGuardada(id,signal,usar) {
+export async function conCapturaGuardada(id,signal,usar) {
   const locks=navigator.locks;
   if(!locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   signal?.throwIfAborted();

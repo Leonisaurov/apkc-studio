@@ -80,6 +80,8 @@ jobs:
         run: node --test studio/prueba-lectura-busqueda-copia.mjs
       - name: Check portable dependency inventory
         run: node --test studio/prueba-inventario-dependencias-copia.mjs studio/prueba-plan-activacion-dependencias.mjs studio/prueba-catalogo-dependencias-copia.mjs
+      - name: Check release signing consent and artefact identity
+        run: node --test studio/prueba-firma-release-pura.mjs
       - name: Check APK inventory identity
         run: node --test studio/prueba-inventario-apks-copia.mjs
       - name: Check the packaged Workspace in Chromium
@@ -149,6 +151,8 @@ jobs:
           export DEXDUMP="$ANDROID_HOME/build-tools/35.0.0/dexdump"
           test -x "$DEXDUMP"
           node studio/prueba-ciclo-dependencia-editable.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
           # Rebuild the catalog-pinned partial AOSP JAR from the same sources
           # as APKC Web. Keep both JARs in RUNNER_TEMP, never in Pages.
           aosp="$RUNNER_TEMP/studio-aosp34"

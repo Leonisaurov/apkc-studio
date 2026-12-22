@@ -180,7 +180,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   .dos-documentos .editor-copia { min-block-size:28vh; }
 }
 
-#dependencias-proyecto-copia { display:inline-flex; align-items:center; min-block-size:44px; padding-inline:.65rem; border:1px solid ButtonBorder; border-radius:.35rem; color:LinkText; }
+#dependencias-proyecto-copia, #firma-release-enlace { display:inline-flex; align-items:center; min-block-size:44px; padding-inline:.65rem; border:1px solid ButtonBorder; border-radius:.35rem; color:LinkText; }
 
 #montaje-emulador .apkc-menu-compartido[hidden] { display:none; }
 #montaje-emulador .apkc-menu-compartido { flex-wrap:wrap; gap:.4rem; margin:.4rem 0; }

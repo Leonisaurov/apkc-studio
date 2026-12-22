@@ -1,0 +1,12 @@
+section { border:1px solid ButtonBorder; border-radius:.6rem; padding:.8rem; }
+section h2 { margin:.1rem 0 .65rem; font-size:1.15rem; }
+input[type=file], input[type=password], select { box-sizing:border-box; max-inline-size:100%; min-block-size:44px; font:inherit; }
+input[type=password] { inline-size:100%; }
+label:not(:first-child) { margin-block-start:.65rem; }
+.confirmar-check { display:flex; align-items:center; gap:.6rem; min-block-size:44px; }
+.confirmar-check input { inline-size:1.25rem; block-size:1.25rem; flex:none; }
+dl { display:grid; gap:.15rem; margin-block:.8rem; overflow-wrap:anywhere; }
+dl[hidden], section[hidden] { display:none; }
+dt { font-weight:600; margin-block-start:.45rem; }
+dd { margin:0; font: .9rem/1.5 ui-monospace,monospace; }
+#estado-release { font-weight:600; overflow-wrap:anywhere; }
