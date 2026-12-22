@@ -40,7 +40,7 @@ async function sha256(bytes) {
     x=>x.toString(16).padStart(2,"0")).join("");
 }
 
-async function copiarFuentes(origen,destino) {
+async function procesarFuentes(origen,destino=null) {
   let suma=0, nodos=0;
   const pendientes=[[origen,destino,""]];
   const entradas=[];
@@ -52,13 +52,13 @@ async function copiarFuentes(origen,destino) {
       const ruta=base+"/"+h.name;
       if (h.kind==="directory") {
         entradas.push([ruta,null]);
-        pendientes.push([h,await dst.getDirectoryHandle(h.name,{create:true}),ruta]);
+        pendientes.push([h,dst && await dst.getDirectoryHandle(h.name,{create:true}),ruta]);
       } else {
         const f=await h.getFile();
         suma+=f.size;
         if (suma>MAX_FUENTES) throw new Error("El proyecto supera 32 MiB de fuentes y recursos.");
         const bytes=await f.arrayBuffer();
-        await escribir(dst,h.name,bytes);
+        if (dst) await escribir(dst,h.name,bytes);
         entradas.push([ruta,await sha256(bytes)]);
       }
     }
@@ -95,7 +95,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
     try {
       const origen=await carpeta(opfs,rutas.raiz);
       const destino=await carpeta(staging,rutas.raiz,true);
-      const revisionProyecto=await copiarFuentes(origen,destino);
+      const revisionProyecto=await procesarFuentes(origen,destino);
       // El mismo analizador inerte del editor evita pasar XML no confiable a
       // un sumidero de TrustedHTML. APKC valida el documento al compilar.
       const xml=analizarXml(await (await fichero(destino,MANIFEST)).text());
@@ -198,4 +198,19 @@ export async function leerApkCompiladoDeCopia(id,artefacto) {
   const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto || artefacto?.ruta!==contexto.ultimaApk) throw new Error("APK ajeno a esta copia.");
   return (await recuperarApkVerificado(contexto,artefacto)).blob;
+}
+
+// Comparación puntual, sin copiar fuentes, modificar OPFS ni arrancar el compilador.
+export async function compararFuentesConApkDeCopia(id, artefacto) {
+  if (!navigator.locks?.request) throw new Error("Falta el candado entre pestañas.");
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+  if (!inicial || artefacto?.ruta!==inicial.ultimaApk) throw new Error("APK ajeno a esta copia.");
+  return navigator.locks.request(inicial.candado,{mode:"shared"},async()=>{
+    const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+    if (!contexto || contexto.candado!==inicial.candado || artefacto.ruta!==contexto.ultimaApk)
+      throw new Error("El proyecto editable no está listo.");
+    const {referencia}=await recuperarApkVerificado(contexto,artefacto);
+    const origen=await carpeta(await navigator.storage.getDirectory(),contexto.rutas.raiz);
+    return await procesarFuentes(origen)===referencia.revisionProyecto;
+  });
 }

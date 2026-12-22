@@ -66,6 +66,8 @@ const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar
 const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk"), fichaApk=el("ficha-apk-copia");
+const compararFuentes=el("comparar-fuentes-copia"), estadoComparar=el("estado-comparar-fuentes-copia");
+let comparando=null;
 const camposFichaApk=["sdk","revision","huella","tamano"].map(c=>el("ficha-"+c+"-copia"));
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, arbolArchivos, visorPng, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
@@ -199,12 +201,39 @@ function cargarModuloBuild() {
 
 function asignarApk(nueva) {
   apk=nueva;
+  comparando=null;
+  estadoComparar.textContent="";
   fichaApk.hidden=!nueva;
   if (!nueva) fichaApk.open=false;
   descarga.hidden=!nueva;
   const valores=nueva ? [nueva.sdk,nueva.revisionProyecto,nueva.sha256,nueva.bytes+" bytes"] : [];
   for (const [i,campo] of camposFichaApk.entries()) campo.textContent=valores[i]??"";
 }
+
+compararFuentes.addEventListener("click",async()=>{
+  if (trabajando || comparando || !apk) return;
+  const referencia=apk;
+  comparando=referencia;
+  compararFuentes.disabled=true;
+  estadoComparar.textContent="Comparando las fuentes guardadas…";
+  try {
+    const m=await cargarModuloBuild();
+    const coincide=await m.compararFuentesConApkDeCopia(id,referencia);
+    if (apk!==referencia || comparando!==referencia) return;
+    estadoComparar.textContent=(coincide
+      ? "En esta comprobación, las fuentes guardadas coinciden con la APK."
+      : "En esta comprobación, las fuentes guardadas difieren de las usadas para crear la APK.")
+      +" No incluye borradores.";
+  } catch {
+    if (apk===referencia && comparando===referencia)
+      estadoComparar.textContent="No se pudo comparar con esta APK. Recarga el editor y vuelve a intentarlo.";
+  } finally {
+    if (comparando===referencia) {
+      comparando=null;
+      compararFuentes.disabled=trabajando || !apk;
+    }
+  }
+});
 
 function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
@@ -226,6 +255,7 @@ function estadoUI() {
   compilar.disabled=trabajando || hayPendientes || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
+  compararFuentes.disabled=trabajando || !!comparando || !apk;
   exportar.disabled=trabajando || hayPendientes;
   estadoExportar.textContent=hayPendientes
     ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
@@ -1173,7 +1203,7 @@ try {
       const a=document.createElement("a");
       a.href=url;a.download=archivos.contexto.identidad.package+"-debug.apk";a.click();
     } catch(e) {
-      apk=null; descarga.hidden=true; estadoApk.hidden=false;
+      asignarApk(null); estadoApk.hidden=false;
       estadoApk.textContent=e?.message || "No se pudo descargar.";
     }
     finally { if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);trabajando=false;estadoUI(); }

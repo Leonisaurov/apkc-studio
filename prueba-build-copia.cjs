@@ -250,8 +250,15 @@ const prefijo="/apkc-studio/";
       assert.equal(await ficha.locator("#ficha-huella-copia").textContent(),digest);
     }
     await comprobarFicha(editor);
+    const comparar=p=>p.getByRole("button",{name:"Comparar con las fuentes guardadas",exact:true}).click();
+    const coincide=p=>p.getByText("En esta comprobación, las fuentes guardadas coinciden con la APK. No incluye borradores.",{exact:true}).waitFor();
+    await comparar(editor);
+    await coincide(editor);
+    assert.equal(editor.workers().length,0);
     assert.deepEqual(errores,[]);
     await campo.fill(xml);
+    await comparar(editor);
+    await coincide(editor);
     assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
     await editor.getByRole("button",{name:"Guardar",exact:true}).click();
     await editor.getByText("Guardado.",{exact:true}).waitFor();
@@ -299,6 +306,10 @@ const prefijo="/apkc-studio/";
     await comprobarFicha(editor);
     assert.equal(editor.workers().length,0);
     console.log("PASS: ficha de APK conserva SDK, revisión y huella exactos al recargar sin conexión");
+    await comparar(editor);
+    await editor.getByText("En esta comprobación, las fuentes guardadas difieren de las usadas para crear la APK. No incluye borradores.",{exact:true}).waitFor();
+    assert.equal(editor.workers().length,0);
+    console.log("PASS: fuentes guardadas comparadas con la APK sin compilar, incluso sin conexión");
     const [offline]=await Promise.all([editor.waitForEvent("download"),
       editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).click()]);
     assert.deepEqual(await readFile(await offline.path()),bytes);
