@@ -100,7 +100,13 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
       await verificarCatalogo(r);
       const cambios=accion(r);
       if(cambios===null)return metadatos(r);
-      return metadatos(await persistencia.cambiar(r,{...r,...cambios,revisionMetadatos:r.revisionMetadatos+1}));
+      const siguiente=metadatos(await persistencia.cambiar(r,{...r,...cambios,revisionMetadatos:r.revisionMetadatos+1}));
+      // Aviso cooperativo tras el commit. Cualquier consumidor debe releer
+      // registro; el mensaje jamás autoriza abrir un proveedor.
+      if(typeof BroadcastChannel==="function")try{
+        const canal=new BroadcastChannel("fixture-v2:metadatos-ui");try{canal.postMessage("actualizar");}finally{canal.close();}
+      }catch{}
+      return siguiente;
     },locks);
   }
   async function confirmar(id){
@@ -185,7 +191,7 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
       // Evita devolver una selección ya vencida entre la lectura del
       // registro y la validación del catálogo.
       await host.catalogo();
-      return Object.freeze({identidad:r.identidad,proveedor:"v2",host});
+      return Object.freeze({identidad:r.identidad,proveedor:"v2",host,revisionMetadatos:r.revisionMetadatos});
     },
   });
 }

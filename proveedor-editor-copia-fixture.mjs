@@ -1,5 +1,6 @@
 // Sólo se carga por superposición del servidor de pruebas. Nunca queda
 // seleccionado por URL ni se publica como módulo del shell de Studio.
+import {montarRecuperacionSeleccionFixture} from "./recuperacion-seleccion-fixture.mjs";
 import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs";
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
 import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
@@ -23,9 +24,9 @@ export async function abrirProveedorEditorFixture(id){
     leerVersionado:id=>registro.consultar(id),abrirVersionado:r=>registro.seleccionar(r.identidad.id,r.versionLector),
     permitirVersionado:"laboratorio",
   });
-  const {identidad,host}=await seleccionar(id);
+  const {identidad,host,revisionMetadatos}=await seleccionar(id);
   const raiz=identidad.root,decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
-  let fallido=false,documentos=null;
+  let fallido=false,documentos=null,notificarVista=null,recuperacion=null;
   let resolver,rechazar,soltar;
   const obtenida=new Promise((r,j)=>{resolver=r;rechazar=j;});
   const retenida=new Promise(r=>{soltar=r;});
@@ -35,8 +36,18 @@ export async function abrirProveedorEditorFixture(id){
   });
   Promise.resolve(p).catch(rechazar);
   await obtenida;
-  addEventListener("pagehide",()=>{fallido=true;soltar();},{once:true});
-  await host.catalogo();
+  addEventListener("pagehide",()=>{fallido=true;soltar();recuperacion?.dispose();},{once:true});
+  try{await host.catalogo();}catch(e){soltar();throw e;}
+  const estado=document.getElementById("estado");
+  if(estado){
+    const montaje=document.createElement("div");estado.after(montaje);
+    recuperacion=montarRecuperacionSeleccionFixture({montaje,registro,id,identidad,revision:revisionMetadatos,
+      alInvalidar(){
+        // El writer de esta generación ya está sellado por el registro.
+        // Conservar DocumentStore/draft y permitir otra selección explícita.
+        fallido=true;soltar();notificarVista?.();
+      }});
+  }
   function rel(r){
     if(typeof r!=="string"||!r.startsWith(raiz+"/"))throw Error("Ruta fuera del fixture.");
     const p=r.slice(raiz.length+1);
@@ -44,7 +55,7 @@ export async function abrirProveedorEditorFixture(id){
     return p;
   }
   const ruta=relativa=>{const r=raiz+"/"+relativa;rel(r);return r;};
-  function exigir(){if(fallido)throw Error("Sesión incoherente; reabre el fixture.");}
+  function exigir(){if(fallido)throw Error("La revisión guardada cambió; vuelve a abrir esta misma copia.");}
   const protegido={...host,
     leerDocumento(r){exigir();return host.leerDocumento(r);},
     prepararEdicion(x){exigir();return host.prepararEdicion(x);},
@@ -139,12 +150,17 @@ export async function abrirProveedorEditorFixture(id){
     }}),
   });
   const servicios=crearServiciosEditorFixture({identidad,host,documentos:()=>documentos,exigir,
-    async confirmarIdentidad(){exigir();const r=await registro.consultar(id);exigir();
-      return r?.estado==="listo"&&r.proveedor==="v2"&&JSON.stringify(r.identidad)===JSON.stringify(identidad);}});
+    async confirmarIdentidad(){exigir();const r=await registro.consultarMetadatos(id);exigir();
+      return r?.estado==="listo"&&!r.papelera&&r.proveedor==="v2"&&JSON.stringify(r.identidad)===JSON.stringify(identidad)&&
+      r.revision===revisionMetadatos;}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
     capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,busqueda:true}),
-    crearDocumentos(opciones){documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});return documentos;},
+    crearDocumentos(opciones){
+      documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});
+      notificarVista=()=>opciones?.alCambiar?.(documentos.foto(),{motivo:"seleccion-obsoleta"});
+      return documentos;
+    },
     ...servicios,
     registrarApertura:async()=>{}, // No registro real en este fixture.
     async renombrarLimpio(documentos,de,a){

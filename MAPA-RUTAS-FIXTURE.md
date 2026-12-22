@@ -1493,3 +1493,28 @@ multi-ventana, anti-ABA, papelera restaurable, escritor pendiente y
 preservación UUID/archivos. Las pruebas usan el servidor con módulos
 fixture explícitos; el paquete no selecciona el proveedor v2. No es una
 publicación de Pages.
+### Recuperación de una selección de editor obsoleta
+
+El registro fixture anuncia los cambios de metadatos **después** del CAS;
+el anuncio sólo provoca una nueva lectura, nunca autoriza otra selección.
+El editor fixture liga un monitor a su UUID, identidad y revisión de
+metadatos original. El monitor también consulta al enfocar/mostrar la
+página. Si la copia pasa a papelera, cambia de revisión, desaparece o no
+puede verificarse, marca esa selección como irrevocablemente obsoleta:
+el writer de la generación anterior ya falla cerrado, el editor queda
+en lectura y se libera únicamente su lease de página. No se recarga ni se
+eliminan borradores; el texto continúa seleccionable para copiar.
+
+Al restaurar, sólo una nueva selección explícita de esa misma UUID y
+catálogo verificable ofrece abrir otra pestaña. No adopta automáticamente
+la selección, no transfiere borradores, no usa otro proveedor, y no
+ofrece reabrir una fila ausente, parcial, corrupta o incompatible con la
+identidad original. Esto pertenece al proveedor de pruebas, no se agrega
+al editor ni selector de producto.
+
+`prueba-recuperacion-seleccion-fixture.cjs <paquete-studio>` sigue este caso
+en el editor real (también con `APKC_PRUEBA_TACTIL=1`): papelera y restaurar
+desde otra ventana, conservar borrador no guardado en modo lectura, abrir
+explícitamente una nueva pestaña de la misma copia, guardar allí, comprobar
+el borrador previo y negar fila corrupta/ausente. Sólo se alteran filas
+sintéticas aisladas en esta regresión.
