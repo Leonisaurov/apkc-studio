@@ -61,19 +61,25 @@ export function mapasValoresBase(archivos) {
 // from untrusted references in a layout. One shared read per snapshot.
 export function crearLectorValoresDiseno({ entradas, leer, borrador }) {
   const rutas=new Map([["",[]],["src/main/",[]]]);
+  const manifiestos=[];
   for (const {rel,ruta} of entradas) {
+    // Es el manifiesto que exige el formato del proyecto editable. Nunca
+    // se deriva su ruta de referencias, ni se usa el de otro módulo.
+    if(rel==="AndroidManifest.xml")manifiestos.push(ruta);
     if (rutaValoresBase.test(rel)) rutas.get(prefijoDeLayout(rel)).push(ruta);
   }
+  const rutaManifiesto=manifiestos.length===1?manifiestos[0]:null;
   const caches=new Map();
   return {
     invalidar() { caches.clear(); },
     obtener(rel) {
       const prefijo=prefijoDeLayout(rel), todas=rutas.get(prefijo);
-      if (!todas.length) return null;
+      if (!todas.length && !rutaManifiesto) return null;
       const archivos=todas.slice(0,MAX_ARCHIVOS), activos=archivos.map(borrador);
+      const manifiestoActivo=rutaManifiesto?borrador(rutaManifiesto):null;
       const anterior=caches.get(prefijo);
-      if (anterior && activos.every((v,i)=>v===anterior.activos[i])) return anterior;
-      const carga={activos,promesa:null,resultado:null};
+      if (anterior && manifiestoActivo===anterior.manifiestoActivo && activos.every((v,i)=>v===anterior.activos[i])) return anterior;
+      const carga={activos,manifiestoActivo,promesa:null,resultado:null};
       carga.promesa=(async()=>{
         const xml=[];
         for (let i=0;i<archivos.length;i++) {
@@ -86,6 +92,13 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador }) {
         }
         const resultado=mapasValoresBase(xml);
         resultado.omitidos+=todas.length-archivos.length;
+        // Igual que values: el borrador manda; null indica conflicto y no
+        // autoriza releer una versión de disco que lo contradiga.
+        let manifiesto=manifiestoActivo;
+        if(manifiesto===undefined){
+          try{manifiesto=await leer(rutaManifiesto);}catch(_){manifiesto=null;}
+        }
+        resultado.manifiesto=typeof manifiesto==="string"?manifiesto:null;
         return carga.resultado=resultado;
       })();
       caches.set(prefijo,carga);

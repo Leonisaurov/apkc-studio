@@ -72,6 +72,7 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigen
     for (const nombre of nombresFramework) delete dimenes[nombre];
     const resultado=diseno.modeloDeLayout(xml, {
       layout: rel, strings:recursos.strings, colores:recursos.colores, dimenes,
+      manifiesto:recursos.manifiesto??null,
     });
     const dibujar=()=>resultado.ok && render.pintarModelo(canvas,resultado.modelo,pantalla)?.valida;
     if (!dibujar()) {
@@ -80,6 +81,7 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigen
     }
     canvas.hidden=false;
     const notas=["Vista aproximada · 360 × 640 dp · Sin ejecutar la app"];
+    if (resultado.modelo.soporteRTLDesconocido) notas.push("Dirección RTL sin confirmar: manifiesto no disponible o no resoluble.");
     if (resultado.modelo.sinStrings) notas.push("Textos sin resolver: "+resultado.modelo.sinStrings+".");
     if (recursos.omitidos) notas.push("Archivos de valores omitidos: "+recursos.omitidos+".");
     const pendientes=[resultado.modelo.raiz], referencias=[];

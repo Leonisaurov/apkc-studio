@@ -4630,6 +4630,7 @@ export function crearPreviaPanel({
     const partes = [relativa(ruta), modelo.nodos + (modelo.nodos === 1 ? " vista" : " vistas"),
       "en vivo (sin compilar)"];
     if (sucio) partes.push("sin guardar");
+    if (modelo.soporteRTLDesconocido) partes.push("dirección RTL sin confirmar");
     if (modelo.sinStrings) partes.push(modelo.sinStrings + " @string sin resolver");
     if (nota) partes.push(nota);
     ponerEstadoVivo(partes.join(" · "), false);
@@ -4680,7 +4681,11 @@ export function crearPreviaPanel({
     const stringsMap = await stringsDelProyecto();
     const coloresMap = await coloresDelProyecto();
     if (turno !== turnoVivo) return;
-    const resultado = disenoAndroid.modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap });
+    let manifiesto=null;
+    try { manifiesto=await leerLayout(base.proyecto+"/AndroidManifest.xml"); }
+    catch (_) { /* un manifiesto ausente no equivale a una declaración RTL */ }
+    if (turno !== turnoVivo) return;
+    const resultado = disenoAndroid.modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap, manifiesto });
     if (!resultado.ok) {
       // un XML a medias no borra la pantalla que ya estaba bien: se avisa y se conserva
       ponerEstadoVivo("XML inválido" + (resultado.linea ? " (línea " + resultado.linea + ")" : "") +
