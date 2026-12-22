@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **1fa0894a664777342ffa7aebd198a3e0db7235fc**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **92f5f15b50814b1aac26caede969dff1a38f9586**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -198,3 +198,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 16:08 UTC — Diseño integrado
 [Checkpoint 16:08](checkpoints/2026-12-22-1608-APKC-integracion.md): Diseño snapshot y conflictos CI verde, cursor terminal CI verde, LayoutParams nuevo en CI y Web nested focal verde con regresión en curso. Sin despliegue.
+
+
+### 16:20 UTC — CI reparada y nueva consolidación
+[Checkpoint 16:20](checkpoints/2026-12-22-1620-APKC-recuperacion-ci.md): panel integrado; se reprodujeron y repararon dos fallos de los candidatos posteriores, nueva CI conjunta. LayoutParams CI verde; Web nested en full y aridad siguiente candidato. Sin despliegue.
