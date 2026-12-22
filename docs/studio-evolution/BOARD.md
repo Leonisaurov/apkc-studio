@@ -162,3 +162,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 14:40 UTC — 409ac integrado
 [Checkpoint 14:40](checkpoints/2026-12-22-1440-APKC-integracion.md) — Web 31,348 PASS/0 FAIL y 210/210 WASM. APK Share real compilada, RTL/Kitty CI verdes, Studio PNG/selector/manifest candidatos, sin despliegue.
+
+
+### 14:50 UTC — 9ec70 integrado
+[Checkpoint 14:50](checkpoints/2026-12-22-1450-APKC-paridad.md): APK Share real en paquete Emulator canónico, SDK común validado, matrices y nuevos candidatos. Sin despliegue.
