@@ -44,7 +44,7 @@ if [ -n "$shared" ]; then
   shared_dir="$(dirname "$module")"
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
-    b861d70e1b969a06c81c39a07640e48cbceb30d2d304871aae0ade82bd3b89be "$shared_dir/android-superficie.mjs" | sha256sum -c -
+    87188e3399c0e8aeca1cdb6b63a7ceffb437222c08a009309abde5b07691285d "$shared_dir/android-superficie.mjs" | sha256sum -c -
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
@@ -75,7 +75,7 @@ if [ -n "$shared" ]; then
   cmp "$shared_dir/desplazamiento-guardado.mjs" "$studio/desplazamiento-guardado.mjs"
   printf '%s  %s\n' c39168705e5c2f95fbb8e3051b19e40bea1a652b093492d809bc0124479d4651 "$shared_dir/pantalla-marco.js" | sha256sum -c -
   cmp "$shared_dir/pantalla-marco.js" "$studio/pantalla-marco.js"
-  printf '%s  %s\n' 6748a9fce9e9bc53751c52507f6f31be8ed5d9483a998d9a157317d7cb2c24a2 "$shared_dir/marco-guardado.mjs" | sha256sum -c -
+  printf '%s  %s\n' 256e633962d44ac64926c9772f75d2d45b76b3f6474ed5930eaced3737e16708 "$shared_dir/marco-guardado.mjs" | sha256sum -c -
   cmp "$shared_dir/marco-guardado.mjs" "$studio/marco-guardado.mjs"
   printf '%s  %s\n' faba5f6f8381b1fe36c853cdcf4aae542f6329c7f2159078a2253d061152e087 "$shared_dir/permisos-simulados.mjs" | sha256sum -c -
   cmp "$shared_dir/permisos-simulados.mjs" "$studio/permisos-simulados.mjs"
