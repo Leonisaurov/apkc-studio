@@ -4089,7 +4089,14 @@ export function crearPreviaPanel({
     const inicial = textoInicialDe(canvas, rect);
     focoTexto = { canvas, idRef: rect.idRef, tipo: rect.tipo, recurso: rect.id, inicial, valor: inicial, sesion: idSesion };
     ignorarCierreTexto = evento || null;
-    editorTexto.abrir({valor: inicial, pista:rect.pista, etiqueta: rect.pista || "Texto del EditText " + rect.idRef + " del emulador"});
+    // El caret del primer toque sólo puede medirse una vez colocada la caja
+    // que corresponde al rect ya pintado. Sin un puntero fiable, queda al final.
+    const r = rectDeCampo(canvas, focoTexto);
+    const visible = r && posicionarRectEditable(campoTexto, canvas, canvas.__espacio || {}, r);
+    if (visible) campoTexto.style.visibility = "";
+    editorTexto.abrir({valor: inicial, pista:rect.pista,
+      etiqueta: rect.pista || "Texto del EditText " + rect.idRef + " del emulador",
+      origenX: visible && evento?.pointerType ? evento.clientX : undefined});
     pintarRender();
   }
 

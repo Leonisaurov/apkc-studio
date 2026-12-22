@@ -12,6 +12,7 @@ import { fusionar } from "./fusion.js";
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip, rutaSegura,
   ajustesDelManifiesto, conAjustes } from "./proyecto.js";
 import { montarReproductorAndroid } from "./android-reproductor.mjs";
+import { posicionCaretPorX } from "./campo-editable.js";
 import { htmlConfiable } from "./tt.js";
 import * as vistaPrevia from "./vista-previa.js";
 import * as lienzoRecursos from "./lienzo.js";
@@ -2540,10 +2541,15 @@ if (!/const modelo = canvas\.__modeloPintado \|\| modeloVivo;/.test(fuentePanelH
     !/cajaDeCanvas\(canvas, canvas\.__modeloPintado \|\| modeloVivo\)/.test(fuentePanelHit)) {
   mal("el modo editar hit-testean un modelo distinto del pintado");
 }
+const fuenteCampo = fs.readFileSync(path.join(__dirname, "campo-editable.js"), "utf8");
 if (!/textoInicialDe\(canvas, rect\)/.test(fuentePreviaEstado) ||
-    !/setSelectionRange\(0, input\.value\.length\)/.test(fs.readFileSync(path.join(__dirname, "campo-editable.js"), "utf8"))) {
-  mal("el campo del emulador no siembra desde el rect ni selecciona todo para sustituir al teclear");
+    !/setSelectionRange\(caret, caret\)/.test(fuenteCampo) ||
+    !/origenX: visible && evento\?\.pointerType/.test(fuentePreviaEstado) ||
+    posicionCaretPorX("ab😀c", 25, s => Array.from(s).length*10) !== 4 ||
+    posicionCaretPorX("ab😀c", undefined, s => Array.from(s).length*10) !== 5) {
+  mal("el campo del emulador no siembra desde el rect ni conserva un caret no destructivo");
 }
+else console.log("STUDIO_ANDROID_CARET_NO_DESTRUCTIVO_OK");
 if (!/escribir:" \+ String\(p\.idRef\) \+ "\/" \+ String\(p\.valor/.test(fuentePreviaEstado)) {
   mal("estado() no identifica el paso de escritura por idRef");
 }
