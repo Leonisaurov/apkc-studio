@@ -394,3 +394,80 @@ y físico (sin repetir compilación real en este bloque).
   certifica un cliente no cooperativo.
 
 **No activar ni anunciar renombre real por este avance.**
+
+## Escritor transaccional experimental v2 (mismo UUID, bytes reales)
+
+`escritor-snapshot-fixture.mjs` ensaya una alternativa deliberadamente
+distinta del proveedor OPFS v1. El catálogo, objetos y journal son tres
+tablas IndexedDB en un namespace **nuevo de fixture**. No abre OPFS
+ni proyectos reales. Requiere versión 2 y certificación explícita de
+ámbito. Cada fila del catálogo tiene UUID de documento independiente
+del UUID de blob: el renombre lógico conserva ambos, la edición
+conserva documento y ruta pero crea un blob nuevo, y la identidad del
+proyecto se mantiene. La lectura proyecta el contrato de captura
+existente; el catálogo v2 es la fuente separada de identidad de
+documento. No se monta DocumentStore real ni se cambia su identidad
+actual.
+
+El flujo de edición comprueba revisión, ruta, documento, referencia
+de blob y bytes anteriores exactos. Crea datos nuevos reales y
+calcula SHA-256. En una transacción estricta exclusiva de IDB,
+revalida catálogo y objeto anterior; guarda mediante `add` un
+objeto nuevo con marcador propietario de la operación y el journal
+`preparado`. La transacción espera `oncomplete` y vuelve a verificar
+bytes/huella/propiedad. No se finge que OPFS `create:true` sea
+exclusivo. Un fallo previo a la confirmación deja la transacción
+abortada por IDB o un journal preparado descubrible por
+`listarOperaciones`, sin modificar el catálogo.
+
+Para confirmar se releen y verifican ambos objetos, journal y
+revisión base, y en otra transacción estricta CAS del registro
+completo se comprueban bytes exactos, propiedad y estado. **La
+publicación del catálogo nuevo y estado `confirmado` están en la
+misma transacción IDB.** `recuperar` distingue preparado aplicable,
+preparado obsoleto y confirmado; no confirma automáticamente.
+Repetir confirmación de un journal confirmado no incrementa la
+revisión ni repite la escritura. El staging de un CAS perdedor se
+conserva. Los objetos se añaden exclusivamente y nunca se retiran,
+ni siquiera si quedaron huérfanos. Cotas del laboratorio: 64
+archivos/1 MiB por catálogo, 128 objetos/8 MiB y 64 operaciones
+globales en este namespace; cuando se alcanza la cota se rechaza,
+no se inventa recolección o borrado de objetos.
+
+```sh
+node --test prueba-escritor-snapshot-fixture.mjs prueba-lectura-editor-snapshot.mjs prueba-fuente-snapshot-build.mjs prueba-documentos-editor.mjs
+CHROME=/ruta/chromium node prueba-escritor-snapshot-fixture.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-escritor-snapshot-fixture.cjs
+```
+
+Resultado: 15/15 Node incluidas regresiones. Chromium escritorio y
+táctil emulado: se instala catálogo revisión 0; renombrar a `c.txt`
+conserva documento/blob (rev1). El escritor genera el objeto de
+edición desde bytes nuevos reales, no una referencia presembrada;
+se cierra la pestaña después de confirmar la fase preparada, antes
+del CAS. Otra ventana descubre el journal y comprueba que el
+catálogo y lectura anterior no cambiaron. Una segunda edición
+compite por la misma revisión; sólo una confirma rev2. Se cierran
+ambas pestañas y se reabre otra: journal ganador confirmado,
+perdedor preparado no aplicable; repetir confirmación ganadora
+no incrementa la revisión. El editor/explorador y procesador
+BuildService leen la revisión nueva del mismo UUID, con BOM/CRLF
+exactos y digest diferente. Los cuatro objetos (manifiesto, fuente
+original y dos ediciones reales) siguen presentes; el UUID del
+documento se conserva. No se creó ninguna entrada OPFS. No
+se ejecutó un nuevo compilador en este bloque.
+
+Los cierres son observados después de transacciones confirmadas,
+no una certificación ante pérdida de energía ni un intento de
+simular un fallo físico. La exclusión es de IDB, no protege frente
+a código externo que altere directamente la base; el verificador
+de huella/identidad detecta inconsistencias observables. El
+certificado v2 se refiere al contexto aislado del fixture. **No
+reemplaza el proveedor OPFS v1**, ni demuestra atomicidad entre
+OPFS e IDB en datos reales. Para ese proveedor futuro se necesita
+un staging cooperativo verificable con propiedad durable y
+referencias inmutables, recuperación y CAS de publicación, sin
+afirmar exclusividad nativa de OPFS; los consumidores reales deben
+negociar versión de almacenamiento y el DocumentStore necesitará
+token de identidad/revisión y manejo de conflicto coherentes.
+No se activa el escritor ni renombre en producción.
