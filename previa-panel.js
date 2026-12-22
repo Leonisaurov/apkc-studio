@@ -43,7 +43,8 @@ import * as renderAndroid from "./vista-previa.js";
 import { montarCampoEditable, posicionarRectEditable } from "./campo-editable.js";
 import { crearDisenoAndroid, resumenEjecucion, menuDeModelo } from "./android-diseno/index.mjs";
 export { resumenEjecucion, menuDeModelo };
-import { modeloDeLayout, decodificarEntidades, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
+import { modeloDeLayout, analizarXml, decodificarEntidades, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
+import {crearLectorValoresDiseno, rutaValoresBase, dimenesDiseno, notaEstilosDiseno} from "./recursos-diseno-copia.mjs";
 import {
   insertarElemento, moverEnMarco, reordenarHijo, borrarElemento,
   leerPropiedades, escribirPropiedad, tiposRaizDisponibles, cambiarTipoRaiz,
@@ -674,7 +675,7 @@ export function textoDeIntercambio(cambio) {
 
 export function crearPreviaPanel({
   hospedador, proyecto, estadoPestana, editor, conBloqueo, conBloqueoRegistro, sesion,
-  esBuildDelProyecto, actualizarRecursosDelProyecto,
+  esBuildDelProyecto, actualizarRecursosDelProyecto, borradorRecurso,
 } = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
@@ -713,6 +714,8 @@ export function crearPreviaPanel({
   let colores = null;
   let coloresEn = 0;
   let arbolEn = 0;
+  let lectorValoresVivo=null, arbolValoresVivo=null;
+  let estadoEstilosVivo="sin-valores";
   let cuadro = 0;
   // Medidas del lienzo que ya se aplicaron: la misma caja y el mismo tamaño de pantalla dan el
   // mismo canvas, así que repetir el ajuste por un aviso de tamaño que no cambió nada no lo toca.
@@ -4619,6 +4622,47 @@ export function crearPreviaPanel({
     return new TextDecoder().decode(bytes);
   }
 
+  function recursoVivo(ruta) {
+    if(typeof ruta!=="string"||!ruta.startsWith(carpeta+"/"))return false;
+    const rel=ruta.slice(carpeta.length+1);
+    return rel==="AndroidManifest.xml"||rutaValoresBase.test(rel);
+  }
+
+  // Una sola captura de inventario de la misma raíz. El lector comparte
+  // caché de values/manifiesto y no consulta rutas inventadas por style.
+  async function valoresParaLayout(ruta) {
+    const nodos=await nodosDelProyecto();
+    if(arbolValoresVivo!==nodos||!lectorValoresVivo){
+      arbolValoresVivo=nodos;
+      lectorValoresVivo=crearLectorValoresDiseno({
+        entradas:nodos.filter(recursoVivo).map(r=>({ruta:r,rel:r.slice(carpeta.length+1)})),
+        borrador:r=>{
+          if(typeof borradorRecurso==="function")return borradorRecurso(r);
+          if(estadoPestana?.ruta===r&&editor&&typeof editor.texto==="function"){
+            const conflicto=el("conflicto-aviso");
+            return conflicto&&!conflicto.hidden?null:String(editor.texto());
+          }
+          return undefined;
+        },
+        async leer(r){
+          const bytes=await hospedador.bytes(r);
+          return bytes&&bytes.byteLength<=64*1024?new TextDecoder("utf-8",{fatal:true}).decode(bytes):null;
+        },
+      });
+    }
+    const lector=lectorValoresVivo, rel=relativa(ruta), carga=lector.obtener(rel);
+    if(!carga)return {manifiesto:null,estilosEstado:"sin-valores"};
+    const recursos=await carga.promesa;
+    if(lector!==lectorValoresVivo||lector.obtener(rel)!==carga)return {obsoleta:true};
+    return recursos??{manifiesto:null,estilosEstado:"incompleto"};
+  }
+  function invalidarValoresVivos(){
+    lectorValoresVivo?.invalidar();
+    arbolValoresVivo=null;arbolEn=0;
+    strings=null;colores=null;
+    ++turnoVivo;
+  }
+
   function relativa(ruta) {
     return ruta.startsWith(carpeta + "/") ? ruta.slice(carpeta.length + 1) : ruta;
   }
@@ -4632,6 +4676,7 @@ export function crearPreviaPanel({
     if (sucio) partes.push("sin guardar");
     if (modelo.soporteRTLDesconocido) partes.push("dirección RTL sin confirmar");
     if (modelo.sinStrings) partes.push(modelo.sinStrings + " @string sin resolver");
+    const estiloNota=notaEstilosDiseno(modelo,estadoEstilosVivo);if(estiloNota)partes.push(estiloNota);
     if (nota) partes.push(nota);
     ponerEstadoVivo(partes.join(" · "), false);
   }
@@ -4681,11 +4726,16 @@ export function crearPreviaPanel({
     const stringsMap = await stringsDelProyecto();
     const coloresMap = await coloresDelProyecto();
     if (turno !== turnoVivo) return;
-    let manifiesto=null;
-    try { manifiesto=await leerLayout(base.proyecto+"/AndroidManifest.xml"); }
-    catch (_) { /* un manifiesto ausente no equivale a una declaración RTL */ }
+    const recursos=await valoresParaLayout(ruta);
     if (turno !== turnoVivo) return;
-    const resultado = disenoAndroid.modeloDeLayout(texto, { layout: ruta, strings: stringsMap, colores: coloresMap, manifiesto });
+    if(recursos.obsoleta){programarVivo(0);return;}
+    let dimenes=Object.create(null);
+    try{dimenes=dimenesDiseno(analizarXml(texto),recursos.dimenes,recursos.catalogoEstilos);}
+    catch(_){/* modeloDeLayout conserva el último render si el XML es inválido */}
+    const resultado = disenoAndroid.modeloDeLayout(texto, {
+      layout:ruta,strings:stringsMap,colores:coloresMap,dimenes,
+      manifiesto:recursos.manifiesto??null,catalogoEstilos:recursos.catalogoEstilos,
+    });
     if (!resultado.ok) {
       // un XML a medias no borra la pantalla que ya estaba bien: se avisa y se conserva
       ponerEstadoVivo("XML inválido" + (resultado.linea ? " (línea " + resultado.linea + ")" : "") +
@@ -4697,6 +4747,7 @@ export function crearPreviaPanel({
     }
     rutaViva = ruta;
     modeloVivo = resultado.modelo;
+    estadoEstilosVivo=recursos.estilosEstado;
     estadoVivo(modeloVivo, ruta);
     await cargarImagenes(modeloVivo);
     pintarVivo();
@@ -4726,7 +4777,8 @@ export function crearPreviaPanel({
         if (!visible && !vistaActiva()) return;
         // si el layout mostrado es el documento que se escribe, basta el buffer; si no, no hay nada
         // que releer por teclear en otro fichero
-        if (rutaViva && estadoPestana && estadoPestana.ruta === rutaViva) programarVivo(ESPERA_TECLEO);
+        if (recursoVivo(estadoPestana?.ruta)){++turnoVivo;programarVivo(ESPERA_TECLEO);}
+        else if (rutaViva && estadoPestana && estadoPestana.ruta === rutaViva) programarVivo(ESPERA_TECLEO);
         else if (!modeloVivo) programarVivo(ESPERA_TECLEO);
       });
     }
@@ -4739,9 +4791,17 @@ export function crearPreviaPanel({
     // señal de que la lista de ficheros cambió, y el layout mostrado puede ser otro (o ninguno)
     const arbolEl = el("arbol-pestana");
     if (arbolEl && typeof MutationObserver === "function") {
-      new MutationObserver(() => programarVivo(ESPERA_ARBOL))
+      new MutationObserver(() => {invalidarValoresVivos();programarVivo(ESPERA_ARBOL);})
         .observe(arbolEl, { childList: true, subtree: true });
     }
+    document.addEventListener("apkc:proyecto-cambio",e=>{
+      const d=e?.detail??{};
+      const rutas=[d.ruta,d.origen,d.destino,...(Array.isArray(d.rutas)?d.rutas:[])];
+      if(d.tipo==="proyecto"||rutas.some(recursoVivo)){
+        invalidarValoresVivos();
+        if(visible)programarVivo(ESPERA_ARBOL);
+      }
+    });
     document.addEventListener(EVENTO_PREVIA, (e) => {
       if (!visible && !vistaActiva()) return;
       const detalle = e && e.detail ? e.detail : {};
