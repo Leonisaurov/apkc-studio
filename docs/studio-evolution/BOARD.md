@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **61768be9a70c9c15ad739638237aca8a3bb21130**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **c0e7a09bce59f3cbba6fe5a740e2c749f3183909**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -186,3 +186,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 15:56 UTC — firma e inspector integrados
 [Checkpoint 15:56](checkpoints/2026-12-22-1556-APKC-integracion.md): firma y RTL CI verdes, ciclo de vida, Design, estilos, búsqueda, recuperación candidatos; terminal emoji en CI; Web Arrays y varargs 210/210, matriz exacta 99/99, full en curso. Sin despliegue.
+
+
+### 15:59 UTC — lifecycle integrado
+CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera desktop/touch. [Integración c0e7a09](https://github.com/Leonisaurov/apkc-studio/commit/c0e7a09bce59f3cbba6fe5a740e2c749f3183909). Emulator [emoji CI51101949960](https://github.com/Leonisaurov/apkc-emulador/actions/runs/51101949960) verde, native TUI y Chromium x2. Web full191be95 en ejecución, 29998 PASS/0 FAIL parcial. Sin despliegue. Último detalle en checkpoint 1556.
