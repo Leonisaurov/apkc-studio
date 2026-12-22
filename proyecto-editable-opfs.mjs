@@ -10,6 +10,7 @@ import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
 import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
 import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
+import {revalidarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
@@ -507,6 +508,114 @@ export async function crearLockDependenciasCopia(id,propuesta,{signal}={}) {
   });
   try{const c=new BroadcastChannel(resultado.canal);c.postMessage("inventario actualizado");c.close();}catch{}
   return true;
+}
+
+// Activación local ya previsualizada. El plan es opaco; se comprueba contra
+// el árbol guardado dentro del mismo candado, sin adquirirlo dos veces.
+export async function activarDependenciasCopia(id,plan,{signal}={}) {
+  if(plan?.proyectoId!==id) throw error("EDITABLE_DEPENDENCIAS","La selección pertenece a otro proyecto.");
+  const ambiguo=(texto,causa)=>Object.assign(error("EDITABLE_DEPENDENCIAS_AMBIGUO",texto),{cause:causa});
+  const resultado=await conCapturaGuardada(id,signal,async(captura,dir,contexto)=>{
+    const operacion=await revalidarActivacionDependencias(plan,captura,{signal});
+    const propias=[];
+    const leer=async h=>new Uint8Array(await (await h.getFile()).arrayBuffer());
+    async function obtener(padre,nombre,tipo) {
+      try{return await padre[tipo==="directory"?"getDirectoryHandle":"getFileHandle"](nombre);}
+      catch(e){if(e.name==="NotFoundError")return null;throw e;}
+    }
+    async function adquirirNueva(padre,nombre,tipo) {
+      if(await obtener(padre,nombre,tipo))
+        throw error("EDITABLE_DEPENDENCIAS","Una ruta prevista ya existe: "+nombre);
+      const metodo=tipo==="directory"?"getDirectoryHandle":"getFileHandle";
+      let h;
+      try{h=await padre[metodo](nombre,{create:true});}
+      catch(causa){
+        // Si un create rechazado dejó una entrada, no podemos acreditar un
+        // handle propio. La conservamos y comunicamos la ambigüedad.
+        let presente;
+        try{presente=await obtener(padre,nombre,tipo);}catch(e){
+          throw ambiguo("Creación no verificable; revisa el inventario guardado.",e);
+        }
+        if(presente)throw ambiguo("Creación no verificable; se conservó una ruta dudosa.",causa);
+        throw causa;
+      }
+      propias.push({padre,nombre,tipo,h});
+      return h;
+    }
+    async function padreDe(ruta) {
+      const partes=ruta.split("/");let padre=dir;
+      for(const nombre of partes.slice(0,-1)) {
+        signal?.throwIfAborted();
+        padre=await obtener(padre,nombre,"directory")??await adquirirNueva(padre,nombre,"directory");
+      }
+      return {padre,nombre:partes.at(-1)};
+    }
+    async function escribirVerificado(h,bytes,anterior=null) {
+      let w,fallo;
+      try{w=await h.createWritable();await w.write(bytes);await w.close();}
+      catch(e){fallo=e;try{await w?.abort();}catch{}}
+      let real;
+      try{real=await leer(h);}catch(e){
+        throw ambiguo("No se pudo verificar la escritura; revisa el inventario.",fallo??e);
+      }
+      // close puede rechazar después de haber confirmado el contenido. La
+      // lectura sirve como prueba positiva; no se repite la escritura a ojo.
+      if(iguales(real,bytes))return;
+      if(anterior!==null&&!iguales(real,anterior))
+        throw ambiguo("El registro legado quedó en un estado no verificable; no se sobrescribió de nuevo.",fallo);
+      throw fallo??error("EDITABLE_DEPENDENCIAS","Los bytes escritos no coinciden.");
+    }
+    let registroConfirmado=false,finalizandoRegistro=false;
+    try {
+      for(const f of operacion.crear) {
+        signal?.throwIfAborted();
+        const {padre,nombre}=await padreDe(f.ruta);
+        const h=await adquirirNueva(padre,nombre,"file");
+        await escribirVerificado(h,f.bytes);
+      }
+      signal?.throwIfAborted();
+      if(operacion.legado) {
+        const r=operacion.legado,anterior=r.anterior;
+        let h=await obtener(dir,r.ruta,"file");
+        if(anterior===null) {
+          if(h)throw error("EDITABLE_DEPENDENCIAS","Apareció un registro legado; vuelve a revisar.");
+          h=await adquirirNueva(dir,r.ruta,"file");
+        } else if(!h||!iguales(await leer(h),anterior)){
+          throw error("EDITABLE_DEPENDENCIAS","El registro legado cambió; vuelve a revisar.");
+        }
+        finalizandoRegistro=true;
+        await escribirVerificado(h,r.bytes,anterior);
+        registroConfirmado=true;
+      }
+      // Después de confirmar el último contenido no se rechaza por abort
+      // tardío: una operación aplicada se informa como aplicada.
+      return {canal:contexto.generacion+"/inventario",creadas:operacion.crear.map(f=>f.ruta),
+        existentes:plan.existentes,registroActualizado:registroConfirmado};
+    }catch(causa) {
+      // El registro es el último punto de commit. Si se pudo confirmar su
+      // escritura pero no leerla, quitar los artefactos rompería un posible
+      // commit válido. Conserva el conjunto dudoso y obliga a revisar.
+      if(finalizandoRegistro&&causa?.codigo==="EDITABLE_DEPENDENCIAS_AMBIGUO")
+        throw ambiguo("Activación ambigua: no se pudo verificar el registro final. Se conservaron los archivos; actualiza el inventario antes de reintentar.",causa);
+      const fallos=[];
+      // Solo handles obtenidos por creación confirmada de esta operación,
+      // en orden inverso; removeEntry jamás es recursivo.
+      for(const {padre,nombre,tipo,h} of propias.reverse()) {
+        try {
+          const actual=await obtener(padre,nombre,tipo);
+          if(!actual)continue;
+          if(!await h.isSameEntry(actual))throw new Error("La entrada cambió de identidad: "+nombre);
+          await padre.removeEntry(nombre,{recursive:false});
+        }catch(e){fallos.push(e);}
+      }
+      if(fallos.length||causa?.codigo==="EDITABLE_DEPENDENCIAS_AMBIGUO")
+        throw ambiguo("Activación no confirmada; la restauración no pudo verificarse por completo. Actualiza el inventario antes de reintentar.",
+          new AggregateError([causa,...fallos]));
+      throw error("EDITABLE_DEPENDENCIAS","Activación revertida: "+(causa?.message??"error de escritura"));
+    }
+  });
+  if(resultado.creadas.length)try{const c=new BroadcastChannel(resultado.canal);c.postMessage("inventario actualizado");c.close();}catch{}
+  return {creadas:resultado.creadas,existentes:resultado.existentes,registroActualizado:resultado.registroActualizado};
 }
 
 export async function duplicarProyectoEditable(id,{nombre,signal}={}) {

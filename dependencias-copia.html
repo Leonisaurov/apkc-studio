@@ -14,12 +14,33 @@
   <a id="volver" href="./">APKC Studio</a>
   <h1>Dependencias del proyecto</h1>
   <p id="nombre-proyecto"></p>
-  <p>Inventario de archivos guardados; no instala ni cambia dependencias. Una coincidencia de huella verifica los bytes, no el proveedor declarado ni sus transitivas.</p>
+  <p>Inventario de archivos guardados; la activación local requiere revisar y confirmar los cambios. Una coincidencia de huella verifica los bytes, no el proveedor declarado ni sus transitivas.</p>
   <p class="acciones-copia">
     <button id="actualizar" type="button">Actualizar</button>
     <button id="crear-lock" type="button" disabled>Guardar lock en este proyecto</button>
     <button id="exportar-lock" type="button" disabled>Exportar propuesta de lock</button>
   </p>
+  <section id="activacion-local" aria-labelledby="titulo-activacion">
+    <h2 id="titulo-activacion">Activar dependencias locales</h2>
+    <p>Elige archivos JAR, AAR o un ZIP de dependencias. Sin red: se guardan solo rutas nuevas, nunca se sustituyen archivos ni el lock.</p>
+    <label for="seleccion-dependencias">Archivos locales</label>
+    <input id="seleccion-dependencias" type="file" accept=".jar,.aar,.zip" multiple disabled>
+    <p class="acciones-copia">
+      <button id="preparar-activacion" type="button" disabled>Revisar selección</button>
+    </p>
+    <p id="estado-activacion" role="status"></p>
+    <div id="previsualizacion-activacion" hidden>
+      <h3>Revisa los cambios</h3>
+      <p id="resumen-activacion"></p>
+      <ul id="avisos-activacion" aria-label="Avisos de la selección"></ul>
+      <ul id="rutas-activacion" aria-label="Archivos que se activarían"></ul>
+      <p class="acciones-copia">
+        <button id="mas-activacion" type="button" hidden>Mostrar más rutas</button>
+        <button id="cancelar-activacion" type="button">Cancelar</button>
+        <button id="confirmar-activacion" type="button" disabled>Confirmar activación</button>
+      </p>
+    </div>
+  </section>
   <p id="estado" role="status">Leyendo archivos guardados…</p>
   <ul id="avisos" aria-label="Avisos"></ul>
   <label for="filtrar">Filtrar por archivo, formato o coordenada</label>

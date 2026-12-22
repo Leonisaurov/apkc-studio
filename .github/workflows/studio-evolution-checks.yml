@@ -77,7 +77,7 @@ jobs:
       - name: Check bounded source search
         run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-formato-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
       - name: Check portable dependency inventory
-        run: node --test studio/prueba-inventario-dependencias-copia.mjs
+        run: node --test studio/prueba-inventario-dependencias-copia.mjs studio/prueba-plan-activacion-dependencias.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
@@ -104,6 +104,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test explicit dependency activation in OPFS
+        shell: bash
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          export CHROME="$(command -v google-chrome)"
+          node studio/prueba-activacion-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-activacion-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Verify non-destructive caret in the shared Android engine
         shell: bash
         run: |

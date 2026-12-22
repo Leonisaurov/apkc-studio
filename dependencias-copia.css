@@ -7,3 +7,12 @@
 #archivos summary:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
 #avisos { overflow-wrap:anywhere; max-block-size:30vh; overflow:auto; }
 #avisos:empty { display:none; }
+
+#activacion-local { border:1px solid ButtonBorder; border-radius:.55rem; padding:.8rem; margin-block:1rem; min-inline-size:0; }
+#activacion-local h2 { margin-block:.2rem .6rem; font-size:1.1rem; }
+#seleccion-dependencias { display:block; font:inherit; max-inline-size:100%; inline-size:100%; min-block-size:44px; }
+#rutas-activacion { list-style:none; padding:0; display:grid; gap:.4rem; }
+#rutas-activacion li { border:1px solid ButtonBorder; border-radius:.4rem; padding:.5rem; min-inline-size:0; overflow-wrap:anywhere; }
+#rutas-activacion li p { margin:.25rem 0; font-size:.9rem; }
+#avisos-activacion { overflow-wrap:anywhere; }
+#estado-activacion:empty,#avisos-activacion:empty { display:none; }
