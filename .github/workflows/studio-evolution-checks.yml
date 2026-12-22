@@ -78,6 +78,8 @@ jobs:
         run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-formato-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
       - name: Check portable dependency inventory
         run: node --test studio/prueba-inventario-dependencias-copia.mjs studio/prueba-plan-activacion-dependencias.mjs
+      - name: Check APK inventory identity
+        run: node --test studio/prueba-inventario-apks-copia.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
@@ -118,6 +120,8 @@ jobs:
           export CHROME="$(command -v google-chrome)"
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-evolution-caret"
           node studio/.github/scripts/pages-default-edittext.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
       - name: Verify isolated debug builds and APKs in Chromium
         shell: bash
         run: |

@@ -4450,3 +4450,6 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #mover-proyecto-editable button { min-block-size:44px; }
 
 #ficha-apk-copia dd { overflow-wrap: anywhere; margin-inline-start: 0; }
+
+.biblioteca-apks-enlace a { display:inline-flex; align-items:center; min-height:44px; padding:0 .8rem; border:1px solid currentColor; border-radius:.4rem; color:var(--texto); text-decoration:none; }
+.biblioteca-apks-enlace a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }

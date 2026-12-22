@@ -9,7 +9,7 @@ const {oyenteEnPunto} = crearDisenoAndroid(render,{pantalla:{x:0,y:0,ancho:360,a
 
 // Cada apertura tiene su propio Worker y montaje. Nunca se le entrega el
 // directorio del proyecto, el registro de APK, los SDK ni las claves.
-function transporteDeCopia(id,paquete) {
+function transporteDeCopia(leerApk,paqueteEsperado) {
   let abierto=null;
   const limpiar=async m=>{
     m?.worker?.cerrar();
@@ -22,7 +22,8 @@ function transporteDeCopia(id,paquete) {
       const m={sesion}; abierto=m;
       m.apertura=(async()=>{
         try {
-          const apk=await leerApkCompiladoDeCopia(id,referencia);
+          const apk=await leerApk(referencia);
+          if(!(apk instanceof Blob)||!apk.size)throw Error("APK sin bytes.");
           signal.throwIfAborted();
           const root=await navigator.storage.getDirectory();
           m.base=await root.getDirectoryHandle("emuladores-temporales",{create:true});
@@ -41,7 +42,8 @@ function transporteDeCopia(id,paquete) {
           signal.throwIfAborted();
           m.transporte=crearTransporteAndroidStudio({enviar,modeloDeSalida:render.modeloDeSalida});
           const modelo=await m.transporte.abrir({sesion,referencia:{ruta:"/app.apk"},signal});
-          if(modelo.paquete!==paquete) throw Error("La APK no coincide con el proyecto.");
+          const paquete=paqueteEsperado?.(referencia);
+          if(paquete&&modelo.paquete!==paquete) throw Error("La APK no coincide con la identidad esperada.");
           return modelo;
         } catch(e) { await limpiar(m); throw e; }
       })();
@@ -66,10 +68,10 @@ function transporteDeCopia(id,paquete) {
   };
 }
 
-export function montarEmuladorCopia(root,id,paquete,obtenerReferencia) {
+export function montarEmuladorApk(root,{clave,leerApk,paqueteEsperado,obtenerReferencia}) {
   return montarSuperficieAndroid(root,{
-    clave:"copia-"+id,
-    transporte:transporteDeCopia(id,paquete),
+    clave,
+    transporte:transporteDeCopia(leerApk,paqueteEsperado),
     obtenerReferencia,
     pintar:(c,m,t)=>render.pintarModelo(c,render.modeloConMinimos(m),t),
     vistaEnPunto:(d,x,y)=>{
@@ -79,4 +81,9 @@ export function montarEmuladorCopia(root,id,paquete,obtenerReferencia) {
       return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-arriba)?.idRef??null;
     },
   });
+}
+
+export function montarEmuladorCopia(root,id,paquete,obtenerReferencia) {
+  return montarEmuladorApk(root,{clave:"copia-"+id,obtenerReferencia,
+    leerApk:referencia=>leerApkCompiladoDeCopia(id,referencia),paqueteEsperado:()=>paquete});
 }

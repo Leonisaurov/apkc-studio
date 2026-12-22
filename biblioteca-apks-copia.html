@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types apkc-studio">
+<title>APK locales · APKC Studio</title>
+<link rel="stylesheet" href="./consulta-copia.css">
+<link rel="stylesheet" href="./biblioteca-apks-copia.css">
+<script type="module" src="./biblioteca-apks-copia.mjs"></script>
+</head>
+<body><main>
+  <a href="./">APKC Studio</a>
+  <h1>APK locales</h1>
+  <p>Importa, consulta y abre archivos APK guardados en este navegador.</p>
+  <div class="acciones-copia" role="group" aria-label="Vista">
+    <button id="ver-biblioteca" type="button" aria-pressed="true">Biblioteca</button>
+    <button id="ver-android" type="button" aria-pressed="false">Android</button>
+  </div>
+  <p id="estado-biblioteca" role="status"></p>
+  <section id="vista-biblioteca">
+    <form id="form-importar-apk">
+      <label for="archivo-apk">APK local (hasta 64 MiB)</label>
+      <input id="archivo-apk" type="file" accept=".apk,application/vnd.android.package-archive" required>
+      <button type="submit">Importar APK</button>
+    </form>
+    <p>La importación comprueba estructura del ZIP y huella; no verifica firma ni instala la aplicación.</p>
+    <div id="inventario"></div>
+  </section>
+  <section id="vista-android" hidden>
+    <p id="apk-activa"></p>
+    <div id="montaje-emulador"></div>
+  </section>
+  <dialog id="confirmar-eliminar" aria-labelledby="titulo-eliminar">
+    <h2 id="titulo-eliminar">Eliminar importación</h2>
+    <p id="detalle-eliminar"></p>
+    <p>No se borrará la compilación de un proyecto ni se desinstalará una aplicación.</p>
+    <form method="dialog" class="acciones-copia">
+      <button value="cancelar" autofocus>Cancelar</button><button value="eliminar">Eliminar</button>
+    </form>
+  </dialog>
+</main></body></html>

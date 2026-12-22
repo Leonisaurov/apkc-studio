@@ -1,0 +1,16 @@
+#inventario section { border:1px solid ButtonBorder; border-radius:.55rem; padding:1rem; }
+#inventario ul { padding:0; list-style:none; }
+#inventario li { padding:.8rem 0; border-block-end:1px solid ButtonBorder; overflow-wrap:anywhere; }
+#inventario li:last-child { border-block-end:0; }
+#inventario li p { margin-block:.2rem; font-size:.9rem; }
+#inventario li div { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin-block:.4rem; }
+#inventario li div span { flex:1 1 13rem; }
+#inventario button,#form-importar-apk button,#archivo-apk { font:inherit; min-block-size:44px; }
+#archivo-apk { max-inline-size:100%; }
+#form-importar-apk { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; }
+#form-importar-apk label { flex-basis:100%; }
+#confirmar-eliminar { max-inline-size:min(30rem,85vw); }
+#confirmar-eliminar::backdrop { background:rgb(0 0 0/.55); }
+#vista-android[hidden],#vista-biblioteca[hidden] { display:none; }
+
+#detalle-eliminar { white-space:pre-line; overflow-wrap:anywhere; max-block-size:45vh; overflow:auto; }
