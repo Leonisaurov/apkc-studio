@@ -1,10 +1,10 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **51fe888147d4ea76fb84d72ffc85ac6e0719ad47**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **c031f3549433a909b9e1a7ed24efab9597312300**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
 | A0 / A1 shell | Integrado, parcial | Navegador desktop/táctil y ciertos tamaños; verificar restante accesibilidad/zoom/teclado físico en A8 con entorno autorizado. |
-| A2.1 BuildService | Integrado | Debug/artefacto firmado, captura consistente. Release independiente A7.4 candidato. |
+| A2.1 BuildService | Integrado | Debug/artefacto firmado, captura consistente. Release independiente A7.4 integrado, sin publicación. |
 | A2.2/2.3 SDK | Integrado, perfil parcial | Catálogo selección/ruta/digest, SDK Google real 34/35; Web propio 34/35 ampliado privadamente, auditar 27–33, no alterar catálogo sin artefacto aprobado. |
 | A2.4 USB/físico/WiFi | EXTERNO | Martín lo gestiona por separado: no tocar WebADB/Tango/hardware. Destinos locales conservados. |
 | A3.1–3.4 | Integrado | UUID, OPFS, almacén edición, conflictos, ZIP y migración no destructiva; retiro legacy no autorizado. |
@@ -15,18 +15,18 @@ Referencia integración comprobada **51fe888147d4ea76fb84d72ffc85ac6e0719ad47**;
 | A5.4 | Parcial integrado | Formato conservador Java/XML, diff y undo. Renombrado solo con resolución de símbolo auténtica; sin generalidad semántica probada. |
 | A5.5 | Integrado | Dos paneles con store único, focus/IME/scroll/conflicto, sesión por UUID. Multicursor no implementado ni engine pesado aprobado. |
 | A5.6 | Integrado | Bench pareado y lectura shared; 51fe exacto. 20 pares, resultados exactos, p50 lector -60/-67%; latencia UI p95 desktop variable. |
-| A6.1/6.2 | Parcial integrado | Biblioteca por SHA, una sesión/montaje, importación/archivo/export/retirada explícita, logs. Menú/reinicio/fullscreen candidato 614c; EditText guardado en trabajo canónico; aún no modalidades/gestos/permisos/recarga completos en superficie guardada. |
+| A6.1/6.2 | Parcial integrado | Biblioteca por SHA, una sesión/montaje, importación/archivo/export/retirada explícita, logs. Menú/reinicio/fullscreen integrado 614c; EditText e622 y diálogo bbe1 candidatos con paquete real desktop/táctil. Scroll en prueba integrada; permisos/recarga completos pendientes. |
 | A6.3/6.5 | Parcial integrado | Clic primario canónico, guest Log.* filtrado, no Logcat físico ni raw host paths. Mantener paridad default; no duplicar renderer. |
 | A6.4 | EXTERNO | Físico lo gestiona Martín. |
 | A7.1/7.5 | Integrado | Activación local JAR/AAR/ZIP exacta, candado y rollback, ciclo firmado de dos UUIDs con DEX/recursos/manifest idénticos. |
-| A7.2 | CANDIDATO | 98ec catálogo mismo origen y cache verificada, metadata/lock explícito e3d5. No transitivas inferidas; offline si índice de sesión cargado y artefacto válido existente. |
+| A7.2 | Integrado | 98ec catálogo mismo origen y cache verificada, metadata/lock explícito e3d5. No transitivas inferidas; offline si índice de sesión cargado y artefacto válido existente. |
 | A7.3 | CANDIDATO defensivo | Permiso Maven fail-closed al revocar, pruebas inertes y estado UUID separado. No red de terceros ni nuevos relays; no activar WISP automáticamente. Integración y CI pendientes. |
-| A7.4 | CANDIDATO | c747 firma APK/AAB con JKS sintético, verificación externa, temporales propios bajo lock/recuperación tras cierre abrupto, debug intacto; archivo release por build explícito candidato siguiente, no publicación. |
+| A7.4 | Integrado | c747 firma APK/AAB con JKS sintético, verificación externa, temporales propios bajo lock/recuperación tras cierre abrupto, debug intacto; archivo release por build explícito c031, verificado tras recarga, no publicación. |
 | A8.1 | Parcial | 51fe vista Android oculta no repinta; cero montajes temporales al cerrar, benchmark acotado. Pendientes cuota/arranque/memoria/temas/responsive a escala general. |
-| A8.2/8.3 | En progreso | Docs/limits, exact CI y mayoría de recorridos automatizados; revisión de deuda restante. |
+| A8.2/8.3 | En progreso | Guía exacta 31048 candidata; 57+57 pruebas editor completas y modal offline. Auditoría responsive/accesibilidad en trabajo. |
 | A8.4 | Pendiente | Consolidación final solo tras gates y aprobación de despliegue. No tocar main/Pages; Web código privado hasta pedido expreso. |
 
-## Orden de integración desde 51fe
+## Orden de integración desde c031
 98ec catálogo → 614c controles → c747 firma release → e3d5 metadata/lock → c031 archivo release. Cada candidato requiere test y Studio evolution checks success del SHA exacto, marcadores y compare identical del padre; no force. Nuevos candidatos defensivos y canónicos se añaden por separado.
 
 ## Web
