@@ -471,3 +471,75 @@ afirmar exclusividad nativa de OPFS; los consumidores reales deben
 negociar versión de almacenamiento y el DocumentStore necesitará
 token de identidad/revisión y manejo de conflicto coherentes.
 No se activa el escritor ni renombre en producción.
+
+## DocumentStore real conectado al escritor v2 mediante contrato explícito
+
+`documentos-snapshot-fixture.mjs` monta la fachada existente
+`crearDocumentosEditor` con un adaptador de almacenamiento fixture
+v2. Se usa el mismo UUID de proyecto; el escritor conserva un UUID de
+documento distinto del blob. Se inyectan locks exclusivos y canal
+BroadcastChannel en namespace fixture, no los del editor real.
+Se abre una ruta lógica existente, se lee su referencia y bytes
+coherentes, se usa `bytesTexto` canónico y se conserva BOM/CRLF.
+No crea archivos ausentes, no guarda manifiesto, y `escribir`
+físico rechaza; sólo el guardado versionado está habilitado.
+
+El contrato antiguo divide `fs.escribir(ruta,bytes)` y registro de
+revisiones `leer/guardar`; dos pasos independientes no son una
+publicación CAS de revisión. Para resolverlo se añade el gancho
+opt-in `fs.escribirVersionado(ruta,bytes,meta)` al adaptador
+canónico y exporta `revisionConHuella` (mismo cuerpo). El
+proveedor físico anterior no implementa el gancho y conserva su
+comportamiento. Para el proveedor v2 la base de revisión generada
+es el UUID del nuevo blob que se guarda con `add` exclusivo. El
+CAS publica ese UUID junto con los bytes del nuevo objeto y
+journal confirmado; la revisión de DocumentStore se deriva de ese
+blob y la huella canónica del texto fresco. El registro
+`revisiones.leer` no consulta otra tabla: usa exactamente la foto
+de lectura bajo candado; `guardar` sólo coteja lo ya confirmado.
+Tras readback, el gancho versionado exige revisión canónica
+exacta además de bytes coincidentes, antes de que DocumentStore
+marque guardado o envíe aviso. Una discrepancia deja el borrador
+sucio y falla cerrado (prueba Node). La generación de UUID no
+reemplaza una clave existente: `add` aborta la transacción ante
+colisión.
+
+```sh
+node --test prueba-documentos-snapshot-fixture.mjs prueba-documentos-adaptador.mjs prueba-documentos-editor.mjs prueba-documentos-proyecto.mjs prueba-escritor-snapshot-fixture.mjs prueba-lectura-editor-snapshot.mjs prueba-fuente-snapshot-build.mjs
+CHROME=/ruta/chromium node prueba-documentos-snapshot-fixture.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-documentos-snapshot-fixture.cjs
+```
+
+Resultado: 65/65 Node incluidas regresiones y los dos casos
+versionados (éxito sin escritura física; rechazo de revisión
+incorrecta con bytes correctos). En ambos perfiles Chromium,
+dos fachadas reales abren el mismo documento tras renombrarlo
+antes de abrir pestañas. Ambas editan, A guarda, B recibe un
+aviso real y detecta conflicto sin perder texto local. B no
+puede guardar mientras el conflicto esté pendiente. Se cotejan
+guardado y lectura fresca de A, y la captura compartida de
+BuildService sobre revisión 2. A realiza otra edición y su
+CAS confirma durablemente; se cierra la pestaña justo después
+de que el backend confirma y antes de que DocumentStore reciba
+la respuesta. B conserva su borrador conflictivo, puede releer
+la versión final y el journal indica confirmado. Una tercera
+ventana abre la misma ruta, UUID de proyecto y documento,
+reconstruye la revisión desde el nuevo blob confirmado sin
+marca localStorage ni aviso de A, y ve bytes exactos. El lector
+y procesador BuildService coinciden con revisión 3 (hash
+previo `d7e776727bf53b41a2872963ec4ade71502642239c4b584b269443d8850c97d5`,
+actual `c238dd20c118fdf17a05aa0555e0cf25d6245faeb05b43bdfdb5a7e0b242ccff`
+en ambos perfiles). No se ejecuta compilación en este bloque; no
+se crea entrada OPFS, no se monta UI real.
+
+La fachada indexa documentos por ruta, no UUID de documento. El
+ensayo **no** renombra durante una sesión con pestañas abiertas:
+faltan remapeo de cursor/scroll/selección por identidad estable,
+IME/autoguardado en la mutación de catálogo y protección de
+borradores ante un renombre externo. Tampoco implementa
+descubrimiento automático de journal ni aviso persistente tras
+cierre (la nueva lectura reconstruye la revisión y el usuario
+conserva su decisión de conflicto). Los locks y el catálogo
+fixture son cooperativos, no una certificación del resto de
+clientes. No hay cambio del proveedor OPFS por defecto, ni
+registro editable real, ni transición automática a v2.

@@ -112,6 +112,11 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
       return validarEstadoMapaFixture({proyecto,revision:c.revision,anterior:null,filas});
     },
     async catalogo(){return (await foto()).c;},
+    async leerDocumento(ruta){
+      const {c,filas}=await foto(),f=filas.find(x=>x.ruta===ruta);
+      return f?{revision:c.revision,ruta:f.ruta,documento:f.documento,blob:f.blob,
+        sha256:f.sha256,datos:f.datos.slice()}:null;
+    },
     async renombrar(revision,origen,destino){
       const {c,filas}=await foto();
       const cambio=cambiarMapaFixture(validarEstadoMapaFixture({proyecto,revision:c.revision,anterior:null,filas}),revision,
@@ -122,14 +127,14 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
         next(oCat.put(siguiente),()=>ret(siguiente));
       }));
     },
-    async prepararEdicion({revision,documento,ruta,blob,antes,datos}={}){
-      if(!valido(documento)||!valido(blob)||!(antes instanceof Uint8Array)||!(datos instanceof Uint8Array)||datos.length>MAX_BYTES)
+    async prepararEdicion({revision,documento,ruta,blob,antes,datos,blobNuevo}={}){
+      if(!valido(documento)||!valido(blob)||(blobNuevo!==undefined&&(!valido(blobNuevo)||blobNuevo===blob))||!(antes instanceof Uint8Array)||!(datos instanceof Uint8Array)||datos.length>MAX_BYTES)
         throw error("Edición inválida.");
       const {c,filas}=await foto(),prev=filas.find(f=>f.documento===documento);
       if(c.revision!==revision||!prev||prev.ruta!==ruta||prev.blob!==blob||!iguales(prev.datos,antes))
         throw error("Conflicto de edición.");
       const anterior=c.filas.find(f=>f.documento===documento);
-      const nuevo=datos.slice(),operacion=crypto.randomUUID(),nuevoBlob=crypto.randomUUID(),sha256=await sha(nuevo);
+      const nuevo=datos.slice(),operacion=crypto.randomUUID(),nuevoBlob=blobNuevo??crypto.randomUUID(),sha256=await sha(nuevo);
       const nueva={...anterior,blob:nuevoBlob,bytes:nuevo.length,sha256};
       catalogo({...c,revision:c.revision+1,filas:c.filas.map(f=>f.documento===documento?nueva:f)},proyecto);
       const journal=diario({version:2,proyecto,operacion,revision,anterior,nueva,estado:"preparado"},proyecto,operacion);

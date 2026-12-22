@@ -74,7 +74,7 @@ function sufijoHuella(texto) {
   return texto.length.toString(36) + "-" + huellaDeTexto(texto);
 }
 
-function revisionConHuella(base, texto) {
+export function revisionConHuella(base, texto) {
   return base + SEPARADOR_HUELLA + sufijoHuella(texto);
 }
 
@@ -425,7 +425,10 @@ export function crearAdaptadorDocumentos(entrada = {}) {
         }
       }
       if (hayConflicto()) return rechazoConflicto();
-      const respuesta = await fs.escribir(ruta, bytesNuevos);
+      const versionado=typeof fs.escribirVersionado==="function";
+      const respuesta = versionado
+        ? await fs.escribirVersionado(ruta, bytesNuevos, Object.freeze({...meta}))
+        : await fs.escribir(ruta, bytesNuevos);
       if (hayConflicto()) return rechazoConflicto();
       comprobarRespuestaEscritura(respuesta, ruta);
       // La copia en memoria del worker no es prueba: se relee del disco lo recién escrito.
@@ -440,6 +443,9 @@ export function crearAdaptadorDocumentos(entrada = {}) {
       const textoVerificado = textoDeBytes(bytesVerificados, ruta);
       if (textoVerificado !== texto) {
         throw new Error("Los bytes escritos en " + ruta + " no coinciden con el texto.");
+      }
+      if(versionado && await revisionGuardada(ruta,textoVerificado)!==meta.revision) {
+        throw new Error("La revisión versionada no coincide con el guardado confirmado.");
       }
       await escribirRevision(ruta, meta.revision);
       // La creación ya existe en disco: si luego desaparece, no se recrea sin nueva autorización.
