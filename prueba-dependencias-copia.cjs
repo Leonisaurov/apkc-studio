@@ -60,9 +60,34 @@ const {chromium}=require("playwright");
     const downloaded=await readFile(await download.path()),lock=JSON.parse(downloaded);
     assert.equal(lock.archivos.length,3);assert.equal(lock.archivos[0].coordenada,null);
     assert.equal(await acceso(ids[0],"deps.lock.json"),null);
-    // Simula reimportar el lock en los archivos del proyecto. No se toca B.
-    await acceso(ids[0],"deps.lock.json",[...downloaded]);await page.locator("#actualizar").click();
+    // El guardado exige la misma captura bajo el candado. No crea un lock
+    // obsoleto ni sustituye el que otra pestaña ganó.
+    await acceso(ids[0],"jar/demo.jar",data("jar fixture latest"));
+    await page.locator("#crear-lock").click();
+    await page.getByText(/Las dependencias cambiaron/).waitFor();
+    assert.equal(await acceso(ids[0],"deps.lock.json"),null);
+    const competidor=await context.newPage();await competidor.goto(url+"dependencias-copia.html#"+ids[0]);
+    await competidor.getByText("No hay lock guardado. Puedes exportar una propuesta descriptiva.",{exact:true}).waitFor();
+    const [finalDownload]=await Promise.all([page.waitForEvent("download"),page.locator("#exportar-lock").click()]);
+    const finalBytes=await readFile(await finalDownload.path());
+    await page.locator("#crear-lock").click();
+    await page.getByText("Lock guardado en este proyecto. Las dependencias no se modificaron.",{exact:true}).waitFor();
+    assert.deepEqual(Buffer.from(await acceso(ids[0],"deps.lock.json")),finalBytes);
+    assert.equal(await page.locator("#crear-lock").isDisabled(),true);
+    await competidor.locator("#crear-lock").click();
+    await competidor.getByText("Ya hay un lock guardado. No se reemplazó.",{exact:true}).waitFor();
+    assert.deepEqual(Buffer.from(await acceso(ids[0],"deps.lock.json")),finalBytes);
+    assert.deepEqual(await acceso(ids[0],"jar/demo.jar"),data("jar fixture latest"));
+    await page.locator("#actualizar").click();
     await page.getByText("El lock coincide con los archivos guardados.",{exact:true}).waitFor();
+    const exportacion=await a.evaluate(async id=>{
+      const {exportarCopiaGuardada}=await import("./exportar-copia-opfs.mjs");
+      const {leerProyectoZip}=await import("./zip-fuentes.mjs");
+      const zip=await exportarCopiaGuardada(id);
+      const datos=await leerProyectoZip(new Blob([zip.bytes]),34);
+      return [...datos.entradas.find(x=>x[0]==="deps.lock.json")[1]];
+    },ids[0]);
+    assert.deepEqual(Buffer.from(exportacion),finalBytes);
     const b=await context.newPage();await b.goto(url+"dependencias-copia.html#"+ids[1]);
     await b.getByText("No hay lock guardado. Puedes exportar una propuesta descriptiva.",{exact:true}).waitFor();
     assert.equal(await b.locator("#archivos>li").count(),1);
@@ -72,6 +97,6 @@ const {chromium}=require("playwright");
     await page.getByText(/SHA-256:/).first().waitFor();
     assert.equal(errors.length,0,errors.join("\n"));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    console.log("PASS: inventario dependencias OPFS offline, UUID aislados, propuesta obsoleta rechazada y lock exportado sin escribir");
+    console.log("PASS: inventario dependencias OPFS offline, UUID aislados, propuesta obsoleta rechazada, creación única y ZIP exacto");
   }finally{await browser?.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

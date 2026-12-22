@@ -1,4 +1,4 @@
-import {capturarFuentesGuardadas} from "./proyecto-editable-opfs.mjs";
+import {capturarFuentesGuardadas,crearLockDependenciasCopia} from "./proyecto-editable-opfs.mjs";
 import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
 const el=id=>document.getElementById(id);
 const id=location.hash.slice(1);
@@ -28,7 +28,7 @@ function render() {
 }
 async function obtener() {
   control?.abort();const actual=new AbortController();control=actual;foto=null;limite=50;
-  filtro.disabled=true;el("exportar-lock").disabled=true;avisos.replaceChildren();render();
+  filtro.disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;avisos.replaceChildren();render();
   if(!valido){estado.textContent="Proyecto inválido.";return null;}
   estado.textContent="Leyendo archivos guardados…";
   try {
@@ -41,7 +41,7 @@ async function obtener() {
         "No hay lock guardado. Puedes exportar una propuesta descriptiva.";
     for(const a of foto.avisos)avisos.append(texto("li",a));
     for(const a of foto.inconsistencias)avisos.append(texto("li",a.ruta+": "+ESTADOS[a.estado]));
-    filtro.disabled=false;el("exportar-lock").disabled=false;render();return foto;
+    filtro.disabled=false;el("crear-lock").disabled=foto.lockPresente;el("exportar-lock").disabled=false;render();return foto;
   }catch(e) {
     if(control===actual&&!actual.signal.aborted)estado.textContent="No se pudo leer el proyecto: "+(e?.message??"error de lectura");
     return null;
@@ -51,6 +51,19 @@ if(valido) {el("volver").href="./editor-copia.html#"+id;el("volver").textContent
 el("actualizar").addEventListener("click",obtener);
 filtro.addEventListener("input",()=>{limite=50;render();});
 el("mas").addEventListener("click",()=>{limite+=50;render();});
+el("crear-lock").addEventListener("click",async()=>{
+  if(!foto||foto.lockPresente)return;
+  const propuesta=foto.propuesta.slice();
+  el("crear-lock").disabled=true;el("exportar-lock").disabled=true;el("actualizar").disabled=true;
+  try {
+    await crearLockDependenciasCopia(id,propuesta);
+    await obtener();
+    estado.textContent="Lock guardado en este proyecto. Las dependencias no se modificaron.";
+  } catch(e) {
+    await obtener();
+    estado.textContent=e?.message??"No se pudo guardar el lock.";
+  } finally {el("actualizar").disabled=false;}
+});
 el("exportar-lock").addEventListener("click",async()=>{
   // No descargar un snapshot obsoleto tras una actualización de otra pestaña.
   const antes=foto?.propuesta;if(!antes)return;
