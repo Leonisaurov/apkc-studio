@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **b5b7d5245023f038c44c1c8c3fdb95fb25643d36**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **20fc469c6653389b7fda7c1c3e44c9338cf50117**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -12,21 +12,21 @@ Referencia integración comprobada **b5b7d5245023f038c44c1c8c3fdb95fb25643d36**;
 | A4.1/4.2 | Parcial integrado | Diseño, jerarquía, inspector, vista dividida, edición de propiedades, paleta/orden/borra, recursos base, PNG. No declarar todos los atributos, variantes ni compatibilidad runtime. |
 | A4.3/4.4/4.5 | Parcial integrado | Espaciado por lado medido, cursor no destructivo y etiquetas canónicas, último render válido, recorrido PNG→ZIP→build→píxeles. Comparar más widgets/estilos reales sin hacks app-specific. |
 | A5.1/5.2/5.3 | Integrado en subalcances | Búsqueda/reemplazo y lote, esquema y plegado léxico, diagnóstico vivo y real build, autocomplete SDK con digest. No análisis Java semántico completo, no fake refactors. |
-| A5.4 | Parcial integrado | Formato conservador Java/XML, diff y undo. Renombrado solo con resolución de símbolo auténtica; sin generalidad semántica probada. |
+| A5.4 | Parcial integrado | Formato conservador Java/XML, diff y undo. Renombrado XML local string/color/dimen candidato af8de7d, vista previa y lote de borradores, rechaza ambiguos/Java/dirty/conflicto. Sin generalidad semántica probada. |
 | A5.5 | Integrado | Dos paneles con store único, focus/IME/scroll/conflicto, sesión por UUID. Multicursor no implementado ni engine pesado aprobado. |
 | A5.6 | Integrado | Bench pareado y lectura shared; 51fe exacto. 20 pares, resultados exactos, p50 lector -60/-67%; latencia UI p95 desktop variable. |
-| A6.1/6.2 | Parcial integrado | Biblioteca por SHA, una sesión/montaje, importación/archivo/export/retirada explícita, logs. Menú/reinicio/fullscreen y EditText e622 integrados; diálogo bbe1 y scroll integrado 35146 con paquete real desktop/táctil. Permisos virtuales b5b7d52 integrados, gate 78/78 y Chromium desktop/táctil. Marco visual 1457767 candidato con pin cbe8ef2, paquete exacto; recarga/locale completos pendientes. |
+| A6.1/6.2 | Parcial integrado | Biblioteca por SHA, una sesión/montaje, importación/archivo/export/retirada explícita, logs. Menú/reinicio/fullscreen y EditText e622 integrados; diálogo bbe1 y scroll integrado 35146 con paquete real desktop/táctil. Permisos virtuales b5b7d52 integrados, gate 78/78 y Chromium desktop/táctil. Marco visual 1457767 integrado tras ambos CI y Emulator. Locale real 25e4475 y recarga explícita bb5c78c candidatos; perfil mdpi experimental en motor 35518c6 (no UI ni recursos cualificados aún). |
 | A6.3/6.5 | Parcial integrado | Clic primario canónico, guest Log.* filtrado, no Logcat físico ni raw host paths. Mantener paridad default; no duplicar renderer. |
 | A6.4 | EXTERNO | Físico lo gestiona Martín. |
 | A7.1/7.5 | Integrado | Activación local JAR/AAR/ZIP exacta, candado y rollback, ciclo firmado de dos UUIDs con DEX/recursos/manifest idénticos. |
 | A7.2 | Integrado | 98ec catálogo mismo origen y cache verificada, metadata/lock explícito e3d5. No transitivas inferidas; offline si índice de sesión cargado y artefacto válido existente. |
 | A7.3 | Integrado, defensivo | Permiso Maven fail-closed al revocar, pruebas inertes y estado UUID separado. No red de terceros ni nuevos relays; no activar WISP automáticamente. Integración y CI verdes. |
 | A7.4 | Integrado | c747 firma APK/AAB con JKS sintético, verificación externa, temporales propios bajo lock/recuperación tras cierre abrupto, debug intacto; archivo release por build explícito c031, verificado tras recarga, no publicación. |
-| A8.1 | Parcial | 51fe vista Android oculta no repinta; cero montajes temporales al cerrar, benchmark acotado. Pendientes cuota/arranque/memoria/temas/responsive a escala general. |
+| A8.1 | Parcial | 51fe vista Android oculta no repinta; cero montajes temporales al cerrar, benchmark acotado. Cuota y accesibilidad integradas; arranque/inventario 20fc469 comparte lecturas por ciclo verificadas (2→1 por APK) sin caché obsoleta. Pendientes memoria/temas/responsive a escala general. |
 | A8.2/8.3 | En progreso | Guía exacta 31048 integrada; 57+57 pruebas editor completas, diálogo y scroll candidatos. Accesibilidad 9a6cd falla en Chrome CI; corrección 35146 reproduce y elimina overflow, paquete real 80 pares, cuota y scroll ambos perfiles. Gate remoto combinado verde, 35146 integrado por CAS. Cuota, 80 perfiles accesibilidad y scroll verificados CI. |
 | A8.4 | Pendiente | Consolidación final solo tras gates y aprobación de despliegue. No tocar main/Pages; Web código privado hasta pedido expreso. |
 
-## Orden de integración desde b5b7d52
+## Orden de integración desde 20fc469
 98ec catálogo → 614c controles → c747 firma release → e3d5 metadata/lock → c031 archivo release. Cada candidato requiere test y Studio evolution checks success del SHA exacto, marcadores y compare identical del padre; no force. Nuevos candidatos defensivos y canónicos se añaden por separado.
 
 ## Web
