@@ -1738,7 +1738,7 @@ try {
 
   if(esProveedorFixture()){
     const avisoProveedor=document.createElement("p");
-    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug de sesión verificables; sin publicación durable, emulador, firma release, gestor SDK, búsqueda de texto/recurso, división, diseño/PNG ni dependencias.";
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; sin emulador, firma release, gestor SDK, búsqueda de texto/recurso, división, diseño ni dependencias.";
     el("vista").prepend(avisoProveedor);
     el("dependencias-proyecto-copia").remove();
     el("firma-release-enlace").remove();
@@ -1960,10 +1960,10 @@ try {
         const m=await cargarModuloBuild();
         const ultima=await m.localizarUltimoApkDeCopia(id);
         if(version!==versionSdk || recibo!==versionRecibo)return;
-        if(esProveedorFixture()?ultima!==apk:ultima?.publicacion!==apk?.publicacion) {
+        if(ultima?.publicacion!==apk?.publicacion) {
           asignarApk(ultima); apkAnterior=!!ultima;
         }
-        estadoApk.textContent=esProveedorFixture() ? (ultima ? "APK verificado de esta sesión, no publicado." : "No hay APK verificado en esta sesión.") : ultima ? "Último APK verificado guardado en este navegador." :
+        estadoApk.textContent=esProveedorFixture() ? (ultima ? "APK verificado guardado en el laboratorio local." : "No hay APK verificado en el laboratorio local.") : ultima ? "Último APK verificado guardado en este navegador." :
           "Todavía no hay un APK verificado guardado para esta copia.";
       }catch(e){
         if(version!==versionSdk || recibo!==versionRecibo)return;
@@ -2023,7 +2023,7 @@ try {
       const m=await cargarModuloBuild();
       asignarApk(await m.compilarCopiaDebug(id,elegido));
       apkAnterior=revisionInventario!==revision; estadoApk.hidden=true;
-      estadoBuild.textContent=esProveedorFixture() ? "APK de prueba verificado de esta sesión (no publicado)." : "APK de prueba verificado.";
+      estadoBuild.textContent=esProveedorFixture() ? "APK de prueba verificado y guardado en el laboratorio local." : "APK de prueba verificado.";
     } catch(e) {
       apkAnterior=!!apk;
       estadoBuild.textContent=e?.message || "No se pudo compilar.";

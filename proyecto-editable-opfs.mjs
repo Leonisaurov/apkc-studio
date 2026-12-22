@@ -9,7 +9,7 @@ import { buildProject } from "./app.js";
 import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
 import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
-import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
+import {RUTA_LOCK_DEPS,planificarEscrituraLock} from "./inventario-dependencias-copia.mjs";
 import {revalidarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
 import {nombreCanalProyecto} from "./documentos-proyecto.mjs";
 import {sha256Hex} from "./planes-dependencias.js";
@@ -532,11 +532,7 @@ export async function crearLockDependenciasCopia(id,propuesta,{signal}={}) {
     throw new Error("Propuesta de lock inválida.");
   const esperada=propuesta.slice();
   const resultado=await conCapturaGuardada(id,signal,async(captura,dir,contexto)=>{
-    const inventario=await inventariarDependencias(captura.entradas,{signal});
-    if(inventario.lockPresente)
-      throw new Error("Ya hay un lock guardado. No se reemplazó.");
-    if(!iguales(esperada,inventario.propuesta))
-      throw new Error("Las dependencias cambiaron. Actualiza y revisa la propuesta.");
+    await planificarEscrituraLock(captura.entradas,esperada,null,{signal});
     signal?.throwIfAborted();
     const revision=await sha256Hex(esperada);signal?.throwIfAborted();
     // Verificar también una carpeta homónima. Un fallo distinto de ausencia
@@ -570,15 +566,7 @@ export async function actualizarLockDependenciasCopia(id,propuesta,hashAnterior,
     throw new Error("Revisión de lock inválida.");
   const esperada=propuesta.slice(),revisar=()=>signal?.throwIfAborted();
   const resultado=await conCapturaGuardada(id,signal,async(captura,dir,contexto)=>{
-    const inventario=await inventariarDependencias(captura.entradas,{signal});
-    if(!inventario.lockPresente||!inventario.lockValido)
-      throw new Error("El lock guardado falta o no es válido; no se reemplazó.");
-    if(inventario.lockSha256!==hashAnterior)
-      throw new Error("El lock guardado cambió. Vuelve a revisar la actualización.");
-    if(!iguales(esperada,inventario.propuesta))
-      throw new Error("Las dependencias cambiaron. Vuelve a revisar la actualización.");
-    if(!inventario.diferenciasLock.length)throw new Error("El lock ya coincide; no se escribió.");
-    const anterior=captura.entradas.find(([r])=>r===RUTA_LOCK_DEPS)?.[1];
+    const {anterior}=await planificarEscrituraLock(captura.entradas,esperada,hashAnterior,{signal});
     const h=await dir.getFileHandle(RUTA_LOCK_DEPS);revisar();
     const realAnterior=new Uint8Array(await (await h.getFile()).arrayBuffer());revisar();
     if(!anterior||!iguales(anterior,realAnterior))throw new Error("El lock guardado cambió. Vuelve a revisar.");

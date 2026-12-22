@@ -29,7 +29,7 @@ export async function abrirProveedorEditorFixture(id){
   });
   Promise.resolve(p).catch(rechazar);
   await obtenida;
-  addEventListener("pagehide",()=>soltar(),{once:true});
+  addEventListener("pagehide",()=>{fallido=true;soltar();},{once:true});
   await host.catalogo();
   function rel(r){
     if(typeof r!=="string"||!r.startsWith(raiz+"/"))throw Error("Ruta fuera del fixture.");
@@ -57,10 +57,12 @@ export async function abrirProveedorEditorFixture(id){
       return x?.datos??null;
     }}),
   });
-  const servicios=crearServiciosEditorFixture({identidad,host,documentos:()=>documentos,exigir});
+  const servicios=crearServiciosEditorFixture({identidad,host,documentos:()=>documentos,exigir,
+    async confirmarIdentidad(){exigir();const r=await registro.consultar(id);exigir();
+      return r?.estado==="listo"&&r.proveedor==="v2"&&JSON.stringify(r.identidad)===JSON.stringify(identidad);}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:false,leerPng:true}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true}),
     crearDocumentos(opciones){documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});return documentos;},
     ...servicios,
     registrarApertura:async()=>{}, // No registro real en este fixture.

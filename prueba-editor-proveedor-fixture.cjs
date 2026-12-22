@@ -4,6 +4,7 @@ const {readFile,realpath,stat}=require("node:fs/promises");
 const {resolve,sep,extname}=require("node:path");
 const {chromium}=require("playwright");
 const {createHash}=require("node:crypto");
+const {execFileSync}=require("node:child_process");
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const prefix="/apkc-studio/";
 (async()=>{
@@ -124,14 +125,16 @@ const prefix="/apkc-studio/";
    assert.deepEqual(zipEntries.find(([r])=>r==="res/raw/c.txt")[1],[...Buffer.from("primero\neditado\n")]);
    assert(!zipEntries.some(([r])=>r==="res/raw/a.txt"));
    console.log("fixture: ZIP downloaded and verified");
-   let apkSha=null;
+   let apkSha=null,certificado=null;
    if(jar){
      await press(page.locator("#compilar-copia"));
      await page.waitForFunction(()=>!document.querySelector("#estado-compilar").textContent.includes("Compilando y verificando"),null,{timeout:120000});
-     assert.match(await page.locator("#estado-compilar").textContent(),/verificado de esta sesión/);
+     assert.match(await page.locator("#estado-compilar").textContent(),/verificado y guardado en el laboratorio local/);
      assert.equal(await page.locator("#abrir-emulador").isVisible(),false);
      const [download]=await Promise.all([page.waitForEvent("download"),press(page.locator("#descargar-apk"))]);
-     const apkBytes=await readFile(await download.path()),entries=await inspect(apkBytes);apkSha=sha(apkBytes);
+     const archivoApk=await download.path(),apkBytes=await readFile(archivoApk),entries=await inspect(apkBytes);apkSha=sha(apkBytes);
+     const cert=execFileSync(process.env.APKSIGNER||"apksigner",["verify","--print-certs",archivoApk],{encoding:"utf8"});
+     certificado=cert.match(/certificate SHA-256 digest: ([0-9a-f]+)/i)?.[1];assert(certificado);
      assert.deepEqual(entries.find(([r])=>r==="res/raw/c.txt")[1],[...Buffer.from("primero\neditado\n")]);
      assert(!entries.some(([r])=>r==="res/raw/a.txt"));
      assert.equal(await page.locator("#ficha-huella-copia").textContent(),apkSha);
@@ -191,6 +194,81 @@ const prefix="/apkc-studio/";
    assert.equal(after.cat.filas.find(f=>f.ruta==="res/raw/c.txt").documento,savedRef.documento);
    assert.equal(await fresh.locator("#titulo").textContent(),"Editor fixture");
 
+   if(jar){
+     await press(fresh.locator("#compilacion > details > summary"));
+     await fresh.waitForFunction(()=>document.querySelector("#sdk-copia").value==="google-34");
+     await fresh.waitForFunction(()=>document.querySelector("#estado-apk").textContent.includes("guardado en el laboratorio"));
+     assert.equal(await fresh.locator("#ficha-huella-copia").textContent(),apkSha);
+     await press(fresh.locator("#compilar-copia"));
+     await fresh.waitForFunction(()=>!document.querySelector("#estado-compilar").textContent.includes("Compilando y verificando"),null,{timeout:120000});
+     assert.match(await fresh.locator("#estado-compilar").textContent(),/verificado y guardado/);
+     const [segundo]=await Promise.all([fresh.waitForEvent("download"),press(fresh.locator("#descargar-apk"))]);
+     const p2=await segundo.path(),nueva=await readFile(p2),nuevaSha=sha(nueva);
+     assert.notEqual(nuevaSha,apkSha);
+     assert.deepEqual((await inspect(nueva)).find(([r])=>r==="res/raw/c.txt")[1],[...Buffer.from("remoto nuevo\neditado\n")]);
+     assert.equal(execFileSync(process.env.APKSIGNER||"apksigner",["verify","--print-certs",p2],{encoding:"utf8"}).match(/certificate SHA-256 digest: ([0-9a-f]+)/i)?.[1],certificado);
+     // Abort the actual fixture publication transaction, not the build.
+     // Its previous receipt and retained key must survive.
+     await fresh.evaluate(()=>{
+       const put=IDBObjectStore.prototype.put;
+       IDBObjectStore.prototype.put=function(...args){
+         const q=put.apply(this,args);
+         if(this.transaction.db.name==="apkc-studio:apks-verificadas-copia"&&this.name==="ultimas"){
+           q.addEventListener("success",()=>this.transaction.abort(),{once:true});
+         }
+         return q;
+       };
+     });
+     await press(fresh.locator("#compilar-copia"));
+     await fresh.waitForFunction(()=>!document.querySelector("#estado-compilar").textContent.includes("Compilando y verificando"),null,{timeout:120000});
+     assert.match(await fresh.locator("#estado-compilar").textContent(),/no se confirmó|abort/i);
+     assert.equal(await fresh.locator("#ficha-huella-copia").textContent(),nuevaSha);
+     // A raw registered host writer must queue behind the same catalogue
+     // lease that the publisher holds; it cannot commit midway through it.
+     await control.evaluate(async id=>{
+       const {conLeaseCatalogoFixture}=await import("./escritor-snapshot-fixture.mjs");
+       window.hold=conLeaseCatalogoFixture(id,()=>new Promise(r=>window.releaseLease=r));
+     },pid);
+     await control.waitForFunction(()=>!!window.releaseLease);
+     const otro=await abrirControl();
+     await otro.evaluate(async id=>{
+       const {host}=await registro.seleccionar(id,2);
+       window.pend=host.renombrar(4,"res/raw/c.txt","res/raw/lease.txt").then(()=>window.done=true);
+     },pid);
+     await control.waitForFunction(async id=>(await navigator.locks.query()).pending.some(x=>x.name==="fixture-v2:catalogo:"+id),pid);
+     assert.equal(await otro.evaluate(()=>!!window.done),false);
+     await control.evaluate(()=>releaseLease());await otro.waitForFunction(()=>window.done===true);await otro.close();
+     // Corrupt retained key in the isolated browser database; compiling
+     // must fail without rotating it or replacing the durable APK.
+     await control.evaluate(async id=>{
+       const d=await new Promise((r,j)=>{const q=indexedDB.open("apkc-fixture-debug-v2",1);q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error);});
+       await new Promise((r,j)=>{const t=d.transaction("claves","readwrite"),s=t.objectStore("claves"),q=s.get(id);
+         q.onsuccess=()=>s.put({...q.result,sha256:"0".repeat(64)});t.oncomplete=r;t.onabort=()=>j(t.error);});d.close();
+     },pid);
+     await fresh.close();
+     const ro=await ctx.newPage();await ro.goto(url+"editor-copia.html#"+pid);
+     await ro.locator("#texto").waitFor({state:"visible"});
+     await press(ro.locator("#compilacion > details > summary"));
+     await ro.waitForFunction(()=>document.querySelector("#estado-apk").textContent.includes("guardado en el laboratorio"));
+     assert.equal(await ro.locator("#ficha-huella-copia").textContent(),nuevaSha);
+     await ro.waitForFunction(()=>!document.querySelector("#compilar-copia").disabled);
+     await press(ro.locator("#compilar-copia"));
+     await ro.waitForFunction(()=>document.querySelector("#estado-compilar").textContent.includes("no se rota"),null,{timeout:120000});
+     assert.equal(await ro.locator("#ficha-huella-copia").textContent(),nuevaSha);
+     await ro.close();
+     // Dropping the key row is different from corruption but also cannot
+     // rotate a key for a UUID that already has a durable APK.
+     const falta=await control.evaluate(async id=>{
+       const d=await new Promise((r,j)=>{const q=indexedDB.open("apkc-fixture-debug-v2",1);q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error);});
+       await new Promise((r,j)=>{const t=d.transaction("claves","readwrite");t.objectStore("claves").delete(id);t.oncomplete=r;t.onabort=()=>j(t.error);});d.close();
+       const {identidad}=await registro.seleccionar(id,2),{abrirClaveDebugFixture}=await import("./clave-debug-fixture.mjs"),{crearRegistroApkDebug}=await import("./apk-copia-registro.mjs");
+       const reg=crearRegistroApkDebug(identidad,{confirmar:()=>false}),clave=abrirClaveDebugFixture(identidad,{existePublicado:reg.existe});
+       let rechazo=false;try{await clave.leer();}catch(e){rechazo=/no se rota/.test(e.message);}
+       return {rechazo,sha:(await reg.recuperar()).referencia.sha256};
+     },pid);
+     assert.deepEqual(falta,{rechazo:true,sha:nuevaSha});
+     console.log("fixture: two signed APKs same certificate after reload; publication abort, concurrent writer queue, corrupt/missing key veto preserve publication");
+   }
    const roots=await control.evaluate(async()=>{const out=[];for await(const n of (await navigator.storage.getDirectory()).keys())out.push(n);return out.sort();});
    assert.deepEqual(roots,jar?["apkc-build-fixture-v2","sdk"]:[]);
    if(jar)assert.deepEqual(await control.evaluate(async()=>{const d=await (await navigator.storage.getDirectory()).getDirectoryHandle("apkc-build-fixture-v2"),o=[];for await(const n of d.keys())o.push(n);return o;}),[]);

@@ -21,8 +21,10 @@ const estadoCatalogo=el("estado-catalogo"), estadoArchivoCatalogo=el("estado-arc
 const seleccion=el("seleccion-dependencias"), estadoActivacion=el("estado-activacion");
 if(soloLectura){
   el("modo-dependencias-lectura").hidden=false;
-  el("catalogo-dependencias").hidden=true;el("activacion-local").hidden=true;
+  el("activacion-local").hidden=true;
 }
+if(proveedor.catalogo!==true)el("catalogo-dependencias").hidden=true;
+if(proveedor.modo==="fixture-v2")el("modo-dependencias-versionado").hidden=false;
 const texto=(tag,valor)=>{const n=document.createElement(tag);n.textContent=valor;return n;};
 function actualizarCatalogo() {
   el("consultar-catalogo").disabled=!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
@@ -196,10 +198,10 @@ filtro.addEventListener("input",()=>{limite=50;render();});
 el("mas").addEventListener("click",()=>{limite+=50;render();});
 el("crear-lock").addEventListener("click",async()=>{
   if(soloLectura||!foto||foto.lockPresente||ocupadoLock)return;
-  const propuesta=foto.propuesta.slice();
+  const propuesta=foto.propuesta.slice(),revision=fotoCaptura.revision;
   el("crear-lock").disabled=true;el("exportar-lock").disabled=true;el("actualizar").disabled=true;
   try {
-    await proveedor.crearLock(id,propuesta);
+    await proveedor.crearLock(id,propuesta,{revision});
     await obtener();
     estado.textContent="Lock guardado en este proyecto. Las dependencias no se modificaron.";
   } catch(e) {
@@ -252,7 +254,7 @@ function mostrarRevisionLock() {
 }
 el("revisar-lock").addEventListener("click",()=>{
   if(el("revisar-lock").disabled||!foto)return;
-  revisionLock={hash:foto.lockSha256,propuesta:foto.propuesta.slice(),cambios:structuredClone(foto.diferenciasLock)};
+  revisionLock={hash:foto.lockSha256,revision:fotoCaptura.revision,propuesta:foto.propuesta.slice(),cambios:structuredClone(foto.diferenciasLock)};
   limiteLock=50;mostrarRevisionLock();el("titulo-revision-lock").focus({preventScroll:true});
   el("revision-lock").scrollIntoView({block:"nearest"});
 });
@@ -264,7 +266,7 @@ el("confirmar-revision-lock").addEventListener("click",async()=>{
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
   let mensaje;
   try{
-    await proveedor.actualizarLock(id,aprobado.propuesta,aprobado.hash,{signal:actual.signal});
+    await proveedor.actualizarLock(id,aprobado.propuesta,aprobado.hash,{signal:actual.signal,revision:aprobado.revision});
     mensaje="Lock actualizado tras verificar la revisión. No se modificaron las dependencias.";
   }catch(e){mensaje=e?.message??"No se pudo actualizar el lock.";}
   finally{

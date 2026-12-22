@@ -1,5 +1,5 @@
 // Servicios de página del proveedor v2 experimental. Sólo el servidor de
-// test carga este módulo. No hay registro/publicación de APK de producción.
+// test carga este módulo. No hay publicación de APK de producción.
 import {capturarLecturaMapaFixture} from "./lectura-mapa-fixture.mjs";
 import {inspeccionarCopiaGuardada} from "./migracion-proyectos.mjs";
 import {abrirFuenteSnapshotBuild} from "./fuente-snapshot-build.mjs";
@@ -8,6 +8,9 @@ import {nombreDeZip,zipDelArbol} from "./proyecto.js";
 import {validarManifiestoFuentes} from "./zip-fuentes.mjs";
 import {crearLectorSdkProyecto} from "./gestor-sdk.mjs";
 import {CATALOGO_SDK} from "./catalogo-sdk.mjs";
+import {crearRegistroApkDebug} from "./apk-copia-registro.mjs";
+import {abrirClaveDebugFixture} from "./clave-debug-fixture.mjs";
+import {conLeaseCatalogoFixture} from "./escritor-snapshot-fixture.mjs";
 import {abrirHospedadorCopia} from "./hospedador-copia.mjs";
 import {argvDeSolicitud,crearSolicitudBuild,crearArtefactoBuild,resultadoTerminadoOk,veredictoVerificacionValido} from "./servicio-build.mjs";
 
@@ -21,11 +24,14 @@ async function escribir(raiz,ruta,bytes){
   const h=await d.getFileHandle(p.at(-1),{create:true}),w=await h.createWritable();
   try{await w.write(bytes);await w.close();}catch(e){try{await w.abort();}catch{}throw e;}
 }
-export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
+export function crearServiciosEditorFixture({identidad,host,documentos,exigir,confirmarIdentidad}){
   const id=identidad.id,raiz=identidad.root;
   const lectorSdk=crearLectorSdkProyecto({identidad,confirmar:async()=>{exigir();return true;}});
   const verificarId=p=>{exigir();if(p!==id)throw Error("UUID ajeno al fixture.");};
-  let ultimo=null;
+  if(typeof confirmarIdentidad!=="function")throw Error("Falta confirmar la identidad registrada.");
+  const registroLectura=crearRegistroApkDebug(identidad,{confirmar:()=>false});
+  const clave=abrirClaveDebugFixture(identidad,{existePublicado:registroLectura.existe});
+  async function recuperar(referencia){exigir();return registroLectura.recuperar(referencia);}
   async function capturar(){
     exigir();
     const docs=documentos()?.foto().documentos;
@@ -41,6 +47,7 @@ export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
         throw Error("Una pestaña está obsoleta; reabre el documento.");
     }
     async function vigente(){
+      exigir();
       const ahora=documentos()?.foto().documentos;
       if(!ahora||ahora.some(d=>d.sucio||["guardando","conflicto","pendiente","error"].includes(d.autoguardado.estado))||
         !await fuente.sigueVigente())throw Error("La revisión cambió; resultado no disponible.");
@@ -50,15 +57,19 @@ export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
           throw Error("Una pestaña está obsoleta; resultado no disponible.");
       }
       if(!await fuente.sigueVigente())throw Error("La revisión cambió; resultado no disponible.");
+      exigir();
     }
     await vigente();
     return {cap,huella,fuente,vigente};
   }
   const build=Object.freeze({
     async sdkInstaladosParaCopia(p){verificarId(p);return lectorSdk.listar(p);},
-    async localizarUltimoApkDeCopia(p){verificarId(p);return ultimo?.ref??null;},
+    async localizarUltimoApkDeCopia(p){verificarId(p);return (await recuperar())?.referencia??null;},
     async compilarCopiaDebug(p,descriptorId){
       verificarId(p);
+      return navigator.locks.request("fixture-v2:build:"+id,{mode:"exclusive"},async lock=>{
+      if(!lock)throw Error("Lease de compilación no disponible.");
+      exigir();
       const snapshot=await capturar(),{ficha,ruta:rutaSdk,datos:jar}=await lectorSdk.leer(p,descriptorId),opfs=await navigator.storage.getDirectory();
       const temporales=await opfs.getDirectoryHandle(STAGING,{create:true}),nombre=crypto.randomUUID();
       try{await temporales.getDirectoryHandle(nombre);throw Error("Staging fixture ya existe; conservar.");}
@@ -73,7 +84,9 @@ export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
         if(datosManifest.package!==identidad.package)throw Error("El manifiesto no corresponde al fixture.");
         const {minSdk,targetSdk}=datosManifest.build;
         const rutaJks="/llaves-fixture/debug.jks";
+        const retenida=await clave.leer();
         await escribir(stage,rutaSdk,jar);await carpeta(stage,"/llaves-fixture",true);
+        if(retenida)await escribir(stage,rutaJks,retenida.blob);
         const seleccionSdk=lectorSdk.seleccion(p,descriptorId,{minSdk,targetSdk});
         const solicitud=crearSolicitudBuild({proyecto:raiz,revisionProyecto,tipo:"debug",incremental:false,v4:false,
           sdk:{api:ficha.api,codename:CATALOGO_SDK.plataforma(ficha.api).codename,ruta:rutaSdk,seleccionSdk},
@@ -81,31 +94,40 @@ export function crearServiciosEditorFixture({identidad,host,documentos,exigir}){
         work=abrirHospedadorCopia();
         await work.enviar({tipo:"raiz",raiz:stage});await work.enviar({tipo:"cwd",ruta:raiz});
         const correr=argv=>work.enviar({tipo:"ejecutar",argv});
-        if(!resultadoTerminadoOk(await correr(["create-keystore","--out",rutaJks,"--storepass","android","--keyalias","androiddebugkey","--common-name","Android Debug","--country","US"])))
+        if(!retenida&&!resultadoTerminadoOk(await correr(["create-keystore","--out",rutaJks,"--storepass","android","--keyalias","androiddebugkey","--common-name","Android Debug","--country","US"])))
           throw Error("No se pudo crear clave debug temporal.");
         await snapshot.vigente();
         if(!resultadoTerminadoOk(await correr(argvDeSolicitud(solicitud,{storepass:"android"}))))throw Error("APKC no compiló las fuentes fixture.");
         const rutaApk=raiz+"/build/app.apk";
         if(!veredictoVerificacionValido(await correr(["verify",rutaApk])))throw Error("APK fixture no verificada.");
-        const bytes=await (await archivo(stage,rutaApk)).arrayBuffer(),artefacto=await crearArtefactoBuild(solicitud,{ruta:rutaApk,bytes});
-        await snapshot.vigente();
-        // Sólo Blob de sesión, no registro de APK ni publicación durable.
-        const ref=Object.freeze({...artefacto,sdk:descriptorId,revisionProyecto});
-        ultimo={ref,blob:new Blob([bytes],{type:"application/vnd.android.package-archive"})};
-        return ref;
+        const bytes=await (await archivo(stage,rutaApk)).arrayBuffer();
+        const firma=await archivo(stage,rutaJks),digestFirma=await sha(await firma.arrayBuffer());
+        return await conLeaseCatalogoFixture(id,async()=>{
+          await snapshot.vigente();
+          if(await confirmarIdentidad()!==true)throw Error("Identidad v2 obsoleta.");
+          if(!retenida)await clave.conservarNueva(firma);
+          const registro=crearRegistroApkDebug(identidad,{confirmar:async()=>{
+            await snapshot.vigente();
+            const ok=await confirmarIdentidad()===true&&await clave.coincide(digestFirma);
+            exigir();
+            return ok;
+          }});
+          const artefacto=await crearArtefactoBuild(solicitud,{ruta:registro.ruta,bytes});
+          return registro.publicar({solicitud,artefacto,datos:bytes,revisionProyecto});
+        });
       }finally{work?.cerrar();await temporales.removeEntry(nombre,{recursive:true}).catch(()=>{});}
+      });
     },
     async compararFuentesConApkDeCopia(p,referencia){
-      verificarId(p);if(!ultimo||ultimo.ref!==referencia)throw Error("APK de otra sesión.");
-      const s=await capturar(),r=await s.fuente.procesar();await s.vigente();return r===referencia.revisionProyecto;
+      verificarId(p);const ultima=await recuperar(referencia);
+      const s=await capturar(),r=await s.fuente.procesar();await s.vigente();return r===ultima.referencia.revisionProyecto;
     },
     async leerApkCompiladoDeCopia(p,referencia){
-      verificarId(p);if(!ultimo||ultimo.ref!==referencia||ultimo.blob.size!==referencia.bytes||
-        await sha(await ultimo.blob.arrayBuffer())!==referencia.sha256)throw Error("APK de sesión no verificable.");
+      verificarId(p);const ultima=await recuperar(referencia);
       const s=await capturar();
-      if(await s.fuente.procesar()!==referencia.revisionProyecto)throw Error("APK de sesión obsoleta.");
+      if(await s.fuente.procesar()!==ultima.referencia.revisionProyecto)throw Error("APK de prueba obsoleta.");
       await s.vigente();
-      return ultimo.blob;
+      return ultima.blob;
     },
   });
   return Object.freeze({

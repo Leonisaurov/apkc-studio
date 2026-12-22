@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {crearIdentidadProyecto} from "./almacen-proyectos.mjs";
+import {planificarActivacionDependencias,revalidarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
+import {inventariarDependencias,planificarEscrituraLock} from "./inventario-dependencias-copia.mjs";
+const identidad=crearIdentidadProyecto({id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",nombre:"Lote",package:"com.ejemplo.lote"});
+const enc=s=>new TextEncoder().encode(s),entradas=[["AndroidManifest.xml",enc("<manifest/>")],["jar/demo.jar",enc("JAR demo")]];
+test("plan ligado a revisión y UUID completos, aunque los bytes no hayan cambiado",async()=>{
+ const cap={identidad,entradas,revision:4},plan=await planificarActivacionDependencias(cap,[{nombre:"nuevo.jar",bytes:enc("nuevo")}]);
+ assert.equal(plan.revision,4);assert.equal(plan.proyectoId,identidad.id);
+ const op=await revalidarActivacionDependencias(plan,cap);
+ assert.deepEqual(op.crear.map(x=>x.ruta),["jar/nuevo.jar"]);assert.equal(op.legado.ruta,"deps.importado.json");
+ await assert.rejects(revalidarActivacionDependencias(plan,{...cap,revision:5}),/cambió/);
+ await assert.rejects(revalidarActivacionDependencias(plan,{identidad,entradas}),/cambió/);
+ await assert.rejects(revalidarActivacionDependencias({...plan},cap),/desconocido/);
+});
+test("lock plan neutral exige ausencia o hash anterior válido y no escribe",async()=>{
+ const inv=await inventariarDependencias(entradas),a=await planificarEscrituraLock(entradas,inv.propuesta);
+ assert.equal(a.anterior,null);assert.deepEqual(a.datos,inv.propuesta);
+ const conLock=[...entradas,["deps.lock.json",inv.propuesta]];
+ await assert.rejects(planificarEscrituraLock(conLock,inv.propuesta),/Ya hay/);
+ const viejo=await inventariarDependencias(conLock);
+ await assert.rejects(planificarEscrituraLock(conLock,inv.propuesta,viejo.lockSha256),/ya coincide/);
+ const cambio=[...conLock.slice(0,1),["jar/demo.jar",enc("JAR otra")],conLock[2]],actual=await inventariarDependencias(cambio);
+ const p=await planificarEscrituraLock(cambio,actual.propuesta,viejo.lockSha256);
+ assert.deepEqual(p.anterior,inv.propuesta);assert.deepEqual(p.datos,actual.propuesta);
+ await assert.rejects(planificarEscrituraLock(cambio,actual.propuesta,"a".repeat(64)),/cambió/);
+ const corrupto=[...entradas,["deps.lock.json",enc("{")]],mal=await inventariarDependencias(corrupto);
+ await assert.rejects(planificarEscrituraLock(corrupto,mal.propuesta,mal.lockSha256),/no es válido/);
+});

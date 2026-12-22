@@ -230,3 +230,23 @@ export function mismaPropuestaDependencias(a,b){
   const x=a.inventario.propuesta,y=b.inventario.propuesta;
   return x.length===y.length&&x.every((v,i)=>v===y[i]);
 }
+
+// Validación neutral de una escritura explícita del lock, sin realizarla.
+// Un null expresa creación; en actualización el hash anterior es obligatorio.
+export async function planificarEscrituraLock(entradas,propuesta,hashAnterior=null,{signal}={}){
+  if(!(propuesta instanceof Uint8Array)||!propuesta.length||propuesta.length>MAX_DESCRIPTOR||
+    (hashAnterior!==null&&!DIGEST.test(hashAnterior??"")))throw Error("Propuesta de lock inválida.");
+  const esperada=propuesta.slice(),inventario=await inventariarDependencias(entradas,{signal});
+  if(hashAnterior===null){
+    if(inventario.lockPresente)throw Error("Ya hay un lock guardado. No se reemplazó.");
+  }else{
+    if(!inventario.lockPresente||!inventario.lockValido)throw Error("El lock guardado falta o no es válido; no se reemplazó.");
+    if(inventario.lockSha256!==hashAnterior)throw Error("El lock guardado cambió. Vuelve a revisar la actualización.");
+  }
+  if(esperada.length!==inventario.propuesta.length||!esperada.every((x,i)=>x===inventario.propuesta[i]))
+    throw Error("Las dependencias cambiaron. "+(hashAnterior===null?"Actualiza y revisa la propuesta.":"Vuelve a revisar la actualización."));
+  if(hashAnterior!==null&&!inventario.diferenciasLock.length)throw Error("El lock ya coincide; no se escribió.");
+  signal?.throwIfAborted();
+  const anterior=entradas.find(([r])=>r===RUTA_LOCK_DEPS)?.[1]??null;
+  return Object.freeze({ruta:RUTA_LOCK_DEPS,anterior:anterior?.slice()??null,datos:esperada});
+}

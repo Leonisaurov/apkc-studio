@@ -42,6 +42,16 @@ function diario(j,p,id){
     throw error("Journal fixture inválido.");
   return j;
 }
+const rutaLote=r=>typeof r==="string"&&r.length<=240&&r.split("/").every(x=>/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/.test(x));
+function reciboLote(j,p,id){
+  const ref=f=>f&&rutaLote(f.ruta)&&valido(f.documento)&&valido(f.blob)&&SHA.test(f.sha256??"")&&Number.isSafeInteger(f.bytes)&&f.bytes>=0&&f.bytes<=MAX_BYTES;
+  if(!j||j.version!==2||j.tipo!=="lote"||j.proyecto!==p||j.operacion!==id||!valido(id)||j.estado!=="confirmado"||
+    !Number.isSafeInteger(j.revision)||j.revision<0||!Array.isArray(j.cambios)||!j.cambios.length||j.cambios.length>64||
+    j.cambios.some(x=>!ref(x.nueva)||(x.anterior!==null&&(!ref(x.anterior)||x.anterior.ruta!==x.nueva.ruta||x.anterior.documento!==x.nueva.documento||x.anterior.blob===x.nueva.blob)))||
+    new Set(j.cambios.map(x=>x.nueva.ruta)).size!==j.cambios.length)
+    throw error("Recibo de lote inválido.");
+  return j;
+}
 function abrir(idb){
   return new Promise((resolve,reject)=>{
     const q=idb.open(DB,1);let bloqueada=false;
@@ -51,11 +61,22 @@ function abrir(idb){
     q.onerror=()=>reject(q.error);q.onsuccess=()=>{if(bloqueada){q.result.close();return;}q.result.onversionchange=()=>q.result.close();resolve(q.result);};
   });
 }
-export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance=()=>false,indexedDB=globalThis.indexedDB}={}){
+export async function conLeaseCatalogoFixture(proyecto,accion,locks=globalThis.navigator?.locks){
+  if(!valido(proyecto)||typeof accion!=="function"||!locks?.request)throw error("Lease de catálogo no disponible.");
+  return locks.request("fixture-v2:catalogo:"+proyecto,{mode:"exclusive"},lock=>{
+    if(!lock)throw error("Lease de catálogo no confirmado.");
+    return accion();
+  });
+}
+export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance=()=>false,indexedDB=globalThis.indexedDB,locks=globalThis.navigator?.locks}={}){
   if(version!==2||!valido(proyecto)||!indexedDB?.open||typeof certificarAlcance!=="function")throw error("Versión o entorno de escritor fixture inválido.");
   async function certificar(){if(await certificarAlcance({proyecto,version,espacio:DB})!==true)throw error("Fixture no certificado.");}
   async function tx(modo,fn){
-    await certificar();const db=await abrir(indexedDB);
+    await certificar();
+    return modo==="readwrite"?conLeaseCatalogoFixture(proyecto,()=>txConLease(modo,fn),locks):txConLease(modo,fn);
+  }
+  async function txConLease(modo,fn){
+    const db=await abrir(indexedDB);
     try{return await new Promise((resolve,reject)=>{
       let t,resultado,causa;
       try{t=modo==="readonly"?db.transaction([C,O,J],modo):db.transaction([C,O,J],modo,{durability:"strict"});}
@@ -138,6 +159,80 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
         next(oCat.put(siguiente),()=>ret(siguiente));
       }));
     },
+    // Lote indivisible de nuevas rutas o sustituciones con bytes esperados.
+    // Ninguna entrada se elimina. Objetos y recibo se añaden junto al único
+    // CAS del catálogo en la misma transacción IDB estricta.
+    async aplicarLote({revision,cambios,operacion,signal}={}){
+      if(!valido(operacion)||!Array.isArray(cambios)||!cambios.length||cambios.length>64)
+        throw error("Lote inválido.");
+      const vistos=new Set();let bytesNuevos=0;
+      const copias=cambios.map(x=>{
+        if(!x||!rutaLote(x.ruta)||x.ruta==="AndroidManifest.xml"||vistos.has(x.ruta)||
+          !(x.datos instanceof Uint8Array)||!(x.anterior===null||x.anterior instanceof Uint8Array&&x.anterior.length<=MAX_BYTES)||
+          (bytesNuevos+=x.datos.length)>MAX_BYTES)
+          throw error("Cambio de lote inválido o fuera de cota.");
+        vistos.add(x.ruta);
+        return {ruta:x.ruta,anterior:x.anterior?.slice()??null,datos:x.datos.slice()};
+      });
+      signal?.throwIfAborted();
+      const {c,filas}=await foto();
+      if(c.revision!==revision)throw error("Catálogo cambió; vuelve a revisar el lote.");
+      const actuales=new Map(c.filas.map(f=>[f.ruta,f])),datosActuales=new Map(filas.map(f=>[f.ruta,f.datos]));
+      const refs=[],objetos=[];
+      for(const x of copias){
+        const anterior=actuales.get(x.ruta)??null;
+        if(x.anterior===null?anterior!==null:!anterior||!iguales(datosActuales.get(x.ruta),x.anterior))
+          throw error("Ruta o bytes anteriores del lote cambiaron: "+x.ruta);
+        const blob=crypto.randomUUID(),documento=anterior?.documento??crypto.randomUUID(),sha256=await sha(x.datos);
+        const nueva={ruta:x.ruta,documento,blob,bytes:x.datos.length,sha256};
+        refs.push({anterior,nueva});
+        objetos.push({proyecto,id:blob,documento,sha256,datos:x.datos,propietario:operacion});
+        actuales.set(x.ruta,nueva);
+      }
+      const siguiente=catalogo({...c,revision:c.revision+1,filas:[...actuales.values()]},proyecto);
+      const recibo=reciboLote({version:2,tipo:"lote",proyecto,operacion,revision,estado:"confirmado",cambios:refs},proyecto,operacion);
+      signal?.throwIfAborted();
+      return tx("readwrite",({c:oCat,o,j,next,ret})=>next(oCat.get(proyecto),actual=>{
+        signal?.throwIfAborted();
+        if(!mismo(catalogo(actual,proyecto),c))throw error("CAS catálogo obsoleto.");
+        next(o.getAll(),lista=>{
+          signal?.throwIfAborted();
+          // Revalidar todas las referencias, no sólo las rutas modificadas.
+          const existentes=new Map(lista.filter(x=>x.proyecto===proyecto).map(x=>[x.id,x]));
+          for(const f of c.filas){
+            const real=objeto(existentes.get(f.blob),proyecto,f);
+            if(!iguales(real.datos,datosActuales.get(f.ruta)))throw error("Bytes del catálogo cambiaron.");
+          }
+          if(lista.length+objetos.length>MAX_OBJETOS||lista.reduce((n,x)=>n+x.datos.length,0)+bytesNuevos>MAX_TOTAL)
+            throw error("Cota objetos fixture.");
+          next(j.count(),count=>{
+            signal?.throwIfAborted();
+            if(count>=MAX_JOURNALS)throw error("Cota journals fixture.");
+            for(const nuevo of objetos)o.add(nuevo);
+            oCat.put(siguiente);
+            // add() también impide reutilizar una operación ya confirmada;
+            // si falla cualquier petición se aborta el lote completo.
+            next(j.add(recibo),()=>ret(recibo));
+          });
+        });
+      }));
+    },
+    async listarLotes(){
+      return tx("readonly",({j,next,ret})=>next(j.getAll(),filas=>ret(filas.filter(x=>x.proyecto===proyecto&&x.tipo==="lote").map(x=>reciboLote(x,proyecto,x.operacion)))));
+    },
+    async recuperarLote(operacion){
+      if(!valido(operacion))throw error("Operación inválida.");
+      const r=await tx("readonly",({j,next,ret})=>next(j.get([proyecto,operacion]),x=>ret(x===undefined?null:reciboLote(x,proyecto,operacion))));
+      if(!r)return null;
+      for(const {anterior,nueva} of r.cambios){
+        if(anterior)await leerObjeto(anterior);
+        if((await leerObjeto(nueva)).propietario!==operacion)throw error("Objeto de lote ajeno.");
+      }
+      const c=await leerCatalogo();
+      if(c.revision<r.revision+1||c.revision===r.revision+1&&r.cambios.some(x=>!mismo(c.filas.find(f=>f.ruta===x.nueva.ruta),x.nueva)))
+        throw error("Recibo de lote no coincide con el catálogo.");
+      return r;
+    },
     async prepararEdicion({revision,documento,ruta,blob,antes,datos,blobNuevo}={}){
       if(!valido(documento)||!valido(blob)||(blobNuevo!==undefined&&(!valido(blobNuevo)||blobNuevo===blob))||!(antes instanceof Uint8Array)||!(datos instanceof Uint8Array)||datos.length>MAX_BYTES)
         throw error("Edición inválida.");
@@ -169,7 +264,7 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
       return operacion;
     },
     async listarOperaciones(){
-      return tx("readonly",({j,next,ret})=>next(j.getAll(),filas=>ret(filas.filter(x=>x.proyecto===proyecto)
+      return tx("readonly",({j,next,ret})=>next(j.getAll(),filas=>ret(filas.filter(x=>x.proyecto===proyecto&&x.tipo!=="lote")
         .map(x=>{const v=diario(x,proyecto,x.operacion);return {operacion:v.operacion,estado:v.estado,revision:v.revision,documento:v.nueva.documento};}))));
     },
     async recuperar(operacion){

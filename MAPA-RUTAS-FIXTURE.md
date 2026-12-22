@@ -1197,3 +1197,96 @@ procedencia/lock en escritorio pasa cancelación, stale de dos ventanas,
 DocumentStore limpio/conflictivo y corrupción no reemplazada.
 No se modifican proyectos de usuario, no hay escritura v2 desde UI,
 ni red externa, migración ni publicación.
+
+### Extensión aislada: APK Debug durable de laboratorio
+
+El paso de sesión a registro local de laboratorio usa el registro por UUID
+`apk-copia-registro.mjs` y clave nueva add-only `apkc-fixture-debug-v2/claves`.
+No importa ninguna clave OPFS del producto. El File de staging se materializa
+en un Blob independiente para poder reabrir la clave cuando el staging ya no
+existe. La lectura valida tamaño, identidad y digest; si la fila es corrupta
+o falta después de publicar, no se genera sustituto.
+
+Todo write del escritor v2 toma `fixture-v2:catalogo:<uuid>`. La publicación
+la retiene de forma exclusiva desde la validación de la revisión y la
+identidad registrada hasta que termina el commit de IndexedDB de APK; las
+lecturas no anidan esa exclusión. El lease de compilación separado impide
+generar dos claves en paralelo. No se adquiere el lease de documentos
+dentro del de catálogo. La operación de publicación fallida no sustituye
+la fila de APK anterior; la clave emitida permanece retenida para reintentar.
+
+Sigue siendo un fixture cargado solamente por el servidor de pruebas, no
+seleccionable por URL en el producto; continúa sin ofrecer emulador, biblioteca
+del producto ni firma Release. No hay operación externa de publicación.
+## A3: activación y lock de dependencias como lote atómico v2 (laboratorio)
+
+El lector v2 anterior era sólo de lectura; el mismo módulo **fixture**
+ahora acepta activación local y creación/actualización explícita de lock.
+No se habilita el catálogo de red ni se cambia el módulo predeterminado
+de OPFS. El enlace de la página de dependencias dentro del editor fixture
+sigue restringido y el árbol de editor no cambia aún por altas no PNG
+hasta reabrirlo; las nuevas fuentes están en el catálogo versionado,
+no en el árbol físico de legacy. No se altera la firma, publicación,
+BuildService ni gestión del emulador.
+
+Se mantiene el plan opaco canónico (`planificarActivacionDependencias` /
+`revalidarActivacionDependencias`); en v2 incorpora el número de revisión
+además de UUID y huella íntegra. Incluso volver a la misma secuencia de
+bytes desde otra revisión invalida la aprobación previa. El proceso
+adquiere la misma exclusión de documentos por UUID que usa DocumentStore,
+obtiene captura verificada, revalida plan y convierte sus salidas a un solo
+lote de nuevas rutas y bytes esperados para el descriptor declarado.
+**No crea ni sustituye el lock al activar**, ni usa rollback de archivos
+físicos. Una transacción IDB estricta revalida catálogo y todos objetos
+referenciados, añade blobs propios inmutables, publica la nueva revisión CAS
+y añade un recibo con clave de operación exclusiva. Cualquier fallo de
+una petición aborta el conjunto entero; no se elimina ningún objeto anterior.
+La sustitución preserva docID y cambia sólo blob/revisión. Recibos de lote
+separados del journal de edición anterior, con lista y recuperación que
+verifica propiedad/huella de objetos. Esto prueba atomicidad del protocolo
+cooperativo IDB de laboratorio, no una transacción física OPFS ni
+resistencia a caída eléctrica; siguen vigentes 64 archivos/1 MiB de mapa,
+128 objetos/8 MiB y 64 journals.
+
+La validación neutral `planificarEscrituraLock` se reutiliza también en las
+operaciones OPFS existentes, cuyos mecanismos de escritura y lectura de
+confirmación no se cambian. Crear requiere ausencia, actualizar requiere
+hash anterior y lock válido más propuesta actual exacta. V2 exige también
+la revisión aprobada. Una revisión ajena, bytes distintos o descriptor
+corrupto rechaza; no se repara a ciegas. La actualización explícita genera un
+lote separado; tras confirmarlo se envía la notificación canónica al
+DocumentStore fixture, que relee bajo su lock. Un borrador conflictivo no
+se sustituye por el mensaje. Los archivos de usuario y proveedor legacy no
+son destinos de las pruebas.
+
+```sh
+node --test prueba-lote-dependencias-puro.mjs prueba-plan-activacion-dependencias.mjs prueba-escritor-snapshot-fixture.mjs prueba-inventario-dependencias-copia.mjs
+CHROME=/ruta/chromium node prueba-lote-dependencias-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-lote-dependencias-fixture.cjs /ruta/paquete-studio
+```
+
+29/29 Node focales y de regresión. Página real fixture en escritorio y
+táctil emulado, funcionamiento sin red después de cargarse:
+- Cancelación del plan no cambia catálogo ni contadores IDB.
+- Una edición de los mismos bytes en otro archivo cambia revisión y veta
+  activación previa; idéntica protección para una revisión de lock aprobada.
+- Inyección controlada de `transaction.abort()` al éxito de la petición
+  de recibo, después de encolar objetos y catálogo: contador de objetos y
+  journal, catálogo y rutas ausentes quedan idénticos. No se simula un
+  fallo físico.
+- Activación JAR+AAR real de bytes sintéticos ZIP, registro de procedencia
+  y todos los recursos aparecen en una única revisión; lock permanece
+  byte-idéntico, recuperación del recibo tras cerrar y reabrir observador
+  confirma los mismos objetos.
+- Actualización explícita de lock conserva docID, cambia blob, se
+  refleja de forma automática en editor limpio; en editor dirty genera
+  conflicto conservando el borrador y veta guardar. Segunda activación
+  tampoco reescribe el lock. Un UUID B crea su propio lock sin rutas del A.
+- Regresión de página legacy/fixture de lectura sin red y lock corrupto
+  pasa en escritorio. Regresión OPFS de procedencia, cancelación,
+  stale de dos ventanas, clean/dirty y ZIP exacto pasa en escritorio.
+
+Sin red externa, migración de proyectos, activación productiva ni
+publicación. El segundo candado de catálogo que añade la publicación
+fixture se coordina en orden documentos → catálogo; la publicación no
+adquiere documentos bajo el candado de catálogo.

@@ -16,10 +16,9 @@ separada de la solicitud, y el confirmador del proveedor debe certificar
 identidad, vigencia de esa revisión y persistencia de la misma clave Debug.
 No es una API para validar la autenticidad de APK arbitrarios. El adaptador
 OPFS existente conserva su candado, apertura y rutas y consulta de nuevo
-las fuentes y la huella de la clave de firma antes de publicar. Para el
-fixture v2, la clave de firma sigue siendo temporal: no se registra ni expone
-como otro proveedor durable hasta implementar la conservación de clave y
-lease equivalentes.
+las fuentes y la huella de la clave de firma antes de publicar. El fixture v2 de laboratorio usa su propio registro local de prueba, con
+clave add-only por UUID y lease de catálogo; no se activa como proveedor de
+producto, no consulta claves legacy ni publica fuera del navegador.
 
 La antigua función de registro conserva el registro y formato para llamadas
 existentes; el adaptador nuevo añade confirmación explícita. Ambos verifican

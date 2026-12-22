@@ -190,6 +190,8 @@ async function planesLocales(archivos,signal) {
   return {...unirPlanes(planes),avisos};
 }
 export async function planificarActivacionDependencias(captura,archivos,{signal}={}) {
+  const revision=captura.revision??null;
+  if(revision!==null&&(!Number.isSafeInteger(revision)||revision<0))throw Error("Revisión de proyecto inválida.");
   const actual=await foto(captura,signal);
   const local=await planesLocales(archivos,signal),crear=[],fichas=[];
   const nodos=new Map(actual.nodos);
@@ -236,7 +238,8 @@ export async function planificarActivacionDependencias(captura,archivos,{signal}
     if(cambiado)legado={ruta:LEGADO,anterior:anterior?.slice()??null,bytes:nuevos};
   }
   revisar(signal);
-  const plan=Object.freeze({proyectoId:actual.id,huella:actual.huella,archivos:Object.freeze(fichas),
+  if((captura.revision??null)!==revision)throw Error("Revisión de proyecto cambió.");
+  const plan=Object.freeze({proyectoId:actual.id,huella:actual.huella,...(revision!==null?{revision}:{}),archivos:Object.freeze(fichas),
     nuevos:crear.length,existentes:fichas.length-crear.length,nuevosBytes,metadatosNuevos,ignorados:local.ignorados,
     avisos:Object.freeze([...local.avisos]),lockPresente:actual.datos.has("deps.lock.json")});
   PRIVADOS.set(plan,{crear,legado});
@@ -248,7 +251,7 @@ export async function revalidarActivacionDependencias(plan,captura,{signal}={}) 
   const p=PRIVADOS.get(plan);
   if(!p)throw new Error("Plan desconocido; vuelve a preparar la selección.");
   const actual=await foto(captura,signal);
-  if(actual.id!==plan.proyectoId||actual.huella!==plan.huella)
+  if(actual.id!==plan.proyectoId||actual.huella!==plan.huella||(plan.revision??null)!==(captura.revision??null))
     throw new Error("El proyecto guardado cambió; vuelve a revisar la selección.");
   revisar(signal);
   return {crear:p.crear.map(({ficha,bytes})=>({ruta:ficha.ruta,sha256:ficha.sha256,bytes:bytes.slice()})),

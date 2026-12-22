@@ -51,7 +51,7 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
   const persistencia=abrirRegistroProveedor({espacio:DB,indexedDB,certificar:async id=>{await certificar(id);return true;},normalizar});
   function idValido(id){if(typeof id!=="string"||!UUID.test(id))throw error("UUID fixture inválido.");}
   const leer=id=>{idValido(id);return persistencia.leer(id);};
-  function hostDe(id){return abrirEscritorSnapshotFixture(id,{version:2,indexedDB,certificarAlcance:async a=>{await certificar(a.proyecto);return a.proyecto===id;}});}
+  function hostDe(id){return abrirEscritorSnapshotFixture(id,{version:2,indexedDB,locks,certificarAlcance:async a=>{await certificar(a.proyecto);return a.proyecto===id;}});}
   async function confirmar(id){
     idValido(id);await certificar(id);
     return locks.request("fixture-v2:nuevo-registro:"+id,{mode:"exclusive"},async lock=>{
