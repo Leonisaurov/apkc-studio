@@ -1318,3 +1318,99 @@ un escritor que esperaba mientras el proyecto pasó a papelera no puede
 confirmar tarde. La prueba Chromium `prueba-metadatos-proyecto-fixture.cjs`
 demuestra este caso con tres ventanas, además de CAS concurrente, recarga y
 restauración del catálogo y contenido, sin emulador, red ni proveedor real.
+
+## A3: diseño de layouts sobre una captura versionada (laboratorio)
+
+Se habilita la superficie de diseño existente en la página real de editor
+fixture. No se agrega un renderer, parser ni almacén de código paralelo.
+`capturarDiseno` del proveedor usa la misma captura de mapa, verificador de
+huella, fuente BuildService y lector de editor que las otras operaciones
+versionadas. La captura ofrece texto, manifest/values e imágenes PNG
+fijados a UUID y número de revisión. El borrador abierto de un recurso
+puede prevalecer sólo si el DocumentStore conserva la misma base
+persistida (blob, revisión con huella y texto guardado verificados);
+un recurso conflictivo no se reemplaza por datos de disco. El lector
+canónico de recursos mantiene su caché, invalidada al abrir/reabrir,
+guardar, cambios remotos y renombre fixture. La página legacy sigue
+usando sus lecturas previas y el mismo inspector.
+
+En el renderer existente, antes de mostrar un snapshot fixture se
+coteja el documento de layout y la vigencia; los PNG del render se
+leen de **ese mismo snapshot**, no del catálogo vivo. Si una mutación
+posterior impide verificar la revisión durante la decodificación,
+no se publica una mezcla. Si la mutación sucede tras dibujar, queda
+un frame anterior coherente: antes de aplicar una propiedad se revalida
+explícitamente el snapshot y la revisión del borrador, se rechaza la
+operación obsoleta y se solicita reabrir el diseño. Una notificación
+de conflicto del DocumentStore limpia la vista y bloquea edición.
+
+La edición de propiedades reutiliza `escribirPropiedad` y
+`documentos.cambiarTexto`, con el mismo historial/undo/redo y guardado
+manual. No se escribe XML en la captura ni en un segundo estado.
+La confirmación de modificación del borrador permanece visible tras el
+repintado asíncrono (limitada a misma ruta, texto, revisión, nodo y
+propiedad). No se habilitan aún cambios estructurales, arrastre/reorden,
+importación de PNG ni escrituras de manifest; permanecen los límites
+del proveedor de laboratorio. Sólo se declaran capacidades parciales
+`disenoLectura` y `disenoPropiedades`, no la habilitación general de
+producto. Los módulos canónicos de diseño/renderer no se modifican.
+
+```sh
+node --test prueba-recursos-diseno-versionado.mjs prueba-lectura-editor-snapshot.mjs prueba-lectura-png-guardado.mjs prueba-documentos-snapshot-fixture.mjs
+node prueba-manifiesto-diseno-copia.mjs
+CHROME=/ruta/chromium node prueba-diseno-proveedor-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-diseno-proveedor-fixture.cjs /ruta/paquete-studio
+```
+
+21/21 pruebas Node focales y de regresión; prueba de manifest legacy
+existente PASS. Chromium escritorio y táctil emulado con la página
+real, sin red después de la apertura del editor: snapshot real de
+manifest exacto de B y rechazo de ruta A, dos proyectos fixture con
+recursos/PNG homónimos y colores distintos, un proyecto legacy sin
+regresión de render. A usa un borrador values con color y texto
+diferentes al guardado; los píxeles de ambos UUID y PNG son exactos.
+Aplicar ancho cambia sólo borrador; deshacer/rehacer y guardado
+manual verifican bytes del layout; values guardados se conservan.
+Cambio remoto PNG sin aviso conserva frame anterior y veta propiedad,
+reabrir pinta el PNG nuevo; conflicto real de layout por otro
+DocumentStore conserva borrador y oculta canvas. No se afirma
+compatibilidad RTL adicional ni se activa proveedor en producción.
+
+### Revalidación de composición con SDK, firma, lotes y ciclo de vida
+
+Integración sobre `c060f3f` (módulo de diseño RTL/inspector de evolución
+fijado en revisión Emulator `e97ce676d2b772ce691f5796a0bbabaa33a72946`;
+sus seis módulos de diseño y las superficies compartidas se cotejaron
+byte a byte con el checkpoint local equivalente). Se generó un sitio
+local nuevo con el empaquetador Web fijado `3d78bc079036f0fbedfcfca7956e24d0dfc506d7`
+y el artefacto de compilador ya construido `f30ee40f274fd17abe804c23794ea573f889998b`,
+27.906.593 bytes SHA-256
+`0da1cecb5ed1aadabc1df274ead87c3aa9f4f64443053b8983ffaf94e3810492`;
+wasm_exec.js Go 1.24 verificado. No cambia el pin del compilador ni
+es la compilación oficial de publicación, no se instala ningún JAR
+en el paquete. El árbol público incluye sus módulos de diseño exactos
+y excluye los módulos de laboratorio.
+
+32/32 Node y el test de manifest legado pasan en este estado compuesto.
+Ambos perfiles Chromium pasan el test de diseño real y ciclo de vida
+separado (CAS multiventana, revisión anti-ABA, papelera/restauración,
+escritor esperando bloqueo). Se añadió al propio test de diseño el
+caso de renombrar por CAS los metadatos del UUID B mientras su diseño
+está abierto: el certificado anterior deja de ser válido, la propiedad
+no se aplica ni siquiera al borrador, nueva identidad y ruta del mismo
+UUID son seleccionables y bytes del layout/revisión 0 intactos.
+Esto pasa en escritorio y táctil emulado. El test de lotes de
+dependencias también verifica la compatibilidad con la exclusión de
+catálogo añadida por el ciclo de vida.
+
+La regresión de editor fixture con SDK Google API34 exacto y el mismo
+WASM f30 pasó también en escritorio y táctil: ZIP
+`15ee01e0c5ad83d5ce66f8d6ee20e8720ad65d26837f6c83edec04cf7a4466d9`,
+APK verificada de escritorio
+`43ad8630303d8c882a73eed280f4f9720584f7630f95ba5d99511b5375b338f8`,
+táctil
+`b935ad58617e49ce5fbc59190db4f0665373401eb3fe82c649a6a7d0082dbdd2`.
+Verificación independiente de firma con apksigner, mismo certificado
+al volver a abrir, y vetos de publicación/clave dañada/clave faltante/
+escritor concurrente mantienen el APK local anterior íntegro. No se
+publicó ni se cambió el pin.

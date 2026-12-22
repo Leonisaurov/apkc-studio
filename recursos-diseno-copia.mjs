@@ -59,7 +59,7 @@ export function mapasValoresBase(archivos) {
 
 // Scope: paths accepted from the copy's editable inventory, never assembled
 // from untrusted references in a layout. One shared read per snapshot.
-export function crearLectorValoresDiseno({ entradas, leer, borrador }) {
+export function crearLectorValoresDiseno({ entradas, leer, borrador, capturar=null, documento=()=>null }) {
   const rutas=new Map([["",[]],["src/main/",[]]]);
   const manifiestos=[];
   for (const {rel,ruta} of entradas) {
@@ -79,14 +79,26 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador }) {
       const manifiestoActivo=rutaManifiesto?borrador(rutaManifiesto):null;
       const anterior=caches.get(prefijo);
       if (anterior && manifiestoActivo===anterior.manifiestoActivo && activos.every((v,i)=>v===anterior.activos[i])) return anterior;
-      const carga={activos,manifiestoActivo,promesa:null,resultado:null};
+      const carga={activos,manifiestoActivo,promesa:null,resultado:null,vista:null,error:null};
       carga.promesa=(async()=>{
+        const vista=capturar?await capturar():null;
+        carga.vista=vista;
+        const lector=vista?vista.leer:leer;
+        if(vista&&(!Number.isSafeInteger(vista.revision)||typeof vista.validarDocumento!=="function"||typeof vista.sigueVigente!=="function"))
+          throw Error("Captura de recursos de diseño inválida.");
+        async function validarBorrador(r,activo){
+          if(vista&&activo!==undefined&&activo!==null){
+            const doc=documento(r);
+            if(!doc||doc.texto!==activo||!await vista.validarDocumento(doc))
+              throw Error("Un recurso del diseño está obsoleto; vuelve a abrirlo.");
+          }
+        }
         const xml=[];
         for (let i=0;i<archivos.length;i++) {
           const activo=activos[i];
-          if (activo!==undefined) xml.push(activo); // null: conflicto, no usar borrador ni disco
+          if (activo!==undefined) {await validarBorrador(archivos[i],activo);xml.push(activo);} // null: conflicto, no usar borrador ni disco
           else {
-            try { xml.push(await leer(archivos[i])); }
+            try { xml.push(await lector(archivos[i])); }
             catch (_) { xml.push(null); }
           }
         }
@@ -96,11 +108,12 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador }) {
         // autoriza releer una versión de disco que lo contradiga.
         let manifiesto=manifiestoActivo;
         if(manifiesto===undefined){
-          try{manifiesto=await leer(rutaManifiesto);}catch(_){manifiesto=null;}
-        }
+          try{manifiesto=await lector(rutaManifiesto);}catch(_){manifiesto=null;}
+        }else await validarBorrador(rutaManifiesto,manifiesto);
+        if(vista&&!await vista.sigueVigente())throw Error("La revisión de recursos de diseño cambió.");
         resultado.manifiesto=typeof manifiesto==="string"?manifiesto:null;
         return carga.resultado=resultado;
-      })();
+      })().catch(e=>{carga.error=e;return null;});
       caches.set(prefijo,carga);
       return carga;
     },

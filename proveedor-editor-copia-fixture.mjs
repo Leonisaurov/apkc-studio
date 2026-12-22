@@ -5,6 +5,10 @@ import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs"
 import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
 import {crearSelectorProveedorProyecto} from "./selector-proveedor-proyecto.mjs";
 import {crearLecturaPngGuardado} from "./visor-png-copia.mjs";
+import {capturarLecturaMapaFixture} from "./lectura-mapa-fixture.mjs";
+import {inspeccionarCopiaGuardada} from "./migracion-proyectos.mjs";
+import {abrirFuenteSnapshotBuild} from "./fuente-snapshot-build.mjs";
+import {abrirLecturaEditorSnapshot} from "./lectura-editor-snapshot.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 export async function abrirProveedorEditorFixture(id){
   // La sustitución de módulo del servidor de test es la selección explícita
@@ -50,6 +54,28 @@ export async function abrirProveedorEditorFixture(id){
     async listarActual(){exigir();return (await host.catalogo()).filas.map(f=>f.ruta);},
     fs:Object.freeze({async leer(r){exigir();const x=await host.leerDocumento(rel(r));return {tipo:"contenido",bytes:x?.datos??null};}}),
     async leerTextoGuardado(r,esperado){const x=await host.leerDocumento(rel(r));if(!x||decoder.decode(x.datos)!==esperado)throw Error("El texto guardado cambió.");return x.datos;},
+    async capturarDiseno(){
+      exigir();
+      const cap=await capturarLecturaMapaFixture(host,identidad);
+      const {huella}=await inspeccionarCopiaGuardada({fs:cap.fs,identidad});
+      const fuente=await abrirFuenteSnapshotBuild({version:1,captura:cap,huella,proyecto:id});
+      const lector=abrirLecturaEditorSnapshot({version:1,fuente,proyecto:id});
+      const sigueVigente=async()=>{exigir();return await lector.sigueVigente();};
+      async function validarDocumento(doc){
+        exigir();
+        const f=await host.leerDocumento(rel(doc.ruta));
+        return !!(f&&f.revision===cap.revision&&doc.guardado===decoder.decode(f.datos)&&
+          doc.revision===revisionConHuella(f.blob,doc.guardado)&&await sigueVigente());
+      }
+      if(!await sigueVigente())throw Error("La revisión de diseño cambió.");
+      return Object.freeze({proyecto:id,revision:cap.revision,sigueVigente,validarDocumento,
+        async leer(r){
+          const v=await lector.leerTexto(r);
+          return v&&v.bytes.length<=64*1024?v.texto:null;
+        },
+        leerImagen:lector.leerImagen,
+      });
+    },
     leerImagen:crearLecturaPngGuardado({relativa:rel,async abrir(r){
       exigir();
       const x=await host.leerDocumento(rel(r));
@@ -62,7 +88,7 @@ export async function abrirProveedorEditorFixture(id){
       return r?.estado==="listo"&&r.proveedor==="v2"&&JSON.stringify(r.identidad)===JSON.stringify(identidad);}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true}),
     crearDocumentos(opciones){documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});return documentos;},
     ...servicios,
     registrarApertura:async()=>{}, // No registro real en este fixture.
