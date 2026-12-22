@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**10:13 UTC:** A4.3 visibility/weight 12→0 diferencias, 31 cajas total de 3 fixtures; gate nuevo. Journal A3 preparatorio 14/14 pruebas inertes, no renombre real aún. SDK enum pilot privado respaldado, compiler targeted en curso.
+
 **10:09 UTC:** A4.3 ambos gates Emulator verdes, Studio espera; perfil compartido probado desde proyecto y biblioteca, en CI. Full compiler 31,189 PASS / 163 SKIP / 3 fallos fixture ausente, 0 regresiones nuevas. Enum piloto en cierre privado.
 
 **10:06 UTC:** compact locale/recarga/rename INTEGRADOS b3cf728; arrays+relative 1e6f4e3 en CI, perfil invitado canónico dc603854 y Studio adaptador en prueba combinada. SDK grafo agotado 133+488; enum y full gate privado en curso.
