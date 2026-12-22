@@ -16,7 +16,7 @@ function validarPosicion(entrada) {
 export function crearSesionVistaEditor(id,rutas,almacen) {
   const candidatas=new Set(rutas.filter(r=>typeof r==="string" && r.length>0 && r.length<=MAX_RUTA));
   const clave=PREFIJO+id;
-  let ultima=null, abiertas=null;
+  let ultima=null, abiertas=null, division=null;
   function validarAbiertas(rutas,activa) {
     const unicas=[...new Set(rutas.filter(r=>candidatas.has(r)))];
     if(unicas.length<=MAX_ARCHIVOS)return unicas;
@@ -24,25 +24,34 @@ export function crearSesionVistaEditor(id,rutas,almacen) {
     if(unicas.includes(activa) && !primeras.includes(activa))primeras[MAX_ARCHIVOS-1]=activa;
     return primeras;
   }
+  function validarDivision(d, lista) {
+    if(!d||!lista||d.principal===d.secundario||!lista.includes(d.principal)||
+      !lista.includes(d.secundario)||!["principal","secundario"].includes(d.activo))return null;
+    return Object.freeze({principal:d.principal,secundario:d.secundario,activo:d.activo});
+  }
   const posiciones=new Map();
   try {
     if(almacen===undefined)almacen=globalThis.sessionStorage;
     const raw=almacen?.getItem(clave);
     if(typeof raw==="string" && raw.length<=MAX_JSON) {
       const x=JSON.parse(raw);
-      if((x?.version===1 || x?.version===2) && Array.isArray(x.archivos) && x.archivos.length<=MAX_ARCHIVOS) {
+      if((x?.version===1 || x?.version===2 || x?.version===3) && Array.isArray(x.archivos) && x.archivos.length<=MAX_ARCHIVOS) {
         for(const par of x.archivos) {
           if(!Array.isArray(par) || par.length!==2 || !candidatas.has(par[0]))continue;
           const posicion=validarPosicion(par[1]);
           if(posicion)posiciones.set(par[0],posicion);
         }
-        if(candidatas.has(x.ultima) && (x.version===2 || posiciones.has(x.ultima)))ultima=x.ultima;
-        if(x.version===2 && Array.isArray(x.abiertas) && x.abiertas.length<=MAX_ARCHIVOS) {
+        if(candidatas.has(x.ultima) && (x.version>=2 || posiciones.has(x.ultima)))ultima=x.ultima;
+        if(x.version>=2 && Array.isArray(x.abiertas) && x.abiertas.length<=MAX_ARCHIVOS) {
           const validas=validarAbiertas(x.abiertas,ultima);
           // Una lista realmente vacía conserva el cierre de la última pestaña.
           // Una lista no vacía con todas las rutas inválidas usa el fallback.
           if(!x.abiertas.length || validas.length)abiertas=validas;
           if(abiertas && !abiertas.includes(ultima))ultima=abiertas[0]??null;
+          if(x.version===3) {
+            division=validarDivision(x.division,abiertas);
+            if(division && division[division.activo]!==ultima)division=null;
+          }
         }
       }
     }
@@ -50,9 +59,16 @@ export function crearSesionVistaEditor(id,rutas,almacen) {
   return Object.freeze({
     get ultima(){return ultima;},
     get abiertas(){return abiertas===null ? null : [...abiertas];},
+    get division(){return division;},
+    recordarDivision(d) {
+      division=validarDivision(d,abiertas);
+      if(division && division[division.activo]!==ultima)division=null;
+    },
     recordarAbiertas(rutas,activa) {
       abiertas=validarAbiertas(rutas,activa);
       ultima=abiertas.includes(activa) ? activa : abiertas[0]??null;
+      division=validarDivision(division,abiertas);
+      if(division && division[division.activo]!==ultima)division=null;
     },
     posicion(ruta){return posiciones.get(ruta)??POSICION_CERO;},
     recordar(ruta,posicion) {
@@ -69,7 +85,8 @@ export function crearSesionVistaEditor(id,rutas,almacen) {
         const archivos=[...posiciones];
         const guardar=abiertas?.slice()??null;
         const serializar=()=>JSON.stringify(guardar===null ? {version:1,ultima,archivos} :
-          {version:2,ultima,archivos,abiertas:guardar});
+          {version:division&&validarDivision(division,guardar)?3:2,ultima,archivos,abiertas:guardar,
+            ...(division&&validarDivision(division,guardar)?{division}:{})});
         let raw=serializar();
         while(raw.length>MAX_JSON && archivos.length) {
           archivos.shift();raw=serializar();

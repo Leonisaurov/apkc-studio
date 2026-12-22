@@ -80,7 +80,11 @@ export function crearDivisionEditorCopia({proyectoId, documentos, inicial=null} 
     if(principal&&!documentos.estado(principal))principal=null;
     if(secundario&&!documentos.estado(secundario))secundario=null;
     if(!principal&&secundario){principal=secundario;secundario=null;activo="principal";}
-    if(!principal)principal=documentos.pestanas().find(r=>esRuta(r)&&documentos.estado(r))??null;
+    if(!principal){
+      const actual=documentos.activa();
+      principal=esRuta(actual)&&documentos.estado(actual)?actual:
+        documentos.pestanas().find(r=>esRuta(r)&&documentos.estado(r))??null;
+    }
     if(!secundario)activo="principal";
     if(antes!==principal+"\0"+secundario)generacion++;
     if(rutaPanel(activo))activar(activo);

@@ -165,3 +165,17 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #dialogo-reemplazo-copia { max-inline-size:min(34rem,85vw); max-block-size:86dvh; }
 #valor-reemplazo-copia { box-sizing:border-box; inline-size:100%; font:inherit; }
 #preview-reemplazo-copia pre { max-block-size:15dvh; }
+
+/* Two views of the same DocumentStore. Only the focused editor mounts the
+   editing controls; its sibling is a projection refreshed from the store. */
+.grupo-codigo { min-inline-size:0; }
+.grupo-codigo.dos-documentos { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem; }
+.panel-codigo { min-inline-size:0; }
+.dos-documentos .panel-codigo { border:1px solid var(--borde,#7b7b7b); border-radius:.4rem; padding:.4rem; }
+.dos-documentos .panel-codigo[data-activo="true"] { outline:2px solid var(--acento,#5078ba); outline-offset:-2px; }
+.panel-codigo h3 { font-size:.875rem; overflow-wrap:anywhere; margin:0 0 .4rem; }
+#texto-inactivo { cursor:text; }
+@media(max-width:730px) {
+  .grupo-codigo.dos-documentos { grid-template-columns:minmax(0,1fr); }
+  .dos-documentos .editor-copia { min-block-size:28vh; }
+}

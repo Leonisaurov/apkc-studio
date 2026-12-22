@@ -19,6 +19,7 @@ import { montarBuscadorArchivos } from "./buscador-archivos-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
 import { abrirArchivosEditables, formatoTexto } from "./editor-copia-opfs.mjs";
 import { registrarAperturaProyectoEditable } from "./proyecto-editable-opfs.mjs";
+import { crearDivisionEditorCopia } from "./division-editor-copia.mjs";
 import { crearDocumentosEditor } from "./documentos-editor.mjs";
 import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } from "./sesion-vista-editor.mjs";
 
@@ -359,6 +360,115 @@ const camposFichaApk=["sdk","revision","huella","tamano"].map(c=>el("ficha-"+c+"
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, arbolArchivos, visorPng, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="", antesEdicion=null, componiendo=false;
+let division=null, rutaInactiva=null, ticketComposicion=null;
+const botonDivision=el("dividir-documentos"), opcionesDivision=el("documento-secundario");
+const campoInactivo=el("texto-inactivo"), contenedorInactivo=el("codigo-inactivo");
+const gruposCodigo={principal:el("codigo-principal"),secundario:el("codigo-secundario")};
+const campoActivo=el("codigo-editable");
+const alterno=p=>p==="principal"?"secundario":"principal";
+const bloqueadoDivision=()=>trabajando||restaurando||componiendo||plegado.componiendo||componiendoAncho;
+function guardarPosicionesDivision() {
+  if(!division||!ruta)return;
+  const f=division.foto();
+  if(f[f.activo]===ruta&&!texto.hidden)division.recordar(f.activo,posicionCampoEditor(texto));
+
+}
+function pintarDivision() {
+  const f=division?.foto(), dos=!!f?.secundario;
+  botonDivision.disabled=bloqueadoDivision()||!ruta;
+  botonDivision.textContent=dos?"Unir editor":opcionesDivision.dataset.eligiendo?"Cancelar división":"Dividir editor";
+  botonDivision.setAttribute("aria-expanded",String(dos));
+  opcionesDivision.hidden=dos||!opcionesDivision.dataset.eligiendo;
+  opcionesDivision.disabled=bloqueadoDivision();
+  if(!f || !ruta || f[f.activo]!==ruta)return;
+  el("grupo-codigo").classList.toggle("dos-documentos",dos);
+  gruposCodigo.secundario.hidden=!dos;
+  for(const p of ["principal","secundario"]){
+    const encabezado=el("nombre-codigo-"+p);
+    encabezado.hidden=!dos;
+    const r=f[p], nombre=opcionesArchivo.get(r)?.rel??"";
+    if(encabezado.textContent!==nombre)encabezado.textContent=nombre;
+    gruposCodigo[p].dataset.activo=String(f.activo===p);
+  }
+  // Keep both panes in place when switching focus; only the single canonical
+  // editing surface moves to the newly active slot.
+  if(campoActivo.parentElement!==gruposCodigo[f.activo])gruposCodigo[f.activo].append(campoActivo);
+  contenedorInactivo.hidden=!dos;
+  if(!dos){rutaInactiva=null;campoInactivo.value="";return;}
+  const lado=alterno(f.activo), r=f[lado], doc=documentos.estado(r);
+  if(contenedorInactivo.parentElement!==gruposCodigo[lado])gruposCodigo[lado].append(contenedorInactivo);
+  if(!doc){campoInactivo.value="";rutaInactiva=null;return;}
+  const nuevo=formatoTexto(doc.texto).visible;
+  if(rutaInactiva!==r||campoInactivo.value!==nuevo){
+    campoInactivo.value=nuevo;
+    restaurarCampoEditor(campoInactivo,division.posicion(lado));
+  }
+  rutaInactiva=r;
+  campoInactivo.disabled=bloqueadoDivision();
+}
+function activarPanelInactivo() {
+  if(bloqueadoDivision()||!division||!rutaInactiva)return;
+  guardarPosicionesDivision();persistirVista();
+  const p=alterno(division.foto().activo), r=rutaInactiva;
+  if(!division.enfocar(p).ok)return;
+  mostrarDocumentoDivision(r,division.posicion(p));
+  plegado.enfocar();
+}
+function mostrarDocumentoDivision(r,posicion) {
+  if(!vistaEnLinea.hidden)limpiarDiseno();
+  ruta=r;antesEdicion=null;
+  selector.value=opcionesArchivo.get(ruta).rel;
+  actualizarContenido();
+  pintarDivision();
+  restaurarCampoEditor(texto,posicion);
+  // Fold restoration depends on canonical cursor. Reapply after displaying.
+  plegado.actualizar();
+  mensaje=formato.editable?"":"Este archivo mezcla finales de línea y se muestra en solo lectura.";
+  persistirVista();estadoUI();
+}
+botonDivision.addEventListener("click",()=>{
+  if(bloqueadoDivision()||!ruta)return;
+  guardarPosicionesDivision();
+  if(division.foto().secundario){
+    division.unir();opcionesDivision.hidden=true;delete opcionesDivision.dataset.eligiendo;
+    pintarDivision();persistirVista();return;
+  }
+  if(opcionesDivision.dataset.eligiendo){
+    delete opcionesDivision.dataset.eligiendo;pintarDivision();return;
+  }
+  opcionesDivision.replaceChildren(new Option("Elige otro archivo…",""));
+  for(const [r,e] of opcionesArchivo)if(r!==ruta&&!esPng(r))
+    opcionesDivision.add(new Option(e.rel,r));
+  opcionesDivision.dataset.eligiendo="true";pintarDivision();
+  opcionesDivision.focus();
+});
+opcionesDivision.addEventListener("change",async()=>{
+  const r=opcionesDivision.value;
+  if(!r||bloqueadoDivision()||!ruta||r===ruta)return;
+  const previa=ruta;
+  guardarPosicionesDivision();persistirVista();
+  trabajando=true;estadoUI();
+  try{
+    const d=await documentos.abrirRuta(r);
+    if(!d||ruta!==previa)throw new Error("No se pudo abrir el segundo archivo.");
+    if(!division.seleccionar("secundario",r).ok)throw new Error("No se pudo dividir el editor.");
+    // Keep original focus and do not implicitly replace the primary buffer.
+    division.enfocar("principal");
+    division.recordar("secundario",sesion.posicion(r));
+    delete opcionesDivision.dataset.eligiendo;
+    opcionesDivision.hidden=true;
+  }catch(e){aviso(e?.message||"No se pudo dividir el editor.");}
+  finally{trabajando=false;estadoUI();persistirVista();}
+});
+campoInactivo.addEventListener("focus",activarPanelInactivo);
+campoInactivo.addEventListener("scroll",()=>{
+  if(!rutaInactiva||!division)return;
+  const f=division.foto(), p=alterno(f.activo);
+  if(f[p]!==rutaInactiva)return;
+  const posicion=division.posicion(p), actual=posicionCampoEditor(campoInactivo);
+  division.recordar(p,{...posicion,arriba:actual.arriba,izquierda:actual.izquierda});
+});
+
 const opcionesArchivo=new Map();
 let marcadas=new Set();
 let mensajeZip="Incluye las fuentes y recursos guardados, sin APK, SDK ni claves.";
@@ -440,7 +550,7 @@ function pintarPestanas(pendientes) {
 }
 
 async function cerrarPestana(r) {
-  if(!r || trabajando || restaurando || plegado.componiendo)return;
+  if(!r || bloqueadoDivision())return;
   aviso("");
   const pendiente=documentosPendientes().find(p=>p.ruta===r);
   if(pendiente) {
@@ -448,12 +558,13 @@ async function cerrarPestana(r) {
       "Guarda o descarta el borrador antes de cerrar este archivo.");
     return;
   }
-  if(ruta===r)persistirVista();
-  const resultado=documentos.cerrar(r);
+  persistirVista();
+  const resultado=division ? division.cerrarDocumento(r) : documentos.cerrar(r);
   if(!resultado?.ok) {aviso("No se pudo cerrar este archivo. No se descartaron cambios.");return;}
   if(ruta===r || !ruta) {
     ruta=null;formato=null;texto.value="";texto.hidden=true;
-    if(resultado.activa) await abrir(resultado.activa);
+    const destino=division?.foto()?.[division.foto().activo]??resultado.activa;
+    if(destino) await abrir(destino);
     else {
       selector.selectedIndex=-1;
       mensaje="Elige un archivo para abrirlo.";
@@ -524,7 +635,7 @@ compararFuentes.addEventListener("click",async()=>{
 
 function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
-  selector.disabled=trabajando || restaurando || plegado.componiendo;
+  selector.disabled=trabajando || restaurando || plegado.componiendo || componiendo;
   rapido.disabled=selector.disabled || componiendo;
   botonBuscarTexto.disabled=rapido.disabled;
   botonDeshacerLote.hidden=!ticketLote;
@@ -536,11 +647,12 @@ function estadoUI() {
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
+  pintarDivision();
   irLinea.disabled=!textoVisible();
   esquema.actualizar();
   rutaArchivo.disabled=trabajando || !actual();
   descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
-  guardar.disabled=trabajando || plegado.componiendo || !sucio() || conflicto() || !formato?.editable;
+  guardar.disabled=trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando || plegado.componiendo;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
@@ -552,11 +664,11 @@ function estadoUI() {
   const doc=actual();
   deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
   rehacer.disabled=texto.readOnly || componiendo || !doc?.puedeRehacer;
-  compilar.disabled=trabajando || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value;
+  compilar.disabled=trabajando || componiendo || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
   compararFuentes.disabled=trabajando || !!comparando || !apk;
-  exportar.disabled=trabajando || plegado.componiendo || hayPendientes;
+  exportar.disabled=trabajando || componiendo || plegado.componiendo || hayPendientes;
   estadoExportar.textContent=hayPendientes
     ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
   emulador.hidden=!apk;
@@ -570,6 +682,9 @@ function estadoUI() {
 }
 
 function recordarVista() {
+  guardarPosicionesDivision();
+  if(rutaInactiva && !contenedorInactivo.hidden && division)
+    sesion?.recordar(rutaInactiva,division.posicion(alterno(division.foto().activo)));
   if(ruta && !texto.hidden)sesion?.recordar(ruta,posicionCampoEditor(texto));
 }
 
@@ -578,6 +693,7 @@ function persistirVista() {
   if(restaurando || !sesion)return;
   recordarVista();
   sesion.recordarAbiertas(documentos.pestanas(),ruta??documentos.activa());
+  sesion.recordarDivision(division?.foto());
   sesion.persistir();
 }
 
@@ -596,7 +712,7 @@ function actualizarContenido() {
 }
 
 async function abrir(rutaNueva, origen) {
-  if (trabajando || plegado.componiendo) return;
+  if (trabajando || componiendo || plegado.componiendo || componiendoAncho) return;
   const nueva=opcionesArchivo.get(rutaNueva);
   if(esPng(rutaNueva)) {
     if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
@@ -615,10 +731,14 @@ async function abrir(rutaNueva, origen) {
   try {
     const doc=await documentos.abrirRuta(rutaNueva);
     if (!doc) throw new Error("El archivo ya no existe.");
+    if(!division)division=crearDivisionEditorCopia({proyectoId:archivosCopia.contexto.documento,documentos,inicial:rutaNueva});
+    else if(!division.seleccionar(division.foto().activo,rutaNueva).ok)
+      throw new Error("No se pudo seleccionar el documento.");
     ruta=rutaNueva;
     selector.value=opcionesArchivo.get(ruta).rel;
     panelArchivo.hidden=false;
     actualizarContenido();
+    pintarDivision();
     restaurarCampoEditor(texto,sesion.posicion(ruta));
     persistirVista();
     mensaje=formato.editable ? "" : "Este archivo mezcla finales de línea y se muestra en solo lectura.";
@@ -1434,6 +1554,17 @@ try {
       break;
     }
   }
+  const recuperada=sesion.division;
+  if(division && recuperada && ruta===recuperada[recuperada.activo] &&
+     recuperadas.includes(recuperada.principal)&&recuperadas.includes(recuperada.secundario)){
+    division.seleccionar("principal",recuperada.principal);
+    division.seleccionar("secundario",recuperada.secundario);
+    division.recordar("principal",sesion.posicion(recuperada.principal));
+    division.recordar("secundario",sesion.posicion(recuperada.secundario));
+    division.enfocar(recuperada.activo);
+    pintarDivision();
+    restaurarCampoEditor(texto,sesion.posicion(ruta));
+  }
   if(anteriores?.length===0) {
     selector.selectedIndex=-1;
     mensaje="Elige un archivo para abrirlo.";
@@ -1482,8 +1613,17 @@ try {
     return document.activeElement===texto && !e.defaultPrevented && !e.isComposing && !componiendo &&
       !document.querySelector("dialog[open]");
   }
-  texto.addEventListener("compositionstart",()=>{componiendo=true;estadoUI();});
-  texto.addEventListener("compositionend",()=>{componiendo=false;estadoUI();});
+  texto.addEventListener("compositionstart",()=>{
+    componiendo=true;ticketComposicion=division?.iniciarComposicion(division.foto().activo);estadoUI();
+  });
+  texto.addEventListener("compositionend",()=>{
+    // The final input event may follow compositionend; release after that
+    // dispatch turn, never switch routes in the middle of committing text.
+    const t=ticketComposicion;
+    queueMicrotask(()=>{if(ticketComposicion!==t)return;
+      division?.terminarComposicion(t);ticketComposicion=null;componiendo=false;estadoUI();
+    });
+  });
   texto.addEventListener("keydown",e=>{
     if(!puedeAtajo(e) || e.altKey || e.ctrlKey===e.metaKey || e.keyCode===229)return;
     const tecla=e.key.toLowerCase();
@@ -1551,7 +1691,7 @@ try {
   }
   guardar.addEventListener("click",()=>{void guardarActual();});
   descartar.addEventListener("click",async()=>{
-    if(!ruta || trabajando || plegado.componiendo || (!sucio() && !conflicto())) return;
+    if(!ruta || trabajando || componiendo || plegado.componiendo || (!sucio() && !conflicto())) return;
     const r=ruta;
     const cerrado=documentos.cerrar(r,{forzar:true});
     if(!cerrado?.ok){ mensaje="No se pudo descartar el borrador."; estadoUI(); return; }

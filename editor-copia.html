@@ -70,6 +70,8 @@
     <div id="barra-archivos" class="barra-archivos" hidden>
       <div id="pestanas-archivos" role="tablist" aria-label="Archivos abiertos"></div>
       <button id="cerrar-archivo" type="button">Cerrar archivo</button>
+      <button id="dividir-documentos" type="button" aria-expanded="false" disabled>Dividir editor</button>
+      <select id="documento-secundario" aria-label="Archivo para segundo panel" hidden></select>
     </div>
     <p id="aviso-archivo" role="status" class="aviso-archivo" hidden></p>
     <div id="panel-archivo" role="tabpanel" hidden>
@@ -91,12 +93,24 @@
       <button id="descartar" type="button" hidden>Descartar mi borrador</button>
       </p>
       <div id="superficie-codigo">
-      <div class="columna-codigo">
+      <div id="grupo-codigo" class="grupo-codigo">
+      <section id="codigo-principal" class="panel-codigo" aria-label="Panel principal">
+      <h3 id="nombre-codigo-principal" hidden></h3>
+      <div id="codigo-editable" class="columna-codigo">
       <label for="texto" class="solo-lectores">Contenido del archivo</label>
       <textarea id="texto" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
       <label for="texto-plegado-copia" class="solo-lectores">Código plegado</label>
       <textarea id="texto-plegado-copia" aria-describedby="estado-plegado-copia" class="editor-copia" spellcheck="false" autocomplete="off" hidden></textarea>
       <p id="estado-plegado-copia" aria-live="polite"></p>
+      </div>
+      </section>
+      <section id="codigo-secundario" class="panel-codigo" aria-label="Panel secundario" hidden>
+      <h3 id="nombre-codigo-secundario"></h3>
+      </section>
+      <div id="codigo-inactivo" hidden>
+        <label for="texto-inactivo" class="solo-lectores">Contenido del otro panel; enfoca para editar</label>
+        <textarea id="texto-inactivo" class="editor-copia" spellcheck="false" autocomplete="off" readonly></textarea>
+      </div>
       </div>
       <aside id="diseno-en-linea" aria-label="Vista previa del layout" hidden></aside>
       </div>

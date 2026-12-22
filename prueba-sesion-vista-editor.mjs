@@ -63,3 +63,18 @@ test("v2 conserva orden, activa y cierre total; los registros v1 siguen legibles
   assert.deepEqual(n.abiertas,[]);
   assert.equal(n.ultima,null);
 });
+
+test("v3 restaura división exclusivamente con rutas válidas y activa coherente",()=>{
+  const a=almacenamiento(), m=crearSesionVistaEditor("A",ids,a);
+  m.recordarAbiertas([ruta(0),ruta(1)],ruta(1));
+  m.recordarDivision({principal:ruta(0),secundario:ruta(1),activo:"secundario",texto:"NO"});
+  m.persistir();
+  assert.equal(JSON.parse(a.m.get(clave)).version,3);
+  assert.ok(!a.m.get(clave).includes("NO"));
+  const n=crearSesionVistaEditor("A",ids,a);
+  assert.deepEqual(n.division,{principal:ruta(0),secundario:ruta(1),activo:"secundario"});
+  assert.equal(crearSesionVistaEditor("A",[ruta(1)],a).division,null);
+  assert.equal(crearSesionVistaEditor("B",ids,a).division,null);
+  n.recordarDivision(null);n.persistir();
+  assert.equal(crearSesionVistaEditor("A",ids,a).division,null);
+});
