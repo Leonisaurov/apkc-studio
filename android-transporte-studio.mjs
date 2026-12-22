@@ -58,6 +58,12 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
       if (!f?.lease || f.cierre) throw Error("La sesión Android ya no está activa.");
       const peticion = {lease: f.lease, accion};
       if (accion === "pulsar"||accion==="menu-item") peticion.vista = datos?.vista;
+      else if(accion==="dialogo"){
+        if(!Number.isSafeInteger(f.revisionCampo)||f.revisionCampo<=0)
+          throw Error("El hospedador no admite diálogo guardado.");
+        Object.assign(peticion,{revisionCampo:f.revisionCampo,vista:datos?.vista,
+          paquete:datos?.paquete,actividad:datos?.actividad});
+      }
       else if(accion==="escribir"){
         if(!Number.isSafeInteger(f.revisionCampo)||f.revisionCampo<=0)
           throw Error("El hospedador no admite edición de texto guardada.");

@@ -137,6 +137,18 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-menu-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/menu.apk" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
           node studio/prueba-biblioteca-edittext-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-edittext-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          SDK_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          if [[ ! -s "$SDK_JAR" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
+          fi
+          test -s "$SDK_JAR"
+          fixture="web/apkc/pages_dialog_fixture_test.go"
+          test ! -e "$fixture"
+          trap 'rm -f -- "$fixture"' EXIT
+          cp emulator-ui/laboratorio/pages/saved-dialog-fixture.go.txt "$fixture"
+          (cd web/apkc; GOWORK=off GOTOOLCHAIN=local APKC_ANDROID_JAR="$SDK_JAR" DIALOG_FIXTURE="$RUNNER_TEMP/studio-evolution-caret/dialog.apk" go test -mod=readonly -count=1 -run '^TestEmitSavedDialogFixture$' .)
+          node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
       - name: Verify isolated debug builds and APKs in Chromium
         shell: bash
         run: |

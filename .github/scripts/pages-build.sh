@@ -8,7 +8,7 @@ shared="${4:-}"
 test ! -e "$dest"
 if [ -n "$shared" ]; then
   module="$(realpath "$shared")/laboratorio/shared-emulator.mjs"
-  printf '%s  %s\n' e72d094468d5bd75a2b2684cfb10911ed081b61cac4c127640e4ad3270782a84 "$module" | sha256sum -c -
+  printf '%s  %s\n' 5506199d2ebc5829310d824e44fe66846147bf9bdac995661eaa1643023125b2 "$module" | sha256sum -c -
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -44,7 +44,7 @@ if [ -n "$shared" ]; then
   shared_dir="$(dirname "$module")"
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
-    2f8f0da8d567aa6842455edde6b0033b7c565bc03c13c0b81f6e02cbbea03593 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+    6d49d74fbe7a9f5bc0ce5b3dc31c5be1022b1e50a1f492d93754e8214830dd75 "$shared_dir/android-superficie.mjs" | sha256sum -c -
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -

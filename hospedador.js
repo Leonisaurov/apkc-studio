@@ -9,7 +9,7 @@ import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-
 //
 // wasm_exec.js viene del GOROOT de quien construyó el binario y lo sirve servidor.js desde
 // /wasm_exec.js: no se copia ni se versiona (regla 2 del repo).
-import { catalogoIconosAndroid } from "./shared-emulator.mjs";
+import { catalogoIconosAndroid,dialogoModeloAndroid,dialogoAutorizaAccion } from "./shared-emulator.mjs";
 import { crearFs } from "./fs-fragmento.js";
 import {modeloDeSalida} from "./vista-previa.js";
 import {menuAutorizaItem} from "./menu-app.js";
@@ -335,7 +335,7 @@ const estadosMenuGuardado=new WeakMap();
 function estadoMenuGuardado(respuesta,revisionCampo=1) {
   const m=modeloDeSalida(respuesta?.consola);
   return m?.paquete&&m?.actividad?{paquete:m.paquete,actividad:m.actividad,menu:m.ejecucion?.menu,
-    dialogo:!!m.dialogoVista,modelo:m,revisionCampo}:null;
+    dialogo:!!dialogoModeloAndroid(m),modelo:m,revisionCampo}:null;
 }
 let androidGuardadaAbriendo = false;
 
@@ -416,17 +416,23 @@ async function operacionAndroidGuardada(m) {
   else if (m.accion === "atras") args = ["--atras"];
   else if (m.accion === "menu" && anterior && !anterior.dialogo && !anterior.menu?.abierto) args=["--menu"];
   else if (m.accion === "menu-item" && anterior && !anterior.dialogo && menuAutorizaItem(anterior.menu,m.vista)) args=["--menu-item",m.vista];
+  else if(m.accion==="dialogo"){
+    if(!anterior?.dialogo||!Number.isSafeInteger(m.revisionCampo)||anterior.revisionCampo!==m.revisionCampo||
+       anterior.paquete!==m.paquete||anterior.actividad!==m.actividad||
+       !dialogoAutorizaAccion(anterior.modelo,m.vista))return resultadoAndroidGuardado("dialogo-obsoleto");
+    args=["--pulsar",m.vista];
+  }
   else if(m.accion==="escribir"){
     // No permite argv de la página ni una ruta/ID arbitrarios. La revisión
     // del modelo y la concesión corresponden a esta máquina y al campo
     // visible único que publicó el intérprete, con su texto anterior.
-    const c=anterior&&Number.isSafeInteger(m.revisionCampo)&&anterior.revisionCampo===m.revisionCampo&&campoModeloGuardado(anterior.modelo,m.vista);
+    const c=anterior&&!anterior.dialogo&&Number.isSafeInteger(m.revisionCampo)&&anterior.revisionCampo===m.revisionCampo&&campoModeloGuardado(anterior.modelo,m.vista);
     if(!c||c.actividad!==m.actividad||c.tipo!==m.campoTipo||c.recurso!==m.recurso||
        c.valor!==m.esperado||!textoGuardadoValido(m.texto))return resultadoAndroidGuardado("campo-obsoleto");
     args=["--escribir",c.vista+"/"+m.texto];
   }
-  else if (m.accion === "pulsar" && !anterior?.menu?.abierto && typeof m.vista === "string" &&
-      /^[a-zA-Z0-9_][a-zA-Z0-9_:/.-]{0,127}$/.test(m.vista)) args = ["--pulsar", m.vista];
+  else if (m.accion === "pulsar" && !anterior?.dialogo && !anterior?.menu?.abierto && typeof m.vista === "string" &&
+      /^[a-zA-Z0-9_][a-zA-Z0-9_:/.-]{0,127}$/.test(m.vista) && !m.vista.startsWith("dialogo/")) args = ["--pulsar", m.vista];
   else return resultadoAndroidGuardado("orden-invalida");
   // usarSesion no pasa por ninguna espera cuando ya tiene exactamente este
   // ID. Mantener comprobación y encolado juntos evita recreación implícita.

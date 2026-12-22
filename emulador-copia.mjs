@@ -77,6 +77,7 @@ export function montarEmuladorApk(root,{clave,leerApk,paqueteEsperado,obtenerRef
     referenciaReinicio:r=>r&&typeof r==="object"?Object.freeze({...r}):r,
     pantallaCompleta:true,
     edicionTexto:true,
+    dialogos:true,
     adaptarMenu:crearMenuApp,
     pintar:(c,m,t)=>render.pintarModelo(c,render.modeloConMinimos(m),t),
     vistaEnPunto:(d,x,y)=>{

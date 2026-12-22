@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 1fcd9544126502f0a3c63c4dc4ede61a9a8c4241
+          ref: a7a3e516498b21d56c89f6ab7ec042a98e49c401
           path: emulator-ui
           persist-credentials: false
       - name: Verify the Studio UI matches the exact Emulator revision
