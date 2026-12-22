@@ -88,6 +88,8 @@ jobs:
         run: node --test studio/prueba-firma-release-pura.mjs
       - name: Check APK inventory identity
         run: node --test studio/prueba-inventario-apks-copia.mjs
+      - name: Check read-only storage estimates
+        run: node --test studio/prueba-cuota-almacenamiento.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
@@ -112,6 +114,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-busqueda-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-catalogo-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-procedencia-lock-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-cuota-almacenamiento.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-cuota-almacenamiento.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Set up JDK 17 for the synthetic Android fixture

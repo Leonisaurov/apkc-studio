@@ -1,3 +1,4 @@
+import { montarCuotaAlmacenamiento } from "./cuota-almacenamiento.mjs";
 import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip,
   crearProyectoEditablePlantilla, duplicarProyectoEditable, cambiarPapeleraProyectoEditable, PLANTILLAS_EDITABLES, CANAL_PROYECTOS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
@@ -85,6 +86,7 @@ function montarSelectorProyectos() {
 
 const seccion=document.getElementById("proyectos-editables-inicio");
 if(seccion) {
+  montarCuotaAlmacenamiento(seccion);
   const lista=document.getElementById("proyectos-activos"), estado=seccion.querySelector('[role="status"]');
   const dialogo=document.getElementById("renombrar-proyecto-editable"), form=dialogo.querySelector("form");
   const entrada=form.elements.nombre, cancelar=form.querySelector("[data-cancelar]");
