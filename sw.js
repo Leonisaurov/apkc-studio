@@ -127,7 +127,7 @@ const SHELL = [
   "./fusion.js", "./historial.js", "./hospedador.js", "./idioma.js",
   "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
   "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",
-  "./previa-panel.js", "./shared-emulator.mjs", "./locale-app.js", "./metodos-dex.mjs", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
+  "./previa-panel.js", "./shared-emulator.mjs", "./locale-app.js", "./menu-app.js", "./metodos-dex.mjs", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
   "./android-diseno/index.mjs", "./android-diseno/vista-xml.mjs", "./android-diseno/layout-editor.mjs",
   "./android-diseno/xml-editor.mjs", "./android-diseno/autocompletado-datos.mjs", "./android-diseno/geometria.mjs",
   "./android-session.mjs", "./android-superficie.mjs", "./android-reproductor.mjs", "./campo-editable.js", "./android-transporte-studio.mjs", "./previa-compartida.mjs",

@@ -11,6 +11,8 @@ import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-
 // /wasm_exec.js: no se copia ni se versiona (regla 2 del repo).
 import { catalogoIconosAndroid } from "./shared-emulator.mjs";
 import { crearFs } from "./fs-fragmento.js";
+import {modeloDeSalida} from "./vista-previa.js";
+import {menuAutorizaItem} from "./menu-app.js";
 
 // Cabecera de un módulo wasm: 00 61 73 6d. Un cuerpo truncado puede venir con 200 y pasar el
 // `ok` del fetch, así que se comprueba antes de confiar en los bytes.
@@ -328,6 +330,11 @@ async function cerrarSesion({ forzar = false } = {}) {
 let epocaAndroidGuardada = null;
 let siguienteConcesionAndroid = 0;
 const concesionesAndroid = new WeakMap();
+const estadosMenuGuardado=new WeakMap();
+function estadoMenuGuardado(respuesta) {
+  const m=modeloDeSalida(respuesta?.consola);
+  return m?.paquete&&m?.actividad?{paquete:m.paquete,actividad:m.actividad,menu:m.ejecucion?.menu,dialogo:!!m.dialogoVista}:null;
+}
 let androidGuardadaAbriendo = false;
 
 function androidGuardadaActiva() {
@@ -388,6 +395,7 @@ async function operacionAndroidGuardada(m) {
       }
       const lease = { epoca: epocaAndroidGuardada, sesion: m.sesion, instancia: ++siguienteConcesionAndroid };
       concesionesAndroid.set(sesion, lease);
+      estadosMenuGuardado.set(sesion,estadoMenuGuardado(primera));
       return { ...primera, ok: true, lease };
     } finally {
       androidGuardadaAbriendo = false;
@@ -400,14 +408,27 @@ async function operacionAndroidGuardada(m) {
     return { ok: true, cerrada: await cerrarSesion() };
   }
   let args;
+  const anterior=estadosMenuGuardado.get(sesion);
   if (m.accion === "modelo") args = [];
   else if (m.accion === "atras") args = ["--atras"];
-  else if (m.accion === "pulsar" && typeof m.vista === "string" &&
+  else if (m.accion === "menu" && anterior && !anterior.dialogo && !anterior.menu?.abierto) args=["--menu"];
+  else if (m.accion === "menu-item" && anterior && !anterior.dialogo && menuAutorizaItem(anterior.menu,m.vista)) args=["--menu-item",m.vista];
+  else if (m.accion === "pulsar" && !anterior?.menu?.abierto && typeof m.vista === "string" &&
       /^[a-zA-Z0-9_][a-zA-Z0-9_:/.-]{0,127}$/.test(m.vista)) args = ["--pulsar", m.vista];
   else return resultadoAndroidGuardado("orden-invalida");
   // usarSesion no pasa por ninguna espera cuando ya tiene exactamente este
   // ID. Mantener comprobación y encolado juntos evita recreación implícita.
-  return usarSesion(m.lease.sesion, ["preview", "--sesion", m.lease.sesion, ...args]);
+  const propia=sesion;
+  const respuesta=await usarSesion(m.lease.sesion, ["preview", "--sesion", m.lease.sesion, ...args]);
+  if(sesion!==propia||!concesionAndroidVigente(m.lease))return resultadoAndroidGuardado("sesion-obsoleta");
+  if(respuesta?.codigo===0)estadosMenuGuardado.set(propia,estadoMenuGuardado(respuesta));
+  else if(m.accion==="menu"&&respuesta?.codigo===2&&anterior){
+    const modelo=modeloDeSalida(respuesta.consola);
+    if(modelo?.paquete===anterior.paquete&&modelo?.actividad===anterior.actividad&&
+      modelo.ejecucion?.error===modelo.actividad+" no tiene onCreateOptionsMenu(Menu): no hay menú de opciones que abrir")
+      return {ok:true,codigo:0,sinMenu:true};
+  }
+  return respuesta;
 }
 
 async function ejecutar(argv, env, idSesion, catalogo) {

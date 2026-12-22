@@ -2,6 +2,7 @@ import { abrirHospedadorCopia } from "./hospedador-copia.mjs";
 import { leerApkCompiladoDeCopia } from "./build-copia-opfs.mjs";
 import { crearTransporteAndroidStudio } from "./android-transporte-studio.mjs";
 import { montarSuperficieAndroid } from "./android-superficie.mjs";
+import {crearMenuApp} from "./menu-app.js";
 import { crearDisenoAndroid } from "./android-diseno/index.mjs";
 import * as render from "./vista-previa.js";
 
@@ -73,6 +74,9 @@ export function montarEmuladorApk(root,{clave,leerApk,paqueteEsperado,obtenerRef
     clave,
     transporte:transporteDeCopia(leerApk,paqueteEsperado),
     obtenerReferencia,
+    referenciaReinicio:r=>r&&typeof r==="object"?Object.freeze({...r}):r,
+    pantallaCompleta:true,
+    adaptarMenu:crearMenuApp,
     pintar:(c,m,t)=>render.pintarModelo(c,render.modeloConMinimos(m),t),
     vistaEnPunto:(d,x,y)=>{
       if(!d?.valida || d.modelo?.dialogoVista || d.modelo?.ejecucion?.menu?.abierto)return null;

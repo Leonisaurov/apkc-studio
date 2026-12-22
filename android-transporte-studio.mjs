@@ -47,7 +47,7 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
         } else {
           throw error(r);
         }
-        return modelo(r);
+        f.modelo=modelo(r);return f.modelo;
       })();
       return f.apertura;
     },
@@ -57,9 +57,11 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
       const f = sesiones.get(sesion);
       if (!f?.lease || f.cierre) throw Error("La sesión Android ya no está activa.");
       const peticion = {lease: f.lease, accion};
-      if (accion === "pulsar") peticion.vista = datos?.vista;
-      else if (accion !== "atras" && accion !== "modelo") throw TypeError("Acción Android no admitida por Studio.");
-      return modelo(await rpc("android-sesion-orden", peticion));
+      if (accion === "pulsar"||accion==="menu-item") peticion.vista = datos?.vista;
+      else if (accion !== "atras" && accion !== "modelo" && accion !== "menu") throw TypeError("Acción Android no admitida por Studio.");
+      const r=await rpc("android-sesion-orden",peticion);
+      if(accion==="menu"&&r.ok===true&&r.codigo===0&&r.sinMenu===true&&f.modelo)return f.modelo;
+      f.modelo=modelo(r);return f.modelo;
     },
 
     async cerrar({sesion}) {
