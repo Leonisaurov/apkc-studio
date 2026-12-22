@@ -69,8 +69,92 @@ function llevarEditorA(inicio,fin=inicio) {
   espejo.remove();
   texto.scrollTop=Math.max(0,arriba-texto.clientHeight/3);
   texto.scrollLeft=0;
+  botonReemplazo.disabled=!seleccionReemplazable();
   persistirVista();
 }
+const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
+const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
+const estadoReemplazo=el("estado-reemplazo-copia");
+let reemplazo=null, propuestaReemplazo=null, reemplazoAplicado=false;
+const editableSeleccion=()=>textoVisible() && !texto.readOnly && !!formato?.editable && !conflicto();
+function seleccionReemplazable() {
+  const largo=texto.selectionEnd-texto.selectionStart;
+  return editableSeleccion() && largo>0 && largo<=4096;
+}
+function reiniciarPropuesta() {
+  propuestaReemplazo=null;
+  el("antes-reemplazo-copia").textContent="";
+  el("despues-reemplazo-copia").textContent="";
+  vistaReemplazo.hidden=true;
+  estadoReemplazo.textContent="";
+}
+function vigenteReemplazo() {
+  return dialogoReemplazo.open && reemplazo && editableSeleccion() && ruta===reemplazo.ruta &&
+    actual()?.revision===reemplazo.revision && texto.value===reemplazo.original;
+}
+botonReemplazo.addEventListener("click",()=>{
+  if (!seleccionReemplazable() || document.querySelector("dialog[open]")) return;
+  reemplazo={ruta,revision:actual()?.revision,original:texto.value,posicion:posicionCampoEditor(texto)};
+  reemplazoAplicado=false;
+  reiniciarPropuesta();
+  campoReemplazo.value="";
+  el("archivo-reemplazo-copia").textContent=opcionesArchivo.get(ruta)?.rel??"";
+  dialogoReemplazo.showModal();
+});
+campoReemplazo.addEventListener("input",reiniciarPropuesta);
+el("cancelar-reemplazo-copia").addEventListener("click",()=>dialogoReemplazo.close());
+dialogoReemplazo.addEventListener("close",()=>{
+  if (dialogoReemplazo.open) return;
+  reemplazo=null;
+  reiniciarPropuesta();
+  if (!reemplazoAplicado) (botonReemplazo.disabled ? texto : botonReemplazo).focus({preventScroll:true});
+});
+el("previsualizar-reemplazo-copia").addEventListener("click",()=>{
+  reiniciarPropuesta();
+  if (!vigenteReemplazo()) {
+    estadoReemplazo.textContent="El archivo cambió. Cierra el diálogo y vuelve a seleccionar.";
+    return;
+  }
+  const {original,posicion:{inicio,fin}}=reemplazo, escrito=campoReemplazo.value;
+  if (escrito.length>4096 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(escrito) ||
+      escrito===original.slice(inicio,fin)) {
+    estadoReemplazo.textContent="Usa texto distinto, de hasta 4,096 caracteres.";
+    return;
+  }
+  const siguiente=original.slice(0,inicio)+escrito+original.slice(fin);
+  if (new TextEncoder().encode(formato.textoExacto(siguiente)).byteLength>512*1024) {
+    estadoReemplazo.textContent="El archivo superaría 512 KiB.";
+    return;
+  }
+  propuestaReemplazo={siguiente,escrito};
+  el("antes-reemplazo-copia").textContent=original.slice(inicio,fin);
+  el("despues-reemplazo-copia").textContent=escrito||"(Se eliminará la selección)";
+  vistaReemplazo.hidden=false;
+});
+el("aplicar-reemplazo-copia").addEventListener("click",()=>{
+  if (!propuestaReemplazo || campoReemplazo.value!==propuestaReemplazo.escrito || !vigenteReemplazo()) {
+    reiniciarPropuesta();
+    estadoReemplazo.textContent="La vista previa ya no está vigente. No se cambió el borrador.";
+    return;
+  }
+  const {inicio,izquierda,arriba}=reemplazo.posicion;
+  const {siguiente,escrito}=propuestaReemplazo;
+  const posicion={inicio,fin:inicio+escrito.length,izquierda,arriba,direccion:"none"};
+  antesEdicion=null;
+  documentos.cambiarTexto(ruta,formato.textoExacto(siguiente),{
+    ...posicionExactaCon(formato,siguiente,posicion),
+    antes:posicionExactaCon(formato,reemplazo.original,reemplazo.posicion),
+  });
+  reemplazoAplicado=true;
+  dialogoReemplazo.close();
+  actualizarContenido();
+  texto.focus({preventScroll:true});
+  restaurarCampoEditor(texto,posicion);
+  persistirVista();
+  mensaje="Selección reemplazada en el borrador. Aún no se ha guardado.";
+  estadoUI();
+  renovarDiseno();
+});
 const descargarArchivo=el("descargar-archivo"), rutaArchivo=el("ruta-archivo");
 const mostrarRutaArchivo=montarRutaArchivo({dialogo:el("dialogo-ruta-archivo"),campo:el("valor-ruta-archivo"),
   estado:el("estado-ruta-archivo"),copiar:el("copiar-ruta-archivo"),cerrar:el("cerrar-ruta-archivo")});
@@ -309,6 +393,7 @@ function estadoUI() {
   descartar.hidden=!sucio() && !conflicto();
   descartar.disabled=trabajando;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
+  botonReemplazo.disabled=!seleccionReemplazable();
   const doc=actual();
   deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
   rehacer.disabled=texto.readOnly || componiendo || !doc?.puedeRehacer;
@@ -1077,6 +1162,8 @@ try {
 
   selector.addEventListener("change",()=>{void abrir(archivos.ruta(selector.value));});
   for(const evento of ["select","scroll","keyup","pointerup","input"])texto.addEventListener(evento,programarVista);
+  for(const evento of ["select","keyup","pointerup"])
+    texto.addEventListener(evento,()=>{botonReemplazo.disabled=!seleccionReemplazable();});
   const persistirVistas=()=>{persistirVista();arbolArchivos?.persistir();};
   addEventListener("pagehide",persistirVistas);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)persistirVistas();});

@@ -133,3 +133,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #resultados-texto-copia button { display:block; text-align:start; overflow-wrap:anywhere;
   margin-block:.35rem; min-block-size:44px; }
 #resultados-texto-copia span { display:block; white-space:pre-wrap; }
+
+#dialogo-reemplazo-copia { max-inline-size:min(34rem,85vw); max-block-size:86dvh; }
+#valor-reemplazo-copia { box-sizing:border-box; inline-size:100%; font:inherit; }
+#preview-reemplazo-copia pre { max-block-size:15dvh; }
