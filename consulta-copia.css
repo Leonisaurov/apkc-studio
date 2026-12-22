@@ -18,6 +18,11 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   font: .95rem/1.5 ui-monospace, monospace; padding:.75rem; resize:vertical; }
 .columna-codigo { position:relative; }
 #texto.fuente-plegada-copia { position:absolute; inset-inline:0; top:0; visibility:hidden; pointer-events:none; }
+#diagnostico-copia { margin-block: .7rem; border:1px solid ButtonBorder; padding:.55rem .7rem; }
+#diagnostico-copia summary { cursor:pointer; min-block-size:34px; font-weight:600; }
+#avisos-diagnostico-copia { max-block-size:32vh; overflow:auto; padding-inline-start:1.2rem; margin-block:.3rem; }
+#avisos-diagnostico-copia button { font:inherit; min-block-size:44px; text-align:start; overflow-wrap:anywhere; max-inline-size:100%; }
+#estado-diagnostico-copia { font-size:.9rem; }
 #estado-plegado-copia:empty { display:none; }
 #estado-plegado-copia { font-size:.83rem; margin-block:.35rem; }
 .solo-lectores { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }

@@ -1,3 +1,4 @@
+import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
@@ -102,6 +103,16 @@ const plegado=montarPlegadoCopia({
   },
   historial:accion=>aplicarHistorialPlegado?.(accion),irLinea:abrirIrLinea,
   composicion:valor=>{componiendo=valor;estadoUI();},recordar:programarVista,
+});
+const diagnosticoCopia=montarDiagnosticoCopia({
+  panel:el("diagnostico-copia"),resumen:el("resumen-diagnostico-copia"),
+  estado:el("estado-diagnostico-copia"),lista:el("avisos-diagnostico-copia"),
+  obtener:()=>{
+    if(!ruta || texto.hidden || restaurando || trabajando || componiendo)return null;
+    const doc=actual();
+    return doc ? {proyectoId:id,ruta,texto:doc.texto,revision:doc.revision,contexto:revisionInventario} : null;
+  },
+  ir:llevarEditorA,
 });
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
 const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
@@ -431,6 +442,7 @@ function estadoUI() {
   descartar.disabled=trabajando || plegado.componiendo;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
   plegado.actualizar();
+  diagnosticoCopia.actualizar();
   botonReemplazo.disabled=!seleccionReemplazable();
   const doc=actual();
   deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
@@ -1327,6 +1339,8 @@ try {
   vigilanciaInventario.iniciar();
   addEventListener("pagehide",vigilanciaInventario.pausar);
   addEventListener("pagehide",detenerBusquedaTexto);
+  addEventListener("pagehide",diagnosticoCopia.pausar);
+  addEventListener("pageshow",diagnosticoCopia.actualizar);
   addEventListener("pageshow",()=>{vigilanciaInventario.iniciar();vigilanciaInventario.releer();});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)vigilanciaInventario.releer();});
   persistirVista();

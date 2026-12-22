@@ -7,9 +7,9 @@ const pares={"(":")","{":"}","[":"]"};
 const cierres=new Set(Object.values(pares));
 const punto=(s,i)=>String.fromCodePoint(s.codePointAt(i));
 
-function entre(s,i,delim,escapes,finLinea=false) {
+function entre(s,i,delim,escapes,finLinea=false,cerrado) {
   while(i<s.length) {
-    if(s.startsWith(delim,i)) return i+delim.length;
+    if(s.startsWith(delim,i)) {if(cerrado)cerrado.ok=true;return i+delim.length;}
     if(finLinea && (s[i]==="\n" || s[i]==="\r")) return i;
     if(escapes && s[i]==="\\") i+=2;
     else i++;
@@ -32,23 +32,30 @@ function paresJava(tokens) {
   return {mapa,truncado:false};
 }
 function lexerJava(s) {
-  const tokens=[];
+  const tokens=[], problemas=[];
+  const error=(inicio,mensaje)=>{if(problemas.length<80)problemas.push({inicio,fin:inicio+1,mensaje});};
+  function recorrer(inicio,desde,delim,escapes,finLinea,mensaje) {
+    const cerrado={ok:false};
+    const fin=entre(s,desde,delim,escapes,finLinea,cerrado);
+    if(!cerrado.ok)error(inicio,mensaje);
+    return fin;
+  }
   for(let i=0;i<s.length;) {
-    if(tokens.length===MAX_TOKENS) return {tokens,truncado:true};
+    if(tokens.length===MAX_TOKENS) return {tokens,truncado:true,problemas};
     if(/\s/u.test(s[i])) {i++;continue;}
     if(s.startsWith("//",i)) {const fin=s.indexOf("\n",i+2);i=fin<0?s.length:fin;continue;}
-    if(s.startsWith("/*",i)) {i=entre(s,i+2,"*/",false);continue;}
+    if(s.startsWith("/*",i)) {i=recorrer(i,i+2,"*/",false,false,"Comentario Java sin cerrar.");continue;}
     const inicio=i, c=punto(s,i);
-    if(s.startsWith('"""',i)) {i=entre(s,i+3,'"""',true);tokens.push({v:"literal",inicio,fin:i,literal:true});}
+    if(s.startsWith('"""',i)) {i=recorrer(i,i+3,'"""',true,false,"Bloque de texto Java sin cerrar.");tokens.push({v:"literal",inicio,fin:i,literal:true});}
     else if(c==='"' || c==="'") {
-      i=entre(s,i+1,c,true,true);tokens.push({v:"literal",inicio,fin:i,literal:true});
+      i=recorrer(i,i+1,c,true,true,"Literal Java sin cerrar.");tokens.push({v:"literal",inicio,fin:i,literal:true});
     } else if(idIni.test(c)) {
       i+=c.length;
       while(i<s.length && idMitad.test(punto(s,i))) i+=punto(s,i).length;
       tokens.push({v:s.slice(inicio,i),inicio,fin:i,id:true});
     } else {i+=c.length;tokens.push({v:c,inicio,fin:i});}
   }
-  return {tokens,truncado:false};
+  return {tokens,truncado:false,problemas};
 }
 function lineasDe(s) {
   const inicios=[0];
@@ -172,4 +179,41 @@ export function indexarEsquemaCodigo(texto,ruta) {
   if(lenguaje==="Java")truncado=analizarJava(texto,agregar,emparejar)||truncado;
   if(lenguaje==="XML")truncado=analizarXml(texto,agregar,emparejar)||truncado;
   return {simbolos,parejas,truncado,lenguaje};
+}
+
+// Comprobación léxica del subconjunto compartido con el esquema; no es el
+// parser de Java ni el compilador APKC. Las secuencias Unicode se procesan antes
+// del léxico en Java: sin esa traducción nos abstenemos de acusar delimitadores.
+export function diagnosticarDelimitadoresJava(s,maximo=80) {
+  if(typeof s!=="string" || s.length>MAX_TEXTO || /\\u+[0-9a-fA-F]{4}/.test(s))
+    return {problemas:[],limitado:true};
+  const {tokens,truncado,problemas}=lexerJava(s);
+  if(truncado)return {problemas:[],limitado:true};
+  const pila=[];
+  const limite=Math.max(1,Math.min(80,Number.isSafeInteger(maximo)?maximo:80));
+  if(problemas.length)return {problemas:problemas.slice(0,limite),limitado:true};
+  let limitado=false;
+  const registrar=(t,mensaje)=>{
+    if(problemas.length>=limite) {limitado=true;return;}
+    problemas.push({inicio:t.inicio,fin:t.fin,mensaje});
+  };
+  for(const t of tokens) {
+    if(Object.hasOwn(pares,t.v)) {
+      if(pila.length>=MAX_LLAVES)return {problemas:[],limitado:true};
+      pila.push(t);
+    } else if(cierres.has(t.v)) {
+      const apertura=pila.at(-1);
+      if(!apertura)registrar(t,"Delimitador "+t.v+" sin apertura reconocida.");
+      else if(pares[apertura.v]!==t.v) {
+        registrar(t,"Delimitador "+t.v+" distinto de "+pares[apertura.v]+" esperado.");
+        // No multiplicar avisos de una sola discrepancia ni adivinar su recuperación.
+        pila.length=0;
+        limitado=true;
+        break;
+      } else pila.pop();
+    }
+  }
+  if(!limitado)for(const t of pila)registrar(t,"Delimitador "+t.v+" sin cierre reconocido.");
+  problemas.sort((a,b)=>a.inicio-b.inicio);
+  return {problemas:problemas.slice(0,limite),limitado};
 }
