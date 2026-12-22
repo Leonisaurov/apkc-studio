@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **bbe1fd2afcfa91b64c2e43ca6c54e5305bf689a7**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **35146ba70570af9680df2796add1e10fd0118c87**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -15,7 +15,7 @@ Referencia integración comprobada **bbe1fd2afcfa91b64c2e43ca6c54e5305bf689a7**;
 | A5.4 | Parcial integrado | Formato conservador Java/XML, diff y undo. Renombrado solo con resolución de símbolo auténtica; sin generalidad semántica probada. |
 | A5.5 | Integrado | Dos paneles con store único, focus/IME/scroll/conflicto, sesión por UUID. Multicursor no implementado ni engine pesado aprobado. |
 | A5.6 | Integrado | Bench pareado y lectura shared; 51fe exacto. 20 pares, resultados exactos, p50 lector -60/-67%; latencia UI p95 desktop variable. |
-| A6.1/6.2 | Parcial integrado | Biblioteca por SHA, una sesión/montaje, importación/archivo/export/retirada explícita, logs. Menú/reinicio/fullscreen y EditText e622 integrados; diálogo bbe1 integrado y scroll 9ed34 candidato con paquete real desktop/táctil. Permisos virtuales e0d4a48 probados ambos perfiles; gate puro señaló servidor local, corrección b5b7d52 con grafo 78/78. Marco visual canónico en integración, recarga/locale completos pendientes. |
+| A6.1/6.2 | Parcial integrado | Biblioteca por SHA, una sesión/montaje, importación/archivo/export/retirada explícita, logs. Menú/reinicio/fullscreen y EditText e622 integrados; diálogo bbe1 y scroll integrado 35146 con paquete real desktop/táctil. Permisos virtuales e0d4a48 probados ambos perfiles; gate puro señaló servidor local, corrección b5b7d52 con grafo 78/78. Marco visual canónico en integración, recarga/locale completos pendientes. |
 | A6.3/6.5 | Parcial integrado | Clic primario canónico, guest Log.* filtrado, no Logcat físico ni raw host paths. Mantener paridad default; no duplicar renderer. |
 | A6.4 | EXTERNO | Físico lo gestiona Martín. |
 | A7.1/7.5 | Integrado | Activación local JAR/AAR/ZIP exacta, candado y rollback, ciclo firmado de dos UUIDs con DEX/recursos/manifest idénticos. |
@@ -23,10 +23,10 @@ Referencia integración comprobada **bbe1fd2afcfa91b64c2e43ca6c54e5305bf689a7**;
 | A7.3 | Integrado, defensivo | Permiso Maven fail-closed al revocar, pruebas inertes y estado UUID separado. No red de terceros ni nuevos relays; no activar WISP automáticamente. Integración y CI verdes. |
 | A7.4 | Integrado | c747 firma APK/AAB con JKS sintético, verificación externa, temporales propios bajo lock/recuperación tras cierre abrupto, debug intacto; archivo release por build explícito c031, verificado tras recarga, no publicación. |
 | A8.1 | Parcial | 51fe vista Android oculta no repinta; cero montajes temporales al cerrar, benchmark acotado. Pendientes cuota/arranque/memoria/temas/responsive a escala general. |
-| A8.2/8.3 | En progreso | Guía exacta 31048 integrada; 57+57 pruebas editor completas, diálogo y scroll candidatos. Accesibilidad 9a6cd falla en Chrome CI; corrección 35146 reproduce y elimina overflow, paquete real 80 pares, cuota y scroll ambos perfiles. Gate remoto combinado pendiente; etapa Workspace (incluye accesibilidad) ya verde. |
+| A8.2/8.3 | En progreso | Guía exacta 31048 integrada; 57+57 pruebas editor completas, diálogo y scroll candidatos. Accesibilidad 9a6cd falla en Chrome CI; corrección 35146 reproduce y elimina overflow, paquete real 80 pares, cuota y scroll ambos perfiles. Gate remoto combinado verde, 35146 integrado por CAS. Cuota, 80 perfiles accesibilidad y scroll verificados CI. |
 | A8.4 | Pendiente | Consolidación final solo tras gates y aprobación de despliegue. No tocar main/Pages; Web código privado hasta pedido expreso. |
 
-## Orden de integración desde bbe1
+## Orden de integración desde 35146
 98ec catálogo → 614c controles → c747 firma release → e3d5 metadata/lock → c031 archivo release. Cada candidato requiere test y Studio evolution checks success del SHA exacto, marcadores y compare identical del padre; no force. Nuevos candidatos defensivos y canónicos se añaden por separado.
 
 ## Web
