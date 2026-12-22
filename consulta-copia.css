@@ -16,6 +16,10 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 .acciones-copia button { min-block-size:44px; font:inherit; padding:.3rem .8rem; }
 .editor-copia { box-sizing:border-box; inline-size:100%; min-block-size:45vh;
   font: .95rem/1.5 ui-monospace, monospace; padding:.75rem; resize:vertical; }
+.columna-codigo { position:relative; }
+#texto.fuente-plegada-copia { position:absolute; inset-inline:0; top:0; visibility:hidden; pointer-events:none; }
+#estado-plegado-copia:empty { display:none; }
+#estado-plegado-copia { font-size:.83rem; margin-block:.35rem; }
 .solo-lectores { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
 
 #ventana-android { max-inline-size:min(30rem, 88vw); max-block-size:90dvh; }

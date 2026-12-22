@@ -1,3 +1,4 @@
+import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
 import { crearIndiceTextoCopia } from "./indice-texto-copia.mjs";
@@ -54,7 +55,8 @@ el("form-linea-copia").addEventListener("submit",e=>{
   llevarEditorA(inicio);
 });
 function llevarEditorA(inicio,fin=inicio) {
-  texto.focus({preventScroll:true});
+  plegado.expandirTodo();
+  plegado.enfocar();
   texto.setSelectionRange(inicio,fin);
   const css=getComputedStyle(texto);
   // Mide las líneas visuales con el mismo ancho y tipografía que el textarea.
@@ -82,6 +84,24 @@ const esquema=montarEsquemaCopia({
   obtener:()=>textoVisible() && /\.(?:java|xml)$/i.test(ruta)
     ? {ruta,texto:texto.value,cursor:texto.selectionStart} : null,
   ir:llevarEditorA,
+});
+let aplicarHistorialPlegado=null;
+const plegado=montarPlegadoCopia({
+  original:texto,visor:el("texto-plegado-copia"),plegar:el("plegar-copia"),
+  expandir:el("expandir-copia"),expandirTodo:el("expandir-todo-copia"),estado:el("estado-plegado-copia"),
+  obtener:()=>ruta && !texto.hidden ? {ruta,fuente:texto.value,revision:actual()?.revision,
+    editable:!!formato?.editable&&!conflicto(),ocupado:restaurando||trabajando} : null,
+  aplicar:(nuevo,posicion,antes)=>{
+    const previa=posicionExactaCon(formato,texto.value,antes);
+    texto.value=nuevo;restaurarCampoEditor(texto,posicion);
+    mensaje="";
+    documentos.cambiarTexto(ruta,formato.textoExacto(nuevo),{
+      ...posicionExactaCon(formato,nuevo,posicion),antes:previa,
+    });
+    estadoUI();
+  },
+  historial:accion=>aplicarHistorialPlegado?.(accion),
+  composicion:valor=>{componiendo=valor;estadoUI();},recordar:programarVista,
 });
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
 const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
@@ -159,7 +179,7 @@ el("aplicar-reemplazo-copia").addEventListener("click",()=>{
   reemplazoAplicado=true;
   dialogoReemplazo.close();
   actualizarContenido();
-  texto.focus({preventScroll:true});
+  plegado.enfocar();
   restaurarCampoEditor(texto,posicion);
   persistirVista();
   mensaje="Selección reemplazada en el borrador. Aún no se ha guardado.";
@@ -306,7 +326,7 @@ function pintarPestanas(pendientes) {
 }
 
 async function cerrarPestana(r) {
-  if(!r || trabajando || restaurando)return;
+  if(!r || trabajando || restaurando || plegado.componiendo)return;
   aviso("");
   const pendiente=documentosPendientes().find(p=>p.ruta===r);
   if(pendiente) {
@@ -390,7 +410,7 @@ compararFuentes.addEventListener("click",async()=>{
 
 function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
-  selector.disabled=trabajando || restaurando;
+  selector.disabled=trabajando || restaurando || plegado.componiendo;
   rapido.disabled=selector.disabled || componiendo;
   botonBuscarTexto.disabled=rapido.disabled;
   botonDeshacerLote.hidden=!ticketLote;
@@ -406,19 +426,20 @@ function estadoUI() {
   esquema.actualizar();
   rutaArchivo.disabled=trabajando || !actual();
   descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
-  guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
+  guardar.disabled=trabajando || plegado.componiendo || !sucio() || conflicto() || !formato?.editable;
   descartar.hidden=!sucio() && !conflicto();
-  descartar.disabled=trabajando;
+  descartar.disabled=trabajando || plegado.componiendo;
   texto.readOnly=trabajando || !formato?.editable || conflicto();
+  plegado.actualizar();
   botonReemplazo.disabled=!seleccionReemplazable();
   const doc=actual();
   deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
   rehacer.disabled=texto.readOnly || componiendo || !doc?.puedeRehacer;
-  compilar.disabled=trabajando || hayPendientes || estadoSdk!=="listo" || !sdk.value;
+  compilar.disabled=trabajando || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value;
   sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
   descarga.disabled=trabajando;
   compararFuentes.disabled=trabajando || !!comparando || !apk;
-  exportar.disabled=trabajando || hayPendientes;
+  exportar.disabled=trabajando || plegado.componiendo || hayPendientes;
   estadoExportar.textContent=hayPendientes
     ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
   emulador.hidden=!apk;
@@ -458,7 +479,7 @@ function actualizarContenido() {
 }
 
 async function abrir(rutaNueva, origen) {
-  if (trabajando) return;
+  if (trabajando || plegado.componiendo) return;
   const nueva=opcionesArchivo.get(rutaNueva);
   if(esPng(rutaNueva)) {
     if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
@@ -591,7 +612,7 @@ aplicarLote.addEventListener("click",async()=>{
       persistirVista();
       mensaje="Reemplazo aplicado a "+ticket.archivos+" borradores. No se guardó ningún archivo.";
       estadoUI();
-      if (!texto.hidden) texto.focus({preventScroll:true});
+      if (!texto.hidden) plegado.enfocar();
     });
   } catch {
     if (operacionLote===token && dialogoBuscarTexto.open) {
@@ -702,7 +723,7 @@ const busquedaArchivos=montarBuscadorArchivos({
   async abrirEntrada(archivo,origen) {
     if(esPng(archivo.ruta)) {void abrir(archivo.ruta,origen);return true;}
     if(archivo.ruta!==ruta && !await abrir(archivo.ruta)) return false;
-    texto.focus({preventScroll:true});
+    plegado.enfocar();
     return true;
   },
 });
@@ -1051,7 +1072,7 @@ dividida.addEventListener("click",()=>{
   actualizarModoDiseno();
   renovarDiseno();
   restaurarCampoEditor(texto,posicion);
-  texto.focus({preventScroll:true});
+  plegado.enfocar();
 });
 codigo.addEventListener("click",()=>{
   const posicion=posicionCampoEditor(texto);
@@ -1059,7 +1080,7 @@ codigo.addEventListener("click",()=>{
   actualizarModoDiseno();
   if (!texto.hidden) {
     restaurarCampoEditor(texto,posicion);
-    texto.focus({preventScroll:true});
+    plegado.enfocar();
   }
 });
 marcoAmplio.addEventListener("change",()=>{
@@ -1325,16 +1346,18 @@ try {
     if(!ruta || restaurando || texto.readOnly || componiendo || document.querySelector("dialog[open]"))return;
     const boton=accion==="deshacer" ? deshacer : rehacer;
     if(boton.disabled)return;
+    plegado.expandirTodo();
     antesEdicion=null;
     if(!documentos[accion](ruta).cambiado)return;
     const doc=actual();
     actualizarContenido();
-    texto.focus({preventScroll:true});
+    plegado.enfocar();
     restaurarCampoEditor(texto,posicionVisibleDe(doc));
     persistirVista();
     mensaje="";
     estadoUI();
   }
+  aplicarHistorialPlegado=aplicarHistorial;
   function puedeAtajo(e) {
     return document.activeElement===texto && !e.defaultPrevented && !e.isComposing && !componiendo &&
       !document.querySelector("dialog[open]");
@@ -1408,7 +1431,7 @@ try {
   }
   guardar.addEventListener("click",()=>{void guardarActual();});
   descartar.addEventListener("click",async()=>{
-    if(!ruta || trabajando || (!sucio() && !conflicto())) return;
+    if(!ruta || trabajando || plegado.componiendo || (!sucio() && !conflicto())) return;
     const r=ruta;
     const cerrado=documentos.cerrar(r,{forzar:true});
     if(!cerrado?.ok){ mensaje="No se pudo descartar el borrador."; estadoUI(); return; }
