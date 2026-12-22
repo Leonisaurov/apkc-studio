@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**10:18 UTC:** Web nested imports/constructores 16/16 real SDK y 6/6 sintéticos WASM, broad pendiente. Perfil Emulator CI verde. No Pages.
+
 **10:16 UTC:** candidato e1b892b Studio weight+journal pruebas exactas OK, CI en cola. No renombre real.
 
 **10:15 UTC:** A4.3 Studio ba4729 integrado tras 2 CI verdes; Web constructores privados 10/12 real, nested import pendiente.
