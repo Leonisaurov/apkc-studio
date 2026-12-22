@@ -1,6 +1,7 @@
 // Vista explícita del editor/explorador sobre la misma fuente verificada de
 // BuildService. No crea DocumentStore ni admite guardado por Fs legado.
 import {VERSION_FUENTE_SNAPSHOT_BUILD} from "./fuente-snapshot-build.mjs";
+import {crearLecturaPngGuardado,MAX_BYTES_PNG} from "./visor-png-copia.mjs";
 import {bytesTexto,formatoTexto} from "./editor-copia-opfs.mjs";
 export const VERSION_EDITOR_SNAPSHOT=1;
 export function abrirLecturaEditorSnapshot({version,fuente,proyecto}={}){
@@ -34,6 +35,19 @@ export function abrirLecturaEditorSnapshot({version,fuente,proyecto}={}){
     version,raiz,revision,fs,
     listar:async()=>[...rutas],
     ruta(rel){const r=raiz+"/"+rel;relativa(r);return r;},
+    leerImagen:crearLecturaPngGuardado({relativa,async abrir(ruta,signal){
+      const rel=relativa(ruta);
+      if(!permitidas.has(rel))return null;
+      const h=fuente.abrirArchivo(rel);
+      if(!h)throw Error("Inventario y fuente no coinciden.");
+      const f=await h.getFile();
+      if(!Number.isSafeInteger(f.size)||f.size<0)throw Error("Tamaño PNG no verificable.");
+      if(f.size>MAX_BYTES_PNG)throw Error("La imagen PNG supera 8 MiB.");
+      signal?.throwIfAborted();
+      const bytes=new Uint8Array(await f.arrayBuffer());
+      if(bytes.length!==f.size)throw Error("Tamaño PNG no coincide con la captura.");
+      return bytes;
+    }}),
     async leerTexto(ruta,signal){
       const {bytes}=await fs.leer(ruta,signal);
       if(bytes===null)return null;

@@ -4,6 +4,7 @@ import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs"
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
 import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
 import {crearSelectorProveedorProyecto} from "./selector-proveedor-proyecto.mjs";
+import {crearLecturaPngGuardado} from "./visor-png-copia.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 export async function abrirProveedorEditorFixture(id){
   // La sustitución de módulo del servidor de test es la selección explícita
@@ -49,12 +50,17 @@ export async function abrirProveedorEditorFixture(id){
     async listarActual(){exigir();return (await host.catalogo()).filas.map(f=>f.ruta);},
     fs:Object.freeze({async leer(r){exigir();const x=await host.leerDocumento(rel(r));return {tipo:"contenido",bytes:x?.datos??null};}}),
     async leerTextoGuardado(r,esperado){const x=await host.leerDocumento(rel(r));if(!x||decoder.decode(x.datos)!==esperado)throw Error("El texto guardado cambió.");return x.datos;},
-    async leerImagen(){throw Error("Imágenes no conectadas al proveedor fixture.");},
+    leerImagen:crearLecturaPngGuardado({relativa:rel,async abrir(r){
+      exigir();
+      const x=await host.leerDocumento(rel(r));
+      exigir();
+      return x?.datos??null;
+    }}),
   });
   const servicios=crearServiciosEditorFixture({identidad,host,documentos:()=>documentos,exigir});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:false}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:false,leerPng:true}),
     crearDocumentos(opciones){documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});return documentos;},
     ...servicios,
     registrarApertura:async()=>{}, // No registro real en este fixture.

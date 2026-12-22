@@ -4,7 +4,7 @@ import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
 
 import {esLayoutEditable} from "./diseno-copia.mjs";
-import {decodificarPng} from "./visor-png-copia.mjs";
+import {decodificarPng,crearLecturaPngGuardado} from "./visor-png-copia.mjs";
 
 const MAX_ARCHIVO = 512 * 1024;
 const MAX_NODOS = 10000;
@@ -246,12 +246,10 @@ export async function abrirArchivosEditables(id, {
         return bytes;
       });
     },
-    async leerImagen(ruta) {
-      if(!/\.png$/i.test(relativa(ruta)))throw new Error("Solo se pueden previsualizar PNG.");
+    leerImagen:crearLecturaPngGuardado({relativa,async abrir(ruta){
       const h=await archivo(ruta);
-      if(!h)throw new Error("La imagen ya no existe.");
-      return h.getFile();
-    },
+      return h?h.getFile():null;
+    }}),
     ruta(rel) { partesDe(rel); return prefijo+rel; },
     bloqueos:Object.freeze({pedir(nombre,tarea) {
       return locks.request(contexto.candado,()=>locks.request(nombre,tarea));

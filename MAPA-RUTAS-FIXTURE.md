@@ -1014,3 +1014,57 @@ y APK de sesión táctil
 `31fe3b9f05b504b2bccf07849777095824af8baae8ce7a8b210c1525a11ad0ea`.
 No se modificó proyecto de usuario, no se publicó artefacto, no se ejecutó
 una migración ni se habilitó el proveedor de producto.
+
+## A3: dominio de lectura binaria PNG compartido
+
+Se conectó el visor real existente (no se agregó otro) al proveedor v2
+de laboratorio. `crearLecturaPngGuardado` en `visor-png-copia.mjs` es
+una frontera neutral: el proveedor resuelve la ruta relativa, valida su
+ámbito y abre los bytes; el lector exige extensión PNG, existencia,
+captura acotada a 8 MiB y copia binaria inmutable. La validación de firma,
+IHDR, dimensiones y decodificación sigue perteneciendo al visor original.
+OPFS usa el mismo lector sobre un File físico; se materializa una copia
+acotada para que la descarga corresponda a los píxeles vistos aunque otra
+ventana cambie el archivo. El proveedor v2 obtiene bytes verificados de una
+revisión del catálogo mediante su escritor, no pasa por UTF-8 ni consulta
+otra raíz. La fuente explícita de BuildService aporta también
+`leerImagen` desde la captura verificada, que conserva su revisión previa
+si la versión actual cambia. Una captura anterior no autoriza publicación.
+
+La página de producto conserva OPFS de forma predeterminada. Sólo el
+servidor del test reemplaza el módulo proveedor por el fixture. Se declara
+`leerPng:true` como capacidad parcial de laboratorio, no
+`imagenes:true` ni `diseno:true`: importar/crear recursos PNG, cambiar
+inventario y diseño aún necesitan transacción coordinada con el editor.
+No cambia `editor-copia.mjs`, los límites del backend de laboratorio ni
+la política de selección/publicación.
+
+El test detectó un fallo independiente de selección en la página OPFS
+anterior (commit 647053c, mismo control, sin modificar siquiera la imagen):
+la posición era [2,7] antes del cierre y [0,0] al volver del visor después
+de descargar. Se reprodujo con código legacy intacto. El foco nativo
+colapsaba la selección al cerrar. Capturar al abrir no bastaba (la
+restauración asíncrona del buscador podía devolver la selección después
+de ese instante). La corrección está exclusivamente en el visor:
+captura la posición **antes** de cerrar por botón o cancelación, y la
+restaura en el mismo textarea si conserva el mismo texto, está conectado
+y ningún otro diálogo/control ha reclamado el foco. No mueve el foco de
+otras pantallas ni restaura un documento cambiado.
+
+```sh
+node --test prueba-lectura-png-guardado.mjs prueba-lectura-editor-snapshot.mjs
+CHROME=/ruta/chromium node prueba-visor-png-proveedores.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-visor-png-proveedores.cjs /ruta/paquete-studio
+```
+
+21/21 pruebas Node del conjunto focal con regresiones de fuente Build,
+selector, documentos y escritor. En Chromium real de escritorio y
+perfil táctil emulado, ambos proveedores abren la misma página de editor
+(4 combinaciones). Se comprueba aislamiento de UUID con PNG homónimos de
+colores y tamaños distintos, píxeles exactos, cambio remoto en A, descarga
+de los bytes originales todavía visibles y nueva apertura de bytes
+actuales; rechaza SVG con extensión PNG y cabecera de dimensiones
+excesivas. El borrador y selección se conservan al cerrar con botón
+(desde el buscador) y Escape, incluida dirección inversa. Las pruebas usan
+dos proyectos sintéticos por proveedor, no proyectos de usuario. Sin
+red externa, migración, activación productiva de v2 ni publicación.

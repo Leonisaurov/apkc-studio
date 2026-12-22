@@ -8,7 +8,7 @@ const identidad=crearIdentidadProyecto({id:pid,package:"com.ejemplo.mapa",nombre
 async function armar(){
  const captura={identidad,raiz:identidad.root,revision:0,fuentesVerificadas:async()=>[
    ["AndroidManifest.xml",enc("<manifest/>")],["res/raw/a.txt",enc("\uFEFFhola\r\nmundo\r\n")],
-   ["res/raw/mixed.txt",enc("x\r\ny\n")],["res/raw/b.bin",new Uint8Array([0,128])],
+   ["res/raw/mixed.txt",enc("x\r\ny\n")],["res/raw/b.bin",new Uint8Array([0,128])],["res/drawable/a.png",new Uint8Array([137,80,78,71,255,128])],
  ],sigueVigente:async()=>true};
  const fuente=await abrirFuenteSnapshotBuild({version:1,captura,proyecto:pid,huella:"a".repeat(64)});
  return {captura,fuente,lector:abrirLecturaEditorSnapshot({version:1,fuente,proyecto:pid})};
@@ -34,4 +34,16 @@ test("version, UUID, unsafe paths, abort and stale are fail closed",async()=>{
  const abort=new AbortController();abort.abort();
  await assert.rejects(lector.fs.leer(lector.ruta("res/raw/a.txt"),abort.signal),{name:"AbortError"});
  captura.revision++;assert.equal(await lector.sigueVigente(),false);
+});
+
+test("imagen binaria procede de la misma captura, no de texto ni revisión posterior",async()=>{
+ const {captura,lector}=await armar(),ruta=lector.ruta("res/drawable/a.png");
+ const imagen=await lector.leerImagen(ruta);
+ assert.deepEqual([...new Uint8Array(await imagen.arrayBuffer())],[137,80,78,71,255,128]);
+ await assert.rejects(lector.leerTexto(ruta));
+ captura.revision++;assert.equal(await lector.sigueVigente(),false);
+ // Una captura de solo lectura ya obtenida conserva los bytes; no autoriza publicación.
+ assert.deepEqual([...new Uint8Array(await (await lector.leerImagen(ruta)).arrayBuffer())],[137,80,78,71,255,128]);
+ await assert.rejects(lector.leerImagen(lector.ruta("res/drawable/falta.png")),/ya no existe/);
+ await assert.rejects(lector.leerImagen(lector.ruta("res/raw/a.txt")),/Solo/);
 });
