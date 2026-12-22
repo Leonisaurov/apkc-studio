@@ -1,5 +1,6 @@
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
+import { crearIndiceTextoCopia } from "./indice-texto-copia.mjs";
 import { buscarTextoGuardado, coincidenciaSigueVisible } from "./busqueda-texto-copia.mjs";
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
@@ -491,7 +492,7 @@ async function abrir(rutaNueva, origen) {
 const botonBuscarTexto=el("buscar-texto-copia"), dialogoBuscarTexto=el("dialogo-buscar-texto-copia");
 const consultaTexto=el("consulta-texto-copia"), estadoBuscarTexto=el("estado-buscar-texto-copia");
 const resultadosTexto=el("resultados-texto-copia");
-let busquedaTexto=null, navegandoDesdeBusqueda=false;
+let busquedaTexto=null, navegandoDesdeBusqueda=false, indiceTexto=null;
 const panelLote=el("reemplazo-lote-copia"), valorLote=el("valor-lote-copia");
 const previsualizarLote=el("previsualizar-lote-copia"), aplicarLote=el("aplicar-lote-copia");
 const estadoLote=el("estado-lote-copia"), previewLote=el("preview-lote-copia");
@@ -654,7 +655,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       .filter(e=>opcionesArchivo.has(e.ruta));
     const r=await buscarTextoGuardado(entradas,buscar,(ruta,signal)=>
       navigator.locks.request(archivosCopia.contexto.candado,{mode:"shared",signal},
-        ()=>archivosCopia.fs.leer(ruta)),signal);
+        ()=>archivosCopia.fs.leer(ruta)),signal,indiceTexto);
     if (control!==busquedaTexto || !dialogoBuscarTexto.open) return;
     const fila=document.createDocumentFragment();
     originalesLote=r.originales;
@@ -1228,6 +1229,7 @@ function incorporarPng(lista) {
 try {
   const archivos=archivosCopia=await abrirArchivosEditables(id);
   inventario=crearInventarioCopia(archivos.ruta);
+  indiceTexto=crearIndiceTextoCopia(archivos.contexto.rutas.raiz);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
     nombre:el("nombre-png"),estado:el("estado-png"),cerrar:el("cerrar-png"),leer:archivos.leerImagen,
     botonDescarga:el("descargar-png"),descargar:descargarCopia,
