@@ -182,6 +182,23 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-locale-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/locale.apk"
           node studio/prueba-recarga-apk-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-recarga-apk-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
+      - name: Verify isolated guest-profile control from editor and library
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          export CHROME="$(command -v google-chrome)"
+          sdk="$ANDROID_HOME/platforms/android-34/android.jar"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -s "$sdk" || ! -x "$tools/aapt2" || ! -x "$tools/d8" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;35.0.0"
+          fi
+          ejecucion="$RUNNER_TEMP/studio-pantalla.apk"
+          invalida="$RUNNER_TEMP/studio-pantalla-invalida.apk"
+          bash emulator-ui/laboratorio/pages/crea-fixture-pantalla-ejecucion.sh "$tools/aapt2" "$sdk" "$tools/d8" "$ejecucion"
+          APKC_PREFLIGHT_NEGATIVO=1 bash emulator-ui/laboratorio/pages/crea-fixture-pantalla-ejecucion.sh "$tools/aapt2" "$sdk" "$tools/d8" "$invalida"
+          node studio/prueba-perfil-invitado-studio.cjs "$RUNNER_TEMP/apkc-studio" "$ejecucion" "$invalida"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-perfil-invitado-studio.cjs "$RUNNER_TEMP/apkc-studio" "$ejecucion" "$invalida"
       - name: Verify isolated debug builds and APKs in Chromium
         shell: bash
         run: |

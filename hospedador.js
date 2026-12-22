@@ -1,3 +1,4 @@
+import {perfilInvitadoValido,argumentosPerfilInvitado,modeloConfirmaPerfil} from "./perfil-invitado.mjs";
 import {localeAppValido,argumentosLocaleApp} from "./locale-app.js";
 import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-compartido.mjs";
 // El worker que hace correr apkc.wasm en la pestaña: da el fs con forma de Node que exige
@@ -380,11 +381,12 @@ async function operacionAndroidGuardada(m) {
     // ese comando legado sustituye una sesión existente si se le permite.
     if (sesion) return resultadoAndroidGuardado("sesion-ocupada");
     if (typeof m.sesion !== "string" || !/^[a-zA-Z0-9_-]{1,96}$/.test(m.sesion) ||
-        !rutaAndroidGuardada(m.apk)||(m.locale!==undefined&&!localeAppValido(m.locale)))
+        !rutaAndroidGuardada(m.apk)||(m.locale!==undefined&&!localeAppValido(m.locale))||
+        !perfilInvitadoValido(m.perfil??"")||m.perfil&&m.locale)
       return resultadoAndroidGuardado("apertura-invalida");
     androidGuardadaAbriendo = true;
     try {
-      const inicio = await ejecutar(["preview", ...argumentosLocaleApp(m.locale), m.apk]);
+      const inicio = await ejecutar(["preview", ...argumentosLocaleApp(m.locale), ...argumentosPerfilInvitado(m.perfil??""), m.apk]);
       if (inicio?.codigo !== 0) return { ...inicio, ok: false, motivo: "apk-rechazada" };
       let primera;
       try {
@@ -400,6 +402,9 @@ async function operacionAndroidGuardada(m) {
       if(m.locale!==undefined&&modeloDeSalida(primera.consola)?.configuracion?.locale!==(m.locale||"default")){
         await cerrarSesion();
         return resultadoAndroidGuardado("sesion-no-lista");
+      }
+      if(m.perfil&&!modeloConfirmaPerfil(modeloDeSalida(primera.consola),m.perfil)){
+        await cerrarSesion();return resultadoAndroidGuardado("sesion-no-lista");
       }
       const lease = { epoca: epocaAndroidGuardada, sesion: m.sesion, instancia: ++siguienteConcesionAndroid };
       concesionesAndroid.set(sesion, lease);

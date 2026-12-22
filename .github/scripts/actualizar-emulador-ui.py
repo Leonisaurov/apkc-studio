@@ -24,6 +24,7 @@ RUTAS = {
     "vendor/vista-previa.js": "vista-previa.js",
     "menu-app.js": "menu-app.js",
     "locale-app.js": "locale-app.js",
+    "perfil-invitado.mjs": "perfil-invitado.mjs",
     "metodos-dex.mjs": "metodos-dex.mjs",
 }
 DISENO = (
