@@ -135,6 +135,16 @@ export async function abrirProveedorEditorFixture(id){
       }
       if(!await sigueVigente())throw Error("La revisión de diseño cambió.");
       return Object.freeze({proyecto:id,revision:cap.revision,sigueVigente,validarDocumento,
+        async conEdicion(doc,usar){
+          if(typeof usar!=="function")throw Error("Edición de diseño inválida.");
+          // Mismo orden que el lote de borradores. No se escribe al catálogo;
+          // la revisión de la captura y el documento se verifican dentro del lease.
+          return navigator.locks.request("fixture-v2:documentos:"+id,{mode:"exclusive"},()=>conLeaseCatalogoFixture(id,async()=>{
+            if(!await validarDocumento(doc))throw Error("La revisión guardada cambió; vuelve a abrir el diseño.");
+            exigir();
+            return usar();
+          }));
+        },
         async leer(r){
           const v=await lector.leerTexto(r);
           return v&&v.bytes.length<=64*1024?v.texto:null;
@@ -155,7 +165,7 @@ export async function abrirProveedorEditorFixture(id){
       r.revision===revisionMetadatos;}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,busqueda:true,renombreXml:true}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,disenoEstructura:true,busqueda:true,renombreXml:true}),
     crearDocumentos(opciones){
       documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});
       notificarVista=()=>opciones?.alCambiar?.(documentos.foto(),{motivo:"seleccion-obsoleta"});

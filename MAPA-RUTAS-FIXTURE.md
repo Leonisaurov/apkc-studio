@@ -1559,3 +1559,57 @@ de renombre OPFS existente pasa en ambos perfiles usando una superposición
 local del editor candidato en el paquete; verifica además conflicto real
 entre ventanas y referencias de estilos. No se afirma atomicidad de
 guardados sucesivos ni se habilita el proveedor de producto.
+
+### A3: estructura del layout y guardado por DocumentStore (laboratorio)
+
+La misma página real de Diseño habilita agregar los componentes que ya
+admite la paleta canónica, quitar un elemento o un subárbol con confirmación,
+reordenar hermanos y cambiar el contenedor raíz en el proveedor v2
+explícito de pruebas. Se reutilizan los mutadores de `android-diseno`, el
+historial/selección de DocumentStore, el inspector y su render; no hay otro
+motor ni escritura nueva. Propiedades y estructura comparten la barrera:
+en v2 se verifica el documento y la captura dentro del lease documentos →
+catálogo, y se revalida la ficha del render, la selección/valor y la fuente
+visible exacta antes del efecto síncrono sobre el borrador. Cerrar Diseño
+mientras se espera el lease cancela el efecto. La ruta OPFS sigue
+ejecutando los mismos mutadores de forma síncrona. La importación PNG
+continúa no disponible en v2.
+
+Prueba local en la página real, módulos superpuestos al paquete d7b3e7f,
+sin distribuirlos:
+
+```sh
+node --test prueba-estilo-diseno-host.mjs prueba-manifiesto-diseno-copia.mjs prueba-recursos-diseno-versionado.mjs prueba-documentos-adaptador.mjs
+CHROME=/ruta/chromium node prueba-estructura-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-estructura-proveedor-fixture.cjs /ruta/paquete
+```
+
+26/26 Node. Chromium escritorio/táctil emulado pasa inserción, orden por
+botones, borrar subárbol/cancelar, cambio raíz, undo/redo y guardado explícito
+con BOM/CRLF y bytes exactos, otro UUID intacto, cancelación de un lease
+pendiente, veto de revisión por un recurso remoto incluso con mismos bytes
+y conflicto real de dos inserciones en la misma frontera XML. En escritorio
+también pasa arrastre entre hermanos y rechazo de drop sin origen local;
+en táctil hay botones. El mismo mutador funciona en la ruta OPFS. No se
+publica ni se habilita el proveedor v2 por defecto.
+
+#### Corrección acotada de fusión remota en Diseño modal v2
+
+Durante la prueba de conflicto se observó una fusión válida de cambios
+disjuntos: una ventana añadía un hijo al borrador y otra cambiaba una
+línea anterior. DocumentStore fusionaba sin conflicto, pero la condición
+existente de refresco (sólo limpio) dejaba el textarea con el texto previo
+mientras el inspector consultaba el documento nuevo. La corrección
+actualiza el código visible y su posición cuando hay fusión remota
+no conflictiva dentro del diálogo modal de Diseño v2 y no hay IME activo.
+No se modifica el algoritmo de fusión ni la ruta legacy. Las superficies
+de código directo y composición quedan fuera de esta corrección acotada.
+
+Prueba adicional de ambos perfiles: en el mismo UUID, escritura remota
+por DocumentStore en una línea disjunta, se conserva en pantalla la
+inserción local y el texto remoto, el siguiente mutador estructural
+conserva ambos y no modifica el archivo guardado. La prueba de conflicto
+usa dos inserciones distintas en la misma frontera, conserva el borrador
+y descarta el lienzo; no confunde una fusión exitosa con un conflicto.
+La regresión previa de propiedades/Diseño/estilos/ciclo de vida también
+sigue pasando en escritorio y táctil emulado.

@@ -339,13 +339,13 @@ const bajarComponente=el("bajar-componente-copia");
 const grupoQuitar=el("quitar-componente-copia"), quitarComponente=el("pedir-quitar-componente-copia");
 const confirmarQuitar=el("confirmar-quitar-componente-copia");
 const aceptarQuitar=el("confirmar-quitar-copia"), cancelarQuitar=el("cancelar-quitar-copia");
-let validandoPropiedad=false, ultimoAvisoPropiedad=null;
+let validandoDiseno=false, ultimoAvisoPropiedad=null;
 let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
 let seleccionQuitar=null, solicitudQuitar=null, seleccionRaiz=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho,
-  orden:{capturar:nodo=>{const s=fichaOrden(nodo);return seleccionEditable(s)?s:null;},
-    vigente:seleccionEditable,mover:moverAIndice}});
+  orden:{capturar:nodo=>{const s=fichaOrden(nodo);return !validandoDiseno&&seleccionEditable(s)?s:null;},
+    vigente:s=>!validandoDiseno&&seleccionEditable(s),mover:moverAIndice}});
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -1218,23 +1218,25 @@ function seleccionEditable(s) {
   return !!(s && disenoVisible() && !abriendoLayout && !trabajando && !restaurando &&
     !componiendo && !componiendoAncho && formato?.editable && !conflicto() &&
     s.rel===layoutActivo() && s.rel===layouts.value && s.xml===doc?.texto && s.revision===doc?.revision &&
-    (!esProveedorFixture() || proveedorEditor.capacidades?.disenoPropiedades===true && ultimaVistaDiseno?.snapshotValido===true));
+    (!esProveedorFixture() || proveedorEditor.capacidades?.disenoPropiedades===true &&
+      ultimaVistaDiseno?.snapshotValido===true && formato.textoExacto(texto.value)===s.xml));
 }
+const estructuraDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidades?.disenoEstructura===true;
 function sincronizarAncho() {
-  botonAncho.disabled=validandoPropiedad || !propiedadActual() || !seleccionEditable(seleccionAncho);
+  botonAncho.disabled=validandoDiseno || !propiedadActual() || !seleccionEditable(seleccionAncho);
   botonImportarPng.disabled=nombrePng.disabled=esProveedorFixture() || botonAncho.disabled || importandoPng;
-  botonPaleta.disabled=tipoComponente.disabled=!seleccionEditable(seleccionPaleta);
+  botonPaleta.disabled=tipoComponente.disabled=validandoDiseno||!seleccionEditable(seleccionPaleta);
   formRaiz.hidden=!seleccionRaiz;
-  tipoRaiz.disabled=!seleccionEditable(seleccionRaiz);
+  tipoRaiz.disabled=validandoDiseno||!seleccionEditable(seleccionRaiz);
   botonRaiz.disabled=tipoRaiz.disabled || tipoRaiz.value===seleccionRaiz?.nombre;
   grupoOrden.hidden=!seleccionOrden;
-  const ordenVigente=seleccionEditable(seleccionOrden);
+  const ordenVigente=!validandoDiseno&&seleccionEditable(seleccionOrden);
   subirComponente.disabled=!ordenVigente || !seleccionOrden.puedeSubir;
   bajarComponente.disabled=!ordenVigente || !seleccionOrden.puedeBajar;
   grupoQuitar.hidden=!seleccionQuitar;
-  quitarComponente.disabled=!seleccionEditable(seleccionQuitar);
+  quitarComponente.disabled=validandoDiseno||!seleccionEditable(seleccionQuitar);
   if (quitarComponente.disabled || seleccionQuitar!==solicitudQuitar) ocultarConfirmarQuitar();
-  ayudaPaleta.textContent=esProveedorFixture()?"El laboratorio permite editar propiedades del borrador; la importación y los cambios estructurales siguen deshabilitados.":seleccionPaleta
+  ayudaPaleta.textContent=!estructuraDisponible()?"El laboratorio permite editar propiedades del borrador; la estructura sigue deshabilitada.":seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
     : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
   recursoPropiedad.disabled=propiedadLayout.disabled=botonAncho.disabled;
@@ -1243,26 +1245,26 @@ function sincronizarAncho() {
 }
 function fichaOrden(nodo) {
   const foto=ultimaVistaDiseno;
-  return !esProveedorFixture() && foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
+  return estructuraDisponible() && foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
     ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,id:nodo.id,
         puedeSubir:nodo.puedeSubir,puedeBajar:nodo.puedeBajar} : null;
 }
 function mostrarAncho(nodo) {
   const foto=ultimaVistaDiseno;
   const props=nodo && foto?.xml && leerPropiedades(foto.xml,nodo.ruta);
-  seleccionPaleta=!esProveedorFixture() && nodo?.aceptaComponentes && foto?.xml
+  seleccionPaleta=estructuraDisponible() && nodo?.aceptaComponentes && foto?.xml
     ? {rel:foto.rel, xml:foto.xml, revision:foto.revision, ruta:nodo.ruta} : null;
   // El mutador canónico usa android:orientation literalmente. No lo invocar si
   // cambiaría de prefijo, o si dejaría una orientación en un marco autocerrado.
   const sinAlias=nodo?.atributos.every(([k])=>k==="android:orientation" || !/(^|:)orientation$/.test(k));
   const marcoAutocerradoInexacto=nodo?.autocierre && nodo.atributos.some(([k])=>k==="android:orientation");
   const anteriorRaiz=seleccionRaiz;
-  seleccionRaiz=!esProveedorFixture() && nodo?.ruta.length===0 && nodo.aceptaComponentes && sinAlias && !marcoAutocerradoInexacto && foto?.xml
+  seleccionRaiz=estructuraDisponible() && nodo?.ruta.length===0 && nodo.aceptaComponentes && sinAlias && !marcoAutocerradoInexacto && foto?.xml
     ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:[],id:nodo.id,nombre:nodo.nombre} : null;
   if (seleccionRaiz && (anteriorRaiz?.xml!==foto.xml || anteriorRaiz?.rel!==foto.rel ||
       anteriorRaiz?.revision!==foto.revision)) tipoRaiz.value=nodo.nombre;
   seleccionOrden=fichaOrden(nodo);
-  seleccionQuitar=!esProveedorFixture() && nodo?.ruta.length && foto?.xml
+  seleccionQuitar=estructuraDisponible() && nodo?.ruta.length && foto?.xml
     ? {rel:foto.rel,xml:foto.xml,revision:foto.revision,ruta:nodo.ruta,idPadre:nodo.idPadre,tieneHijos:nodo.tieneHijos}
     : null;
   const anterior=seleccionAncho;
@@ -1357,61 +1359,74 @@ function aplicarCambioDiseno(xml) {
   estadoUI();
   renovarDiseno();
 }
-formAncho.addEventListener("submit",async e=>{
+// Propiedades y estructura comparten una única barrera de edición. OPFS
+// conserva la ejecución síncrona existente; el snapshot v2 valida la
+// revisión guardada bajo el lease antes de llamar al mismo mutador.
+function editarDisenoVerificado(s,comprobar,aplicar,estado) {
+  if(validandoDiseno||!seleccionEditable(s)||!comprobar())return;
+  if(!esProveedorFixture()){aplicar();return;}
+  const foto=ultimaVistaDiseno,vista=foto?.recursos?.vista,doc=actual();
+  validandoDiseno=true;
+  sincronizarAncho();
+  void (async()=>{
+    try{
+      if(!vista?.conEdicion)throw Error("No se pudo verificar el diseño.");
+      await vista.conEdicion(doc,()=>{
+        if(ultimaVistaDiseno!==foto||!seleccionEditable(s)||!comprobar())return;
+        aplicar();
+      });
+    }catch(e){
+      if(ultimaVistaDiseno===foto){foto.snapshotValido=false;estado.textContent=e?.message??"No se pudo verificar el diseño.";}
+    }finally{validandoDiseno=false;sincronizarAncho();}
+  })();
+}
+formAncho.addEventListener("submit",e=>{
   e.preventDefault();
-  if (validandoPropiedad || !propiedadActual() || !seleccionEditable(seleccionAncho)) return;
+  if (validandoDiseno || !propiedadActual() || !seleccionEditable(seleccionAncho)) return;
   const s=seleccionAncho;
   const propiedad=propiedadActual().nombre, ui=PROPIEDADES_EDITABLES.get(propiedad);
   const valor=campoAncho.value;
-  if(esProveedorFixture()){
-    const foto=ultimaVistaDiseno,vista=foto?.recursos?.vista;
-    validandoPropiedad=true;sincronizarAncho();
-    try{
-      if(!vista||!await vista.validarDocumento(actual())||!await vista.sigueVigente()){
-        if(ultimaVistaDiseno===foto){foto.snapshotValido=false;estadoAncho.textContent="La revisión guardada cambió; vuelve a abrir el diseño.";}
-        return;
-      }
-      if(ultimaVistaDiseno!==foto||seleccionAncho!==s||!seleccionEditable(s)||
-        propiedadActual()?.nombre!==propiedad||campoAncho.value!==valor)return;
-    }catch(e){
-      if(ultimaVistaDiseno===foto){foto.snapshotValido=false;estadoAncho.textContent=e?.message??"No se pudo verificar el diseño.";}
+  editarDisenoVerificado(s,()=>seleccionAncho===s&&propiedadActual()?.nombre===propiedad&&campoAncho.value===valor,()=>{
+    if (propiedadActual().tipo==="gravedad" && valor.split("|").some(p=>/^(?:fill|clip)(?:_|$)/.test(p.trim()))) {
+      estadoAncho.textContent="La vista previa no admite fill ni clip. No se cambió el XML.";
       return;
-    }finally{validandoPropiedad=false;sincronizarAncho();}
-  }
-  if (propiedadActual().tipo==="gravedad" && valor.split("|").some(p=>/^(?:fill|clip)(?:_|$)/.test(p.trim()))) {
-    estadoAncho.textContent="La vista previa no admite fill ni clip. No se cambió el XML.";
-    return;
-  }
-  const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,valor);
-  if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
-  if (!resultado.cambio) {estadoAncho.textContent=ui.nombre+": sin cambios.";return;}
-  const mensajePropiedad=ui.nombre+(ui.femenina ? " aplicada" : " aplicado")+" al borrador. Aún no se ha guardado.";
-  if(esProveedorFixture())ultimoAvisoPropiedad={rel:s.rel,xml:resultado.xml,revision:s.revision,ruta:s.ruta.join("."),propiedad,mensaje:mensajePropiedad};
-  aplicarCambioDiseno(resultado.xml);
-  estadoAncho.textContent=mensajePropiedad;
+    }
+    const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,valor);
+    if (!resultado.ok) {estadoAncho.textContent=resultado.error;return;}
+    if (!resultado.cambio) {estadoAncho.textContent=ui.nombre+": sin cambios.";return;}
+    const mensajePropiedad=ui.nombre+(ui.femenina ? " aplicada" : " aplicado")+" al borrador. Aún no se ha guardado.";
+    if(esProveedorFixture())ultimoAvisoPropiedad={rel:s.rel,xml:resultado.xml,revision:s.revision,ruta:s.ruta.join("."),propiedad,mensaje:mensajePropiedad};
+    aplicarCambioDiseno(resultado.xml);
+    estadoAncho.textContent=mensajePropiedad;
+  },estadoAncho);
 });
 tipoRaiz.addEventListener("change",sincronizarAncho);
 formRaiz.addEventListener("submit",e=>{
   e.preventDefault();
   const s=seleccionRaiz, tipo=tipoRaiz.value;
   if (!seleccionEditable(s) || !contenedorGeometria(tipo) || tipo===s.nombre) return;
-  const resultado=cambiarTipoRaiz(formato.visible,tipo);
-  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
-  if (resultado.cambio) aplicarEstructura({...resultado,ruta:[]},s,s.id,formRaiz,
-    "Contenedor raíz cambiado en el borrador. Aún no se ha guardado.");
+  const conFoco=formRaiz.contains(document.activeElement);
+  editarDisenoVerificado(s,()=>seleccionRaiz===s&&tipoRaiz.value===tipo,()=>{
+    const resultado=cambiarTipoRaiz(formatoTexto(s.xml).visible,tipo);
+    if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+    if (resultado.cambio) aplicarEstructura({...resultado,ruta:[]},s,s.id,formRaiz,
+      "Contenedor raíz cambiado en el borrador. Aún no se ha guardado.",conFoco);
+  },estadoPaleta);
 });
 formPaleta.addEventListener("submit",e=>{
   e.preventDefault();
   const s=seleccionPaleta, tipo=tipoComponente.value;
   if (!seleccionEditable(s) || !tiposPaleta.has(tipo)) return;
-  const resultado=insertarElemento(formato.visible,{tipo,padre:s.ruta});
-  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
-  aplicarEstructura(resultado,s,"@+id/"+resultado.id,formPaleta,
-    tipo+" agregado al borrador. Aún no se ha guardado.");
+  const conFoco=formPaleta.contains(document.activeElement);
+  editarDisenoVerificado(s,()=>seleccionPaleta===s&&tipoComponente.value===tipo,()=>{
+    const resultado=insertarElemento(formatoTexto(s.xml).visible,{tipo,padre:s.ruta});
+    if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+    aplicarEstructura(resultado,s,"@+id/"+resultado.id,formPaleta,
+      tipo+" agregado al borrador. Aún no se ha guardado.",conFoco);
+  },estadoPaleta);
 });
-function aplicarEstructura(resultado,seleccion,id,control,aviso) {
-  const xml=formato.textoExacto(resultado.xml);
-  const conFoco=control.contains(document.activeElement);
+function aplicarEstructura(resultado,seleccion,id,control,aviso,conFoco=control.contains(document.activeElement)) {
+  const xml=formatoTexto(seleccion.xml).textoExacto(resultado.xml);
   seleccionNueva={rel:seleccion.rel,xml,ruta:resultado.ruta,id,
     enfocar:()=>conFoco && (control.contains(document.activeElement) || document.activeElement===document.body)};
   aplicarCambioDiseno(xml);
@@ -1424,9 +1439,14 @@ function moverComponente(delta) {
 }
 function moverAIndice(s,indice,control) {
   if (!seleccionEditable(s)) return;
-  const resultado=reordenarHijo(formato.visible,s.ruta,indice);
-  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
-  if (resultado.cambio) aplicarEstructura(resultado,s,s.id,control,"Orden cambiado en el borrador. Aún no se ha guardado.");
+  // El arrastre puede originarse en un nodo no seleccionado. El sello de
+  // captura sigue ligado al mismo XML, ruta e identidad del render.
+  const conFoco=control.contains(document.activeElement);
+  editarDisenoVerificado(s,()=>control!==grupoOrden||seleccionOrden===s,()=>{
+    const resultado=reordenarHijo(formatoTexto(s.xml).visible,s.ruta,indice);
+    if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+    if (resultado.cambio) aplicarEstructura(resultado,s,s.id,control,"Orden cambiado en el borrador. Aún no se ha guardado.",conFoco);
+  },estadoPaleta);
 }
 subirComponente.addEventListener("click",()=>moverComponente(-1));
 bajarComponente.addEventListener("click",()=>moverComponente(1));
@@ -1437,13 +1457,16 @@ function ocultarConfirmarQuitar() {
 }
 function quitarSeleccion(s,control) {
   if (s!==seleccionQuitar || !seleccionEditable(s)) return;
-  const resultado=borrarElemento(formato.visible,s.ruta);
-  if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
-  aplicarEstructura(resultado,s,s.idPadre,control,"Componente quitado del borrador. Aún no se ha guardado.");
+  const conFoco=control.contains(document.activeElement);
+  editarDisenoVerificado(s,()=>s===seleccionQuitar,()=>{
+    const resultado=borrarElemento(formatoTexto(s.xml).visible,s.ruta);
+    if (!resultado.ok) {estadoPaleta.textContent=resultado.error;return;}
+    aplicarEstructura(resultado,s,s.idPadre,control,"Componente quitado del borrador. Aún no se ha guardado.",conFoco);
+  },estadoPaleta);
 }
 quitarComponente.addEventListener("click",()=>{
   const s=seleccionQuitar;
-  if (!seleccionEditable(s)) return;
+  if (validandoDiseno || !seleccionEditable(s)) return;
   if (!s.tieneHijos) {quitarSeleccion(s,grupoQuitar);return;}
   solicitudQuitar=s;
   confirmarQuitar.hidden=false;
@@ -1742,12 +1765,18 @@ try {
       if(e.motivo==="remoto") {
         lectorValores?.invalidar();
         apkAnterior=!!apk;
-        if(ruta && !texto.hidden && !sucio() && !conflicto()) {
+        // Con Diseño modal abierto no se está editando el textarea. Una
+        // fusión remota no conflictiva puede dejar el DocumentStore sucio;
+        // actualizar también esa superficie v2 para no mantener código viejo
+        // mientras el inspector pinta el nuevo borrador.
+        const fusionDiseno=esProveedorFixture()&&diseno.open&&sucio()&&
+          !componiendo&&!plegado.componiendo&&!componiendoAncho;
+        if(ruta && !texto.hidden && (!sucio()||fusionDiseno) && !conflicto()) {
           const previo=texto.value, posicion=posicionCampoEditor(texto);
           actualizarContenido();
           if(texto.value!==previo) {
-            restaurarCampoEditor(texto,posicion);
-            mensaje="Archivo actualizado desde otra pestaña.";
+            restaurarCampoEditor(texto,fusionDiseno?ajustarSeleccion(previo,texto.value,posicion):posicion);
+            mensaje=fusionDiseno?"Borrador fusionado con cambios de otra pestaña.":"Archivo actualizado desde otra pestaña.";
           }
         }
       }
@@ -1828,7 +1857,7 @@ try {
 
   if(esProveedorFixture()){
     const avisoProveedor=document.createElement("p");
-    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; renombre XML literal en borradores; sin emulador, firma release ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada y propiedades del borrador; importación/estructura aún no disponible.";
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; renombre XML literal en borradores; sin emulador, firma release ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada, estructura y propiedades del borrador; importación PNG aún no disponible.";
     el("vista").prepend(avisoProveedor);
     el("dependencias-proyecto-copia").remove();
     el("firma-release-enlace").remove();
