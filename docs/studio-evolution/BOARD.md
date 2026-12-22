@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **c0e7a09bce59f3cbba6fe5a740e2c749f3183909**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **1fa0894a664777342ffa7aebd198a3e0db7235fc**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -194,3 +194,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 16:03 UTC — Web full 31,405 aprobadas
 [Checkpoint 16:03](checkpoints/2026-12-22-1603-APKC-continuacion.md): full Web 31,405/0 fallos, 17 nuevas sin regresiones; renombre XML Studio y cursor color Emulator candidatos. Sin despliegue.
+
+
+### 16:08 UTC — Diseño integrado
+[Checkpoint 16:08](checkpoints/2026-12-22-1608-APKC-integracion.md): Diseño snapshot y conflictos CI verde, cursor terminal CI verde, LayoutParams nuevo en CI y Web nested focal verde con regresión en curso. Sin despliegue.
