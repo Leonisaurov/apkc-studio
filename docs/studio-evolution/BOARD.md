@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **aad9630e03f44e2ffe0c0122450e0988f2e18db4**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **28b2f46f992b0013f5c144222f7da705e42f28d7**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -26,13 +26,15 @@ Referencia integración comprobada **aad9630e03f44e2ffe0c0122450e0988f2e18db4**;
 | A8.2/8.3 | En progreso | Guía exacta 31048 integrada; 57+57 pruebas editor completas, diálogo y scroll candidatos. Accesibilidad 9a6cd falla en Chrome CI; corrección 35146 reproduce y elimina overflow, paquete real 80 pares, cuota y scroll ambos perfiles. Gate remoto combinado verde, 35146 integrado por CAS. Cuota, 80 perfiles accesibilidad y scroll verificados CI. |
 | A8.4 | Pendiente | Consolidación final solo tras gates y aprobación de despliegue. No tocar main/Pages; Web código privado hasta pedido expreso. |
 
-## Orden de integración desde aad9630
+## Orden de integración desde 28b2
 98ec catálogo → 614c controles → c747 firma release → e3d5 metadata/lock → c031 archivo release. Cada candidato requiere test y Studio evolution checks success del SHA exacto, marcadores y compare identical del padre; no force. Nuevos candidatos defensivos y canónicos se añaden por separado.
 
 ## Web
 API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias de oracle son miembros heredados accesibles por javac. API34 5,714/5,716 clases y 78,182/78,216 firmas tras corrección de un descriptor anidado incorrecto (sustitución explícita, no suma ficticia). No es compatibilidad runtime. Diferencias reales de default interface y restantes perfiles 27–33 en investigación. Compilador privado arrays/ConstantValue/campos heredados: tests con javac/WASM auténticos, sin cambio de catálogo/pins, no afirmar full suite verde hasta comparar.
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
+
+**11:43 UTC:** A8 y mínimos/journal integrados hasta28b2. Presencia e610 y gravedad+snapshot bc07 en CI; pin de evolución separado sin modificar Pages. Web full nuevo detectó 4 regresiones ya corregidas focalmente, repetir. AAB fallo real en prueba recuperada, investigando.
 
 **11:33 UTC:** presencia Studio exacta 57+57 en CI. OPFS move sobrescribe destino; no UI, prototipo lógico next. Gravedad FrameLayout 51 cajas 0 diff, CI sólo sin deploy. Web varargs focal, fixture SAM reproducible pasó 3 históricas (sintético explícito), full gate en curso. Terminal DEC CI verde y XTGETTCAP en CI.
 
