@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**11:26 UTC:** Java terminal DEC area attrs in CI; SDK graph6 +10/+200 privado; A3 presencia cooperativa en paquete de prueba, no renombre habilitado.
+
 **11:23 UTC:** A8 b889 y mínimos+journal 28b2 respaldados exactos, CI pendiente. Web 31,211 PASS +22 vs previa, cero nuevas regresiones; SDK graph5 +15/+200 privado. Terminal DEC y guardas editor en progreso.
 
 **11:22 UTC:** A8 proyecto lectura real 2→1 ambos, regresión touch faltante. Mínimos A4.3 41 cajas (10 nuevas +31 previas) y journal OPFS read-only preparatorio probado, candidato combinado local. Web enum extra privado, 83 elegibles. Weight retry en CI.
