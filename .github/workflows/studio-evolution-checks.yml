@@ -180,6 +180,10 @@ jobs:
           node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           GOROOT="$(go env GOROOT)" node studio/prueba-shell-coherencia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_ESTILO_CAPTURA=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-selector-proveedor-proyecto.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-selector-proveedor-proyecto.cjs
           node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"

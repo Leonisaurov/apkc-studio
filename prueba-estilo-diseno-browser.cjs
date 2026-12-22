@@ -18,13 +18,14 @@ const server=http.createServer(async(q,r)=>{
    const ctx=await browser.newContext({isMobile:touch,hasTouch:touch,viewport:{width:390,height:720},deviceScaleFactor:1}),page=await ctx.newPage();
    const url="http://127.0.0.1:"+server.address().port+"/";await ctx.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
    await page.goto(url);
-   const result=await page.evaluate(async capturar=>{
+   const medidas=process.env.APKC_LAYOUTPARAMS_FIXTURE==="1";
+   const result=await page.evaluate(async ({capturar,medidas})=>{
     const {crearPreviaPanel}=await import("/previa-panel.js"),{crearLectorValoresDiseno}=await import("/recursos-diseno-copia.mjs"),{mostrarLayoutCopia}=await import("/diseno-copia.mjs");
     const opfs=await navigator.storage.getDirectory(),ns="http://schemas.android.com/apk/res/android";
     const manifest='<manifest xmlns:android="'+ns+'" package="org.apkc.fixture"><uses-sdk android:targetSdkVersion="34"/><application android:supportsRtl="true"/></manifest>';
-    const layout='<LinearLayout xmlns:android="'+ns+'" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="#ffffff"><TextView style="@style/Alternate" android:layout_width="240dp" android:layout_height="40dp" android:paddingEnd="14dp" android:textColor="#000000" android:textSize="16sp" android:text="Style"/></LinearLayout>';
+    const layout='<LinearLayout xmlns:android="'+ns+'" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="#ffffff"><TextView style="@style/Alternate" '+(medidas?'android:background="#f0e0ff"':'android:layout_width="240dp" android:layout_height="40dp"')+' android:paddingEnd="14dp" android:textColor="#000000" android:textSize="16sp" android:text="Style"/></LinearLayout>';
     const base='<resources><style name="Base"><item name="android:paddingStart">20dp</item><item name="android:paddingEnd">6dp</item><item name="android:layoutDirection">rtl</item><item name="android:layout_marginLeft">4dp</item></style><style name="Base.Child"><item name="android:paddingStart">0dp</item></style></resources>';
-    const alt='<resources><style name="Alternate" parent="@style/Base.Child"><item name="android:paddingEnd">11dp</item><item name="android:layout_marginEnd">9dp</item></style></resources>';
+    const alt='<resources><style name="Alternate" parent="@style/Base.Child">'+(medidas?'<item name="android:layout_width">240dp</item><item name="android:layout_height">40dp</item>':'')+'<item name="android:paddingEnd">11dp</item><item name="android:layout_marginEnd">9dp</item></style></resources>';
     const draft=alt.replace(">9dp<",">19dp<"),legacyManifest=manifest.replace('supportsRtl="true"','supportsRtl="false"');
     const rels=["AndroidManifest.xml","res/layout/main.xml","res/values/base.xml","res/values/extra.xml","res/values-night/base.xml"];
     async function archivo(ruta,crear=false){const piezas=ruta.split("/").filter(Boolean);let d=opfs;for(const p of piezas.slice(0,-1))d=await d.getDirectoryHandle(p,{create:crear});return d.getFileHandle(piezas.at(-1),{create:crear});}
@@ -54,10 +55,12 @@ const server=http.createServer(async(q,r)=>{
       let x=c.width,z=-1;for(let j=0;j<h;j++)for(let i=0;i<c.width;i++){const a=(j*c.width+i)*4;if(data[a]<90&&data[a+1]<90&&data[a+2]<90){x=Math.min(x,i);z=Math.max(z,i);}}
       return [Math.round(x*360/c.width),Math.round(z*360/c.width)];
     }
+    function pixel(c,x,y){return Array.from(c.getContext("2d").getImageData(Math.round(x*c.width/360),Math.round(y*c.height/640),1,1).data);}
+    function caja(c){return [pixel(c,220,30),pixel(c,270,30),pixel(c,220,45)];}
     function snapshot(modelo){const n=modelo?.raiz.hijos[0];return {rect:n?.rect,pad:n?.padding,estado:n?.estiloGeometria?.estado};}
-    async function legacy(){await panel.refrescarVivo();return {modelo:snapshot(panel.modeloVivo()),tinta:tinta(previa),nota:document.querySelector("#previa-vivo-estado").textContent};}
+    async function legacy(){await panel.refrescarVivo();return {modelo:snapshot(panel.modeloVivo()),tinta:tinta(previa),caja:caja(previa),nota:document.querySelector("#previa-vivo-estado").textContent};}
     async function copy(){const rsrc=await lector.obtener(rels[1]).promesa,r=mostrarLayoutCopia(copia,layout,rels[1],rsrc);
-      if(!r.elementos.length)throw Error(r.mensaje);return {tinta:tinta(copia),nota:r.mensaje,attrs:r.elementos[1].atributos};}
+      if(!r.elementos.length)throw Error(r.mensaje);return {tinta:tinta(copia),caja:caja(copia),nota:r.mensaje,attrs:r.elementos[1].atributos};}
     const initial=[await legacy(),await copy()];
     draftsLegacy.set("/proyecto/"+rels[3],draft);draftsCopy.set("/copia/"+rels[3],draft);const drafts=[await legacy(),await copy()];
     draftsLegacy.set("/proyecto/"+rels[3],null);draftsCopy.set("/copia/"+rels[3],null);const conflictos=[await legacy(),await copy()];
@@ -81,13 +84,19 @@ const server=http.createServer(async(q,r)=>{
       race={vieja,nueva:snapshot(panelRace.modeloVivo())};
     }
     return {initial,drafts,conflictos,compat,manifiestos,race,legacyReads,copyReads,versionados,guardados:[await leer("/proyecto/"+rels[3]),await leer("/copia/"+rels[3])],alt};
-   },process.env.APKC_ESTILO_CAPTURA==="1");
-   console.log(JSON.stringify({touch,...result}));
+   },{capturar:process.env.APKC_ESTILO_CAPTURA==="1",medidas});
+   console.log(JSON.stringify({touch,medidas,...result}));
    if(baseline){
      assert.equal(result.initial[0].modelo.rect.x,0);
      assert.ok(result.initial[0].tinta[0]<5&&result.initial[1].tinta[0]<5);
    }else{
      const expected=(s,x,pad)=>{assert.equal(s[0].modelo.rect.x,x);assert.deepEqual(s[0].modelo.pad,pad);assert.ok(Math.abs(s[0].tinta[0]-s[1].tinta[0])<=1);};
+     if(medidas){
+       assert.equal(result.initial[0].modelo.rect.ancho,240);
+       assert.equal(result.initial[0].modelo.rect.alto,40);
+       assert.ok(!result.initial[1].attrs.some(([k])=>k==="android:layout_width"||k==="android:layout_height"));
+       for(const superficie of result.initial)assert.deepEqual(superficie.caja,[[240,224,255,255],[255,255,255,255],[255,255,255,255]]);
+     }
      expected(result.initial,9,{izq:14,der:0,arriba:0,abajo:0});
      expected(result.drafts,19,{izq:14,der:0,arriba:0,abajo:0});
      assert.equal(result.drafts[0].tinta[0]-result.initial[0].tinta[0],10);
