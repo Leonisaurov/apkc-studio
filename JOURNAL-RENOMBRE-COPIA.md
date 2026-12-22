@@ -73,11 +73,36 @@ registrado en una pestaña esté libre en las demás.
 El adaptador real obtiene el mismo Web Lock exclusivo UUID utilizado por
 Studio y vuelve a comprobar su registro y raíz. No crea entradas OPFS:
 usa solo handles existentes y distingue ausencia, archivo y directorio.
-**El proveedor de guardas de documentos de todas las ventanas todavía no
-está integrado**: el valor por defecto devuelve estado desconocido y veta
-preparación/cancelación. La prueba emplea ventanas de fixture sin editor
-UUID abierto y un proveedor explícito de guardas cerradas; eso no certifica
-la coordinación real de borradores de una sesión de edición.
+**La presencia cooperativa se integra en el editor UUID** mediante
+`presencia-editor-renombre.mjs`. Cada ventana nueva adquiere antes de
+abrir el DocumentStore un Web Lock compartido estable
+`apkc-studio:presencia-editor-proyecto:<UUID>` y lo retiene mientras vive
+el documento. No se libera al cambiar de archivo ni al ocultar la pestaña.
+Un error de apertura antes del DocumentStore libera la presencia; el
+navegador libera el lock al destruir la página. El nombre estable no debe
+cambiar al versionar el protocolo.
+
+`presencia-journal-opfs.mjs` es un anfitrión interno, no una pantalla: toma
+presencia **exclusiva** con `ifAvailable:true` antes del candado ordinario
+UUID y mantiene ambos durante la operación. Todo editor cooperativo abierto,
+incluso limpio, impide preparar/cancelar; uno que intenta abrir durante la
+operación espera presencia compartida antes de construir su DocumentStore.
+El orden único (presencia, luego candado UUID) no invierte el de apertura
+del editor. La ausencia observada por `navigator.locks.query()` nunca da
+permiso: únicamente la adquisición exclusiva concede exclusión cooperativa.
+
+**Sigue faltando una certificación global de ventanas antiguas/no
+cooperantes**. El lock no puede descubrir una versión antigua del editor,
+una pestaña que no siga el protocolo ni una herramienta del mismo origen.
+El anfitrión nuevo exige una atestación explícita de alcance, comprobada antes
+de la adquisición y durante las guardas de documentos; si falta, falla,
+se revoca o es desconocida, se deniega por defecto. No se ofrece un atajo
+de interfaz para marcarla como válida. La prueba declara alcance conocido
+solo en su contexto de fixture controlado y usa un DocumentStore no
+cooperante para demostrar por qué la ausencia de presencia no certifica
+globalidad. Un renombre dentro de un editor requerirá guardas/freeze más
+granulares por documento con coordinación de las ventanas y preservación
+del historial, no relajar este candado conservador.
 
 La base local `apkc-studio-renombre-privado-v1` contiene los almacenes
 `journals` y `respaldos` por clave compuesta (UUID proyecto, UUID operación).
@@ -153,8 +178,27 @@ registro privado alterado o ajeno, pérdida del modo estricto inyectada,
 origen cambiado de igual tamaño, cotas y dos árboles de proyectos intactos
 excepto una colisión sembrada deliberadamente por la propia prueba.
 
+La guarda cooperativa añade otra prueba del editor real:
+
+```sh
+CHROME=/ruta/chromium node prueba-presencia-renombre-opfs.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-presencia-renombre-opfs.cjs /ruta/paquete-studio
+```
+
+Con `APKC_PRESENCIA_EXACTA=1`, exige los módulos exactos del nuevo paquete;
+sin ella, el servidor de prueba superpone virtualmente los módulos de
+presencia/editor a un paquete base y añade el módulo al shell offline.
+La prueba abre dos editores del mismo UUID (uno con borrador, otro limpio),
+cierra el primero de manera abrupta, comprueba que el segundo sigue
+bloqueando y que el vecino de otro UUID no interfiere. Un nuevo editor
+espera mientras la guarda exclusiva y el candado UUID están activos:
+no abre su DocumentStore antes de terminar la preparación. Cancelar
+también espera a que no quede un editor cooperativo. Las fuentes/destino
+permanecen exactos; la prueba no promete recuperar un borrador de una
+pestaña cerrada deliberadamente sin guardarlo.
+
 No se simula un fallo físico ni se afirma que cerrar una pestaña represente
 cualquier caída del navegador/dispositivo. El perfil táctil es emulado.
 No se prueba todavía un commit de nombre real ni el remapeo/undo de la
-sesión UUID; esos gates, y la coordinación de guardas de todas las ventanas
-de edición, faltan para habilitar una interfaz de renombrado.
+sesión UUID; esos gates, y la certificación del alcance frente a versiones
+que no participan, faltan para habilitar una interfaz de renombrado.

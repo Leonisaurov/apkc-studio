@@ -128,6 +128,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_JOURNAL_EXACTO=1 node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_JOURNAL_EXACTO=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRESENCIA_EXACTA=1 node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRESENCIA_EXACTA=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Set up JDK 17 for the synthetic Android fixture
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:

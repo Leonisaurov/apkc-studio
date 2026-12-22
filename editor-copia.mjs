@@ -1,3 +1,4 @@
+import { adquirirPresenciaEditor } from "./presencia-editor-renombre.mjs";
 import { montarFormatoCopia,posicionFormateada } from "./panel-formato-copia.mjs";
 import { montarCompletadoCopia } from "./panel-completado-copia.mjs";
 import { CATALOGO_SDK,crearSeleccionSdk } from "./catalogo-sdk.mjs";
@@ -1604,7 +1605,11 @@ function incorporarPng(lista) {
   estadoUI();
 }
 
+let presenciaEditor=null;
 try {
+  // Presencia cooperativa antes de leer/abrir el DocumentStore. No se
+  // libera al cambiar de archivo, ni al ocultar/suspender esta ventana.
+  presenciaEditor=await adquirirPresenciaEditor(id);
   const archivos=archivosCopia=await abrirArchivosEditables(id);
   inventario=crearInventarioCopia(archivos.ruta);
   indiceTexto=crearIndiceTextoCopia(archivos.contexto.rutas.raiz);
@@ -2021,4 +2026,7 @@ try {
     }
     finally { if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);trabajando=false;estadoUI(); }
   });
-} catch(e) { estado.textContent=e?.message || "No se pudo abrir el proyecto."; }
+} catch(e) {
+  if(!documentos)presenciaEditor?.liberar();
+  estado.textContent=e?.message || "No se pudo abrir el proyecto.";
+}
