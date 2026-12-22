@@ -170,3 +170,83 @@ no es un renombre dentro de un proyecto existente. Sigue pendiente
 unificar los consumidores y preservar identidad UUID, borradores,
 directorios vacíos, nombres admitidos y metadata privada de la
 copia original antes de habilitar una operación en el editor.
+
+## Referencias físicas separadas, mismo UUID de fixture, reapertura
+
+`referencias-mapa-fixture.mjs` pasa del registro con datos serializados
+a un registro **sólo de referencias**: versión, UUID, revisión y filas
+(ruta lógica, clave física, longitud y SHA-256). Las referencias
+identifican objetos OPFS presembrados por la prueba, exclusivamente en
+`apkc-mapa-referencias-fixture/<uuid>/objetos/<uuid>`. El adaptador
+no crea, mueve, escribe, elimina ni reemplaza un objeto OPFS. No accede
+a `/proyectos/<uuid>`. Su instalación verifica todas las referencias
+preexistentes y añade un registro IDB inicial exclusivo; no sobrescribe
+una instalación anterior. Las mutaciones únicamente hacen CAS del
+registro completo bajo una transacción IndexedDB estricta y esperan
+confirmación `oncomplete`. Dos peticiones de igual revisión no pueden
+progresar ambas. Un renombre conserva la identidad de proyecto y de
+cada objeto, y sólo cambia el nombre lógico y la revisión. No hay
+recolección de objetos ni escritura de contenido en esta fase.
+
+El lector compatible exige versión explícita (v1) y atestación de
+ámbito fixture (denegación por defecto). No se considera una consulta
+de locks ni la presencia del registro como autorización. Una respuesta
+vieja o incompleta no abre el adaptador. Cada lectura materializa una
+foto acotada, verifica tamaño y SHA de cada objeto, y reutiliza
+`capturarLecturaMapaFixture` y el verificador migración/ZIP. No
+existe fallback al nombre antiguo. Inmutabilidad aquí es un contrato
+cooperativo, no una restricción del sistema operativo: si los bytes
+cambian sin cooperación el lector lo detecta y se niega a ofrecer una
+captura vigente; no intenta repararlos. No se puede garantizar que
+un cliente no cooperativo del mismo origen no lea o escriba OPFS
+directamente; un lector anterior ni siquiera conoce este namespace.
+La negociación de versión solamente veta clientes que usan el nuevo
+contrato. No se afirma una barrera global.
+
+```sh
+CHROME=/ruta/chromium node prueba-referencias-mapa-fixture.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-referencias-mapa-fixture.cjs
+```
+
+Chromium escritorio y táctil emulado: se presembraron dos archivos,
+se instaló revisión 0 y se cerró la ventana instaladora tras confirmar.
+Dos ventanas de lectura/renombre compitieron por revisión 0; una sola
+confirmó revisión 1. Una captura anterior produjo exactamente su ZIP
+anterior y se detectó obsoleta. Se cerraron ambas ventanas y una nueva
+leyó el registro confirmado del **mismo UUID**, con el nombre lógico
+nuevo y las mismas claves físicas/longitudes/huellas. El inventario OPFS,
+bytes y timestamps de ambos objetos es exacto antes y después del
+renombre. La inspección IDB verifica las dos referencias sin datos
+duplicados. Después la prueba cambia deliberadamente un objeto de
+fixture por bytes diferentes de igual longitud y verifica rechazo
+sin reparación. No se creó ninguna raíz de proyecto real. Se cerraron
+ventanas tras confirmaciones observables; no se simula una caída
+física, ni se certifica durabilidad cruzada OPFS+IDB ante pérdida de
+energía.
+
+### Gate de adopción dentro de un UUID real
+
+La tabla previa de consumidores continúa vigente. El paso imprescindible
+antes de una migración real será introducir una frontera única de
+almacenamiento versionada en el registro editable (no en parámetros de
+URL), con modo físico histórico o modo lógico explícito, **sin fallback
+entre ambos**. Inicialmente se necesita una migración no destructiva
+preparada/verificada que conserve el árbol anterior y compare su
+inventario/bytes, metadata y directorios vacíos con el catálogo; sólo
+confirmar la versión nueva cuando todos los consumidores de esa
+versión estén disponibles. Un formato nuevo debe quedar aislado de
+clientes previos hasta certificar que no existen escritores antiguos.
+El prototipo no resuelve esa certificación, ni la transacción de
+escritura de datos de un objeto (preparar contenido inmutable y CAS de
+la referencia con copia antigua conservada), ni garbage collection.
+
+En particular, las revisiones y eventos del DocumentStore usarían
+identidad estable, ruta lógica y revisión de catálogo; el explorador y
+búsqueda usarían su misma enumeración; la captura ZIP/build materializaría
+la revisión exacta en staging privado y la publicación compararía CAS
+contra revisión/huellas actuales. Dependencias, salidas, firmas y
+respaldos privados permanecerían en espacios separados. Ninguna de
+estas rutas puede leer o escribir por el nombre OPFS antiguo una vez
+adoptado el modo lógico. La migración debe conservar el UUID
+registrado y no tratar la copia nueva del ensayo anterior como
+equivalente. **No hay activación de producción ni UI en este bloque**.

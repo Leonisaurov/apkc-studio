@@ -138,6 +138,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-mapa-rutas-fixture.cjs
           node studio/prueba-lectura-mapa-fixture.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-mapa-fixture.cjs
+          node studio/prueba-referencias-mapa-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-referencias-mapa-fixture.cjs
       - name: Set up JDK 17 for the synthetic Android fixture
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
