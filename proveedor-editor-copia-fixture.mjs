@@ -155,7 +155,7 @@ export async function abrirProveedorEditorFixture(id){
       r.revision===revisionMetadatos;}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,busqueda:true}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,busqueda:true,renombreXml:true}),
     crearDocumentos(opciones){
       documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});
       notificarVista=()=>opciones?.alCambiar?.(documentos.foto(),{motivo:"seleccion-obsoleta"});

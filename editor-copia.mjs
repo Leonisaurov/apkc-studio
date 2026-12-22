@@ -675,7 +675,7 @@ function estadoUI() {
   if(esProveedorFixture()){
     propiedadSiCambia(botonDivision,"disabled",!!(true));
     propiedadSiCambia(botonBuscarTexto,"disabled",!!(rapido.disabled || proveedorEditor.capacidades?.busqueda!==true));
-    propiedadSiCambia(botonRenombre,"disabled",!!(true));
+    propiedadSiCambia(botonRenombre,"disabled",!!(rapido.disabled || hayPendientes || !archivosCopia || proveedorEditor.capacidades?.renombreXml!==true));
     if(botonRenombreArchivoFixture)botonRenombreArchivoFixture.disabled=bloqueadoDivision()||!ruta;
   }
   propiedadSiCambia(irLinea,"disabled",!!(!textoVisible()));
@@ -995,7 +995,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       e instanceof TypeError ? "Escribe entre 1 y 120 caracteres en una sola línea." : esProveedorFixture()&&e.message==="Actualiza el inventario del editor." ? "Reabre el proyecto para actualizar el inventario." : "No se pudieron consultar los archivos.";
   }
 });
-// Reutiliza el lock del proyecto y el lote de DocumentStore. Captura también
+// Reutiliza la captura del proyecto y el lote de DocumentStore. Captura también
 // los archivos no modificados: una nueva definición/ref en otra pestaña torna
 // obsoleta la propuesta. No se toman candados anidados.
 const botonRenombre=el("renombrar-recurso-copia"), dialogoRenombre=el("dialogo-renombre-copia");
@@ -1004,9 +1004,9 @@ const anteriorRenombre=el("anterior-renombre-copia"), nuevoRenombre=el("nuevo-re
 const revisarRenombre=el("revisar-renombre-copia"), aplicarRenombre=el("aplicar-renombre-copia");
 const estadoRenombre=el("estado-renombre-copia"), previewRenombre=el("preview-renombre-copia");
 const cambiosRenombre=el("cambios-renombre-copia");
-let operacionRenombre=null, propuestaRenombre=null, renombreAplicado=false;
+let operacionRenombre=null, propuestaRenombre=null, revisionRenombre=null, renombreAplicado=false;
 function invalidarRenombre() {
-  operacionRenombre?.abort();operacionRenombre=null;propuestaRenombre=null;
+  operacionRenombre?.abort();operacionRenombre=null;propuestaRenombre=null;revisionRenombre=null;
   previewRenombre.hidden=true;cambiosRenombre.replaceChildren();
   revisarRenombre.disabled=false;aplicarRenombre.disabled=false;
 }
@@ -1015,7 +1015,8 @@ function puedeRenombrar() {
 }
 async function capturarRenombre(usar,signal) {
   if(!puedeRenombrar())throw Error("Guarda o resuelve todos los borradores antes de renombrar.");
-  return archivosCopia.conLecturaBusqueda(async(lista,leer)=>{
+  return archivosCopia.conLecturaBusqueda(async(lista,leer,revision)=>{
+    if(esProveedorFixture()&&lista.some(rel=>!opcionesArchivo.has(archivosCopia.ruta(rel))))throw Error("Reabre el proyecto para actualizar el inventario.");
     const documentosGuardados=[], decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
     let total=0;
     for(const rel of rutasParaRenombreXml(lista)) {
@@ -1027,7 +1028,7 @@ async function capturarRenombre(usar,signal) {
     }
     signal.throwIfAborted();
     if(!puedeRenombrar())throw Error("Un borrador o conflicto apareció. Repite la revisión.");
-    return usar(documentosGuardados);
+    return usar(documentosGuardados,revision);
   },signal);
 }
 function pintarRenombre(plan) {
@@ -1065,11 +1066,13 @@ formRenombre.addEventListener("submit",async e=>{
   const tipo=tipoRenombre.value,anterior=anteriorRenombre.value,nuevo=nuevoRenombre.value;
   revisarRenombre.disabled=true;estadoRenombre.textContent="Revisando inventario guardado…";
   try {
-    const p=await capturarRenombre(docs=>previsualizarRenombreXml({
+    const {plan:p,revision}=await capturarRenombre((docs,revision)=>({revision,plan:previsualizarRenombreXml({
       raiz:archivosCopia.contexto.rutas.raiz,tipo,anterior,nuevo,documentos:docs,
-    }),signal);
+    })}),signal);
     if(signal.aborted||operacionRenombre!==control||!dialogoRenombre.open)return;
-    propuestaRenombre=p;pintarRenombre(p);
+    if(esProveedorFixture()&&p.cambios.some(c=>/^(?:src\/main\/)?AndroidManifest\.xml$/.test(c.rel)))
+      throw Error("El renombre afecta al manifiesto de sólo lectura en el laboratorio.");
+    propuestaRenombre=p;revisionRenombre=revision??null;pintarRenombre(p);
     estadoRenombre.textContent=p.coincidencias+" cambios en "+p.cambios.length+
       " archivos. Revisa los cambios literales; no se resolverá código Java ni se guardará el disco.";
   }catch(e){
@@ -1078,36 +1081,52 @@ formRenombre.addEventListener("submit",async e=>{
 });
 aplicarRenombre.addEventListener("click",async()=>{
   const p=propuestaRenombre;if(!p||!dialogoRenombre.open||aplicarRenombre.disabled)return;
+  const revision=revisionRenombre;
   const control=operacionRenombre=new AbortController(),signal=control.signal;
   aplicarRenombre.disabled=true;revisarRenombre.disabled=true;
   estadoRenombre.textContent="Revalidando inventario y archivos…";
   try {
-    await capturarRenombre(async docs=>{
-      const vigente=()=>!signal.aborted&&operacionRenombre===control&&dialogoRenombre.open&&propuestaRenombre===p&&puedeRenombrar();
-      if(!vigente()||!verificarRenombreXml(p,archivosCopia.contexto.rutas.raiz,docs))throw Error("Vista previa obsoleta.");
+    const vigente=()=>!signal.aborted&&operacionRenombre===control&&dialogoRenombre.open&&propuestaRenombre===p&&puedeRenombrar();
+    const validar=(docs,revisionActual)=>{
+      if(!vigente()||!verificarRenombreXml(p,archivosCopia.contexto.rutas.raiz,docs)||
+        (esProveedorFixture()&&revisionActual!==revision))throw Error("Vista previa obsoleta.");
       if(p.cambios.some(c=>!opcionesArchivo.has(c.ruta)))throw Error("Actualiza el inventario del editor.");
-      // Shared lock is already held by capturarRenombre. Use the canonical
-      // revision reader, not a new hash or a nested lock.
-      await documentos.conInstantaneaGuardada(p.cambios.map(c=>c.ruta),tarea=>tarea(),leer=>{
-        if(!vigente())throw Error("Vista previa obsoleta.");
-        const lote=p.cambios.map(c=>{
-          const d=documentoMezclado(leer,c.ruta);
-          if(!d||d.texto!==c.antes)throw Error("Archivo obsoleto o en conflicto.");
-          return {...c,revision:d.revision};
-        });
-        const ticket=documentos.aplicarLoteBorradores(lote);
-        if(!ticket)throw Error("No se pudo aplicar el lote completo.");
-        ticketLote=ticket;renombreAplicado=true;dialogoRenombre.close();
-        if(!ruta)void abrir(documentos.activa());
-        else {
-          actualizarContenido();
-          const doc=actual();
-          if(doc&&p.cambios.some(c=>c.ruta===ruta))restaurarCampoEditor(texto,posicionVisibleDe(doc));
-        }
-        persistirVista();mensaje="Renombre aplicado a "+ticket.archivos+" borradores. No se guardó ningún archivo.";
-        estadoUI();if(!texto.hidden)plegado.enfocar();
+    };
+    const aplicar=leer=>{
+      if(!vigente())throw Error("Vista previa obsoleta.");
+      const lote=p.cambios.map(c=>{
+        const d=documentoMezclado(leer,c.ruta);
+        if(!d||d.texto!==c.antes)throw Error("Archivo obsoleto o en conflicto.");
+        return {...c,revision:d.revision};
       });
-    },signal);
+      const ticket=documentos.aplicarLoteBorradores(lote);
+      if(!ticket)throw Error("No se pudo aplicar el lote completo.");
+      ticketLote=ticket;renombreAplicado=true;dialogoRenombre.close();
+      if(!ruta)void abrir(documentos.activa());
+      else {
+        actualizarContenido();
+        const doc=actual();
+        if(doc&&p.cambios.some(c=>c.ruta===ruta))restaurarCampoEditor(texto,posicionVisibleDe(doc));
+      }
+      persistirVista();mensaje="Renombre aplicado a "+ticket.archivos+" borradores. No se guardó ningún archivo.";
+      estadoUI();if(!texto.hidden)plegado.enfocar();
+    };
+    const rutas=p.cambios.map(c=>c.ruta);
+    if(esProveedorFixture()){
+      // El lector snapshot no retiene un candado: validar primero su captura
+      // completa. Tras salir de la lectura, el lease documentos→catálogo
+      // revalida exactamente esa revisión (también los archivos no editados).
+      // No ejecutar efectos sobre borradores dentro de la lectura.
+      await capturarRenombre(validar,signal);
+      if(!vigente())throw Error("Vista previa obsoleta.");
+      await archivosCopia.conLoteBusqueda(rutas,revision,aplicar);
+    }else{
+      // En OPFS la captura conserva el candado compartido.
+      await capturarRenombre(async(docs,revisionActual)=>{
+        validar(docs,revisionActual);
+        await documentos.conInstantaneaGuardada(rutas,tarea=>tarea(),aplicar);
+      },signal);
+    }
   }catch {
     if(!signal.aborted&&dialogoRenombre.open&&operacionRenombre===control){
       invalidarRenombre();estadoRenombre.textContent="La revisión caducó o no se puede aplicar. No se cambió ningún borrador.";
@@ -1809,7 +1828,7 @@ try {
 
   if(esProveedorFixture()){
     const avisoProveedor=document.createElement("p");
-    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; sin emulador, firma release, renombre de recursos ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada y propiedades del borrador; importación/estructura aún no disponible.";
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; renombre XML literal en borradores; sin emulador, firma release ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada y propiedades del borrador; importación/estructura aún no disponible.";
     el("vista").prepend(avisoProveedor);
     el("dependencias-proyecto-copia").remove();
     el("firma-release-enlace").remove();

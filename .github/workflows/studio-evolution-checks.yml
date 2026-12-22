@@ -177,6 +177,8 @@ jobs:
           node --test studio/prueba-recuperacion-seleccion-fixture.mjs
           node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-selector-proveedor-proyecto.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-selector-proveedor-proyecto.cjs
           node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"

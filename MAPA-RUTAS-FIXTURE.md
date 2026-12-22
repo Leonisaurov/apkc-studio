@@ -1518,3 +1518,44 @@ desde otra ventana, conservar borrador no guardado en modo lectura, abrir
 explícitamente una nueva pestaña de la misma copia, guardar allí, comprobar
 el borrador previo y negar fila corrupta/ausente. Sólo se alteran filas
 sintéticas aisladas en esta regresión.
+
+### Renombre de recursos XML en borradores del proveedor v2
+
+El diálogo canónico permite los cinco tipos ya implementados de renombre
+sintáctico local: string, color, dimen, array y plurals, incluyendo las
+configuraciones de recursos. No modifica rutas ni resuelve símbolos
+Java/Kotlin, estilos con herencia o dependencias binarias. Además de los
+vetos canónicos, un cambio que afectaría al manifiesto se rechaza antes
+de mostrar la propuesta porque este proveedor todavía no lo puede guardar.
+
+La previsualización conserva el inventario XML/código completo y su revisión
+de snapshot. Para aplicar se vuelve a capturar y comparar todo el inventario
+y la misma revisión; el callback de lectura no crea borradores. Sólo al
+salir del lector se entra al lease documentos → catálogo, ya usado para
+búsqueda/lotes, y se cotejan revisión, blob y texto de los archivos que se
+editarán. Un CAS a otro blob de igual contenido en un archivo no editado
+invalida el plan. Se vuelve a cotejar también el estado de la UI y el
+cancelador dentro del lease. El único efecto es el lote de borradores
+DocumentStore existente, con deshacer conjunto; no se agrega transacción
+de guardado múltiple. Cada guardado explícito posterior usa el CAS común
+del documento. La ruta OPFS conserva el candado compartido de su lectura.
+
+Validación local desde b2730c3, harness de página real con superposición
+de módulos candidatos sobre ese paquete, sin publicación ni nuevo WASM:
+
+```sh
+node --test prueba-renombre-recurso-copia.mjs prueba-reemplazo-lote-copia.mjs prueba-documentos-adaptador.mjs
+CHROME=/ruta/chromium node prueba-renombre-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-renombre-proveedor-fixture.cjs /ruta/paquete
+```
+
+36/36 Node. Chromium de escritorio y móvil emulado comprueba los cinco
+tipos, archivos con BOM y CRLF, variante de idioma, nombres similares,
+propuesta/undo/cancelación sin escritura, colisión, CAS de igual contenido
+en recurso ajeno al lote, cancelación mientras el lease está pendiente,
+manifiesto y mención Java vetados, guardados explícitos por documento
+con bytes exactos, otro UUID intacto y ruta OPFS. La regresión completa
+de renombre OPFS existente pasa en ambos perfiles usando una superposición
+local del editor candidato en el paquete; verifica además conflicto real
+entre ventanas y referencias de estilos. No se afirma atomicidad de
+guardados sucesivos ni se habilita el proveedor de producto.
