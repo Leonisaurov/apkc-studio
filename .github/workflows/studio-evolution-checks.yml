@@ -233,6 +233,8 @@ jobs:
           unzip -p "$RUNNER_TEMP/studio-google34.zip" "*/android.jar" > "$GOOGLE_JAR_34"
           echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $GOOGLE_JAR_34" | sha256sum -c -
           node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           export DEXDUMP="$ANDROID_HOME/build-tools/35.0.0/dexdump"
           test -x "$DEXDUMP"
           node studio/prueba-ciclo-dependencia-editable.cjs "$RUNNER_TEMP/apkc-studio"

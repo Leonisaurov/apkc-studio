@@ -116,3 +116,57 @@ nuevo
 `22020a76a0a44a8a432992c2574e0e4cf0558c1b6b940d9a52b5d4ee565637f9`).
 Deshacer restaura exactamente el ZIP antiguo, pero la captura antigua
 sigue obsoleta. Sin red externa ni proyectos reales.
+
+## Integración real por exportar/importar (sin activar el mapa)
+
+`prueba-importar-mapa-fixture.cjs` ejecuta el paquete Studio construido,
+superponiendo únicamente los dos módulos de fixture (mapa y lector);
+el importador, compilador, escritor/lector ZIP y verificador se cargan
+del paquete existente. En un contexto descartable crea una plantilla
+Java con `buildProject`, añade `res/raw/a.txt`, y la proyecta por el
+mapa lógico. El fixture omite el `.gitignore` generado y los directorios
+vacíos porque el mapa v1 no los representa. Esta limitación deberá
+resolverse antes de migrar un proyecto real.
+
+Exporta las revisiones antes y después de renombrar por separado,
+verifica la huella con `leerCopiaVerificada`, y crea dos copias UUID
+distintas mediante `importarProyectoEditableZip` real. Reexporta
+ambas por `exportarCopiaGuardada` y comprueba las seis entradas de
+archivo y todos sus bytes contra los ZIP correspondientes. Comprueba
+también que ninguna revisión del fixture ni copia anterior cambia
+durante el proceso.
+
+Si se ofrece un JAR original de API34 local exacto por
+`GOOGLE_JAR_34`, se comprueba tamaño y SHA-256 contra el descriptor
+canónico y se escribe únicamente en el espacio descartable del
+navegador. Ejecuta **`compilarCopiaDebug` real** para la copia nueva,
+que verifica el APK antes de publicarlo en su registro privado local.
+Recupera sus bytes con `leerApkCompiladoDeCopia` y verifica SHA del
+APK, `compararFuentesConApkDeCopia`, y que el APK contiene
+`res/raw/c.txt` con bytes exactos y no contiene `res/raw/a.txt`.
+No hay red externa, ninguna descarga de SDK, ni cambio del compilador.
+
+```sh
+CHROME=/ruta/chromium node prueba-importar-mapa-fixture.cjs /ruta/paquete-studio
+CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-importar-mapa-fixture.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-importar-mapa-fixture.cjs /ruta/paquete-studio
+```
+
+Resultado observado en Chromium escritorio y perfil táctil emulado:
+ambos builds Debug reales pasan. ZIP anterior SHA-256
+`79fe02527828089346e642a738383e0779ed5cf02172b792541f6485b0b08c72`,
+nuevo
+`5b7727ff57837f06354ee55125972796426e93aa190faacdcecfca10b8818b3d`,
+coinciden entre perfiles. APK previo no se compila; APK nuevo pasa
+verificación canónica y cotejo de fuentes, SHA-256 de escritorio
+`100598615ddb6986bb423d74bb560f67895ac7381296b838bcf5320b33998b0f`,
+táctil
+`6241f9b44d8215d71d8231579ad2cfc789b24ee947d323822ae39001fef71650`.
+No se espera igualdad binaria entre APKs firmados con claves debug
+nuevas de contextos distintos. No se ejecutó el APK en un dispositivo.
+
+Esto demuestra una vía de migración **por nueva copia explícita**:
+no es un renombre dentro de un proyecto existente. Sigue pendiente
+unificar los consumidores y preservar identidad UUID, borradores,
+directorios vacíos, nombres admitidos y metadata privada de la
+copia original antes de habilitar una operación en el editor.
