@@ -161,6 +161,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-sesion-editor-proveedor-fixture.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-sesion-editor-proveedor-fixture.cjs
+          node studio/prueba-metadatos-proyecto-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-metadatos-proyecto-fixture.cjs
           node studio/prueba-selector-proveedor-proyecto.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-selector-proveedor-proyecto.cjs
           node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"

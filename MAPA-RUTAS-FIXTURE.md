@@ -1290,3 +1290,31 @@ Sin red externa, migración de proyectos, activación productiva ni
 publicación. El segundo candado de catálogo que añade la publicación
 fixture se coordina en orden documentos → catálogo; la publicación no
 adquiere documentos bajo el candado de catálogo.
+
+### Ciclo de vida y metadatos v2 de laboratorio
+
+El registro del fixture conserva la identidad canónica y un contador
+`revisionMetadatos` independiente de la revisión de los archivos. Las filas
+v1 anteriores (sin ambos campos nuevos) se leen como activas, revisión cero;
+las filas parciales o corruptas se rechazan. No se migra ni se activa ningún
+registro real del producto.
+
+`consultarMetadatos(id)` y `listarMetadatos({papelera})` devuelven la identidad,
+el estado, la revisión y la clasificación de papelera. Las operaciones
+`renombrar(id,{nombre,revision,nombreEsperado})` y
+`cambiarPapelera(id,{mover,revision,nombre})` requieren selección vigente
+y hacen CAS bajo el lease de catálogo del UUID. El nombre visible se cambia
+con el contrato canónico de identidad; no cambia el UUID, package, raíz,
+ajustes de SDK ni objetos de documentos. La papelera sólo marca/restaura,
+no borra rutas, claves ni APK almacenados. Un no-op de nombre no incrementa
+la revisión; toda transición efectiva la incrementa, incluso si el nombre
+vuelve al anterior.
+
+El selector no ofrece un proyecto en papelera (registro bloqueado, sin
+fallback). Los handles seleccionados están ligados a la revisión que los
+creó: se invalida un handle antiguo al renombrar/mover/restaurar. Su
+dependencia de locks revalida esa revisión dentro del lease de catálogo:
+un escritor que esperaba mientras el proyecto pasó a papelera no puede
+confirmar tarde. La prueba Chromium `prueba-metadatos-proyecto-fixture.cjs`
+demuestra este caso con tres ventanas, además de CAS concurrente, recarga y
+restauración del catálogo y contenido, sin emulador, red ni proveedor real.

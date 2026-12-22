@@ -1,8 +1,8 @@
 // Registro de nuevos proyectos exclusivamente para laboratorio. El proveedor
 // real de Studio nunca importa este archivo. No consulta ni migra OPFS.
-import {crearIdentidadProyecto,validarIdentidadProyecto} from "./almacen-proyectos.mjs";
+import {crearIdentidadProyecto,validarIdentidadProyecto,actualizarIdentidadProyecto} from "./almacen-proyectos.mjs";
 import {leerProyectoZip} from "./zip-fuentes.mjs";
-import {abrirEscritorSnapshotFixture} from "./escritor-snapshot-fixture.mjs";
+import {abrirEscritorSnapshotFixture,conLeaseCatalogoFixture} from "./escritor-snapshot-fixture.mjs";
 import {entradasZipMapaFixture} from "./mapa-rutas-fixture.mjs";
 import {abrirRegistroProveedor} from "./registro-proveedor-proyecto.mjs";
 const DB="apkc-registro-nuevos-v2-fixture-v1";
@@ -43,7 +43,14 @@ function normalizar(r,id){
   let entradas=null;
   if(r.estado==="pendiente"){entradas=validarEntradas(r.entradas).entradas;if(r.catalogo!==null)throw error("Catálogo pendiente inválido.");}
   else if(r.entradas!==null||typeof r.catalogo!=="string")throw error("Registro listo inválido.");
-  return {version:1,proveedor:"v2",origen:"nuevo-zip-fixture",identidad,operacion:r.operacion,estado:r.estado,huella:r.huella,entradas,catalogo:r.catalogo};
+  // Viejas filas v1 sin metadatos: estado activo, revisión cero. Si sólo
+  // falta un campo o hay corrupción, no interpretar como proyecto activo.
+  const antigua=r.revisionMetadatos===undefined&&r.papelera===undefined;
+  const revisionMetadatos=antigua?0:r.revisionMetadatos,papelera=antigua?false:r.papelera;
+  if(!Number.isSafeInteger(revisionMetadatos)||revisionMetadatos<0||typeof papelera!=="boolean"||
+      r.estado==="pendiente"&&(revisionMetadatos!==0||papelera))
+    throw error("Metadatos de proyecto fixture inválidos.");
+  return {version:1,proveedor:"v2",origen:"nuevo-zip-fixture",identidad,operacion:r.operacion,estado:r.estado,huella:r.huella,entradas,catalogo:r.catalogo,revisionMetadatos,papelera};
 }
 export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>false,indexedDB=globalThis.indexedDB,locks=globalThis.navigator?.locks,alFase=()=>{}}={}){
   if(version!==1||typeof certificarAlcance!=="function"||!indexedDB?.open||!locks?.request)throw error("Registro fixture no disponible para versión.");
@@ -51,7 +58,51 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
   const persistencia=abrirRegistroProveedor({espacio:DB,indexedDB,certificar:async id=>{await certificar(id);return true;},normalizar});
   function idValido(id){if(typeof id!=="string"||!UUID.test(id))throw error("UUID fixture inválido.");}
   const leer=id=>{idValido(id);return persistencia.leer(id);};
-  function hostDe(id){return abrirEscritorSnapshotFixture(id,{version:2,indexedDB,locks,certificarAlcance:async a=>{await certificar(a.proyecto);return a.proyecto===id;}});}
+  function hostDe(id,revision=null){
+    async function vigente(){
+      if(revision===null)return true; // sólo verificación/instalación interna
+      const actual=await leer(id);
+      return actual?.estado==="listo"&&!actual.papelera&&actual.revisionMetadatos===revision;
+    }
+    // El escritor acepta un proveedor de locks. Para handles seleccionados
+    // revalida la generación *dentro* del lease, no únicamente antes de
+    // esperar el lease; así un write queued no revive una copia en papelera.
+    const locksVigentes=revision===null?locks:Object.freeze({
+      request(nombre,opciones,accion){
+        if(nombre!=="fixture-v2:catalogo:"+id)throw error("Lease de catálogo ajeno.");
+        return locks.request(nombre,opciones,async lock=>{
+          if(!await vigente())throw error("Fixture no certificado: selección obsoleta.");
+          return accion(lock);
+        });
+      },
+    });
+    return abrirEscritorSnapshotFixture(id,{version:2,indexedDB,locks:locksVigentes,certificarAlcance:async a=>{
+      await certificar(a.proyecto);
+      return a.proyecto===id&&await vigente();
+    }});
+  }
+  const metadatos=r=>Object.freeze({identidad:r.identidad,estado:r.estado,proveedor:r.proveedor,
+    revision:r.revisionMetadatos,papelera:r.papelera});
+  async function verificarCatalogo(r){
+    const c=await hostDe(r.identidad.id).consultarInstalacion();
+    if(!c||c.proyecto!==r.identidad.id||c.instalacion!==r.operacion||(c.revision===0&&JSON.stringify(c)!==r.catalogo))
+      throw error("Proveedor registrado no verificable; no hay fallback.");
+  }
+  async function modificar(id,esperado,accion){
+    idValido(id);await certificar(id);
+    if(!Number.isSafeInteger(esperado?.revision)||esperado.revision<0||
+      esperado.revision>=Number.MAX_SAFE_INTEGER||typeof esperado.nombre!=="string")
+      throw error("Selección de metadatos inválida.");
+    return conLeaseCatalogoFixture(id,async()=>{
+      const r=await leer(id);
+      if(r?.estado!=="listo"||r.revisionMetadatos!==esperado.revision||r.identidad.nombre!==esperado.nombre)
+        throw error("El proyecto cambió o ya no está listo.");
+      await verificarCatalogo(r);
+      const cambios=accion(r);
+      if(cambios===null)return metadatos(r);
+      return metadatos(await persistencia.cambiar(r,{...r,...cambios,revisionMetadatos:r.revisionMetadatos+1}));
+    },locks);
+  }
   async function confirmar(id){
     idValido(id);await certificar(id);
     return locks.request("fixture-v2:nuevo-registro:"+id,{mode:"exclusive"},async lock=>{
@@ -59,9 +110,8 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
       const r=await leer(id);
       if(!r)throw error("Nuevo proyecto fixture no registrado.");
       if(r.estado==="listo"){
-        const c=await hostDe(id).consultarInstalacion();
-        if(!c||c.proyecto!==id||c.instalacion!==r.operacion||(c.revision===0&&JSON.stringify(c)!==r.catalogo))
-          throw error("Proveedor registrado no verificable; no hay fallback.");
+        if(r.papelera)throw error("Proyecto en papelera; restáuralo antes de abrir.");
+        await verificarCatalogo(r);
         return r.identidad;
       }
       if(await huellaEntradas(r.entradas)!==r.huella)throw error("Fuentes pendientes no verificables.");
@@ -100,19 +150,41 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
     },
     reanudar:confirmar,
     async listar(){
-      return (await persistencia.listar()).map(v=>({identidad:v.identidad,estado:v.estado,proveedor:v.proveedor}));
+      return (await persistencia.listar()).filter(v=>!v.papelera).map(v=>({identidad:v.identidad,estado:v.estado,proveedor:v.proveedor}));
     },
     async consultar(id){
-      const r=await leer(id);return r&&{identidad:r.identidad,estado:r.estado,proveedor:r.proveedor,versionLector:2};
+      const r=await leer(id);return r&&{identidad:r.identidad,estado:r.papelera?"bloqueado":r.estado,proveedor:r.proveedor,versionLector:2};
+    },
+    async consultarMetadatos(id){const r=await leer(id);return r&&metadatos(r);},
+    async listarMetadatos({papelera=false}={}){
+      if(typeof papelera!=="boolean")throw error("Categoría de proyecto inválida.");
+      return (await persistencia.listar()).filter(r=>r.estado==="listo"&&r.papelera===papelera).map(metadatos);
+    },
+    async renombrar(id,{nombre,revision,nombreEsperado}={}){
+      if(typeof nombre!=="string")throw error("Se necesita un nombre.");
+      return modificar(id,{revision,nombre:nombreEsperado},r=>{
+        if(r.papelera)throw error("Proyecto en papelera; restáuralo antes de renombrar.");
+        const identidad=actualizarIdentidadProyecto(r.identidad,{nombre});
+        return identidad.nombre===r.identidad.nombre?null:{identidad};
+      });
+    },
+    async cambiarPapelera(id,{mover,revision,nombre}={}){
+      if(typeof mover!=="boolean")throw error("Acción de papelera inválida.");
+      return modificar(id,{revision,nombre},r=>{
+        if(r.papelera===mover)throw error("La selección de papelera ya no es válida.");
+        return {papelera:mover};
+      });
     },
     async seleccionar(id,versionLector){
       idValido(id);if(versionLector!==2)throw error("Versión de lector v2 desconocida.");
       const r=await leer(id);
       if(!r||r.estado!=="listo")throw error("Proyecto fixture no registrado o pendiente.");
-      const host=hostDe(id),cat=await host.consultarInstalacion();
-      if(!cat||cat.proyecto!==id||cat.instalacion!==r.operacion||
-        (cat.revision===0&&JSON.stringify(cat)!==r.catalogo))
-        throw error("Proveedor registrado no verificable; no hay fallback.");
+      if(r.papelera)throw error("Proyecto en papelera; restáuralo antes de abrir.");
+      await verificarCatalogo(r);
+      const host=hostDe(id,r.revisionMetadatos);
+      // Evita devolver una selección ya vencida entre la lectura del
+      // registro y la validación del catálogo.
+      await host.catalogo();
       return Object.freeze({identidad:r.identidad,proveedor:"v2",host});
     },
   });
