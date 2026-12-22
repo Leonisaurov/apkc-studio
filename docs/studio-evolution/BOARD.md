@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **b3cf728a1f6411f31b2f26ce1297a288d6ee0743**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada **ba4729c860241fe0af8c1d69f755bf4ace334ca3**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -26,13 +26,15 @@ Referencia integración comprobada **b3cf728a1f6411f31b2f26ce1297a288d6ee0743**;
 | A8.2/8.3 | En progreso | Guía exacta 31048 integrada; 57+57 pruebas editor completas, diálogo y scroll candidatos. Accesibilidad 9a6cd falla en Chrome CI; corrección 35146 reproduce y elimina overflow, paquete real 80 pares, cuota y scroll ambos perfiles. Gate remoto combinado verde, 35146 integrado por CAS. Cuota, 80 perfiles accesibilidad y scroll verificados CI. |
 | A8.4 | Pendiente | Consolidación final solo tras gates y aprobación de despliegue. No tocar main/Pages; Web código privado hasta pedido expreso. |
 
-## Orden de integración desde b3cf728
+## Orden de integración desde ba4729
 98ec catálogo → 614c controles → c747 firma release → e3d5 metadata/lock → c031 archivo release. Cada candidato requiere test y Studio evolution checks success del SHA exacto, marcadores y compare identical del padre; no force. Nuevos candidatos defensivos y canónicos se añaden por separado.
 
 ## Web
 API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias de oracle son miembros heredados accesibles por javac. API34 5,714/5,716 clases y 78,182/78,216 firmas tras corrección de un descriptor anidado incorrecto (sustitución explícita, no suma ficticia). No es compatibilidad runtime. Diferencias reales de default interface y restantes perfiles 27–33 en investigación. Compilador privado arrays/ConstantValue/campos heredados: tests con javac/WASM auténticos, sin cambio de catálogo/pins, no afirmar full suite verde hasta comparar.
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
+
+**10:15 UTC:** A4.3 Studio ba4729 integrado tras 2 CI verdes; Web constructores privados 10/12 real, nested import pendiente.
 
 **10:13 UTC:** A4.3 visibility/weight 12→0 diferencias, 31 cajas total de 3 fixtures; gate nuevo. Journal A3 preparatorio 14/14 pruebas inertes, no renombre real aún. SDK enum pilot privado respaldado, compiler targeted en curso.
 
