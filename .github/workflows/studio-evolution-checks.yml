@@ -118,6 +118,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-division-editor-copia.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-estado-estable.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-estado-estable.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-arbol-estable.cjs "$RUNNER_TEMP/apkc-studio"

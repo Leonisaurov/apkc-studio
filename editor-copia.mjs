@@ -521,7 +521,7 @@ function pintarPendientes(pendientes) {
     ? restantes.length===1 ? "Hay cambios pendientes en otro archivo." : "Hay cambios pendientes en otros "+restantes.length+" archivos."
     : "";
   if(resumen.textContent!==aviso)resumen.textContent=aviso;
-  resumen.hidden=!aviso;
+  propiedadSiCambia(resumen,"hidden",!aviso);
 }
 
 function aviso(texto) {
@@ -653,61 +653,61 @@ compararFuentes.addEventListener("click",async()=>{
 function estadoUI() {
   if(falloProveedorVista){
     el("vista").hidden=true;
-    estado.textContent="Sesión fixture incoherente tras el cambio de ruta. Recarga para releer el catálogo.";
+    propiedadSiCambia(estado,"textContent","Sesión fixture incoherente tras el cambio de ruta. Recarga para releer el catálogo.");
     return;
   }
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
-  selector.disabled=proveedorEditor?.fallido===true || trabajando || restaurando || plegado.componiendo || componiendo;
-  rapido.disabled=selector.disabled || componiendo;
-  botonBuscarTexto.disabled=rapido.disabled;
-  botonRenombre.disabled=rapido.disabled || hayPendientes || !archivosCopia;
-  botonDeshacerLote.hidden=!ticketLote;
-  botonDeshacerLote.disabled=trabajando || componiendo || !documentos?.puedeDeshacerLote(ticketLote);
-  botonDeshacerLote.title=botonDeshacerLote.disabled
+  propiedadSiCambia(selector,"disabled",!!(proveedorEditor?.fallido===true || trabajando || restaurando || plegado.componiendo || componiendo));
+  propiedadSiCambia(rapido,"disabled",!!(selector.disabled || componiendo));
+  propiedadSiCambia(botonBuscarTexto,"disabled",!!(rapido.disabled));
+  propiedadSiCambia(botonRenombre,"disabled",!!(rapido.disabled || hayPendientes || !archivosCopia));
+  propiedadSiCambia(botonDeshacerLote,"hidden",!!(!ticketLote));
+  propiedadSiCambia(botonDeshacerLote,"disabled",!!(trabajando || componiendo || !documentos?.puedeDeshacerLote(ticketLote)));
+  propiedadSiCambia(botonDeshacerLote,"title",botonDeshacerLote.disabled
     ? "Algún archivo del lote se editó, cerró o guardó. Usa el historial de cada archivo."
-    : "";
-  lanzarDiseno.disabled=rapido.disabled || rutasLayout.size===0;
+    : "");
+  propiedadSiCambia(lanzarDiseno,"disabled",!!(rapido.disabled || rutasLayout.size===0));
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
   pintarDivision();
   if(esProveedorFixture()){
-    botonDivision.disabled=true;
-    botonBuscarTexto.disabled=true;
-    botonRenombre.disabled=true;
+    propiedadSiCambia(botonDivision,"disabled",!!(true));
+    propiedadSiCambia(botonBuscarTexto,"disabled",!!(true));
+    propiedadSiCambia(botonRenombre,"disabled",!!(true));
     if(botonRenombreArchivoFixture)botonRenombreArchivoFixture.disabled=bloqueadoDivision()||!ruta;
   }
-  irLinea.disabled=!textoVisible();
+  propiedadSiCambia(irLinea,"disabled",!!(!textoVisible()));
   esquema.actualizar();
-  rutaArchivo.disabled=trabajando || !actual();
-  descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
-  guardar.disabled=proveedorEditor?.fallido===true || trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable;
-  descartar.hidden=!sucio() && !conflicto();
-  descartar.disabled=trabajando || plegado.componiendo;
-  texto.readOnly=proveedorEditor?.fallido===true || trabajando || !formato?.editable || conflicto();
+  propiedadSiCambia(rutaArchivo,"disabled",!!(trabajando || !actual()));
+  propiedadSiCambia(descargarArchivo,"disabled",!!(rutaArchivo.disabled || !!conflicto()));
+  propiedadSiCambia(guardar,"disabled",!!(proveedorEditor?.fallido===true || trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable));
+  propiedadSiCambia(descartar,"hidden",!!(!sucio() && !conflicto()));
+  propiedadSiCambia(descartar,"disabled",!!(trabajando || plegado.componiendo));
+  propiedadSiCambia(texto,"readOnly",!!(proveedorEditor?.fallido===true || trabajando || !formato?.editable || conflicto()));
   plegado.actualizar();
   diagnosticoCopia.actualizar();
   completadoCopia.actualizar();
   formateoCopia.actualizar();
-  botonReemplazo.disabled=!seleccionReemplazable();
+  propiedadSiCambia(botonReemplazo,"disabled",!!(!seleccionReemplazable()));
   const doc=actual();
-  deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;
-  rehacer.disabled=texto.readOnly || componiendo || !doc?.puedeRehacer;
-  compilar.disabled=trabajando || componiendo || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value;
-  sdk.disabled=trabajando || estadoSdk!=="listo" || sdk.options.length<=1;
-  descarga.disabled=trabajando || esProveedorFixture() && hayPendientes;
-  compararFuentes.disabled=trabajando || !!comparando || !apk;
-  exportar.disabled=esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true || trabajando || componiendo || plegado.componiendo || hayPendientes;
-  estadoExportar.textContent=esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true ? "Exportación de la página aún no conectada al proveedor fixture." : hayPendientes
-    ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip;
-  emulador.hidden=esProveedorFixture() || !apk;
-  emulador.disabled=esProveedorFixture() || trabajando || !crossOriginIsolated;
-  emulador.textContent=apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK";
-  descarga.textContent=apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK";
+  propiedadSiCambia(deshacer,"disabled",!!(texto.readOnly || componiendo || !doc?.puedeDeshacer));
+  propiedadSiCambia(rehacer,"disabled",!!(texto.readOnly || componiendo || !doc?.puedeRehacer));
+  propiedadSiCambia(compilar,"disabled",!!(trabajando || componiendo || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value));
+  propiedadSiCambia(sdk,"disabled",!!(trabajando || estadoSdk!=="listo" || sdk.options.length<=1));
+  propiedadSiCambia(descarga,"disabled",!!(trabajando || esProveedorFixture() && hayPendientes));
+  propiedadSiCambia(compararFuentes,"disabled",!!(trabajando || !!comparando || !apk));
+  propiedadSiCambia(exportar,"disabled",!!(esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true || trabajando || componiendo || plegado.componiendo || hayPendientes));
+  propiedadSiCambia(estadoExportar,"textContent",esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true ? "Exportación de la página aún no conectada al proveedor fixture." : hayPendientes
+    ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip);
+  propiedadSiCambia(emulador,"hidden",!!(esProveedorFixture() || !apk));
+  propiedadSiCambia(emulador,"disabled",!!(esProveedorFixture() || trabajando || !crossOriginIsolated));
+  propiedadSiCambia(emulador,"textContent",apkAnterior || hayPendientes ? "Probar APK anterior" : "Probar APK");
+  propiedadSiCambia(descarga,"textContent",apkAnterior || hayPendientes ? "Descargar APK anterior" : "Descargar APK");
   actualizarModoDiseno();
   sincronizarAncho();
-  estado.textContent=conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
-    (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia."));
+  propiedadSiCambia(estado,"textContent",conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
+    (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia.")));
 }
 
 function recordarVista() {
