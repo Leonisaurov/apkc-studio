@@ -1,3 +1,4 @@
+import {localeAppValido} from "./locale-app.js";
 import {ordenPermisoVirtualGuardado} from "./permisos-simulados.mjs";
 // Opt-in adapter: el controlador compartido nunca recibe el Worker, el
 // almacenamiento de Studio ni una concesión que pueda reutilizar.
@@ -29,6 +30,9 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
       signal.throwIfAborted();
       if (typeof sesion !== "string" || sesiones.has(sesion))
         throw Error("Sesión inválida o ya reservada.");
+      const locale=referencia?.locale;
+      if(locale!==undefined&&!localeAppValido(locale))
+        throw Error("Idioma de la APK no admitido.");
       const f = {lease: null, cierre: null, enviada: false, rechazada: false};
       sesiones.set(sesion, f);
       f.apertura = (async () => {
@@ -38,7 +42,7 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
         f.enviada = true;
         // Aunque la vista cierre, esperamos la respuesta de apertura: solo el
         // Worker conoce la concesión exacta que hay que devolver.
-        const r = await rpc("android-sesion-abrir", {epoca: c.epoca, sesion, apk: referencia?.ruta});
+        const r = await rpc("android-sesion-abrir", {epoca: c.epoca, sesion, apk: referencia?.ruta, ...(locale!==undefined?{locale}:{})});
         const l = r.lease;
         if (r.ok === true && l?.epoca === c.epoca && l?.sesion === sesion &&
             Number.isSafeInteger(l.instancia) && l.instancia > 0) {
@@ -48,7 +52,10 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
         } else {
           throw error(r);
         }
-        f.modelo=modelo(r);f.revisionCampo=r.revisionCampo;return f.modelo;
+        f.modelo=modelo(r);
+        if(locale!==undefined&&f.modelo?.configuracion?.locale!==(locale||"default"))
+          throw Error("El invitado no confirmó el idioma.");
+        f.revisionCampo=r.revisionCampo;return f.modelo;
       })();
       return f.apertura;
     },

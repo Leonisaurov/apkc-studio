@@ -44,7 +44,7 @@ if [ -n "$shared" ]; then
   shared_dir="$(dirname "$module")"
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
-    90f1fbc42bc03762295170b812b94a4dabdf07f6cced89cea3a353e9b101ecd2 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+    b861d70e1b969a06c81c39a07640e48cbceb30d2d304871aae0ade82bd3b89be "$shared_dir/android-superficie.mjs" | sha256sum -c -
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
@@ -56,7 +56,7 @@ if [ -n "$shared" ]; then
   printf '%s  %s\n' b6099f61d66bfd36937162e01e7e819370b1cbd3dfc392f8b562dffbf101bc3d "$shared_dir/menu-app.js" | sha256sum -c -
   cmp "$shared_dir/menu-app.js" "$studio/menu-app.js"
   cp "$shared_dir/menu-app.js" "$scratch/dist/"
-  printf '%s  %s\n' d9214f5bb613ac08152d02bda9f54d9845aea62c06de5210ba9846d0c2e2fbe6 "$shared_dir/locale-app.js" | sha256sum -c -
+  printf '%s  %s\n' 1d50f190924d43945b797c3eeb3c7e2f43e5380903042145c337f193f80c53bb "$shared_dir/locale-app.js" | sha256sum -c -
   cmp "$shared_dir/locale-app.js" "$studio/locale-app.js"
   cp "$shared_dir/locale-app.js" "$scratch/dist/"
   printf '%s  %s\n' 43cbdbef664de4955b4b1814b9ddab8bf0104fd2b778f0e43581c6147457dfb5 "$shared_dir/metodos-dex.mjs" | sha256sum -c -

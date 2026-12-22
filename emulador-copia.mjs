@@ -43,7 +43,7 @@ function transporteDeCopia(leerApk,paqueteEsperado) {
             throw Error("No se pudo montar la APK.");
           signal.throwIfAborted();
           m.transporte=crearTransporteAndroidStudio({enviar,modeloDeSalida:render.modeloDeSalida});
-          const modelo=await m.transporte.abrir({sesion,referencia:{ruta:"/app.apk"},signal});
+          const modelo=await m.transporte.abrir({sesion,referencia:{ruta:"/app.apk",locale:referencia?.locale},signal});
           const paquete=paqueteEsperado?.(referencia);
           if(paquete&&modelo.paquete!==paquete) throw Error("La APK no coincide con la identidad esperada.");
           return modelo;
@@ -72,7 +72,7 @@ function transporteDeCopia(leerApk,paqueteEsperado) {
 
 export function montarEmuladorApk(root,{clave,leerApk,paqueteEsperado,obtenerReferencia}) {
   return montarSuperficieAndroid(root,{
-    clave,
+    clave,locale:true,
     transporte:transporteDeCopia(leerApk,paqueteEsperado),
     obtenerReferencia,
     referenciaReinicio:r=>r&&typeof r==="object"?Object.freeze({...r}):r,
