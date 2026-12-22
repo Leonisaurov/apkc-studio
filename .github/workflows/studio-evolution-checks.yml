@@ -80,6 +80,10 @@ jobs:
         run: node --test studio/prueba-lectura-busqueda-copia.mjs
       - name: Check portable dependency inventory
         run: node --test studio/prueba-inventario-dependencias-copia.mjs studio/prueba-plan-activacion-dependencias.mjs studio/prueba-catalogo-dependencias-copia.mjs studio/prueba-procedencia-lock-copia.mjs
+      - name: Check dependency consent revocation with inert doubles
+        run: |
+          node studio/prueba-wisp-gates.mjs
+          node --test studio/prueba-wisp-revocacion.mjs
       - name: Check release signing consent and artefact identity
         run: node --test studio/prueba-firma-release-pura.mjs
       - name: Check APK inventory identity

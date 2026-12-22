@@ -369,6 +369,15 @@ const RELAYS_CONSENTIDOS = new Set();
 // Generación entregada por el núcleo para cada relay consentido. `0` es el valor de los llamadores
 // sin decisión registrada; el núcleo lo acepta solo mientras el relay no se haya revocado allí.
 const DECISIONES_WISP = new Map();
+// Local, revocable permission for a particular consent generation. The
+// core token may need to survive a failed revoke for retry, but it must
+// never be treated as an active authorization by the page meanwhile.
+const VIGENCIAS_WISP = new Map();
+const RETIRANDO_WISP = new Set();
+let revocacionEnCurso = null;
+function errorRevocacion() {
+  return new Error("ErrDecisionRevocada: consentimiento Maven retirado o revocación no confirmada; vuelve a desactivar antes de autorizar.");
+}
 
 // El contrato del núcleo (`apkc/puente_wisp_js.go`): `apkcWispDecision.autorizar({relay})`
 // devuelve un uint64, `revocar({relay})` no devuelve nada y `obtener` lee `decision` como decimal.
@@ -413,34 +422,55 @@ async function revocarRelayEnNucleo(relay, token, global) {
 }
 
 function revocarRelaysConsentidos(global = globalThis) {
+  if (revocacionEnCurso) return revocacionEnCurso;
   const relays = [...RELAYS_CONSENTIDOS];
-  // Sin núcleo que revocar no hay nada que esperar: se cierra la puerta en el mismo turno, como
-  // hacía el código síncrono. Con núcleo vivo, en cambio, la promise devuelta es la única señal
-  // de que la generación quedó retirada allí también.
-  if (!relays.length || !decisionDelNucleo(global)) {
-    RELAYS_CONSENTIDOS.clear();
-    DECISIONES_WISP.clear();
-    return Promise.resolve();
+  // Close local permission synchronously, before any awaited worker call.
+  // An operation already reading CAs/bytes keeps the old object and sees
+  // that it is no longer valid even after a subsequent fresh consent.
+  for (const relay of relays) {
+    const vigencia=VIGENCIAS_WISP.get(relay);
+    if(vigencia)vigencia.activa=false;
+    RETIRANDO_WISP.add(relay);
   }
-  return (async () => {
+  const confirmar=relay=>{
+    RELAYS_CONSENTIDOS.delete(relay);
+    DECISIONES_WISP.delete(relay);
+    VIGENCIAS_WISP.delete(relay);
+    RETIRANDO_WISP.delete(relay);
+  };
+  if (!relays.length) return Promise.resolve();
+  if (!decisionDelNucleo(global)) {
+    let sinConfirmar=false;
+    for(const relay of relays) {
+      // A bridge that disappeared after registering a decision cannot
+      // attest its revocation. Keep that token blocked for a later retry.
+      if(VIGENCIAS_WISP.get(relay)?.registradaNucleo)sinConfirmar=true;
+      else confirmar(relay);
+    }
+    return sinConfirmar?Promise.reject(new Error("Puente del núcleo no disponible para confirmar la revocación WISP.")):Promise.resolve();
+  }
+  const tarea=(async () => {
     const motivos = [];
     for (const relay of relays) {
-      try { await revocarRelayEnNucleo(relay, DECISIONES_WISP.get(relay) || 0, global); }
+      try {
+        await revocarRelayEnNucleo(relay, DECISIONES_WISP.get(relay) || 0, global);
+        confirmar(relay);
+      }
       catch (e) { motivos.push(String((e && e.message) || e)); }
     }
-    // La puerta solo se declara cerrada si TODAS las revocaciones cuajaron. Si alguna falla, se
-    // conservan el consentimiento y el token para que un reintento pueda cerrarla y nadie crea
-    // falsamente que el núcleo ya olvidó la generación.
+    // Successful revocations don't need to be retried. Failed ones keep
+    // their tokens solely for a retry, while the page denies new requests.
     if (motivos.length) throw new Error("no se pudo revocar el relay en el núcleo WISP: " + motivos[0]);
-    for (const relay of relays) {
-      RELAYS_CONSENTIDOS.delete(relay);
-      DECISIONES_WISP.delete(relay);
-    }
   })();
+  revocacionEnCurso=tarea;
+  const limpiar=()=>{if(revocacionEnCurso===tarea)revocacionEnCurso=null;};
+  tarea.then(limpiar,limpiar);
+  return tarea;
 }
 
 function recordarRelayConsentido(relay, global = globalThis) {
   const texto = String(relay).trim();
+  if(RETIRANDO_WISP.size)throw errorRevocacion();
   // No se re-autoriza en cada lectura del selector: eso cambiaría la generación vigente mientras
   // otra resolución ya viaja con el token anterior. Si no hay token guardado, se pide uno nuevo.
   // La Promise guardada SIEMPRE resuelve a decimal texto; en cuanto cuaja se sustituye por el
@@ -453,6 +483,7 @@ function recordarRelayConsentido(relay, global = globalThis) {
     }, () => { /* el propio resolver ya falla con el motivo de autorizar */ });
   }
   RELAYS_CONSENTIDOS.add(texto);
+  if(!VIGENCIAS_WISP.has(texto))VIGENCIAS_WISP.set(texto,{activa:true,registradaNucleo:!!decisionDelNucleo(global)});
 }
 
 // Sin panel, solo se autorizan los relays locales (loopback o `.local`, que no alcanzan internet
@@ -461,6 +492,7 @@ function recordarRelayConsentido(relay, global = globalThis) {
 // Resolver de la página: `deps.js` entrega siempre el panel, así que allí manda `asegurarDecision`.
 function relayAutorizadoSinPanel(relay) {
   const texto = String(relay == null ? "" : relay).trim();
+  if (RETIRANDO_WISP.has(texto)) return false;
   if (RELAYS_CONSENTIDOS.has(texto)) return true;
   let host = "";
   try { host = new URL(texto).hostname; }
@@ -478,6 +510,7 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
   const relayTexto = String(relay == null ? "" : relay).trim();
   const problema = urlRelayValida(relayTexto);
   if (problema) throw new Error(problema);
+  if(RETIRANDO_WISP.has(relayTexto))throw errorRevocacion();
   // La puerta vive también en esta ruta, no solo en `deps.js`: se ejecuta antes de cargar CAs,
   // de escribir en OPFS y de tocar el núcleo, así que un rechazo no abre ningún socket. Con panel
   // se pide la decisión Maven y se exige que el relay sea exactamente el que el panel autoriza.
@@ -496,6 +529,12 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
     throw new Error("relay WISP no autorizado sin consentimiento: " + JSON.stringify(relayTexto) +
       "; hay que pasar por el aviso del panel antes de abrir un relay");
   }
+  const vigencia=VIGENCIAS_WISP.get(relayTexto);
+  const exigirVigencia=()=>{
+    if(RETIRANDO_WISP.has(relayTexto)||vigencia?.activa===false||
+       (wisp&&typeof wisp.activo==="function"&&!wisp.activo()))throw errorRevocacion();
+  };
+  exigirVigencia();
   const coord = String(coordenada == null ? "" : coordenada).trim();
   if (!coord) throw new Error("escribe una coordenada Maven: grupo:artefacto:versión");
   if (!COORDENADA.test(coord)) throw new Error("la coordenada no tiene la forma grupo:artefacto:versión: " + JSON.stringify(coord));
@@ -529,6 +568,7 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
       throw e;
     }
   }
+  exigirVigencia();
   if (bundle && nucleoVivo) {
     try { await cargarCAsEnNucleo({ pem: bundle.pem, huella: bundle.huella, global }); }
     catch (e) {
@@ -577,6 +617,7 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
         "; no se manda al worker ni se abre ningún relay");
     }
   }
+  exigirVigencia();
   const respuesta = nucleoVivo
     ? await global.apkcWisp.obtener(peticion)
     : await reposo.obtener(peticion);
@@ -585,12 +626,19 @@ export async function resolverPorWisp({ relay, coordenada, destino, hospedador, 
   // El prefijo es obligatorio: se deriva de `peticion.destino` aunque el llamador no haya pasado
   // `destino`, porque esa es la carpeta que la coordenada pidió. Sin esto un núcleo ajeno podría
   // contestar `/deps/otro/...` y esta página lo pintaría como si fuera el artefacto pedido.
+  exigirVigencia();
   await validarRespuestaNucleo(respuesta, MAX_RESPUESTA_WISP, String(peticion.destino));
+  exigirVigencia();
   // El aviso dice que el artefacto acaba en OPFS, así que los bytes validados se escriben aquí,
   // bajo el mismo bloqueo que el resto de escrituras: dos pestañas resolviendo a la vez no pueden
   // dejar la ruta con el contenido de la otra. Sin bloqueo (pruebas de node) corre directo.
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
-  const escrito = await bloquear(() => hospedador.escribir(respuesta.ruta, respuesta.bytes));
+  const escrito = await bloquear(() => {
+    // The lock can have queued behind another writer. Check permission again
+    // at the actual write boundary, not just when the response arrived.
+    exigirVigencia();
+    return hospedador.escribir(respuesta.ruta, respuesta.bytes);
+  });
   if (!escrito || escrito.tipo === "error") {
     throw new Error("no se pudo guardar el artefacto WISP en OPFS: " +
       ((escrito && escrito.error) || "sin detalle"));
@@ -830,7 +878,7 @@ export const AVISO = [
   "El sitio incluye las CAs oficiales de esos repos en su propio origen, sin peticiones externas, y las usa para verificar el certificado del servidor.",
   "El bundle lleva una huella fijada: cualquier cambio queda en el historial de git y puedes revisarlo.",
   "Puedes aportar tu propio PEM local como override; el relay no aporta CAs.",
-  "Si el núcleo TLS propio no está en esta compilación, el contenido viaja en claro por el relay y cualquiera en su camino puede leerlo o sustituirlo.",
+  "Si el núcleo TLS propio no está en esta compilación, no se abre el relay: no hay alternativa de contenido en claro y Resolver queda limitado al catálogo del origen.",
   "Los relays de la lista son de terceros y no están auditados.",
   "Este aviso autoriza solo repo1.maven.org:443 y repo.maven.apache.org:443. " +
     "El acceso general a internet queda cerrado y necesita su propio aviso. " +
@@ -898,7 +946,8 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
   // y además el fallo se ve en el propio panel (y en la consola si la hay). Nadie puede creer que
   // la puerta está cerrada cuando el núcleo sigue guardando la generación anterior.
   const vigilarRevocacion = (promesa) => {
-    promesa.catch((error) => {
+    promesa.then(()=>pintar(),(error) => {
+      pintar();
       const motivo = String((error && error.message) || error);
       decir("no se pudo revocar el relay en el núcleo: " + motivo, "mal");
       if (typeof console !== "undefined" && typeof console.error === "function") console.error(error);
@@ -917,9 +966,18 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
   const pintar = () => {
     pintarGeneral();
     const activo = eleccion.activo();
-    if (selector) selector.hidden = !activo;
-    if (botonDesactivar) botonDesactivar.hidden = !activo;
-    if (botonActivar) botonActivar.hidden = activo;
+    const retirada=RETIRANDO_WISP.size>0;
+    if (selector) selector.hidden = !activo||retirada;
+    if (botonDesactivar) {
+      botonDesactivar.hidden = !activo&&!retirada;
+      botonDesactivar.disabled = !!revocacionEnCurso;
+    }
+    if (botonActivar) botonActivar.hidden = activo||retirada;
+    if(retirada){
+      decir(revocacionEnCurso?"Revocando permiso Maven; nuevas resoluciones bloqueadas.":
+        "Revocación Maven no confirmada; nuevas resoluciones bloqueadas. Reintenta desactivar.", "mal");
+      return;
+    }
     if (!activo) {
       decir("módulo desactivado: Resolver solo lee deps-index.json del propio origen y no hace " +
         "ninguna petición fuera de él");
@@ -1031,6 +1089,7 @@ export function crearPanelWisp({ hospedador, almacen, fetchImpl, documento, glob
   // nivel «general» tiene su propia puerta: Maven aceptado nunca la abre.
   const asegurarDecision = async (nivel = "maven") => {
     if (nivel === "maven") {
+      if(RETIRANDO_WISP.size)throw errorRevocacion();
       if (eleccion.decidido()) return eleccion.activo();
       return abrirAviso();
     }

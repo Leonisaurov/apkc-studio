@@ -153,8 +153,8 @@ WebSocket; (2) el módulo hace peticiones TLS a `repo1.maven.org` y `repo.maven.
 externas, y las usa para verificar el certificado del servidor; (4) el bundle lleva una **huella
 fijada**: cualquier cambio queda en el historial de git y se puede revisar con
 `git diff -- studio/cas-wisp.js`; (5) puedes aportar tu propio PEM local como **override** y el
-relay no aporta CAs; (6) si el **TLS propio del núcleo** no está en esta compilación, el contenido
-viaja **en claro** por el relay y cualquiera en su camino puede leerlo o sustituirlo; (7) los
+relay no aporta CAs; (6) si el **TLS propio del núcleo** no está en esta compilación, no se abre
+el relay y no hay alternativa de contenido **en claro**; Resolver queda limitado al catálogo del origen; (7) los
 relays son de **terceros y no están auditados**. Ofrece «Activar para esta sesión» y «Cancelar»,
 con la casilla **«Recordar elección»** desmarcada. Cancelar deja el módulo apagado, no guarda nada
 y esa misma pulsación sigue por `deps-index.json` del propio origen.

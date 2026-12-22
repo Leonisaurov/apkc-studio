@@ -83,12 +83,23 @@ const {chromium}=require("playwright");
       return out;
     },[cacheRuta(cached),cacheRuta(online)]);
     const p=await context.newPage();p.on("pageerror",e=>errores.push(e.message));
+    // Remembered consent is a fixture in this isolated origin, never a real
+    // grant for the independent workspace; no relay or automatic request.
+    await p.addInitScript(()=>{
+      if(location.pathname.endsWith("/dependencias-copia.html")){
+        localStorage.setItem("apkc-studio/wisp","activo");
+        localStorage.setItem("apkc-studio/wisp/general","activo");
+      }
+    });
     await p.goto(url+"dependencias-copia.html#"+ids[0]);
     await p.waitForFunction(()=>!document.getElementById("consultar-catalogo").disabled);
     const tap=b=>tactil?b.tap():b.click(),click=id=>tap(p.locator("#"+id));
     const consulta=()=>click("consultar-catalogo");
     const estado=p.locator("#estado-catalogo"),archivoEstado=p.locator("#estado-archivo-catalogo");
     assert.deepEqual(consultas,[]);
+    assert.match(await p.locator("#politica-conexiones-copia").textContent(),/WISP deshabilitado/);
+    assert.match(await p.locator("#politica-conexiones-copia").textContent(),/no usa WISP ni transmite un permiso/);
+    assert.equal(await p.locator("#wisp-activar").count(),0);
     await click("crear-lock");
     await p.getByText("Lock guardado en este proyecto. Las dependencias no se modificaron.",{exact:true}).waitFor();
     const antes=await tree(ids[0]),bAntes=await tree(ids[1]);

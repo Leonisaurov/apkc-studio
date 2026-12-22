@@ -1696,8 +1696,8 @@
     <p>El bundle lleva una huella fijada: cualquier cambio queda en el historial de git y puedes
       revisarlo.</p>
     <p>Puedes aportar tu propio PEM local como override; el relay no aporta CAs.</p>
-    <p>Si el núcleo TLS propio no está en esta compilación, el contenido viaja en claro por el relay
-      y cualquiera en su camino puede leerlo o sustituirlo.</p>
+    <p>Si el núcleo TLS propio no está en esta compilación, no se abre el relay: no hay alternativa
+      de contenido en claro y Resolver queda limitado al catálogo del origen.</p>
     <p>Los relays de la lista son de terceros y no están auditados.</p>
     <p>Este aviso autoriza solo <code>repo1.maven.org:443</code> y
       <code>repo.maven.apache.org:443</code>. El acceso general a internet queda cerrado y necesita
