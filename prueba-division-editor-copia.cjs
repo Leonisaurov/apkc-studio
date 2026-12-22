@@ -71,6 +71,7 @@ const { chromium } = require("playwright");
     await guardar(a,"proyecto/AndroidManifest.xml",xml);
     await guardar(a,"proyecto/"+rel,"\ufeffprimera\r\nsegunda\r\n");
     await guardar(a,"proyecto/res/raw/lineas-mixtas.txt","a\r\nb\nc\n");
+    await guardar(a,"proyecto/res/raw/largo.txt",Array.from({length:200},(_,i)=>"Línea "+i).join("\n"));
     await acceso(a,"proyecto/res/raw/binario.dat",[0,255,24,82]);
     await guardar(a,marcador.slice(1),"SDK intacto");
     await preparar(a,ids[0]);
@@ -115,7 +116,12 @@ const { chromium } = require("playwright");
     await tap(inactivo);
     await vista.waitForFunction(()=>document.querySelector("#codigo-secundario #texto")===document.activeElement);
     assert.equal(await campo.inputValue(),xml);
-    await campo.fill(xml.replace("<application/>","<application a:label=\"Second\"/>"));
+    const modificado=xml.replace("<application/>","<application a:label=\"Second\"/>");
+    // The tap itself must transfer native focus: send keyboard input without
+    // Playwright fill() (which would hide a second required click).
+    await vista.keyboard.press("Control+a");
+    await vista.keyboard.insertText(modificado);
+    assert.equal(await campo.inputValue(),modificado);
     await tap(inactivo);
     await vista.waitForFunction(()=>document.querySelector("#codigo-principal #texto")===document.activeElement);
     assert.equal(await campo.inputValue(),"primera mod 😀\nsegunda\n");
@@ -126,6 +132,10 @@ const { chromium } = require("playwright");
     await campo.evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})));
     assert.equal(await vista.locator("#dividir-documentos").isDisabled(),true);
     assert.equal(await inactivo.isDisabled(),true);
+    await inactivo.evaluate(e=>{e.focus();e.click();});
+    await vista.getByRole("tab",{name:rutaB+" · Sin guardar",exact:true}).press("Enter");
+    assert.equal(await vista.locator("#archivos").inputValue(),rutaA);
+    assert.equal(await campo.inputValue(),"primera mod 😀\nsegunda\n");
     await campo.evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
     await vista.waitForFunction(()=>!document.querySelector("#dividir-documentos").disabled);
     // Selecting the visible secondary by tab/selector swaps the slots.
@@ -164,6 +174,34 @@ const { chromium } = require("playwright");
     assert.equal(await vista.locator("#codigo-principal #texto").count(),1);
     assert.equal(await campo.inputValue(),"primera mod 😀\nsegunda\n");
     assert.equal(await vista.getByRole("tab",{name:rutaB,exact:true}).count(),1);
+    // Long documents keep independent scroll positions with no horizontal
+    // page overflow, in side-by-side desktop or stacked mobile layout.
+    await tap(vista.locator("#dividir-documentos"));
+    await elegir.selectOption({label:"res/raw/largo.txt"});
+    await vista.locator("#codigo-secundario:not([hidden])").waitFor();
+    await tap(inactivo);
+    await vista.waitForFunction(()=>document.querySelector("#archivos").value==="res/raw/largo.txt");
+    const desplazamiento=await campo.evaluate(e=>{
+      const pagina=scrollY;e.setSelectionRange(3,6);e.scrollTop=850;
+      if(scrollY!==pagina)throw Error("El desplazamiento del campo movió la página");
+      return e.scrollTop;
+    });
+    assert.ok(desplazamiento>400);
+    await tap(inactivo);
+    await vista.waitForFunction(()=>document.querySelector("#archivos").value==="res/raw/nota.txt");
+    await tap(inactivo);
+    await vista.waitForFunction(()=>document.querySelector("#archivos").value==="res/raw/largo.txt");
+    assert.equal(await campo.evaluate(e=>e.selectionStart),3);
+    assert.equal(await campo.evaluate(e=>e.selectionEnd),6);
+    assert.ok(Math.abs(await campo.evaluate(e=>e.scrollTop)-desplazamiento)<3);
+    // Programmatic focus (no auto scrolling from the test harness) preserves
+    // page position even while the editor gets moved to the other panel.
+    const pagina=await inactivo.evaluate(e=>{const y=scrollY;e.focus({preventScroll:true});return [y,scrollY];});
+    assert.equal(pagina[0],pagina[1]);
+    await inactivo.evaluate(e=>{const y=scrollY;e.focus({preventScroll:true});if(scrollY!==y)throw Error("Saltó la página");});
+    assert.equal(await vista.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);
+    await tap(inactivo);
+    await tap(vista.locator("#dividir-documentos"));
     // A conflict while the other pane has focus must still veto ZIP and close.
     await tap(vista.locator("#dividir-documentos"));
     await elegir.selectOption({label:rutaB});
