@@ -363,6 +363,9 @@ let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versio
 let documentos, arbolArchivos, visorPng, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="", antesEdicion=null, componiendo=false;
 let division=null, rutaInactiva=null, ticketComposicion=null;
+// The inactive view is derived from the exact current DocumentStore text only.
+// Never cache OPFS reads or use timestamps/revisions as a substitute for bytes.
+let fuenteInactiva=null, visibleInactivo="";
 const botonDivision=el("dividir-documentos"), opcionesDivision=el("documento-secundario");
 const campoInactivo=el("texto-inactivo"), contenedorInactivo=el("codigo-inactivo");
 const gruposCodigo={principal:el("codigo-principal"),secundario:el("codigo-secundario")};
@@ -407,13 +410,17 @@ function pintarDivision() {
   // editing surface moves to the newly active slot.
   if(campoActivo.parentElement!==gruposCodigo[f.activo])gruposCodigo[f.activo].append(campoActivo);
   propiedadSiCambia(contenedorInactivo,"hidden",!dos);
-  if(!dos){rutaInactiva=null;campoInactivo.value="";return;}
+  if(!dos){rutaInactiva=null;fuenteInactiva=null;visibleInactivo="";campoInactivo.value="";return;}
   const lado=alterno(f.activo), r=f[lado], doc=documentos.estado(r);
   if(contenedorInactivo.parentElement!==gruposCodigo[lado])gruposCodigo[lado].append(contenedorInactivo);
-  if(!doc){campoInactivo.value="";rutaInactiva=null;return;}
-  const nuevo=formatoTexto(doc.texto).visible;
-  if(rutaInactiva!==r||campoInactivo.value!==nuevo){
-    campoInactivo.value=nuevo;
+  if(!doc){campoInactivo.value="";rutaInactiva=null;fuenteInactiva=null;visibleInactivo="";return;}
+  const cambioRuta=rutaInactiva!==r;
+  if(cambioRuta || fuenteInactiva!==doc.texto) {
+    fuenteInactiva=doc.texto;
+    visibleInactivo=formatoTexto(fuenteInactiva).visible;
+  }
+  if(cambioRuta||campoInactivo.value!==visibleInactivo){
+    campoInactivo.value=visibleInactivo;
     restaurarCampoEditor(campoInactivo,division.posicion(lado));
   }
   rutaInactiva=r;
