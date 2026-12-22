@@ -580,3 +580,6 @@ Martín eligió explícitamente arreglar el reintento primero, sin integración 
 - 22 dic. UTC: [checkpoint de reemplazo múltiple, etiquetas canónicas y API35 Connectivity](checkpoints/2026-12-22-A51-lote-y-A43-etiquetas.md). El reemplazo múltiple pasó Chromium escritorio/táctil, candidato 9a3b074 espera CI antes de integrar. Emulator canónico 29afc28. Sin Pages ni cambios en Web remoto.
 
 - 22 dic. 05:20 UTC: [checkpoint A5.2 plegado real, A5.3 diagnóstico vivo y Emulator cursor](checkpoints/2026-12-22-A52-plegado-A53-diagnostico.md). Tres candidatos Studio encadenados y respaldados, pendientes de CI y promoción exacta; Emulator canónico bde8bff; Web perfil App 34/35 privado. Sin despliegue.
+
+
+- 22 dic. 07:29 UTC: [checkpoint A5.5, A6.3 y A7.1](checkpoints/2026-12-22-A55-A63-A71.md). Java integrado 091a34c; cadena candidata split, inventario y activación, pin primario; registro guest canónico separado. Web fuentes públicas ampliadas privadamente. Sin despliegue.
