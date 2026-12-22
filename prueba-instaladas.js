@@ -89,6 +89,39 @@ function textoDe(ficheros, ruta) {
   const trasRepetir = await listar({ hospedador: h, sesion });
   comprueba(trasRepetir.apps.length === 1, "la repetición duplicó la app");
 
+  // Rótulo provisional: la reapertura solo corrige el nombre si ambas copias
+  // conservan la huella. No modifica bytes, fecha, actividad ni cantidad.
+  const legado = hospedadorMemoria();
+  const opciones = { hospedador: legado, sesion, bytes: bytesA, sha256: sumaA, archivo: "legado.apk", conBloqueo };
+  const previa = await registrar({ ...opciones, modelo: { ...modelo, nombre: modelo.paquete },
+    fecha: "2026-11-26T13:00:00.000Z" });
+  const manifiestoLegado = textoDe(legado.ficheros, rutaManifiesto(sesion));
+  const rutasEscritas = [];
+  const escribirLegado = legado.escribir;
+  legado.escribir = (ruta, bytes) => { rutasEscritas.push(ruta); return escribirLegado(ruta, bytes); };
+  const engaño = await registrar({ ...opciones, bytes: apk(0, 0, 0, 0), modelo, soloEtiqueta:true });
+  comprueba(engaño.cambio === "sin-cambios", "no corrige con bytes reabiertos de otra APK");
+  legado.ficheros.set(previa.ficha.ruta, apk(0, 0, 0, 0));
+  const corrupta = await registrar({ ...opciones, modelo, soloEtiqueta:true });
+  comprueba(corrupta.cambio === "sin-cambios" && rutasEscritas.length === 0 &&
+    textoDe(legado.ficheros, rutaManifiesto(sesion)) === manifiestoLegado,
+    "no corrige si cambió la copia instalada");
+  legado.ficheros.set(previa.ficha.ruta, bytesA.slice());
+  const reparada = await registrar({ ...opciones,
+    modelo: { ...modelo, nombre: "Contador <b>Ω</b>", actividad: ".NoCambiar" }, soloEtiqueta:true });
+  comprueba(reparada.cambio === "etiqueta" &&
+    JSON.stringify(reparada.ficha) === JSON.stringify({ ...previa.ficha, nombre: "Contador <b>Ω</b>" }) &&
+    reparada.manifiesto.actualizado === previa.manifiesto.actualizado &&
+    reparada.manifiesto.apps.length === 1 &&
+    rutasEscritas.join() === rutaManifiesto(sesion) &&
+    await hashSha256(legado.ficheros.get(previa.ficha.ruta)) === sumaA,
+    "la reapertura solo corrige el nombre con copia APK y metadatos preservados");
+  const noAñadida = await registrar({ ...opciones, modelo: { ...modelo, paquete:"com.otro.paquete" }, soloEtiqueta:true });
+  const noSobrescrita = await registrar({ ...opciones, modelo, soloEtiqueta:true });
+  comprueba(noAñadida.cambio === "sin-cambios" && noSobrescrita.cambio === "sin-cambios" &&
+    rutasEscritas.length === 1, "la reapertura no instala ni sobrescribe una etiqueta ya medida");
+  console.log("STUDIO_APK_ETIQUETA_REPARACION_CONFINADA_OK");
+
   // 3. reemplazo: otra apk del mismo paquete actualiza la ficha, la fecha y borra la vieja.
   const bytesB = apk(9, 8, 7, 6);
   const sumaB = await hashSha256(bytesB);
