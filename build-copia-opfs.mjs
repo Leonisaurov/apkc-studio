@@ -41,7 +41,7 @@ async function sha256(bytes) {
     x=>x.toString(16).padStart(2,"0")).join("");
 }
 
-async function procesarFuentes(origen,destino=null,mapaFuentes=null) {
+export async function procesarFuentes(origen,destino=null,mapaFuentes=null) {
   let suma=0, nodos=0;
   const pendientes=[[origen,destino,""]];
   const entradas=[];

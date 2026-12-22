@@ -250,3 +250,68 @@ estas rutas puede leer o escribir por el nombre OPFS antiguo una vez
 adoptado el modo lógico. La migración debe conservar el UUID
 registrado y no tratar la copia nueva del ensayo anterior como
 equivalente. **No hay activación de producción ni UI en este bloque**.
+
+## Compartir procesador de fuentes de BuildService, mismo UUID fixture
+
+`fuente-snapshot-build.mjs` es una frontera de lectura versionada y
+explícita. Requiere versión 1, revisión, identidad UUID/raíz canónica,
+captura fijada y huella aprobada. Usa las entradas devueltas por el
+verificador de copias existente, rechaza rutas fuera de ámbito,
+duplicados, colisiones archivo/directorio, cotas inválidas y ausencia
+de manifiesto. Construye una vista de directorio de sólo memoria con
+buffers copiados, y **llama a `procesarFuentes` existente**, sin duplicar
+su cálculo de revisión de compilación, mapa de diagnóstico Java/XML ni
+escritura al staging. El único cambio en `build-copia-opfs.mjs` es
+exportar esa función; su cuerpo, consumidores y proveedor físico por
+defecto permanecen sin cambios. El módulo nuevo no se importa en UI,
+no abre OPFS ni publica. El llamador debe aportar su staging vacío
+privado y realizar la validación semántica del manifiesto habitual.
+La observación de vigencia no constituye CAS de publicación de APK.
+
+```sh
+node --test prueba-fuente-snapshot-build.mjs prueba-servicio-build.mjs prueba-lectura-mapa-fixture.mjs prueba-mapa-rutas-fixture.mjs
+CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-fuente-snapshot-build.cjs /ruta/paquete-studio
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium GOOGLE_JAR_34=/ruta/android.jar node prueba-fuente-snapshot-build.cjs /ruta/paquete-studio
+```
+
+La prueba usa el paquete preconstruido (el test exige que el módulo
+del procesador coincida byte a byte, o que difiera exclusivamente
+por la exportación de esa función), superpone los módulos del
+fixture, y genera plantilla real con `buildProject`. Después del CAS
+de renombrado lógico conserva el **mismo UUID**, obtiene la fuente
+verificada y calcula la revisión BuildService. En su staging
+descartable materializa los nombres lógicos; vuelve a procesar el
+árbol físico del staging con el proveedor canónico anterior y exige
+misma revisión y mapa de archivos Java/XML.
+
+Con el SDK API34 local exacto (verificado contra descriptor, no
+descargado), la prueba ejecuta el hospedador real,
+`crearSolicitudBuild`, `argvDeSolicitud`, creación de clave debug,
+compilación, `verify` y `crearArtefactoBuild` existentes. No registra
+proyecto editable ni publica un APK; el worker ve la ruta
+`/proyectos/<mismo-uuid>` **dentro de su staging privado**, no
+la raíz real. Se comprueba que el OPFS de origen sólo contiene
+el namespace de referencias y el staging descartable, sin
+`/proyectos` real, y que las referencias físicas preservan bytes,
+longitud y timestamps. No se modifica el compilador ni se ejecuta el
+APK en un dispositivo.
+
+Resultado observado en escritorio y táctil emulado:
+30/30 pruebas Node incluyendo regresiones BuildService; ambos
+builds reales pasan, contienen exactamente el recurso `res/raw/c.txt`
+y no `res/raw/a.txt`; la revisión antigua del snapshot aún puede
+procesarse y se detecta obsoleta. Hash BuildService anterior
+`b7a9eb260d09438ad4b93b37dc0ce0967289133ffa38a3549fd6c60bf0ecb1b7`,
+nuevo
+`dc6d71b09d88f8f77cf7bb25aa38b0c0d7f897427a4f16a3f7fd05ed0b424140`,
+idéntico con proveedor virtual y físico en ambos perfiles. APK
+escritorio SHA-256
+`689d79e20e0d3055c52361247a4da66c3845db846716f439c5fea902358dc6c5`,
+táctil
+`c27054aae9504eefd7f72fbeeba0b10061440120d080ad23e1041f3131ff083a`
+(clave debug nueva por contexto, no se espera igualdad binaria).
+
+Aún falta conectar esta frontera a la selección real de almacenamiento
+por versión, integrar validación semántica/exactitud de captura y CAS
+de publicación bajo el candado del proyecto real, y adaptar el resto de
+consumidores. El gate de activación permanece cerrado.
