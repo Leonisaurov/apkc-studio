@@ -1,4 +1,4 @@
-import { analizarXml, decodificarEntidades } from "./android-diseno/vista-xml.mjs";
+import { analizarXml, decodificarEntidades, crearCatalogoEstilos, atributosAndroidConEstilo } from "./android-diseno/vista-xml.mjs";
 
 const MAX_ARCHIVOS=64;
 const MAX_BYTES=64*1024;
@@ -57,6 +57,66 @@ export function mapasValoresBase(archivos) {
   return { ...mapas, omitidos };
 }
 
+// El paquete se obtiene del manifiesto de la misma captura, no de un
+// nombre de carpeta ni una APK previa. El catálogo interpreta values/;
+// el anfitrión sólo transporta sus textos y deja constancia de faltantes.
+export function catalogoEstilosDiseno(fuentes,manifiesto,{incompleto=false}={}) {
+  if(!fuentes.length&&!incompleto)return {catalogoEstilos:null,estilosEstado:"sin-valores"};
+  if(incompleto||fuentes.some(f=>typeof f.xml!=="string"||new TextEncoder().encode(f.xml).byteLength>MAX_BYTES))
+    return {catalogoEstilos:null,estilosEstado:"incompleto"};
+  let paquete;
+  try{
+    const raiz=analizarXml(manifiesto,{estricto:true});
+    if(raiz.nombre==="manifest"&&!raiz.atributos.xmlns&&/^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/.test(raiz.atributos.package??""))
+      paquete=raiz.atributos.package;
+  }catch(_){}
+  if(!paquete)return {catalogoEstilos:null,estilosEstado:"sin-paquete"};
+  try{
+    const catalogoEstilos=crearCatalogoEstilos(fuentes,{paquete});
+    // Fichero mal leído/estructura inválida: puede contener definiciones
+    // omitidas que colisionen. No se atribuye un style completo.
+    if(catalogoEstilos.diagnosticos.some(d=>!d.estilo))
+      return {catalogoEstilos:null,estilosEstado:"incompleto"};
+    return {catalogoEstilos,estilosEstado:"disponible"};
+  }catch(_){return {catalogoEstilos:null,estilosEstado:"incompleto"};}
+}
+
+// aDp compartido admite el mapa de dimen local. Nunca resolver una
+// referencia framework con el homónimo del proyecto, aunque venga de
+// style. Las referencias del catálogo se obtienen con la API canónica.
+export function dimenesDiseno(raiz,mapa,catalogo) {
+  const dimenes=Object.assign(Object.create(null),mapa);
+  const pila=[[raiz,new Map()]];
+  let n=0;
+  const descartar=v=>{
+    const m=typeof v==="string"&&/^@android:dimen\/([A-Za-z_]\w*)$/.exec(v.trim());
+    if(m)delete dimenes[m[1]];
+  };
+  while(pila.length){
+    if(++n>1024)return Object.create(null);
+    const [h,ns]=pila.pop();
+    const atributos=h.atributos??{};
+    for(const v of Object.values(atributos))descartar(v);
+    const datos=atributosAndroidConEstilo(atributos,catalogo,ns);
+    for(const v of datos.efectivos.values())descartar(v);
+    for(const hijo of h.hijos??[])if(hijo.nombre!=="#texto")pila.push([hijo,datos.prefijos]);
+  }
+  return dimenes;
+}
+export function notaEstilosDiseno(modelo,estado) {
+  let usados=0,pendientes=0;
+  const pila=[modelo?.raiz];
+  while(pila.length){
+    const n=pila.pop();if(!n)continue;
+    if(n.estilo){usados++;if(n.estiloGeometria?.estado!=="resuelto"||n.estiloGeometria?.declaraciones?.some(i=>String(i.valor??"").startsWith("?")))pendientes++;}
+    pila.push(...(n.hijos??[]));
+  }
+  if(!usados)return "";
+  if(estado!=="disponible")return "Estilos sin resolver: catálogo "+(estado==="sin-paquete"?"sin paquete confirmado":estado==="incompleto"?"incompleto o en conflicto":"sin valores base")+".";
+  if(pendientes)return "Geometría de estilos: "+pendientes+" sin resolver por completo.";
+  return "Geometría de estilos propios.";
+}
+
 // Scope: paths accepted from the copy's editable inventory, never assembled
 // from untrusted references in a layout. One shared read per snapshot.
 export function crearLectorValoresDiseno({ entradas, leer, borrador, capturar=null, documento=()=>null }) {
@@ -66,7 +126,7 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador, capturar=nu
     // Es el manifiesto que exige el formato del proyecto editable. Nunca
     // se deriva su ruta de referencias, ni se usa el de otro módulo.
     if(rel==="AndroidManifest.xml")manifiestos.push(ruta);
-    if (rutaValoresBase.test(rel)) rutas.get(prefijoDeLayout(rel)).push(ruta);
+    if (rutaValoresBase.test(rel)) rutas.get(prefijoDeLayout(rel)).push({ruta,rel});
   }
   const rutaManifiesto=manifiestos.length===1?manifiestos[0]:null;
   const caches=new Map();
@@ -75,7 +135,7 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador, capturar=nu
     obtener(rel) {
       const prefijo=prefijoDeLayout(rel), todas=rutas.get(prefijo);
       if (!todas.length && !rutaManifiesto) return null;
-      const archivos=todas.slice(0,MAX_ARCHIVOS), activos=archivos.map(borrador);
+      const archivos=todas.slice(0,MAX_ARCHIVOS), activos=archivos.map(a=>borrador(a.ruta));
       const manifiestoActivo=rutaManifiesto?borrador(rutaManifiesto):null;
       const anterior=caches.get(prefijo);
       if (anterior && manifiestoActivo===anterior.manifiestoActivo && activos.every((v,i)=>v===anterior.activos[i])) return anterior;
@@ -96,9 +156,9 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador, capturar=nu
         const xml=[];
         for (let i=0;i<archivos.length;i++) {
           const activo=activos[i];
-          if (activo!==undefined) {await validarBorrador(archivos[i],activo);xml.push(activo);} // null: conflicto, no usar borrador ni disco
+          if (activo!==undefined) {await validarBorrador(archivos[i].ruta,activo);xml.push(activo);} // null: conflicto, no usar borrador ni disco
           else {
-            try { xml.push(await lector(archivos[i])); }
+            try { xml.push(await lector(archivos[i].ruta)); }
             catch (_) { xml.push(null); }
           }
         }
@@ -112,6 +172,8 @@ export function crearLectorValoresDiseno({ entradas, leer, borrador, capturar=nu
         }else await validarBorrador(rutaManifiesto,manifiesto);
         if(vista&&!await vista.sigueVigente())throw Error("La revisión de recursos de diseño cambió.");
         resultado.manifiesto=typeof manifiesto==="string"?manifiesto:null;
+        const fuentes=archivos.map((a,i)=>({ruta:a.rel.slice(prefijo.length),xml:xml[i]}));
+        Object.assign(resultado,catalogoEstilosDiseno(fuentes,resultado.manifiesto,{incompleto:todas.length>archivos.length}));
         return carga.resultado=resultado;
       })().catch(e=>{carga.error=e;return null;});
       caches.set(prefijo,carga);

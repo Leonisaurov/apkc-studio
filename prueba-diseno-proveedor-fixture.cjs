@@ -31,11 +31,13 @@ const {chromium}=require("playwright");
   const setup=await control.evaluate(async()=>{
     const {buildProject}=await import("./app.js"),{zipDelArbol}=await import("./proyecto.js");
     const enc=s=>new TextEncoder().encode(s),layoutRel="res/layout/prueba.xml",valuesRel="res/values/prueba.xml";
-    const valores=(fondo,titulo)=>'<resources><color name="fondo">'+fondo+'</color><string name="titulo">'+titulo+'</string></resources>';
+    const valores=(fondo,titulo)=>'<resources><color name="fondo">'+fondo+'</color><string name="titulo">'+titulo+'</string>'
+      +'<style name="Base"><item name="android:layoutDirection">rtl</item><item name="android:layout_marginLeft">4dp</item><item name="android:paddingStart">0dp</item><item name="android:paddingEnd">6dp</item></style>'
+      +'<style name="Base.Title"><item name="android:layout_marginEnd">'+(titulo==="Borrador A"?"19dp":"9dp")+'</item></style></resources>';
     const layout='<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#ffffff">\n'
       +'<View android:id="@+id/color" android:layout_width="100dp" android:layout_height="60dp" android:background="@color/fondo"/>\n'
       +'<ImageView android:id="@+id/imagen" android:layout_width="40dp" android:layout_height="40dp" android:scaleType="fitXY" android:src="@drawable/muestra"/>\n'
-      +'<TextView android:id="@+id/titulo" android:layout_width="match_parent" android:layout_height="60dp" android:text="@string/titulo"/>\n</LinearLayout>\n';
+      +'<TextView android:id="@+id/titulo" style="@style/Base.Title" android:layout_width="240dp" android:layout_height="60dp" android:paddingEnd="14dp" android:textSize="16sp" android:textColor="#000000" android:text="@string/titulo"/>\n</LinearLayout>\n';
     async function png(color){const c=document.createElement("canvas");c.width=c.height=4;const x=c.getContext("2d");x.fillStyle=color;x.fillRect(0,0,4,4);return new Uint8Array(await (await new Promise(r=>c.toBlob(r,"image/png"))).arrayBuffer());}
     const verde=await png("#00ff00"),azul=await png("#0000ff"),rojo=await png("#ff0000");window.rojo=rojo;
     const reg=(await import("./registro-proyectos-v2-fixture.mjs")).abrirRegistroNuevosV2Fixture({version:1,certificarAlcance:()=>true});window.reg=reg;
@@ -74,6 +76,23 @@ const {chromium}=require("playwright");
     await p.locator("#layout-copia").selectOption(setup.layoutRel);await canvas(p).waitFor({state:"visible"});
   }
   async function color(p,x,y,v){await p.waitForFunction(({x,y,v})=>{const c=document.querySelector("#lienzo-diseno-copia");if(!c.width)return false;const a=c.getContext("2d").getImageData(Math.round(x*c.width/360),Math.round(y*c.height/640),1,1).data;return v.every((n,i)=>a[i]===n);},{x,y,v});}
+  // El título estilado vive de y100 a y160 (los dos controles previos
+  // ocupan 60/40dp). El texto negro sobre blanco mide el origen efectivo
+  // sin depender de un objeto interno del proveedor.
+  async function tintaEstilo(p,x){
+    await p.waitForFunction(x=>{
+      const c=document.querySelector("#lienzo-diseno-copia");
+      if(!c.width)return false;
+      const y=Math.round(100*c.height/640),h=Math.round(60*c.height/640);
+      const d=c.getContext("2d").getImageData(0,y,c.width,h).data;
+      let izq=c.width;
+      for(let j=0;j<h;j++)for(let i=0;i<c.width;i++){
+        const k=(j*c.width+i)*4;if(d[k]<90&&d[k+1]<90&&d[k+2]<90)izq=Math.min(izq,i);
+      }
+      return Math.abs(Math.round(izq*360/c.width)-x)<=2;
+    },x);
+    assert.match(await estado(p).textContent(),/Geometría de estilos propios/);
+  }
   async function ancho(p){
     const ins=p.locator("#panel-inspector-copia");if(!await ins.evaluate(x=>x.open))await press(ins.locator("summary"));
     await press(p.getByRole("list",{name:"Componentes del layout"}).getByRole("button",{name:/Componente 1 · View/}));
@@ -86,10 +105,10 @@ const {chromium}=require("playwright");
   // must not consult disk in place of the draft.
   await elegir(a,setup.valuesRel);await texto(a).fill(setup.draft);await elegir(a,setup.layoutRel);
   await ctx.setOffline(true);
-  await abrirDiseno(a);await color(a,20,30,[68,0,187,255]);await color(a,20,80,[0,255,0,255]);
+  await abrirDiseno(a);await color(a,20,30,[68,0,187,255]);await color(a,20,80,[0,255,0,255]);await tintaEstilo(a,34);
   assert((await canvas(a).evaluate(c=>c.textosPrueba)).includes("Borrador A"));
-  await abrirDiseno(b);await color(b,20,30,[187,68,0,255]);await color(b,20,80,[0,0,255,255]);
-  await abrirDiseno(l);await color(l,20,30,[17,34,51,255]);await color(l,20,80,[0,0,255,255]);
+  await abrirDiseno(b);await color(b,20,30,[187,68,0,255]);await color(b,20,80,[0,0,255,255]);await tintaEstilo(b,5);
+  await abrirDiseno(l);await color(l,20,30,[17,34,51,255]);await color(l,20,80,[0,0,255,255]);await tintaEstilo(l,24);
   await press(volver(b));await press(volver(l));
   // Apply a property via the existing inspector, no mutation of saved files.
   await ancho(a);assert.equal(await a.locator("#ancho-layout-copia").inputValue(),"100dp");
@@ -110,7 +129,7 @@ const {chromium}=require("playwright");
   assert.equal(Buffer.from((await leer(setup.layoutRel)).datos).toString(),esperado);assert.equal((await leer(setup.layoutRel)).revision,1);console.log("fixture save passed");
   // No dirty values when testing an unannounced same-UUID PNG revision.
   await elegir(a,setup.valuesRel);await press(a.getByRole("button",{name:"Descartar mi borrador",exact:true}));await elegir(a,setup.layoutRel);
-  await abrirDiseno(a);await color(a,20,80,[0,255,0,255]);await ancho(a);
+  await abrirDiseno(a);await color(a,20,80,[0,255,0,255]);await tintaEstilo(a,24);await ancho(a);
   await a.locator("#ancho-layout-copia").fill("180dp");
   await control.evaluate(async()=>{const x=await host.leerDocumento("res/drawable/muestra.png"),op=await host.prepararEdicion({revision:x.revision,documento:x.documento,ruta:x.ruta,blob:x.blob,antes:x.datos,datos:rojo});await host.confirmar(op);});
   await press(a.getByRole("button",{name:"Aplicar ancho",exact:true}));await a.locator("#estado-ancho-copia").filter({hasText:"La revisión guardada cambió"}).waitFor();
@@ -148,6 +167,6 @@ const {chromium}=require("playwright");
   assert.equal(intacto.identidad.nombre,"Diseño B renombrado");assert.equal(intacto.revision,0);assert.equal(intacto.texto,setup.layout);
   console.log("fixture lifecycle metadata veto");
   assert.deepEqual(externas,[]);assert.deepEqual(errores,[]);
-  console.log(JSON.stringify({touch,result:"PASS: actual fixture and legacy editor design, resource draft/PNG by UUID, property draft undo/redo/save, coherent stale frame and stale property veto, real DocumentStore conflict clears design, lifecycle identity veto"}));
+  console.log(JSON.stringify({touch,result:"PASS: actual fixture and legacy editor design, style geometry + resource draft/PNG by UUID, property draft undo/redo/save, coherent stale frame and stale property veto, real DocumentStore conflict clears design, lifecycle identity veto"}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
