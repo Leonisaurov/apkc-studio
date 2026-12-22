@@ -38,6 +38,17 @@
       <p>Busca en archivos guardados de este proyecto, no en borradores.</p>
       <p id="estado-buscar-texto-copia" role="status"></p>
       <ul id="resultados-texto-copia" aria-label="Coincidencias"></ul>
+      <section id="reemplazo-lote-copia" aria-label="Reemplazo múltiple" hidden>
+        <label for="valor-lote-copia">Reemplazar las coincidencias marcadas por</label>
+        <textarea id="valor-lote-copia" rows="2" maxlength="4096" spellcheck="false"
+          placeholder="Deja vacío para eliminarlas"></textarea>
+        <p class="acciones-copia"><button id="previsualizar-lote-copia" type="button" disabled>Previsualizar marcadas</button></p>
+        <p id="estado-lote-copia" role="status"></p>
+        <section id="preview-lote-copia" aria-label="Vista previa del lote" hidden>
+          <ul id="cambios-lote-copia"></ul>
+          <button id="aplicar-lote-copia" type="button">Aplicar a los borradores</button>
+        </section>
+      </section>
     </dialog>
     <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">
       <h2 id="titulo-buscador-archivos">Abrir archivo rápido</h2>
@@ -63,6 +74,7 @@
     <p id="aviso-archivo" role="status" class="aviso-archivo" hidden></p>
     <div id="panel-archivo" role="tabpanel" hidden>
       <p class="acciones-copia">
+      <button id="deshacer-lote-copia" type="button" hidden>Deshacer reemplazo múltiple</button>
       <button id="deshacer" type="button" aria-keyshortcuts="Control+Z Meta+Z" disabled>Deshacer</button>
       <button id="rehacer" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Rehacer</button>
       <button id="reemplazar-seleccion-copia" type="button" aria-haspopup="dialog" disabled>Reemplazar selección</button>

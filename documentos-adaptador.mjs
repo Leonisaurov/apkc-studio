@@ -538,6 +538,20 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     return Object.freeze({ ruta, texto: leido.texto, revision: leido.revision });
   }
 
+  // El anfitrión proporciona el candado que comparte con TODOS sus guardados
+  // y con las mutaciones del proyecto. No se toman candados de archivo anidados.
+  async function conInstantaneaGuardada(rutas, conBloqueoProyecto, usar) {
+    if (!Array.isArray(rutas) || !rutas.length || rutas.length>16) throw new Error("Lote inválido.");
+    return conBloqueoProyecto(async () => {
+      const lecturas=new Map();
+      for (const ruta of rutas) {
+        const leido=await leerRemotoSinBloqueo(ruta);
+        if (leido) lecturas.set(ruta,Object.freeze({ruta,...leido}));
+      }
+      return usar(r=>lecturas.get(r));
+    });
+  }
+
   const colaRemoto = new Map();
   function encolarRemoto(ruta, tarea) {
     const previo = colaRemoto.get(ruta) || Promise.resolve();
@@ -721,6 +735,10 @@ export function crearAdaptadorDocumentos(entrada = {}) {
   return Object.freeze({
     proyectoId,
     ventanaId,
+    conInstantaneaGuardada,
+    aplicarLoteBorradores: almacen.aplicarLoteBorradores,
+    puedeDeshacerLote: almacen.puedeDeshacerLote,
+    deshacerLoteBorradores: almacen.deshacerLoteBorradores,
     leerDocumento,
     guardar,
     vaciarAutoguardado: almacen.vaciarAutoguardado,

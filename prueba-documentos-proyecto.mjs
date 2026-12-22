@@ -1135,3 +1135,36 @@ test("validaciones, instantánea de opciones y nombres namespaced de canal/bloqu
   assert.throws(() => nombreCanalProyecto(""), TypeError);
   assert.throws(() => nombreBloqueoDocumento("A", "sin-barra"), TypeError);
 });
+
+test("lote de borradores: no publica cambios parciales ni agenda guardados",async ()=>{
+  const tiempos=crearTemporizadores(), remoto=crearRemoto();
+  const docs=crearAlmacenDocumentos({
+    proyectoId:"prueba-lote", leerRemoto:remoto.leerRemoto, escribir:remoto.escribir,
+    programar:tiempos.programar,cancelar:tiempos.cancelar,
+  });
+  const a={ruta:"/a.txt",revision:"r1",antes:"a",despues:"A"};
+  const b={ruta:"/b.txt",revision:"r2",antes:"b",despues:"B"};
+  docs.abrir({ruta:a.ruta,revision:a.revision,texto:a.antes});
+  docs.abrir({ruta:b.ruta,revision:"distinta",texto:b.antes,activar:false});
+  assert.equal(docs.aplicarLoteBorradores([a,b]),null);
+  assert.equal(docs.estado(a.ruta).texto,"a");
+  assert.equal(docs.estado(a.ruta).puedeDeshacer,false);
+  assert.equal(docs.aplicarLoteBorradores([a,a]),null);
+  docs.cerrar(b.ruta);
+  const lote=docs.aplicarLoteBorradores([a,b]);
+  assert.equal(lote.archivos,2);
+  assert.equal(tiempos.pendientes(),0);
+  assert.equal(docs.estado(b.ruta).texto,"B");
+  assert.equal(docs.activa(),a.ruta);
+  assert.equal(docs.deshacerLoteBorradores(lote),true);
+  assert.equal(docs.estado(a.ruta).texto,"a");
+  assert.equal(docs.estado(b.ruta).texto,"b");
+  assert.equal(docs.deshacerLoteBorradores(lote),false);
+  const siguiente=docs.aplicarLoteBorradores([a,b]);
+  docs.cambiarTexto(b.ruta,"edición siguiente");
+  assert.equal(docs.puedeDeshacerLote(siguiente),false);
+  assert.equal(docs.deshacerLoteBorradores(siguiente),false);
+  assert.equal(docs.estado(a.ruta).texto,"A");
+  assert.equal(docs.estado(b.ruta).texto,"edición siguiente");
+  assert.deepEqual(remoto.escrituras,[]);
+});

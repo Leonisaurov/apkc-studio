@@ -1,3 +1,4 @@
+import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
 import { buscarTextoGuardado, coincidenciaSigueVisible } from "./busqueda-texto-copia.mjs";
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
@@ -382,6 +383,11 @@ function estadoUI() {
   selector.disabled=trabajando || restaurando;
   rapido.disabled=selector.disabled || componiendo;
   botonBuscarTexto.disabled=rapido.disabled;
+  botonDeshacerLote.hidden=!ticketLote;
+  botonDeshacerLote.disabled=trabajando || componiendo || !documentos?.puedeDeshacerLote(ticketLote);
+  botonDeshacerLote.title=botonDeshacerLote.disabled
+    ? "Algún archivo del lote se editó, cerró o guardó. Usa el historial de cada archivo."
+    : "";
   lanzarDiseno.disabled=rapido.disabled || rutasLayout.size===0;
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
@@ -476,10 +482,128 @@ const botonBuscarTexto=el("buscar-texto-copia"), dialogoBuscarTexto=el("dialogo-
 const consultaTexto=el("consulta-texto-copia"), estadoBuscarTexto=el("estado-buscar-texto-copia");
 const resultadosTexto=el("resultados-texto-copia");
 let busquedaTexto=null, navegandoDesdeBusqueda=false;
+const panelLote=el("reemplazo-lote-copia"), valorLote=el("valor-lote-copia");
+const previsualizarLote=el("previsualizar-lote-copia"), aplicarLote=el("aplicar-lote-copia");
+const estadoLote=el("estado-lote-copia"), previewLote=el("preview-lote-copia");
+const listaLote=el("cambios-lote-copia"), botonDeshacerLote=el("deshacer-lote-copia");
+let propuestaLote=null, ticketLote=null, operacionLote=null, marcas=[], originalesLote=new Map();
+function limpiarLote() {
+  operacionLote=null; propuestaLote=null;
+  previewLote.hidden=true; listaLote.replaceChildren(); estadoLote.textContent="";
+  aplicarLote.disabled=false;
+  previsualizarLote.disabled=!marcas.some(({check})=>check.checked);
+}
+function reiniciarLote() {
+  marcas=[]; originalesLote=new Map(); panelLote.hidden=true; valorLote.value="";
+  limpiarLote();
+}
+function ejecutarEnLote(rutas,usar) {
+  return documentos.conInstantaneaGuardada(rutas,
+    tarea=>navigator.locks.request(archivosCopia.contexto.candado,{mode:"shared"},tarea),usar);
+}
+function documentoMezclado(guardarDisco,r) {
+  const doc=documentos.estado(r), guardado=guardarDisco(r);
+  if (!guardado || (doc && (doc.sucio || doc.revision!==guardado.revision || doc.texto!==guardado.texto ||
+    ["guardando","conflicto"].includes(documentos.estadoAutoguardado(r).estado)))) return null;
+  return guardado;
+}
+function pintarPropuestaLote(p) {
+  for (const c of p.cambios) {
+    const item=document.createElement("li"), titulo=document.createElement("strong");
+    titulo.textContent=opcionesArchivo.get(c.ruta).rel;
+    item.append(titulo);
+    for (const f of c.fragmentos) {
+      const x=marcas.find(m=>m.x.ruta===c.ruta && m.x.indice===f.indice).x;
+      const i=f.indice-x.contextoInicio;
+      const antes=document.createElement("pre"), despues=document.createElement("pre");
+      antes.textContent="− "+x.contexto;
+      despues.textContent="+ "+x.contexto.slice(0,i)+f.despues+x.contexto.slice(i+f.antes.length);
+      item.append(antes,despues);
+    }
+    listaLote.append(item);
+  }
+  previewLote.hidden=false;
+}
+valorLote.addEventListener("input",limpiarLote);
+previsualizarLote.addEventListener("click",async()=>{
+  limpiarLote();
+  if (trabajando || previsualizarLote.disabled || !dialogoBuscarTexto.open) return;
+  const coincidencias=marcas.filter(({check})=>check.checked).map(({x})=>x);
+  const rutas=[...new Set(coincidencias.map(c=>c.ruta))], reemplazo=valorLote.value, buscar=consultaTexto.value;
+  if (rutas.length>16) {estadoLote.textContent="Selecciona 16 archivos o menos.";return;}
+  const token=operacionLote={};
+  previsualizarLote.disabled=true;
+  estadoLote.textContent="Comprobando archivos…";
+  try {
+    await ejecutarEnLote(rutas,leer=>{
+      if (operacionLote!==token || !dialogoBuscarTexto.open) return;
+      propuestaLote=previsualizarReemplazoGuardado({
+        raiz:archivosCopia.contexto.rutas.raiz,buscar,reemplazo,coincidencias,
+        leerDocumento:r=>{
+          const doc=documentoMezclado(leer,r);
+          return doc?.texto===originalesLote.get(r) ? doc : null;
+        },
+      });
+      pintarPropuestaLote(propuestaLote);
+      estadoLote.textContent=propuestaLote.coincidencias+" coincidencias en "+rutas.length+
+        " archivos. No se sobrescribe el disco: revisa los cambios antes de guardar.";
+    });
+  } catch {
+    if (operacionLote===token && dialogoBuscarTexto.open) estadoLote.textContent=
+      "No se pudo preparar el lote. Repite la búsqueda y selecciona archivos guardados, sin conflictos y dentro de los límites.";
+  } finally {
+    if (operacionLote===token) previsualizarLote.disabled=false;
+  }
+});
+aplicarLote.addEventListener("click",async()=>{
+  const p=propuestaLote;
+  if (!p || trabajando || !dialogoBuscarTexto.open || aplicarLote.disabled) return;
+  const token=operacionLote={};
+  aplicarLote.disabled=true; previsualizarLote.disabled=true;
+  try {
+    await ejecutarEnLote(p.cambios.map(c=>c.ruta),leer=>{
+      if (operacionLote!==token || !dialogoBuscarTexto.open || propuestaLote!==p) return;
+      if (!verificarPrevisualizacionReemplazo(p,archivosCopia.contexto.rutas.raiz,
+        r=>documentoMezclado(leer,r))) throw new Error("Lote caducado");
+      const ticket=documentos.aplicarLoteBorradores(p.cambios);
+      if (!ticket) throw new Error("Lote caducado");
+      ticketLote=ticket;
+      navegandoDesdeBusqueda=true;
+      dialogoBuscarTexto.close();
+      if (!ruta) void abrir(documentos.activa());
+      else {
+        actualizarContenido();
+        const doc=actual();
+        if (doc && p.cambios.some(c=>c.ruta===ruta))
+          restaurarCampoEditor(texto,posicionVisibleDe(doc));
+      }
+      persistirVista();
+      mensaje="Reemplazo aplicado a "+ticket.archivos+" borradores. No se guardó ningún archivo.";
+      estadoUI();
+      if (!texto.hidden) texto.focus({preventScroll:true});
+    });
+  } catch {
+    if (operacionLote===token && dialogoBuscarTexto.open) {
+      limpiarLote();
+      estadoLote.textContent="La vista previa caducó. No se cambió ningún borrador.";
+    }
+  }
+});
+botonDeshacerLote.addEventListener("click",()=>{
+  if (trabajando || componiendo || !documentos.deshacerLoteBorradores(ticketLote)) return;
+  ticketLote=null;
+  actualizarContenido();
+  const doc=actual();
+  if (doc && !texto.hidden) restaurarCampoEditor(texto,posicionVisibleDe(doc));
+  mensaje="Se deshizo el reemplazo en todos sus borradores.";
+  estadoUI();
+  (texto.hidden ? botonBuscarTexto : texto).focus({preventScroll:true});
+});
 function detenerBusquedaTexto() {busquedaTexto?.abort();busquedaTexto=null;}
 botonBuscarTexto.addEventListener("click",()=>{
   if (botonBuscarTexto.disabled || document.querySelector("dialog[open]")) return;
   navegandoDesdeBusqueda=false;
+  reiniciarLote();
   consultaTexto.value="";
   resultadosTexto.replaceChildren();
   estadoBuscarTexto.textContent="";
@@ -494,10 +618,12 @@ dialogoBuscarTexto.addEventListener("keydown",e=>{
 dialogoBuscarTexto.addEventListener("close",()=>{
   if (dialogoBuscarTexto.open) return;
   detenerBusquedaTexto();
+  reiniciarLote();
   if (!navegandoDesdeBusqueda) botonBuscarTexto.focus({preventScroll:true});
 });
 consultaTexto.addEventListener("input",()=>{
   detenerBusquedaTexto();
+  reiniciarLote();
   resultadosTexto.replaceChildren();
   estadoBuscarTexto.textContent="";
 });
@@ -507,6 +633,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
   detenerBusquedaTexto();
   const control=busquedaTexto=new AbortController(), signal=control.signal;
   const buscar=consultaTexto.value;
+  reiniciarLote();
   resultadosTexto.replaceChildren();
   estadoBuscarTexto.textContent="Buscando…";
   try {
@@ -520,6 +647,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
         ()=>archivosCopia.fs.leer(ruta)),signal);
     if (control!==busquedaTexto || !dialogoBuscarTexto.open) return;
     const fila=document.createDocumentFragment();
+    originalesLote=r.originales;
     for (const x of r.resultados) {
       const item=document.createElement("li"), boton=document.createElement("button");
       boton.type="button";
@@ -527,7 +655,12 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       const contexto=document.createElement("span");
       contexto.textContent=x.extracto;
       boton.append(contexto);
-      item.append(boton);fila.append(item);
+      const check=document.createElement("input");
+      check.type="checkbox";
+      check.setAttribute("aria-label","Marcar "+x.rel+":"+x.linea+" (posición "+(x.indice+1)+")");
+      check.addEventListener("change",limpiarLote);
+      marcas.push({x,check});
+      item.append(check,boton);fila.append(item);
       boton.addEventListener("click",async()=>{
         const entrada=opcionesArchivo.get(x.ruta);
         if (trabajando || !entrada || !dialogoBuscarTexto.open) return;
@@ -543,6 +676,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       });
     }
     resultadosTexto.append(fila);
+    panelLote.hidden=!r.resultados.length;
     estadoBuscarTexto.textContent=r.resultados.length+" coincidencias."
       +(r.omitidos?" Archivos no legibles: "+r.omitidos+".":"")
       +(r.limite?" Se alcanzó un límite de búsqueda.":"");
@@ -699,6 +833,11 @@ function ajustarSeleccion(original, nuevo, posicion) {
   while(fin>inicio && finNuevo>inicio && original[fin-1]===nuevo[finNuevo-1]) {fin--;finNuevo--;}
   const mover=i=>i<inicio ? i : i>=fin ? i+finNuevo-fin : inicio+Math.min(i-inicio,finNuevo-inicio);
   return {...posicion,inicio:mover(posicion.inicio),fin:mover(posicion.fin)};
+}
+function posicionVisibleDe(doc) {
+  const visible=i=>formatoTexto(doc.texto.slice(0,i)).visible.length;
+  return {inicio:visible(doc.seleccion[0]),fin:visible(doc.seleccion[1]),
+    direccion:"none",izquierda:doc.scroll[0],arriba:doc.scroll[1]};
 }
 function posicionExactaCon(fuente, campo, p) {
   const exacta=i=>fuente.textoExacto(campo.slice(0,i)).length;
@@ -1178,10 +1317,8 @@ try {
     if(!documentos[accion](ruta).cambiado)return;
     const doc=actual();
     actualizarContenido();
-    const visible=i=>formatoTexto(doc.texto.slice(0,i)).visible.length;
     texto.focus({preventScroll:true});
-    restaurarCampoEditor(texto,{inicio:visible(doc.seleccion[0]),fin:visible(doc.seleccion[1]),
-      direccion:"none",izquierda:doc.scroll[0],arriba:doc.scroll[1]});
+    restaurarCampoEditor(texto,posicionVisibleDe(doc));
     persistirVista();
     mensaje="";
     estadoUI();

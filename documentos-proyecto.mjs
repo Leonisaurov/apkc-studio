@@ -367,6 +367,64 @@ export function crearAlmacenDocumentos(entrada = {}) {
     return congelarEstado(doc);
   }
 
+  const lotes = new WeakMap();
+
+  // Prepara un historial por archivo, sin publicar nada hasta validar el lote entero.
+  // El consumidor ya comprobó las revisiones de disco bajo su candado de proyecto.
+  // No se agenda autoguardado: aplicar un lote solo cambia borradores.
+  function aplicarLoteBorradores(cambios) {
+    if (!Array.isArray(cambios) || !cambios.length || cambios.length > 16) return null;
+    const vistos = new Set(), preparados = [];
+    for (const c of cambios) {
+      const r = normalizarRuta(c.ruta), rev = normalizarRevision(c.revision);
+      const antes = normalizarTexto(c.antes), despues = normalizarTexto(c.despues);
+      const doc = docs.get(r);
+      if (vistos.has(r) || antes === despues || (doc && (doc.guardando || doc.conflicto ||
+          doc.revision !== rev || doc.texto !== antes || doc.guardado !== antes))) return null;
+      vistos.add(r);
+      const historial = doc ? structuredClone(doc.historial) : Historial.crear(r, antes);
+      const inicial = historial.actual, seleccion = ajustarSeleccion(doc?.seleccion ?? [0,0], despues);
+      const scroll = doc?.scroll ?? Object.freeze([0,0]);
+      const anterior = doc?.seleccion ?? Object.freeze([0,0]);
+      historial.nodos[inicial].a=[...anterior];
+      historial.nodos[inicial].s=[...scroll];
+      const final = Historial.agregar(historial, despues, {autor:ventanaId, seleccion:[...seleccion], scroll:[...scroll]});
+      if (!final) return null;
+      preparados.push({r,rev,antes,despues,doc,historial,inicial,final,seleccion,anterior,scroll});
+    }
+    const ticket = Object.freeze({archivos:preparados.length});
+    for (const p of preparados) {
+      if (!p.doc) {
+        abrir({ruta:p.r,texto:p.antes,revision:p.rev,activar:!activa});
+        p.doc=docs.get(p.r);
+      }
+      p.doc.historial=p.historial; p.doc.texto=p.despues;
+      p.doc.seleccion=p.seleccion; p.doc.scroll=p.scroll;
+    }
+    lotes.set(ticket, preparados);
+    return ticket;
+  }
+
+  function loteVigente(preparados) {
+    return !!preparados && preparados.every(p => docs.get(p.r) === p.doc &&
+      !p.doc.conflicto && !p.doc.guardando && p.doc.revision === p.rev &&
+      p.doc.guardado === p.antes && p.doc.texto === p.despues &&
+      p.doc.historial.actual === p.final && p.doc.historial.nodos[p.inicial]);
+  }
+  function puedeDeshacerLote(ticket) { return loteVigente(lotes.get(ticket)); }
+
+  function deshacerLoteBorradores(ticket) {
+    const preparados=lotes.get(ticket);
+    if (!loteVigente(preparados)) return false;
+    for (const p of preparados) {
+      // El padre es conocido y sigue vigente para todos los miembros del lote.
+      Historial.deshacer(p.doc.historial);
+      p.doc.texto=p.antes; p.doc.seleccion=p.anterior; p.doc.scroll=p.scroll;
+    }
+    lotes.delete(ticket);
+    return true;
+  }
+
   function aplicarNodoHistorial(doc, nodo) {
     doc.texto = Historial.textoDe(doc.historial, doc.historial.actual);
     if (Array.isArray(nodo?.a)) {
@@ -886,6 +944,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
     pestanas: pestanasAbiertas,
     activa: activaActual,
     moverCursor,
+    aplicarLoteBorradores, puedeDeshacerLote, deshacerLoteBorradores,
     cambiarTexto,
     deshacer,
     rehacer,
