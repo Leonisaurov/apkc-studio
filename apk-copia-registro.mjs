@@ -1,5 +1,6 @@
 // IndexedDB confirme un solo registro por proyecto: los bytes y su procedencia
 // se conservan o se sustituyen juntos, nunca mediante un par APK/JSON separado.
+import { validarIdentidadProyecto, rutasProyecto } from "./almacen-proyectos.mjs";
 import { verificarArtefactoBuild } from "./servicio-build.mjs";
 
 const BD="apkc-studio:apks-verificadas-copia";
@@ -28,6 +29,15 @@ async function operar(modo,accion) {
   } finally { bd.close(); }
 }
 
+// El almacenamiento sólo usa rutas lógicas derivadas de la identidad registrada;
+// ningún proveedor entrega rutas físicas, FileSystemHandles ni nombres de DB.
+export function contextoRegistroApk(entrada) {
+  const identidad=validarIdentidadProyecto(entrada);
+  if(identidad.root!=="/proyectos/"+identidad.id)
+    throw new Error("La raíz no corresponde al UUID del APK.");
+  return Object.freeze({identidad,rutas:rutasProyecto(identidad),
+    ultimaApk:"/estado-proyectos/"+identidad.id+"/ultimo.apk"});
+}
 const obtener = contexto=>operar("readonly",t=>t.get(contexto.identidad.id));
 export async function existeApkPublicado(contexto) {
   // Una fila ilegible o corrupta no habilita rotar una clave tras una publicación.
@@ -54,7 +64,35 @@ async function verificarBytes(fila) {
 }
 
 export async function publicarApkVerificado(contexto,solicitud,artefacto,datos) {
+  return publicar(contexto,solicitud,artefacto,datos);
+}
+
+// La nueva frontera exige una revisión independiente de la solicitud, y un
+// confirmador de vigencia de la identidad/snapshot y la firma retenida. Se
+// invoca bajo el lease de escritura del proveedor, mantenido hasta el commit
+// de IndexedDB; el callback no es un candado entre proveedores.
+export function crearRegistroApkDebug(identidad,{confirmar}={}) {
+  const contexto=contextoRegistroApk(identidad);
+  if(typeof confirmar!=="function")throw new TypeError("Falta confirmar la publicación Debug.");
+  return Object.freeze({
+    ruta:contexto.ultimaApk,
+    existe:()=>existeApkPublicado(contexto),
+    recuperar:esperada=>recuperarApkVerificado(contexto,esperada),
+    publicar({solicitud,artefacto,datos,revisionProyecto}) {
+      if(!SHA.test(revisionProyecto??"")||revisionProyecto!==solicitud?.revisionProyecto)
+        throw Error("La revisión capturada no corresponde a la solicitud Debug.");
+      return publicar(contexto,solicitud,artefacto,datos,confirmar);
+    },
+  });
+}
+
+async function publicar(contexto,solicitud,artefacto,datos,confirmar) {
   // Solo se invoca después del veredicto de APKC y de haber guardado su clave de debug.
+  const canon=contextoRegistroApk(contexto.identidad);
+  if(canon.ultimaApk!==contexto.ultimaApk||canon.rutas.raiz!==contexto.rutas.raiz||
+      solicitud?.tipo!=="debug"||!solicitud.sdk?.seleccionSdk||
+      (!(datos instanceof ArrayBuffer)&&!ArrayBuffer.isView(datos)))
+    throw Error("No se guardó un APK que no corresponde a la compilación de esta copia.");
   const fila={
     version:1,proyecto:contexto.identidad.id,paquete:contexto.identidad.package,
     ruta:artefacto.ruta,solicitud:artefacto.solicitud,sha256:artefacto.sha256,
@@ -65,9 +103,11 @@ export async function publicarApkVerificado(contexto,solicitud,artefacto,datos) 
   const referencia=validar(contexto,fila);
   if(solicitud.proyecto!==contexto.rutas.raiz ||
       solicitud.sdk.seleccionSdk.proyectoId!==contexto.rutas.raiz ||
-      !await verificarArtefactoBuild(solicitud,artefacto,datos)) {
+      !await verificarArtefactoBuild(solicitud,artefacto,await fila.blob.arrayBuffer())) {
     throw new Error("No se guardó un APK que no corresponde a la compilación de esta copia.");
   }
+  if(confirmar && await confirmar(Object.freeze({identidad:canon.identidad,referencia}))!==true)
+    throw Error("La identidad, revisión o firma Debug ya no está vigente.");
   await operar("readwrite",t=>t.put(fila));
   return referencia;
 }

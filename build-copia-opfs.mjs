@@ -6,7 +6,7 @@ import { crearLectorSdkProyecto } from "./gestor-sdk.mjs";
 import { CATALOGO_SDK } from "./catalogo-sdk.mjs";
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
-import { existeApkPublicado, publicarApkVerificado, recuperarApkVerificado } from "./apk-copia-registro.mjs";
+import { existeApkPublicado, crearRegistroApkDebug, recuperarApkVerificado } from "./apk-copia-registro.mjs";
 import { argvDeSolicitud, crearSolicitudBuild, crearArtefactoBuild, resultadoTerminadoOk,
   veredictoVerificacionValido } from "./servicio-build.mjs";
 
@@ -166,7 +166,18 @@ export async function compilarCopiaDebug(id, descriptorId) {
       const datos=await (await fichero(staging,rutaApk)).arrayBuffer();
       const artefacto=await crearArtefactoBuild(solicitud,{ruta:contexto.ultimaApk,bytes:datos});
       if (!existente) await escribir(llaves,JKS,await fichero(llavesTemporales,"/"+JKS));
-      return await publicarApkVerificado(contexto,solicitud,artefacto,datos);
+      const firmaCompilada=await sha256(await (await fichero(llavesTemporales,"/"+JKS)).arrayBuffer());
+      const registro=crearRegistroApkDebug(identidad,{confirmar:async({referencia})=>{
+        // Este callback corre bajo el mismo candado de copia que protege todo
+        // el build. Verifica fuente actual y que la firma usada se conserve.
+        const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+        if(!actual||actual.identidad.id!==identidad.id||actual.identidad.package!==identidad.package||
+          actual.identidad.root!==identidad.root||actual.identidad.build.compileSdk!==ficha.api||
+          referencia.revisionProyecto!==revisionProyecto||
+          await procesarFuentes(origen)!==revisionProyecto)return false;
+        return await sha256(await (await fichero(llaves,"/"+JKS)).arrayBuffer())===firmaCompilada;
+      }});
+      return await registro.publicar({solicitud,artefacto,datos,revisionProyecto});
     } finally {
       work?.cerrar();
       // Un fallo de limpieza no invalida un APK ya verificado. Solo borramos nuestra carpeta.

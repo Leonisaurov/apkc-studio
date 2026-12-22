@@ -188,6 +188,8 @@ jobs:
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-evolution-caret"
           node studio/prueba-lectura-launcher-compartida.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-launcher-compartida.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          node studio/prueba-registro-apk-debug.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-registro-apk-debug.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
           node emulator-ui/laboratorio/pages/test-permiso-virtual-guardado.mjs
           node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
