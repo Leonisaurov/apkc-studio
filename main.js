@@ -5,7 +5,7 @@ import { instalarPuenteEnReposo } from "./wisp-puente.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
 import "./autocompletado.js";
 import { mostrar, EVENTO_VISTA } from "./vistas.js";
-import { crearLauncher } from "./launcher.js";
+import { crearLauncher, crearLecturaLauncherCompartida } from "./launcher.js";
 import { SESION_INSTALADAS, conBloqueoInstaladas, migrar } from "./instaladas-sesion.js";
 import "./diagnostico.js";
 // la paleta de comandos (Ctrl+Mayús+P) es de toda la página, no del panel de Inicio: vive aquí y
@@ -57,7 +57,9 @@ if (pestanasConsola) {
 // El launcher lista el registro del origen (la clave `localStorage` lo dice) y usa el mismo
 // candado que el panel para no cruzarse con un borrado. El panel es dueño de leer los bytes, medir
 // el hash y ejecutar `apkc preview`; `vistas.js` decide qué vista se ve.
+const leerRegistroLauncher = crearLecturaLauncherCompartida();
 const launcher = crearLauncher({
+  leerRegistro: leerRegistroLauncher,
   hospedador,
   sesion: SESION_INSTALADAS,
   conBloqueo: conBloqueoInstaladas,
@@ -73,6 +75,7 @@ launcher.iniciar();
 // comparte estado de pintura, así que borrar en una se ve en la otra por `EVENTO_INSTALADAS`.
 // El prefijo lleva `lado-apps` para que `id("lista")` resuelva `#lado-apps-lista`.
 const launcherLado = crearLauncher({
+  leerRegistro: leerRegistroLauncher,
   hospedador,
   sesion: SESION_INSTALADAS,
   conBloqueo: conBloqueoInstaladas,

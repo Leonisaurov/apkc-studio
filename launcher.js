@@ -14,9 +14,26 @@ import { listar, borrarFicha, borrarTodas, EVENTO_INSTALADAS } from "./instalada
 
 export const EVENTO_VISTA_POR_DEFECTO = "apkc:vista";
 
+// Comparte exclusivamente solicitudes lanzadas en el mismo turno de JS. No
+// reutiliza un resultado terminado ni una lectura ya iniciada: un aviso nuevo
+// durante la lectura debe volver a comprobar el registro bajo su candado.
+export function crearLecturaLauncherCompartida(leer = listar) {
+  const pendientes = new Map();
+  return opciones => {
+    const clave = opciones.sesion;
+    if (pendientes.has(clave)) return pendientes.get(clave);
+    const promesa = Promise.resolve().then(() => {
+      pendientes.delete(clave);
+      return leer(opciones);
+    });
+    pendientes.set(clave,promesa);
+    return promesa;
+  };
+}
+
 export function crearLauncher({
   hospedador, sesion, conBloqueo, abrirFicha, conmutar, aplicarModo,
-  eventoVista = EVENTO_VISTA_POR_DEFECTO, prefijo = "apps",
+  eventoVista = EVENTO_VISTA_POR_DEFECTO, prefijo = "apps", leerRegistro = listar,
 } = {}) {
   const id = (s) => prefijo + "-" + s;
   let fichas = [];
@@ -108,7 +125,7 @@ export function crearLauncher({
     }
     const mio = ++turno;
     try {
-      const dato = await listar({ hospedador, sesion: idSesion(), conBloqueo });
+      const dato = await leerRegistro({ hospedador, sesion: idSesion(), conBloqueo });
       if (mio !== turno) return;
       pintar(dato);
       decir("");
