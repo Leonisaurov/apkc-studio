@@ -166,3 +166,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 14:50 UTC — 9ec70 integrado
 [Checkpoint 14:50](checkpoints/2026-12-22-1450-APKC-paridad.md): APK Share real en paquete Emulator canónico, SDK común validado, matrices y nuevos candidatos. Sin despliegue.
+
+
+### 15:00 UTC — e8bd integrado
+[Checkpoint 15:00](checkpoints/2026-12-22-1500-APKC-continuacion.md): PNG integrado, dependencias y registro Debug candidatos, margin/Wheel CI corregida, SDK Arrays en cuarentena por compilador y nuevo diferencial. Sin despliegue.
