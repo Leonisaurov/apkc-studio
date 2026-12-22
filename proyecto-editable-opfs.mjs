@@ -266,6 +266,23 @@ export async function listarProyectosEditables({
     .map(({ordenApertura,...proyecto})=>proyecto);
 }
 
+// Solo comparte solicitudes encoladas en el mismo turno, no lecturas ya
+// iniciadas ni resultados previos. Las dos categorías son independientes:
+// un error al verificar una carpeta de papelera no oculta proyectos activos.
+export function crearLecturaProyectosPorTurno(leer=listarProyectosEditables) {
+  const pendientes=new Map();
+  return (papelera=false)=>{
+    if(typeof papelera!=="boolean")throw new TypeError("Categoría de proyectos inválida.");
+    if(pendientes.has(papelera))return pendientes.get(papelera);
+    const promesa=Promise.resolve().then(()=>{
+      pendientes.delete(papelera);
+      return leer({papelera});
+    });
+    pendientes.set(papelera,promesa);
+    return promesa;
+  };
+}
+
 // Después de abrir el primer archivo correctamente, damos a esta raíz el
 // siguiente ordinal. IDB serializa los escritores incluso entre raíces y
 // pestañas; los empates de reloj y los cambios de hora no alteran el orden.

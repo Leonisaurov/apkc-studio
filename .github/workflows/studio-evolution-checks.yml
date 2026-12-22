@@ -89,7 +89,7 @@ jobs:
       - name: Check release signing consent and artefact identity
         run: node --test studio/prueba-firma-release-pura.mjs
       - name: Check coalesced launcher reading
-        run: node --test studio/prueba-lectura-launcher-compartida.mjs
+        run: node --test studio/prueba-lectura-launcher-compartida.mjs studio/prueba-lectura-proyectos-turno.mjs
       - name: Check APK inventory identity
         run: node --test studio/prueba-inventario-apks-copia.mjs
       - name: Check read-only storage estimates
@@ -124,6 +124,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-renombre-recurso-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-renombre-recurso-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Set up JDK 17 for the synthetic Android fixture
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:

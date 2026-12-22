@@ -1,9 +1,11 @@
 import { montarCuotaAlmacenamiento } from "./cuota-almacenamiento.mjs";
-import { listarProyectosEditables, renombrarProyectoEditable, importarProyectoEditableZip,
+import { crearLecturaProyectosPorTurno, renombrarProyectoEditable, importarProyectoEditableZip,
   crearProyectoEditablePlantilla, duplicarProyectoEditable, cambiarPapeleraProyectoEditable, PLANTILLAS_EDITABLES, CANAL_PROYECTOS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
 import { textoIdioma } from "./idioma.js";
+
+const leerProyectos=crearLecturaProyectosPorTurno();
 
 // Inicio y el selector usan la misma lista validada y el mismo enlace, sin
 // activar un proyecto ni interceptar la navegación nativa del navegador.
@@ -46,7 +48,7 @@ function montarSelectorProyectos() {
     if(!dialogo.open)return;
     const turno=++revisar;
     try {
-      const proyectos=await listarProyectosEditables();
+      const proyectos=await leerProyectos();
       if(turno!==revisar || !dialogo.open)return;
       datos=proyectos;mensaje="";
     } catch {
@@ -120,7 +122,7 @@ if(seccion) {
     if(!papelera.open || document.hidden || !seccion.closest(".vista")?.classList.contains("activa"))return;
     const turno=++revisionPapelera;
     try {
-      const proyectos=await listarProyectosEditables({papelera:true});
+      const proyectos=await leerProyectos(true);
       if(turno!==revisionPapelera || !papelera.open)return;
       const firma=JSON.stringify(proyectos);
       if(firma!==firmaPapelera) {
@@ -246,7 +248,7 @@ if(seccion) {
     if(document.hidden || !seccion.closest(".vista")?.classList.contains("activa")) return;
     const turno=++revision;
     try {
-      const proyectos=await listarProyectosEditables();
+      const proyectos=await leerProyectos();
       if(turno!==revision)return;
       const firma=JSON.stringify(proyectos);
       if(firma!==huella) {
