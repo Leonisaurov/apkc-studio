@@ -116,6 +116,8 @@ jobs:
             SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
           APKC_PRUEBA_TACTIL=1 node studio/prueba-division-editor-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-busqueda-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-catalogo-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"

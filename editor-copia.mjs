@@ -375,27 +375,38 @@ function guardarPosicionesDivision() {
   if(f[f.activo]===ruta&&!texto.hidden)division.recordar(f.activo,posicionCampoEditor(texto));
 
 }
+// Do not emit redundant accessibility/layout mutations while typing.
+// Setting an unchanged attribute still notifies MutationObserver and AT.
+function atributoSiCambia(elemento,nombre,valor) {
+  if(valor===null) {
+    if(elemento.hasAttribute(nombre))elemento.removeAttribute(nombre);
+  } else if(elemento.getAttribute(nombre)!==String(valor))elemento.setAttribute(nombre,String(valor));
+}
+function propiedadSiCambia(elemento,nombre,valor) {
+  if(elemento[nombre]!==valor)elemento[nombre]=valor;
+}
+
 function pintarDivision() {
   const f=division?.foto(), dos=!!f?.secundario;
-  botonDivision.disabled=bloqueadoDivision()||!ruta;
-  botonDivision.textContent=dos?"Unir editor":opcionesDivision.dataset.eligiendo?"Cancelar división":"Dividir editor";
-  botonDivision.setAttribute("aria-expanded",String(dos));
-  opcionesDivision.hidden=dos||!opcionesDivision.dataset.eligiendo;
-  opcionesDivision.disabled=bloqueadoDivision();
+  propiedadSiCambia(botonDivision,"disabled",!!(bloqueadoDivision()||!ruta));
+  propiedadSiCambia(botonDivision,"textContent",dos?"Unir editor":opcionesDivision.dataset.eligiendo?"Cancelar división":"Dividir editor");
+  atributoSiCambia(botonDivision,"aria-expanded",dos);
+  propiedadSiCambia(opcionesDivision,"hidden",dos||!opcionesDivision.dataset.eligiendo);
+  propiedadSiCambia(opcionesDivision,"disabled",!!bloqueadoDivision());
   if(!f || !ruta || f[f.activo]!==ruta)return;
   el("grupo-codigo").classList.toggle("dos-documentos",dos);
-  gruposCodigo.secundario.hidden=!dos;
+  propiedadSiCambia(gruposCodigo.secundario,"hidden",!dos);
   for(const p of ["principal","secundario"]){
     const encabezado=el("nombre-codigo-"+p);
-    encabezado.hidden=!dos;
+    propiedadSiCambia(encabezado,"hidden",!dos);
     const r=f[p], nombre=opcionesArchivo.get(r)?.rel??"";
     if(encabezado.textContent!==nombre)encabezado.textContent=nombre;
-    gruposCodigo[p].dataset.activo=String(f.activo===p);
+    atributoSiCambia(gruposCodigo[p],"data-activo",f.activo===p);
   }
   // Keep both panes in place when switching focus; only the single canonical
   // editing surface moves to the newly active slot.
   if(campoActivo.parentElement!==gruposCodigo[f.activo])gruposCodigo[f.activo].append(campoActivo);
-  contenedorInactivo.hidden=!dos;
+  propiedadSiCambia(contenedorInactivo,"hidden",!dos);
   if(!dos){rutaInactiva=null;campoInactivo.value="";return;}
   const lado=alterno(f.activo), r=f[lado], doc=documentos.estado(r);
   if(contenedorInactivo.parentElement!==gruposCodigo[lado])gruposCodigo[lado].append(contenedorInactivo);
@@ -406,7 +417,7 @@ function pintarDivision() {
     restaurarCampoEditor(campoInactivo,division.posicion(lado));
   }
   rutaInactiva=r;
-  campoInactivo.disabled=bloqueadoDivision();
+  propiedadSiCambia(campoInactivo,"disabled",!!bloqueadoDivision());
 }
 function activarPanelInactivo() {
   if(bloqueadoDivision()||!division||!rutaInactiva)return;
@@ -538,17 +549,15 @@ function pintarPestanas(pendientes) {
     const marca=marcas.get(r)??"", titulo=rel.split("/").at(-1)+marca, etiqueta=rel+marca;
     if(b.textContent!==titulo)b.textContent=titulo;
     if(b.getAttribute("aria-label")!==etiqueta){b.title=etiqueta;b.setAttribute("aria-label",etiqueta);}
-    b.setAttribute("aria-selected",String(r===activa));
-    b.setAttribute("aria-disabled",String(trabajando));
-    b.tabIndex=r===marcada ? 0 : -1;
+    atributoSiCambia(b,"aria-selected",r===activa);
+    atributoSiCambia(b,"aria-disabled",trabajando);
+    propiedadSiCambia(b,"tabIndex",r===marcada ? 0 : -1);
   }
-  barraArchivos.hidden=restaurando || !rutas.length;
-  panelArchivo.hidden=!activa;
-  if(activa)panelArchivo.setAttribute("aria-labelledby",controlesPestana.get(activa).id);
-  else panelArchivo.removeAttribute("aria-labelledby");
-  cerrarActivo.disabled=trabajando || !activa;
-  if(activa) cerrarActivo.setAttribute("aria-label","Cerrar archivo: "+opcionesArchivo.get(activa).rel);
-  else cerrarActivo.removeAttribute("aria-label");
+  propiedadSiCambia(barraArchivos,"hidden",restaurando || !rutas.length);
+  propiedadSiCambia(panelArchivo,"hidden",!activa);
+  atributoSiCambia(panelArchivo,"aria-labelledby",activa?controlesPestana.get(activa).id:null);
+  propiedadSiCambia(cerrarActivo,"disabled",trabajando || !activa);
+  atributoSiCambia(cerrarActivo,"aria-label",activa?"Cerrar archivo: "+opcionesArchivo.get(activa).rel:null);
 }
 
 async function cerrarPestana(r) {
