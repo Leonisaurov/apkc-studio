@@ -149,6 +149,8 @@ export function crearCatalogoDependenciasCopia({
     // Blob inmutable: el plan obtiene copia propia, no se altera entre
     // revisión y activación. No se escribe caché adicional ni proyecto.
     return Object.freeze({ficha:e,archivo:new Blob([bytes],{type:"application/octet-stream"}),
+      procedencia:Object.freeze({coordenada:e.coordenada,fuente:new URL(e.fichero,b).href,
+        licencia:e.licencia||null,artefacto:Object.freeze({fichero:e.fichero,extension:e.extension,bytes:e.bytes,sha256:e.sha256})}),
       fuente,estadoCache});
   }
   return Object.freeze({cargar,buscar,obtener});

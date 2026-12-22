@@ -3,6 +3,7 @@
 // Los bytes de proyecto son la fuente; una ficha legado solo aporta procedencia
 // declarada cuando ruta, longitud y huella coinciden. Sin red ni escrituras.
 import {parsearCoordenada} from "./deps-coordenada.js";
+import {ficheroDelOrigenSeguro} from "./indice-dependencias.js";
 
 const MAX_ARCHIVOS=9999, MAX_TOTAL=32*1024*1024, MAX_DESCRIPTOR=2*1024*1024;
 const DIGEST=/^[0-9a-f]{64}$/;
@@ -35,6 +36,35 @@ function exacta(c) {
   const p=parsearCoordenada(c);
   return p.ok && !p.sinVersion && !/[\[\]()]/.test(p.version) && p.coord===c;
 }
+// Declared origin of the verified archive, distinct from each resulting
+// file's digest. Never infer transitives or licenses from a name.
+export function normalizarProcedenciaCatalogo(c,bytes,sha256) {
+  if(!objeto(c)||!exacta(c.coordenada)||!texto(c.fuente,1024)||
+    !(c.licencia===null||texto(c.licencia,256))||!objeto(c.artefacto))
+    throw new Error("Procedencia de catálogo inválida.");
+  const a=c.artefacto;
+  if(!["jar","aar"].includes(a.extension)||!ficheroDelOrigenSeguro(a.fichero)||
+     !a.fichero.toLowerCase().endsWith("."+a.extension)||
+     !Number.isSafeInteger(a.bytes)||a.bytes<=0||a.bytes>MAX_TOTAL||!DIGEST.test(a.sha256??""))
+    throw new Error("Artefacto de catálogo inválido.");
+  let url;
+  try{url=new URL(c.fuente);}catch{throw new Error("Fuente de catálogo inválida.");}
+  if(!/^https?:$/.test(url.protocol)||url.username||url.password||url.search||url.hash||
+     !url.pathname.endsWith("/"+a.fichero))throw new Error("Fuente de catálogo inválida.");
+  if(a.extension==="jar"&&(c.relacion!=="identico"||a.bytes!==bytes||a.sha256!==sha256)||
+     a.extension==="aar"&&c.relacion!=="componente")
+    throw new Error("La procedencia no corresponde al archivo resultante.");
+  return Object.freeze({coordenada:c.coordenada,fuente:c.fuente,licencia:c.licencia,
+    artefacto:Object.freeze({fichero:a.fichero,extension:a.extension,bytes:a.bytes,sha256:a.sha256}),
+    relacion:c.relacion});
+}
+function catalogoIgual(a,b){return JSON.stringify(a??null)===JSON.stringify(b??null);}
+function atribuirCatalogo(f,c) {
+  f.coordenada=c.coordenada;f.fuente=c.fuente;f.licencia=c.licencia;f.catalogo=c;
+}
+function componentesFicha(f) {
+  return [f.ruta,f.tipo,f.bytes,f.sha256,f.coordenada,f.fuente,f.licencia,f.transitivas,f.catalogo??null];
+}
 function registroLegado(bytes) {
   if(!bytes)return new Map();
   const d=leerJson(bytes);
@@ -45,7 +75,8 @@ function registroLegado(bytes) {
     if(!objeto(a)||!tipoDependencia(a.ruta)||!DIGEST.test(a.sha256??"")||
       !Number.isSafeInteger(a.bytes)||a.bytes<0||a.bytes>MAX_TOTAL||r.has(a.ruta)||
       !(a.origen===undefined||texto(a.origen,1024)))throw new Error("entrada legado inválida");
-    r.set(a.ruta,{bytes:a.bytes,sha256:a.sha256,origen:a.origen||null});
+    const catalogo=a.catalogo===undefined?null:normalizarProcedenciaCatalogo(a.catalogo,a.bytes,a.sha256);
+    r.set(a.ruta,{bytes:a.bytes,sha256:a.sha256,origen:a.origen||null,catalogo});
   }
   return r;
 }
@@ -55,7 +86,12 @@ function leerLock(bytes) {
   const d=leerJson(bytes);
   if(!objeto(d)||d.version!==1||!Array.isArray(d.archivos)||d.archivos.length>MAX_ARCHIVOS)
     throw new Error("lock de dependencias inválido");
-  const mapa=new Map();
+  const mapa=new Map(), extrasPorRuta=new Map();
+  // Preserve unknown root fields and annotations of byte-identical entries
+  // on explicit update. Never carry an old file annotation onto new bytes.
+  const conocidos=new Set(["ruta","tipo","bytes","sha256","coordenada","fuente","licencia","transitivas","catalogo"]);
+  mapa.extras=Object.fromEntries(Object.entries(d).filter(([k])=>k!=="version"&&k!=="archivos"));
+  mapa.extrasPorRuta=extrasPorRuta;
   for(const a of d.archivos) {
     if(!objeto(a)||!tipoDependencia(a.ruta)||tipoDependencia(a.ruta)!==a.tipo||mapa.has(a.ruta)||
       !DIGEST.test(a.sha256??"")||!Number.isSafeInteger(a.bytes)||a.bytes<0||a.bytes>MAX_TOTAL||
@@ -64,8 +100,13 @@ function leerLock(bytes) {
       !(a.transitivas===null||Array.isArray(a.transitivas)&&a.transitivas.length<=MAX_ARCHIVOS&&
       a.transitivas.every(exacta)&&new Set(a.transitivas).size===a.transitivas.length))
       throw new Error("ficha lock inválida");
+    const catalogo=a.catalogo===undefined?null:normalizarProcedenciaCatalogo(a.catalogo,a.bytes,a.sha256);
+    if(catalogo&&(a.coordenada!==catalogo.coordenada||a.fuente!==catalogo.fuente||a.licencia!==catalogo.licencia))
+      throw new Error("Metadatos del lock no cuadran con su procedencia.");
+    extrasPorRuta.set(a.ruta,Object.fromEntries(Object.entries(a).filter(([k])=>!conocidos.has(k))));
     mapa.set(a.ruta,{ruta:a.ruta,tipo:a.tipo,bytes:a.bytes,sha256:a.sha256,coordenada:a.coordenada,
-      fuente:a.fuente,licencia:a.licencia,transitivas:a.transitivas===null?null:[...a.transitivas].sort(cmp)});
+      fuente:a.fuente,licencia:a.licencia,transitivas:a.transitivas===null?null:[...a.transitivas].sort(cmp),
+      ...(catalogo?{catalogo}:{})});
   }
   return mapa;
 }
@@ -108,9 +149,20 @@ export async function inventariarDependencias(entradas,{signal}={}) {
         Object.assign(ficha,l);estado="coincide-lock";
       } else {estado="cambiado";inconsistencias.push({ruta,estado});}
     } else if(lock) {estado="nuevo";inconsistencias.push({ruta,estado});}
-    if(!l && anterior) {
-      if(anterior.bytes===b.length&&anterior.sha256===sha256) {
-        ficha.fuente=anterior.origen; if(!lock)estado="coincide-legado";
+    if(anterior) {
+      if(anterior.bytes===ficha.bytes&&anterior.sha256===sha256) {
+        if(estado!=="coincide-lock"){
+          if(anterior.catalogo)atribuirCatalogo(ficha,anterior.catalogo);
+          else ficha.fuente=anterior.origen;
+          if(!lock)estado="coincide-legado";
+        }else if(anterior.catalogo){
+          // Enrich a matching lock only if no conflicting declaration exists.
+          const c=anterior.catalogo;
+          if(!ficha.catalogo&&[["coordenada",c.coordenada],["fuente",c.fuente],["licencia",c.licencia]]
+            .every(([k,v])=>ficha[k]===null||ficha[k]===v||
+              k==="fuente"&&ficha.fuente===anterior.origen&&ficha.coordenada===null&&ficha.licencia===null))atribuirCatalogo(ficha,c);
+          else if(!catalogoIgual(ficha.catalogo,c))avisos.push("Procedencia del lock y catálogo legado distintas: "+ruta);
+        }
       } else avisos.push("huella legado distinta: "+ruta);
     }
     archivos.push({...ficha,estado});
@@ -118,12 +170,31 @@ export async function inventariarDependencias(entradas,{signal}={}) {
   for(const ruta of lock?.keys()??[])if(!datos.has(ruta))inconsistencias.push({ruta,estado:"ausente"});
   for(const ruta of legacy.keys())if(!datos.has(ruta))avisos.push("archivo legado ausente: "+ruta);
   signal?.throwIfAborted();
-  const descriptor={version:1,archivos:archivos.map(({estado,...a})=>a)};
+  const descriptor={...lock?.extras,version:1,archivos:archivos.map(({estado,...a})=>{
+    // Old annotations are descriptive and only survive with the same bytes.
+    const anterior=lock?.get(a.ruta);
+    return anterior?.sha256===a.sha256&&anterior?.bytes===a.bytes?
+      {...lock.extrasPorRuta.get(a.ruta),...a}:a;
+  })};
+  const diferenciasLock=[];
+  if(lock){
+    for(const a of descriptor.archivos){
+      const antes=lock.get(a.ruta);
+      if(!antes)diferenciasLock.push({ruta:a.ruta,tipo:"agregado",antes:null,despues:a});
+      else if(JSON.stringify(componentesFicha(antes))!==JSON.stringify(componentesFicha(a)))
+        diferenciasLock.push({ruta:a.ruta,tipo:antes.sha256!==a.sha256||antes.bytes!==a.bytes?"bytes":"metadatos",antes,despues:a});
+    }
+    const actuales=new Set(descriptor.archivos.map(a=>a.ruta));
+    for(const antes of lock.values())if(!actuales.has(antes.ruta))
+      diferenciasLock.push({ruta:antes.ruta,tipo:"quitado",antes,despues:null});
+  }
+  const lockSha256=datos.has(RUTA_LOCK_DEPS)?await hex(datos.get(RUTA_LOCK_DEPS)):null;
+  signal?.throwIfAborted();
   const propuesta=codificar(descriptor);
   if(propuesta.byteLength>MAX_DESCRIPTOR)throw new Error("El inventario supera la cota del descriptor.");
   return {archivos,avisos,inconsistencias:inconsistencias.sort((a,b)=>cmp(a.ruta,b.ruta)),
     lockPresente:datos.has(RUTA_LOCK_DEPS),lockValido:!lockInvalido,
-    coincide:!!lock && inconsistencias.length===0,
+    coincide:!!lock && inconsistencias.length===0&&diferenciasLock.length===0,lockSha256,diferenciasLock,
     // Sin permiso implícito de instalación/escritura o actualización. Una
     // vista puede exportar estos bytes como propuesta para revisión explícita.
     propuesta};

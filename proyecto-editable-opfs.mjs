@@ -11,6 +11,8 @@ import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuen
 
 import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
 import {revalidarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
+import {nombreCanalProyecto} from "./documentos-proyecto.mjs";
+import {sha256Hex} from "./planes-dependencias.js";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
@@ -474,6 +476,20 @@ export function capturarFuentesGuardadas(id,signal) {
   return conCapturaGuardada(id,signal,captura=>captura);
 }
 
+// External writes under the same project lock deliver an invalidation
+// hint to the DocumentStore. Receivers re-read bytes/revision under their
+// own lock and decide merge/conflict; never push text or overwrite drafts.
+function avisarCambioDependencia(contexto,ruta,revision) {
+  try{
+    const canal=new BroadcastChannel(nombreCanalProyecto(contexto.documento));
+    canal.postMessage({tipo:"guardado",proyectoId:contexto.documento,origen:"dependencias-"+crypto.randomUUID(),
+      ruta:contexto.rutas.raiz+"/"+ruta,revision});
+    canal.close();
+  }catch{}
+}
+function avisarInventario(canal) {
+  try{const c=new BroadcastChannel(canal);c.postMessage("inventario actualizado");c.close();}catch{}
+}
 // Primera materialización explícita del descriptor. No pisa un lock existente
 // (válido o no) ni modifica dependencias. Revalida la propuesta y la ausencia
 // bajo el candado del proyecto, compartido por guardado, ZIP y build.
@@ -488,6 +504,7 @@ export async function crearLockDependenciasCopia(id,propuesta,{signal}={}) {
     if(!iguales(esperada,inventario.propuesta))
       throw new Error("Las dependencias cambiaron. Actualiza y revisa la propuesta.");
     signal?.throwIfAborted();
+    const revision=await sha256Hex(esperada);signal?.throwIfAborted();
     // Verificar también una carpeta homónima. Un fallo distinto de ausencia
     // no autoriza crear ni reemplazar.
     try {
@@ -504,9 +521,49 @@ export async function crearLockDependenciasCopia(id,propuesta,{signal}={}) {
     }
     const real=new Uint8Array(await (await h.getFile()).arrayBuffer());
     if(!iguales(real,esperada))throw new Error("La escritura no coincide con la propuesta; revisa el lock guardado.");
-    return {canal:contexto.generacion+"/inventario"};
+    return {canal:contexto.generacion+"/inventario",contexto,revision};
   });
-  try{const c=new BroadcastChannel(resultado.canal);c.postMessage("inventario actualizado");c.close();}catch{}
+  avisarInventario(resultado.canal);avisarCambioDependencia(resultado.contexto,RUTA_LOCK_DEPS,"dependencias-"+resultado.revision);
+  return true;
+}
+
+// Explicit replacement of a valid existing lock. The caller approved both
+// the old byte identity and the exact proposal. No implicit repair of a
+// corrupt/missing lock, no dependence on mtime or size, no second lock.
+export async function actualizarLockDependenciasCopia(id,propuesta,hashAnterior,{signal}={}) {
+  if(!(propuesta instanceof Uint8Array)||!propuesta.length||propuesta.length>2*1024*1024||
+     typeof hashAnterior!=="string"||!/^[0-9a-f]{64}$/.test(hashAnterior))
+    throw new Error("Revisión de lock inválida.");
+  const esperada=propuesta.slice(),revisar=()=>signal?.throwIfAborted();
+  const resultado=await conCapturaGuardada(id,signal,async(captura,dir,contexto)=>{
+    const inventario=await inventariarDependencias(captura.entradas,{signal});
+    if(!inventario.lockPresente||!inventario.lockValido)
+      throw new Error("El lock guardado falta o no es válido; no se reemplazó.");
+    if(inventario.lockSha256!==hashAnterior)
+      throw new Error("El lock guardado cambió. Vuelve a revisar la actualización.");
+    if(!iguales(esperada,inventario.propuesta))
+      throw new Error("Las dependencias cambiaron. Vuelve a revisar la actualización.");
+    if(!inventario.diferenciasLock.length)throw new Error("El lock ya coincide; no se escribió.");
+    const anterior=captura.entradas.find(([r])=>r===RUTA_LOCK_DEPS)?.[1];
+    const h=await dir.getFileHandle(RUTA_LOCK_DEPS);revisar();
+    const realAnterior=new Uint8Array(await (await h.getFile()).arrayBuffer());revisar();
+    if(!anterior||!iguales(anterior,realAnterior))throw new Error("El lock guardado cambió. Vuelve a revisar.");
+    const revision=await sha256Hex(esperada);revisar();
+    let w,fallo;
+    try{revisar();w=await h.createWritable();revisar();await w.write(esperada);revisar();await w.close();}
+    catch(e){fallo=e;try{await w?.abort();}catch{}}
+    let real;
+    try{real=new Uint8Array(await (await h.getFile()).arrayBuffer());}
+    catch(e){throw new AggregateError([fallo??e,e],"No se pudo verificar el lock; actualiza el inventario antes de reintentar.");}
+    if(!iguales(real,esperada)){
+      if(iguales(real,anterior))throw fallo??new Error("No se modificó el lock.");
+      throw new Error("El lock quedó en un estado no verificable. No se volvió a sobrescribir; revisa los bytes guardados.");
+    }
+    // A close rejection after actual commit is success; do not report
+    // abort once the expected bytes have been positively verified.
+    return {canal:contexto.generacion+"/inventario",contexto,revision};
+  });
+  avisarInventario(resultado.canal);avisarCambioDependencia(resultado.contexto,RUTA_LOCK_DEPS,"dependencias-"+resultado.revision);
   return true;
 }
 
@@ -565,6 +622,7 @@ export async function activarDependenciasCopia(id,plan,{signal}={}) {
         throw ambiguo("El registro legado quedó en un estado no verificable; no se sobrescribió de nuevo.",fallo);
       throw fallo??error("EDITABLE_DEPENDENCIAS","Los bytes escritos no coinciden.");
     }
+    const revisionLegado=operacion.legado?await sha256Hex(operacion.legado.bytes):null;
     let registroConfirmado=false,finalizandoRegistro=false;
     try {
       for(const f of operacion.crear) {
@@ -589,8 +647,9 @@ export async function activarDependenciasCopia(id,plan,{signal}={}) {
       }
       // Después de confirmar el último contenido no se rechaza por abort
       // tardío: una operación aplicada se informa como aplicada.
-      return {canal:contexto.generacion+"/inventario",creadas:operacion.crear.map(f=>f.ruta),
-        existentes:plan.existentes,registroActualizado:registroConfirmado};
+      return {canal:contexto.generacion+"/inventario",contexto,creadas:operacion.crear.map(f=>f.ruta),
+        existentes:plan.existentes,registroActualizado:registroConfirmado,
+        revisionLegado:registroConfirmado?revisionLegado:null};
     }catch(causa) {
       // El registro es el último punto de commit. Si se pudo confirmar su
       // escritura pero no leerla, quitar los artefactos rompería un posible
@@ -614,7 +673,8 @@ export async function activarDependenciasCopia(id,plan,{signal}={}) {
       throw error("EDITABLE_DEPENDENCIAS","Activación revertida: "+(causa?.message??"error de escritura"));
     }
   });
-  if(resultado.creadas.length)try{const c=new BroadcastChannel(resultado.canal);c.postMessage("inventario actualizado");c.close();}catch{}
+  if(resultado.creadas.length||resultado.registroActualizado)avisarInventario(resultado.canal);
+  if(resultado.registroActualizado)avisarCambioDependencia(resultado.contexto,"deps.importado.json","dependencias-"+resultado.revisionLegado);
   return {creadas:resultado.creadas,existentes:resultado.existentes,registroActualizado:resultado.registroActualizado};
 }
 

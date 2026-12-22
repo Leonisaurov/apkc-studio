@@ -131,6 +131,24 @@ const {chromium}=require("playwright");
     const activado=await tree(ids[0]);
     assert.deepEqual(activado.get("jar/cached.jar"),jar);
     assert.deepEqual(activado.get("deps.lock.json"),antes.get("deps.lock.json"));
+    const registro=JSON.parse(activado.get("deps.importado.json"));
+    const ficha=registro.artefactos.find(x=>x.ruta==="jar/cached.jar");
+    assert.equal(ficha.catalogo.coordenada,cached.coordenada);
+    assert.equal(ficha.catalogo.licencia,cached.licencia);
+    assert.equal(ficha.catalogo.artefacto.sha256,cached.sha256);
+    assert.equal(ficha.catalogo.relacion,"identico");
+    // Existing byte-identical dependency missing its metadata: explicit
+    // metadata-only activation must not rewrite the JAR or lock.
+    delete ficha.catalogo;
+    await escribir("proyectos/"+ids[0]+"/deps.importado.json",Buffer.from(JSON.stringify(registro)),"apkc-studio:/proyectos/"+ids[0]);
+    await p.waitForFunction(()=>!document.querySelector("#preparar-catalogo").disabled);
+    await click("preparar-catalogo");
+    await p.getByText("Vista previa lista. Nada se ha guardado.",{exact:true}).waitFor();
+    assert.match(await p.locator("#resumen-activacion").innerText(),/0 archivos nuevos.*1 fichas de procedencia nuevas/);
+    assert.equal(JSON.parse((await tree(ids[0])).get("deps.importado.json")).artefactos.find(f=>f.ruta==="jar/cached.jar").catalogo,undefined);
+    await click("confirmar-activacion");
+    await p.getByText("Procedencia registrada sin reescribir archivos. No se reemplazó el lock.",{exact:true}).waitFor();
+    assert.deepEqual(await tree(ids[0]),activado);
     assert.deepEqual(await tree(ids[1]),bAntes);
     await context.setOffline(false);await elegir(online);
     await click("obtener-artefacto-catalogo");

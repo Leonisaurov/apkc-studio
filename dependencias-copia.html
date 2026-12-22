@@ -18,8 +18,19 @@
   <p class="acciones-copia">
     <button id="actualizar" type="button">Actualizar</button>
     <button id="crear-lock" type="button" disabled>Guardar lock en este proyecto</button>
+    <button id="revisar-lock" type="button" disabled>Revisar actualización del lock</button>
     <button id="exportar-lock" type="button" disabled>Exportar propuesta de lock</button>
   </p>
+  <section id="revision-lock" aria-labelledby="titulo-revision-lock" hidden>
+    <h2 id="titulo-revision-lock" tabindex="-1">Revisar actualización del lock</h2>
+    <p id="resumen-revision-lock"></p>
+    <ul id="cambios-revision-lock" aria-label="Cambios del lock"></ul>
+    <p class="acciones-copia">
+      <button id="mas-revision-lock" type="button" hidden>Mostrar más cambios</button>
+      <button id="cancelar-revision-lock" type="button">Cancelar actualización</button>
+      <button id="confirmar-revision-lock" type="button" disabled>Confirmar actualización del lock</button>
+    </p>
+  </section>
   <section id="catalogo-dependencias" aria-labelledby="titulo-catalogo">
     <h2 id="titulo-catalogo">Catálogo del origen</h2>
     <p>Consulta explícitamente el índice publicado por este sitio. No busca en Maven ni en servicios externos. Solo la activación confirmada cambia este proyecto.</p>

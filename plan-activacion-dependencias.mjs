@@ -3,7 +3,7 @@
 // obtiene el candado de la misma raíz antes de revalidar/aplicar.
 import {planDeJar,planDeAar,planDePaquete,unirPlanes,tipoDeFichero,destinoDeRutaDePaquete,sha256Hex} from "./planes-dependencias.js";
 import {leerZip} from "./proyecto.js";
-import {tipoDependencia} from "./inventario-dependencias-copia.mjs";
+import {tipoDependencia,normalizarProcedenciaCatalogo} from "./inventario-dependencias-copia.mjs";
 
 const MAX_BYTES=32*1024*1024,MAX_NODOS=9999,MAX_LEGADO=2*1024*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -95,6 +95,7 @@ function leerLegado(bytes) {
        !Number.isSafeInteger(a.bytes)||a.bytes<0||a.bytes>MAX_BYTES||
        a.origen!==undefined&&(typeof a.origen!=="string"||a.origen.length>1024||/[\x00-\x1f\x7f]/.test(a.origen)))
       throw new Error("Entrada legado inválida; no se reemplaza.");
+    if(a.catalogo!==undefined)normalizarProcedenciaCatalogo(a.catalogo,a.bytes,a.sha256);
     rutas.add(a.ruta);
   }
   return d;
@@ -109,13 +110,32 @@ async function planesLocales(archivos,signal) {
       throw new Error("Archivo local inválido (.jar/.aar/.zip).");
     total+=a.bytes.length;
     if(total>MAX_BYTES)throw new Error("La selección supera 32 MiB.");
-    return {nombre:a.nombre,bytes:a.bytes.slice()};
+    let catalogo=null;
+    if(a.catalogo!==undefined){
+      if(!obj(a.catalogo)||!obj(a.catalogo.artefacto))throw new Error("Ficha de catálogo inválida.");
+      const c=a.catalogo,o=c.artefacto;
+      catalogo={coordenada:c.coordenada,fuente:c.fuente,licencia:c.licencia,
+        artefacto:{extension:o.extension,fichero:o.fichero,bytes:o.bytes,sha256:o.sha256}};
+      // Validate bounded scalar fields before the first async wait; the
+      // actual archive bytes are hashed below, independently of this copy.
+      normalizarProcedenciaCatalogo({...catalogo,relacion:o.extension==="jar"?"identico":"componente"},o.bytes,o.sha256);
+    }
+    return {nombre:a.nombre,bytes:a.bytes.slice(),catalogo};
   });
   let expandido=0,nodos=0;
   const planes=[],avisos=[];
   for(const a of fuentes) {
     revisar(signal);
     const tipo=tipoDeFichero(a.nombre);
+    let catalogo=null;
+    if(a.catalogo){
+      // Recheck the original immutable Blob bytes, not just a UI claim.
+      const hash=await sha256Hex(a.bytes);revisar(signal);
+      if(a.catalogo.artefacto?.bytes!==a.bytes.length||a.catalogo.artefacto?.sha256!==hash||
+         a.catalogo.artefacto?.extension!==tipo||a.catalogo.artefacto?.fichero?.split("/").at(-1)!==a.nombre)
+        throw new Error("El artefacto seleccionado ya no coincide con la ficha verificada.");
+      catalogo=normalizarProcedenciaCatalogo({...a.catalogo,relacion:tipo==="jar"?"identico":"componente"},a.bytes.length,hash);
+    }
     let plan;
     if(tipo==="jar") {
       // JAR permanece opaco como en planDeJar: no se ejecuta ni se atribuye
@@ -143,6 +163,7 @@ async function planesLocales(archivos,signal) {
         throw new Error("Ruta/origen de dependencia inválido: "+f.ruta);
       f.origen=origen;
       f.sha256=await sha256Hex(f.bytes);
+      if(catalogo)f.catalogo=normalizarProcedenciaCatalogo(catalogo,f.bytes.length,f.sha256);
     }
     planes.push(plan);
   }
@@ -156,6 +177,9 @@ async function planesLocales(archivos,signal) {
       if(anterior) {
         if(anterior.sha256!==f.sha256||anterior.bytes.length!==f.bytes.length)
           throw new Error("Colisión de dependencia con bytes distintos: "+f.ruta);
+        if(f.catalogo&&anterior.catalogo&&JSON.stringify(f.catalogo)!==JSON.stringify(anterior.catalogo))
+          throw new Error("Procedencias de catálogo distintas para "+f.ruta);
+        if(f.catalogo&&!anterior.catalogo)anterior.catalogo=f.catalogo;
         avisos.push("Repetición idéntica: "+f.ruta+" ("+f.origen+").");
         return false;
       }
@@ -177,37 +201,43 @@ export async function planificarActivacionDependencias(captura,archivos,{signal}
     if(anterior&&(anterior.sha256!==f.sha256||anterior.bytes.length!==f.bytes.length))
       throw new Error("Existe una dependencia con bytes distintos: "+f.ruta);
     const ficha=Object.freeze({ruta:f.ruta,bytes:f.bytes.length,sha256:f.sha256,origen:f.origen,
-      estado:anterior?"existente":"crear"});
+      estado:anterior?"existente":"crear",...(f.catalogo?{catalogo:f.catalogo}:{})});
     fichas.push(ficha);
     if(!anterior){crear.push({ficha,bytes:f.bytes.slice()});nuevosBytes+=f.bytes.length;}
     if(actual.total+nuevosBytes>MAX_BYTES)throw new Error("El proyecto resultante supera 32 MiB.");
   }
-  let legado=null;
-  if(crear.length) {
+  let legado=null,metadatosNuevos=0;
+  const registrar=fichas.filter(f=>f.estado==="crear"||f.catalogo);
+  if(registrar.length) {
     agregarNodo(nodos,LEGADO,false);
     const anterior=actual.datos.get(LEGADO)?.bytes,d=leerLegado(anterior);
     const vistas=new Map(d.artefactos.map(a=>[a.ruta,a]));
-    for(const {ficha:f} of crear) {
+    let cambiado=false;
+    for(const f of registrar) {
       const previa=vistas.get(f.ruta);
       if(previa) {
         if(previa.sha256!==f.sha256||previa.bytes!==f.bytes)
           throw new Error("Registro legado incompatible con nueva dependencia: "+f.ruta);
+        if(f.catalogo){
+          if(previa.catalogo&&JSON.stringify(normalizarProcedenciaCatalogo(previa.catalogo,previa.bytes,previa.sha256))!==JSON.stringify(f.catalogo))
+            throw new Error("Registro legado con procedencia de catálogo diferente: "+f.ruta);
+          if(!previa.catalogo){previa.catalogo=f.catalogo;cambiado=true;metadatosNuevos++;}
+        }
         continue;
       }
-      d.artefactos.push({ruta:f.ruta,bytes:f.bytes,sha256:f.sha256,origen:f.origen});
+      d.artefactos.push({ruta:f.ruta,bytes:f.bytes,sha256:f.sha256,origen:f.origen,...(f.catalogo?{catalogo:f.catalogo}:{})});
+      cambiado=true;if(f.catalogo)metadatosNuevos++;
     }
     if(d.artefactos.length>MAX_NODOS)throw new Error("Registro legado supera 9,999 entradas.");
     const nuevos=codificar(d);
     if(nuevos.length>MAX_LEGADO)throw new Error("Registro legado supera 2 MiB.");
     if(actual.total+nuevosBytes+nuevos.length-(anterior?.length??0)>MAX_BYTES)
       throw new Error("El proyecto resultante supera 32 MiB.");
-    // Si no hay nada que añadir, conservar los bytes originales (incluso formato).
-    if(!anterior||d.artefactos.length!==leerLegado(anterior).artefactos.length)
-      legado={ruta:LEGADO,anterior:anterior?.slice()??null,bytes:nuevos};
+    if(cambiado)legado={ruta:LEGADO,anterior:anterior?.slice()??null,bytes:nuevos};
   }
   revisar(signal);
   const plan=Object.freeze({proyectoId:actual.id,huella:actual.huella,archivos:Object.freeze(fichas),
-    nuevos:crear.length,existentes:fichas.length-crear.length,nuevosBytes,ignorados:local.ignorados,
+    nuevos:crear.length,existentes:fichas.length-crear.length,nuevosBytes,metadatosNuevos,ignorados:local.ignorados,
     avisos:Object.freeze([...local.avisos]),lockPresente:actual.datos.has("deps.lock.json")});
   PRIVADOS.set(plan,{crear,legado});
   return plan;

@@ -28,3 +28,8 @@
 #descriptor-catalogo dt { font-weight:600; }
 #descriptor-catalogo dd { margin:0; min-inline-size:0; overflow-wrap:anywhere; }
 #procedencia-activacion { overflow-wrap:anywhere; }
+
+#revision-lock { border:1px solid ButtonBorder; border-radius:.55rem; padding:.8rem; min-inline-size:0; }
+#cambios-revision-lock { list-style:none; padding:0; display:grid; gap:.5rem; overflow-wrap:anywhere; }
+#cambios-revision-lock li { border:1px solid ButtonBorder; border-radius:.4rem; padding:.5rem; }
+#cambios-revision-lock p { margin:.25rem 0; font-size:.9rem; }

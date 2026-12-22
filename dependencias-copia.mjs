@@ -1,4 +1,4 @@
-import {capturarFuentesGuardadas,crearLockDependenciasCopia,activarDependenciasCopia} from "./proyecto-editable-opfs.mjs";
+import {capturarFuentesGuardadas,crearLockDependenciasCopia,activarDependenciasCopia,actualizarLockDependenciasCopia} from "./proyecto-editable-opfs.mjs";
 import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
 import {planificarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
 import {crearCatalogoDependenciasCopia,esActivableCatalogo} from "./catalogo-dependencias-copia.mjs";
@@ -11,6 +11,7 @@ const ESTADOS={"sin-ficha":"Sin ficha de procedencia","coincide-legado":"Huella 
 const estado=el("estado"), lista=el("archivos"), avisos=el("avisos"), filtro=el("filtrar");
 let control=null, foto=null, limite=50;
 let plan=null, preparacion=null, ocupadoActivacion=false, limiteActivacion=50, procedenciaPlan=null;
+let revisionLock=null,ocupadoLock=false,controlLock=null,limiteLock=50;
 let indiceCatalogo=null,fichaCatalogo=null,archivoCatalogo=null,controlCatalogo=null,
   ocupadoCatalogo=false,limiteCatalogo=50;
 let catalogo=null;
@@ -19,16 +20,16 @@ const estadoCatalogo=el("estado-catalogo"), estadoArchivoCatalogo=el("estado-arc
 const seleccion=el("seleccion-dependencias"), estadoActivacion=el("estado-activacion");
 const texto=(tag,valor)=>{const n=document.createElement(tag);n.textContent=valor;return n;};
 function actualizarCatalogo() {
-  el("consultar-catalogo").disabled=!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion;
+  el("consultar-catalogo").disabled=!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
   el("consultar-catalogo").textContent=indiceCatalogo?"Volver a consultar catálogo":"Consultar catálogo";
-  el("buscar-catalogo").disabled=ocupadoCatalogo||ocupadoActivacion;
+  el("buscar-catalogo").disabled=ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
   el("modo-catalogo").disabled=el("buscar-catalogo").disabled;
-  for(const b of el("lista-catalogo").querySelectorAll("button"))b.disabled=ocupadoCatalogo||ocupadoActivacion;
-  el("mas-catalogo").disabled=ocupadoCatalogo||ocupadoActivacion;
-  el("obtener-artefacto-catalogo").disabled=!fichaCatalogo||!!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion;
-  el("descargar-artefacto-catalogo").disabled=!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion;
-  el("preparar-catalogo").disabled=!foto||!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||ocupadoCatalogo||ocupadoActivacion;
-  el("cerrar-ficha-catalogo").disabled=ocupadoActivacion;
+  for(const b of el("lista-catalogo").querySelectorAll("button"))b.disabled=ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
+  el("mas-catalogo").disabled=ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
+  el("obtener-artefacto-catalogo").disabled=!fichaCatalogo||!!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
+  el("descargar-artefacto-catalogo").disabled=!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
+  el("preparar-catalogo").disabled=!foto||!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||ocupadoCatalogo||ocupadoActivacion||ocupadoLock;
+  el("cerrar-ficha-catalogo").disabled=ocupadoActivacion||ocupadoLock;
   if(!catalogo)estadoCatalogo.textContent="El catálogo necesita un origen HTTP(S) propio; la importación local sigue disponible.";
 }
 function renderCatalogo() {
@@ -60,7 +61,7 @@ function cerrarFichaCatalogo(devolverFoco=false) {
   }
 }
 function seleccionarFicha(a) {
-  if(ocupadoCatalogo||ocupadoActivacion||!indiceCatalogo||!indiceCatalogo.artefactos.includes(a))return;
+  if(ocupadoCatalogo||ocupadoActivacion||ocupadoLock||!indiceCatalogo||!indiceCatalogo.artefactos.includes(a))return;
   if(fichaCatalogo===a)return;
   cerrarFichaCatalogo();
   fichaCatalogo=a;
@@ -81,7 +82,7 @@ function seleccionarFicha(a) {
   el("ficha-catalogo").scrollIntoView({block:"nearest"});
 }
 el("consultar-catalogo").addEventListener("click",async()=>{
-  if(!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion)return;
+  if(!valido||!foto||!catalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock)return;
   cerrarFichaCatalogo();indiceCatalogo=null;limiteCatalogo=50;renderCatalogo();
   const actual=new AbortController();controlCatalogo=actual;ocupadoCatalogo=true;actualizarActivacion();
   estadoCatalogo.textContent="Consultando el índice del propio origen…";
@@ -104,7 +105,7 @@ for(const [idControl,event] of [["buscar-catalogo","input"],["modo-catalogo","ch
 el("mas-catalogo").addEventListener("click",()=>{limiteCatalogo+=50;renderCatalogo();});
 el("cerrar-ficha-catalogo").addEventListener("click",()=>cerrarFichaCatalogo(true));
 el("obtener-artefacto-catalogo").addEventListener("click",async()=>{
-  if(!fichaCatalogo||!indiceCatalogo||archivoCatalogo||ocupadoCatalogo||ocupadoActivacion)return;
+  if(!fichaCatalogo||!indiceCatalogo||archivoCatalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock)return;
   const actual=new AbortController(),ficha=fichaCatalogo,indice=indiceCatalogo;
   controlCatalogo=actual;ocupadoCatalogo=true;actualizarActivacion();
   estadoArchivoCatalogo.textContent="Obteniendo y comprobando tamaño y SHA-256…";
@@ -126,19 +127,19 @@ el("obtener-artefacto-catalogo").addEventListener("click",async()=>{
   }
 });
 el("descargar-artefacto-catalogo").addEventListener("click",()=>{
-  if(!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion)return;
+  if(!archivoCatalogo||ocupadoCatalogo||ocupadoActivacion||ocupadoLock)return;
   const url=URL.createObjectURL(archivoCatalogo.archivo);
   const a=document.createElement("a");a.href=url;a.download=archivoCatalogo.ficha.nombre;a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   estadoArchivoCatalogo.textContent="Descarga del archivo verificado iniciada. No se activó en el proyecto.";
 });
 el("preparar-catalogo").addEventListener("click",()=>{
-  if(!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||!foto||ocupadoCatalogo||ocupadoActivacion)return;
+  if(!archivoCatalogo||!esActivableCatalogo(fichaCatalogo)||!foto||ocupadoCatalogo||ocupadoActivacion||ocupadoLock)return;
   const aprobado=archivoCatalogo;
   seleccion.value="";
   void prepararPlan(async signal=>{
     const bytes=new Uint8Array(await aprobado.archivo.arrayBuffer());signal.throwIfAborted();
-    return [{nombre:aprobado.ficha.nombre,bytes}];
+    return [{nombre:aprobado.ficha.nombre,bytes,catalogo:aprobado.procedencia}];
   },aprobado.ficha);
 });
 
@@ -154,12 +155,15 @@ function render() {
       texto("p","Fuente declarada: "+(a.fuente??"desconocida")),
       texto("p","Licencia declarada: "+(a.licencia??"sin declarar")),
       texto("p","Transitivas declaradas: "+(a.transitivas?.join(", ")??"no verificadas")));
+    if(a.catalogo)detalle.append(texto("p","Artefacto original "+a.catalogo.artefacto.extension.toUpperCase()+" · "+a.catalogo.artefacto.bytes+" B · SHA-256: "+a.catalogo.artefacto.sha256),
+      texto("p",a.catalogo.relacion==="identico"?"JAR idéntico al archivo de catálogo.":"Componente de AAR: huella propia distinta de la procedencia del archivo original."));
     li.append(detalle);lista.append(li);
   }
   el("conteo").textContent="Mostrando "+Math.min(limite,filas.length)+" de "+filas.length+" archivos.";
   el("mas").hidden=filas.length<=limite;
 }
 async function obtener() {
+  if(!ocupadoLock)descartarRevisionLock();
   control?.abort();const actual=new AbortController();control=actual;foto=null;limite=50;
   filtro.disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;avisos.replaceChildren();render();actualizarActivacion();
   if(!valido){estado.textContent="Proyecto inválido.";return null;}
@@ -186,7 +190,7 @@ el("actualizar").addEventListener("click",obtener);
 filtro.addEventListener("input",()=>{limite=50;render();});
 el("mas").addEventListener("click",()=>{limite+=50;render();});
 el("crear-lock").addEventListener("click",async()=>{
-  if(!foto||foto.lockPresente)return;
+  if(!foto||foto.lockPresente||ocupadoLock)return;
   const propuesta=foto.propuesta.slice();
   el("crear-lock").disabled=true;el("exportar-lock").disabled=true;el("actualizar").disabled=true;
   try {
@@ -212,12 +216,63 @@ el("exportar-lock").addEventListener("click",async()=>{
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   estado.textContent="Propuesta exportada; no se modificó el proyecto.";
 });
+function actualizarRevisionLock() {
+  el("revisar-lock").disabled=!foto?.lockPresente||!foto.lockValido||!foto.diferenciasLock?.length||
+    ocupadoLock||ocupadoActivacion||ocupadoCatalogo;
+  el("confirmar-revision-lock").disabled=!revisionLock||ocupadoLock||ocupadoActivacion||ocupadoCatalogo;
+  el("cancelar-revision-lock").disabled=ocupadoLock;
+  el("mas-revision-lock").disabled=ocupadoLock;
+}
+function descartarRevisionLock() {
+  revisionLock=null;limiteLock=50;el("revision-lock").hidden=true;
+  el("cambios-revision-lock").replaceChildren();actualizarRevisionLock();
+}
+function mostrarRevisionLock() {
+  if(!revisionLock)return;
+  const {cambios,hash}=revisionLock;
+  const lista=el("cambios-revision-lock");lista.replaceChildren();
+  el("resumen-revision-lock").textContent=cambios.length+" cambios. Lock anterior SHA-256: "+hash+
+    ". Solo se reemplazará el descriptor si el lock y los archivos guardados siguen coincidiendo con esta revisión.";
+  for(const c of cambios.slice(0,limiteLock)){
+    const li=texto("li","");li.append(texto("strong",c.ruta+" · "+c.tipo));
+    for(const [etiqueta,a] of [["Antes",c.antes],["Después",c.despues]]){
+      li.append(texto("p",etiqueta+": "+(a?a.bytes+" B · SHA-256 "+a.sha256+" · "+(a.coordenada??"sin coordenada")+
+        " · "+(a.licencia??"sin licencia")+" · "+(a.fuente??"sin fuente")+
+        (a.catalogo?" · Artefacto "+a.catalogo.artefacto.sha256+" ("+a.catalogo.relacion+")":""):"ausente")));
+    }
+    lista.append(li);
+  }
+  el("mas-revision-lock").hidden=cambios.length<=limiteLock;
+  el("revision-lock").hidden=false;actualizarRevisionLock();
+}
+el("revisar-lock").addEventListener("click",()=>{
+  if(el("revisar-lock").disabled||!foto)return;
+  revisionLock={hash:foto.lockSha256,propuesta:foto.propuesta.slice(),cambios:structuredClone(foto.diferenciasLock)};
+  limiteLock=50;mostrarRevisionLock();el("titulo-revision-lock").focus({preventScroll:true});
+  el("revision-lock").scrollIntoView({block:"nearest"});
+});
+el("mas-revision-lock").addEventListener("click",()=>{limiteLock+=50;mostrarRevisionLock();});
+el("cancelar-revision-lock").addEventListener("click",()=>{descartarRevisionLock();estado.textContent="Actualización del lock cancelada. No se escribió nada.";});
+el("confirmar-revision-lock").addEventListener("click",async()=>{
+  if(!revisionLock||ocupadoLock||ocupadoActivacion||ocupadoCatalogo)return;
+  const aprobado=revisionLock,actual=new AbortController();controlLock=actual;ocupadoLock=true;actualizarActivacion();
+  el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
+  let mensaje;
+  try{
+    await actualizarLockDependenciasCopia(id,aprobado.propuesta,aprobado.hash,{signal:actual.signal});
+    mensaje="Lock actualizado tras verificar la revisión. No se modificaron las dependencias.";
+  }catch(e){mensaje=e?.message??"No se pudo actualizar el lock.";}
+  finally{
+    ocupadoLock=false;controlLock=null;descartarRevisionLock();el("actualizar").disabled=false;
+    await obtener();actualizarActivacion();estado.textContent=mensaje;
+  }
+});
 function actualizarActivacion() {
-  el("preparar-activacion").disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo||!seleccion.files.length;
-  el("confirmar-activacion").disabled=ocupadoActivacion||ocupadoCatalogo||!plan||!plan.nuevos;
+  el("preparar-activacion").disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!seleccion.files.length;
+  el("confirmar-activacion").disabled=ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!plan||!(plan.nuevos||plan.metadatosNuevos);
   el("cancelar-activacion").disabled=ocupadoActivacion;
-  seleccion.disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo;
-  actualizarCatalogo();
+  seleccion.disabled=!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock;
+  actualizarCatalogo();actualizarRevisionLock();
 }
 function descartarPlan() {
   preparacion?.abort();preparacion=null;plan=null;procedenciaPlan=null;limiteActivacion=50;
@@ -232,10 +287,10 @@ function mostrarPlan() {
   procedencia.hidden=!procedenciaPlan;
   procedencia.textContent=procedenciaPlan?"Selección del catálogo: "+procedenciaPlan.coordenada+
     " · archivo original SHA-256 "+procedenciaPlan.sha256+
-    ". El plan muestra huellas de las rutas resultantes (un AAR puede expandirse). El registro legado conserva nombres y huellas; no afirma que la licencia o las transitivas estén verificadas ni añade coordenadas al lock.":"";
+    ". Cada ruta conserva su huella propia y la procedencia del artefacto cotejado. La licencia es declarada; no se verifican transitivas. El lock se actualiza solo con otra confirmación explícita.":"";
   el("resumen-activacion").textContent=plan.nuevos+" archivos nuevos · "+plan.existentes+" idénticos (sin cambios) · "+
     plan.nuevosBytes.toLocaleString("es")+" B nuevos. Mostrando "+Math.min(plan.archivos.length,limiteActivacion)+" de "+plan.archivos.length+
-    ". "+(plan.lockPresente?"El lock existente se conserva.":"No se crea un lock automáticamente.");
+    ". "+plan.metadatosNuevos+" fichas de procedencia nuevas. "+(plan.lockPresente?"El lock existente se conserva.":"No se crea un lock automáticamente.");
   for(const f of plan.archivos.slice(0,limiteActivacion)) {
     const li=texto("li","");
     li.append(texto("strong",f.ruta),texto("p",(f.estado==="crear"?"Crear":"Ya existe: no se escribe")+" · "+f.bytes.toLocaleString("es")+" B"),
@@ -252,7 +307,7 @@ el("cancelar-activacion").addEventListener("click",()=>{
   descartarPlan();seleccion.value="";estadoActivacion.textContent="Selección descartada. No se escribió nada.";actualizarActivacion();
 });
 async function prepararPlan(cargarFuentes,procedencia=null) {
-  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo)return;
+  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock)return;
   descartarPlan();const actual=new AbortController();preparacion=actual;
   ocupadoActivacion=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
@@ -263,7 +318,7 @@ async function prepararPlan(cargarFuentes,procedencia=null) {
     const nuevo=await planificarActivacionDependencias(captura,fuentes,{signal:actual.signal});
     if(preparacion!==actual||actual.signal.aborted)return;
     plan=nuevo;procedenciaPlan=procedencia;mostrarPlan();
-    estadoActivacion.textContent=plan.nuevos?"Vista previa lista. Nada se ha guardado.":"Todo coincide; no hay cambios que realizar.";
+    estadoActivacion.textContent=plan.nuevos||plan.metadatosNuevos?"Vista previa lista. Nada se ha guardado.":"Todo coincide; no hay cambios que realizar.";
     if(procedencia)el("previsualizacion-activacion").scrollIntoView({block:"nearest"});
   }catch(e){if(preparacion===actual&&!actual.signal.aborted)estadoActivacion.textContent=e?.message??"No se pudo preparar la selección.";}
   finally{
@@ -272,7 +327,7 @@ async function prepararPlan(cargarFuentes,procedencia=null) {
   }
 }
 el("preparar-activacion").addEventListener("click",()=>{
-  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo||!seleccion.files.length)return;
+  if(!valido||!foto||ocupadoActivacion||ocupadoCatalogo||ocupadoLock||!seleccion.files.length)return;
   const archivos=[...seleccion.files];
   void prepararPlan(async signal=>{
     if(archivos.length>9999||archivos.some(a=>!a.size)||archivos.reduce((s,a)=>s+a.size,0)>32*1024*1024)
@@ -283,14 +338,15 @@ el("preparar-activacion").addEventListener("click",()=>{
   });
 });
 el("confirmar-activacion").addEventListener("click",async()=>{
-  if(!plan?.nuevos||ocupadoActivacion||ocupadoCatalogo)return;
+  if(!(plan?.nuevos||plan?.metadatosNuevos)||ocupadoActivacion||ocupadoCatalogo||ocupadoLock)return;
   const aprobado=plan;const actual=new AbortController();preparacion=actual;
   ocupadoActivacion=true;actualizarActivacion();
   el("actualizar").disabled=true;el("crear-lock").disabled=true;el("exportar-lock").disabled=true;
   estadoActivacion.textContent="Verificando el proyecto y guardando solo rutas nuevas…";
   try{
     const r=await activarDependenciasCopia(id,aprobado,{signal:actual.signal});
-    estadoActivacion.textContent=r.creadas.length+(r.creadas.length===1?" archivo activado.":" archivos activados.")+" No se reemplazó el lock.";
+    estadoActivacion.textContent=r.creadas.length?r.creadas.length+(r.creadas.length===1?" archivo activado.":" archivos activados.")+" No se reemplazó el lock.":
+      "Procedencia registrada sin reescribir archivos. No se reemplazó el lock.";
     seleccion.value="";
   }catch(e){
     estadoActivacion.textContent=e?.message??"No se pudo activar la selección.";
@@ -298,7 +354,7 @@ el("confirmar-activacion").addEventListener("click",async()=>{
     ocupadoActivacion=false;descartarPlan();el("actualizar").disabled=false;await obtener();actualizarActivacion();
   }
 });
-addEventListener("hashchange",()=>{control?.abort();preparacion?.abort();controlCatalogo?.abort();location.reload();});
+addEventListener("hashchange",()=>{control?.abort();preparacion?.abort();controlCatalogo?.abort();controlLock?.abort();location.reload();});
 addEventListener("pageshow",e=>{
   if(e.persisted&&valido){
     if(ocupadoCatalogo&&controlCatalogo?.signal.aborted){controlCatalogo=null;ocupadoCatalogo=false;
@@ -306,5 +362,5 @@ addEventListener("pageshow",e=>{
     obtener();
   }
 });
-addEventListener("pagehide",()=>{control?.abort();preparacion?.abort();controlCatalogo?.abort();});
+addEventListener("pagehide",()=>{control?.abort();preparacion?.abort();controlCatalogo?.abort();controlLock?.abort();});
 if(valido)obtener();else{el("actualizar").disabled=true;estado.textContent="Proyecto inválido.";actualizarCatalogo();}
