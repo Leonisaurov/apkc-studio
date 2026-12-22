@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**11:33 UTC:** presencia Studio exacta 57+57 en CI. OPFS move sobrescribe destino; no UI, prototipo lógico next. Gravedad FrameLayout 51 cajas 0 diff, CI sólo sin deploy. Web varargs focal, fixture SAM reproducible pasó 3 históricas (sintético explícito), full gate en curso. Terminal DEC CI verde y XTGETTCAP en CI.
+
 **11:26 UTC:** Java terminal DEC area attrs in CI; SDK graph6 +10/+200 privado; A3 presencia cooperativa en paquete de prueba, no renombre habilitado.
 
 **11:23 UTC:** A8 b889 y mínimos+journal 28b2 respaldados exactos, CI pendiente. Web 31,211 PASS +22 vs previa, cero nuevas regresiones; SDK graph5 +15/+200 privado. Terminal DEC y guardas editor en progreso.
