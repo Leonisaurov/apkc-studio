@@ -1,0 +1,14 @@
+.metadatos-fixture{max-width:56rem;margin:auto;padding:1rem;color:inherit;font:inherit}
+.metadatos-fixture ul{list-style:none;padding:0}
+.metadatos-fixture li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem;padding:.7rem;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:.45rem;margin:.4rem 0;min-width:0;overflow-wrap:anywhere}
+.metadatos-fixture li>div:first-child{flex:1 1 11rem;min-width:0}
+.metadatos-fixture small{display:block;opacity:.8}
+.metadatos-fixture .acciones-fixture{display:flex;flex-wrap:wrap;gap:.4rem}
+.metadatos-fixture button,.metadatos-fixture summary{min-height:44px}
+.metadatos-fixture button{font:inherit;max-width:100%}
+.metadatos-fixture dialog{box-sizing:border-box;max-width:min(34rem,calc(100vw - 2rem));border:1px solid currentColor;border-radius:.7rem;padding:1rem}
+.metadatos-fixture dialog form{min-width:0;display:block}
+.metadatos-fixture label:not([hidden]){display:grid;gap:.35rem}
+.metadatos-fixture input{font:inherit;box-sizing:border-box;max-width:100%;width:100%;min-height:44px}
+.metadatos-fixture [role=alert]:not(:empty){font-weight:600}
+.metadatos-fixture :focus-visible{outline:2px solid Highlight;outline-offset:2px}

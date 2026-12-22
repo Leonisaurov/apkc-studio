@@ -1414,3 +1414,27 @@ Verificación independiente de firma con apksigner, mismo certificado
 al volver a abrir, y vetos de publicación/clave dañada/clave faltante/
 escritor concurrente mantienen el APK local anterior íntegro. No se
 publicó ni se cambió el pin.
+
+### Panel de metadatos del selector de laboratorio
+
+`montarPanelMetadatosFixture(root,{registro})` representa las dos listas
+del registro existente (activas y papelera), con enlaces al mismo editor
+fixture por UUID. No crea ni abre ninguna base propia, no modifica Inicio
+del producto y no decide el proveedor. El módulo y su CSS no pertenecen
+al shell ni manifiesto offline del producto; se cargan sólo en el servidor
+de prueba. Usa controles nativos, diálogos cancelables con foco restaurado,
+estado anunciado y confirmación inequívoca de movimiento reversible.
+
+Cada diálogo conserva la revisión que la persona vio al abrirlo. Si otra
+pestaña cambia el registro, las listas se sincronizan, pero el diálogo no
+reemplaza su foto CAS ni reintenta automáticamente una acción obsoleta.
+Se cierra y abre de nuevo para aceptar el estado nuevo. Mover/Restaurar no
+borra archivos, claves ni APK, y los enlaces activos desaparecen al mover.
+No ofrece una acción de borrado definitivo.
+
+Pruebas:
+`node --test prueba-panel-metadatos-fixture.mjs` (inyección explícita y no
+exposición) y `CHROME=… node prueba-panel-metadatos-fixture.cjs <sitio-empaquetado>`
+con `APKC_PRUEBA_TACTIL=1` también. El navegador sigue el enlace real desde
+el panel al editor-copia del fixture, verifica texto guardado, rechazo CAS,
+cancelación, recarga de papelera/restauración, foco y ancho.
