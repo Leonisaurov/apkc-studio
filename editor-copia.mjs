@@ -1,3 +1,4 @@
+import { montarFormatoCopia,posicionFormateada } from "./panel-formato-copia.mjs";
 import { montarCompletadoCopia } from "./panel-completado-copia.mjs";
 import { CATALOGO_SDK,crearSeleccionSdk } from "./catalogo-sdk.mjs";
 import { recursosDeRutas } from "./autocompletado-datos.js";
@@ -198,6 +199,23 @@ const completadoCopia=montarCompletadoCopia({
     mensaje="Sugerencia aplicada al borrador. No se guardó automáticamente.";persistirVista();estadoUI();
   },
   enfocar:()=>plegado.enfocar(),
+});
+const formateoCopia=montarFormatoCopia({
+  boton:el("formato-xml-copia"),dialogo:el("dialogo-formato-copia"),estado:el("estado-formato-copia"),
+  comparacion:el("comparacion-formato-copia"),antes:el("antes-formato-copia"),despues:el("despues-formato-copia"),
+  aplicar:el("aplicar-formato-copia"),cerrar:el("cerrar-formato-copia"),
+  obtener:()=>editableSeleccion()&&actual() ? {ruta,texto:actual().texto,revision:actual().revision}:null,
+  insertar:(nuevo,cambios)=>{
+    plegado.expandirTodo();
+    const p=posicionCampoEditor(texto),antes=posicionExactaCon(formato,texto.value,p),siguiente=formatoTexto(nuevo);
+    const a=posicionFormateada(antes.seleccion[0],cambios),b=posicionFormateada(antes.seleccion[1],cambios);
+    const vista=i=>formatoTexto(nuevo.slice(0,i)).visible.length;
+    const posicion={...p,inicio:vista(a),fin:vista(b)};
+    texto.value=siguiente.visible;restaurarCampoEditor(texto,posicion);
+    documentos.cambiarTexto(ruta,nuevo,{...posicionExactaCon(siguiente,siguiente.visible,posicion),antes});
+    actualizarContenido();plegado.enfocar();restaurarCampoEditor(texto,posicion);
+    mensaje="Formato aplicado al borrador. Aún no se ha guardado.";persistirVista();estadoUI();renovarDiseno();
+  },enfocar:()=>plegado.enfocar(),
 });
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
 const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
@@ -529,6 +547,7 @@ function estadoUI() {
   plegado.actualizar();
   diagnosticoCopia.actualizar();
   completadoCopia.actualizar();
+  formateoCopia.actualizar();
   botonReemplazo.disabled=!seleccionReemplazable();
   const doc=actual();
   deshacer.disabled=texto.readOnly || componiendo || !doc?.puedeDeshacer;

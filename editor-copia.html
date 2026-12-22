@@ -82,6 +82,7 @@
       <button id="plegar-copia" type="button" disabled>Plegar bloque</button>
       <button id="expandir-copia" type="button" hidden disabled>Expandir bloque</button>
       <button id="expandir-todo-copia" type="button" hidden disabled>Expandir todo</button>
+      <button id="formato-xml-copia" type="button" aria-haspopup="dialog" hidden disabled>Formato XML</button>
       <button id="completar-copia" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Space" disabled>Completar</button>
       <button id="esquema-copia" type="button" aria-haspopup="dialog" disabled>Estructura</button>
       <button id="ruta-archivo" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
@@ -227,6 +228,18 @@
       <button id="ruta-png" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
       <button id="descargar-png" type="button" disabled>Descargar PNG guardado</button>
       <button id="cerrar-png" type="button" autofocus>Volver al archivo</button>
+    </p>
+  </dialog>
+  <dialog id="dialogo-formato-copia" aria-labelledby="titulo-formato-copia">
+    <h2 id="titulo-formato-copia">Previsualizar formato XML</h2>
+    <p id="estado-formato-copia" role="status"></p>
+    <div id="comparacion-formato-copia" hidden>
+      <section><h3>Antes</h3><pre id="antes-formato-copia"></pre></section>
+      <section><h3>Después</h3><pre id="despues-formato-copia"></pre></section>
+    </div>
+    <p class="acciones-copia">
+      <button id="aplicar-formato-copia" type="button" disabled>Aplicar formato al borrador</button>
+      <button id="cerrar-formato-copia" type="button" autofocus>Cerrar</button>
     </p>
   </dialog>
   <dialog id="dialogo-completar-copia" aria-labelledby="titulo-completar-copia">
