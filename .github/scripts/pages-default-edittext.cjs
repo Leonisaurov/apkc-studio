@@ -1,4 +1,7 @@
-/* Real guest EditText and button via the shared Emulator module, not a mocked preview. */
+/* Real guest EditText and button via the shared Emulator module, not a mocked preview.
+ * Fixture: emulator-ui/laboratorio/pages/hosted-menu-fixture.sh <disposable-web> <new-output>
+ * Usage: CHROME=... node .github/scripts/pages-default-edittext.cjs <packaged-site> <output>/edittext.apk
+ */
 const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
 const http=require('node:http'), {chromium}=require('playwright');
 const [siteArg,fixture]=process.argv.slice(2);
@@ -53,6 +56,7 @@ const server=http.createServer((req,res)=>{
       });
       const session=await p.evaluate(()=>PREVIA_PANEL.idSesion());
       const field=p.locator('.previa-campo-texto');
+      let editado;
       for (const id of touch?['vista-previa']:['vista-previa','previa-lateral-canvas']) {
         const side=id==='previa-lateral-canvas';
         if(side){
@@ -74,7 +78,8 @@ const server=http.createServer((req,res)=>{
           return {x,y,width:r.ancho*sx,height:r.campoEditable.alto*sy, tono:r.campoEditable.fondo};
         });
         const buttons=await p.getByRole('button').count();
-        const [x,y]=await tap(side?'abZc':'Edit here');
+        const inicial=side?editado:'Edit here';
+        const [x,y]=await tap(inicial);
         await p.waitForFunction(()=>document.activeElement?.classList.contains('previa-campo-texto'));
         const box=await field.boundingBox();
         assert(box.x<=x&&x<box.x+box.width&&box.y<=y&&y<box.y+box.height);
@@ -85,10 +90,25 @@ const server=http.createServer((req,res)=>{
         assert.equal(css[0],rgb);
         assert.equal(css[1],css[2]);
         assert.deepEqual(css.slice(3),['0px','none']);
-        await p.keyboard.type(side?'xyz':'abc');
-        await p.keyboard.press('ArrowLeft');
-        await p.keyboard.insertText('Z');
-        assert.equal(await field.inputValue(),side?'xyZz':'abZc');
+        assert.equal(await field.inputValue(),inicial);
+        const [inicio,fin]=await field.evaluate(e=>[e.selectionStart,e.selectionEnd]);
+        assert(inicio===fin&&inicio>0&&inicio<inicial.length,JSON.stringify({inicio,fin,inicial,id,touch}));
+        await p.keyboard.insertText('Q');
+        const insertado=inicial.slice(0,inicio)+'Q'+inicial.slice(inicio);
+        assert.equal(await field.inputValue(),insertado, 'Pointer activation must preserve guest text');
+        if(side){
+          await p.keyboard.press('Control+a');
+          assert.deepEqual(await field.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,insertado.length]);
+          await p.keyboard.type('xyz');
+          await p.keyboard.press('ArrowLeft');
+          await p.keyboard.insertText('Z');
+          assert.equal(await field.inputValue(),'xyZz');
+        }else {
+          editado=insertado;
+          await p.keyboard.press('Enter');
+          assert(await field.isVisible(), 'Studio Enter must retain the active editor');
+          assert.equal(await field.inputValue(),editado);
+        }
         await field.dispatchEvent('compositionstart');
         await field.dispatchEvent('keydown',{key:'Enter',isComposing:true,keyCode:229});
         assert(await field.isVisible());
@@ -104,10 +124,14 @@ const server=http.createServer((req,res)=>{
           await p.waitForFunction(id=>inks.some(a=>a[0]===id&&a[1]==='tabcommit'),id);
         }else{
           await tap('SEARCH');
-          await p.waitForFunction(id=>inks.some(a=>a[0]===id&&a[1].toUpperCase()==='RECEIVED ABZC'),id);
+          await p.waitForFunction(([id,esperado])=>inks.some(a=>a[0]===id&&a[1].toUpperCase()===esperado),[id,('RECEIVED '+editado).toUpperCase()]);
           await field.waitFor({state:'hidden'});
           if(touch){
-            await tap('abZc');
+            await tap(editado);
+            await p.waitForFunction(()=>document.activeElement?.classList.contains('previa-campo-texto'));
+            assert.equal(await field.inputValue(),editado);
+            await p.keyboard.press('Control+a');
+            assert.deepEqual(await field.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,editado.length]);
             await p.keyboard.type('outside');
             const b=await canvas.boundingBox();
             await p.touchscreen.tap(b.x+b.width*0.6,b.y+b.height*0.75);
@@ -118,6 +142,15 @@ const server=http.createServer((req,res)=>{
         assert.equal(await p.evaluate(()=>PREVIA_PANEL.idSesion()),session);
         console.log('Studio shared EditText',id,{touch});
       }
+      const sinPuntero=await p.evaluate(async()=>{
+        const {montarCampoEditable}=await import('./campo-editable.js');
+        const input=document.createElement('input');document.body.append(input);
+        const editor=montarCampoEditable(input,{activo:()=>!input.hidden});
+        editor.abrir({valor:'ab😀c',etiqueta:'Control de teclado'});
+        const r=[input.selectionStart,input.selectionEnd,document.activeElement===input];
+        editor.cerrar();input.remove();return r;
+      });
+      assert.deepEqual(sinPuntero,[5,5,true]);
       assert.deepEqual(errors,[]);
       await ctx.close();
     }

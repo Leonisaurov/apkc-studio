@@ -201,7 +201,7 @@ const completadoCopia=montarCompletadoCopia({
   enfocar:()=>plegado.enfocar(),
 });
 const formateoCopia=montarFormatoCopia({
-  boton:el("formato-xml-copia"),dialogo:el("dialogo-formato-copia"),estado:el("estado-formato-copia"),
+  boton:el("formato-xml-copia"),dialogo:el("dialogo-formato-copia"),titulo:el("titulo-formato-copia"),estado:el("estado-formato-copia"),
   comparacion:el("comparacion-formato-copia"),antes:el("antes-formato-copia"),despues:el("despues-formato-copia"),
   aplicar:el("aplicar-formato-copia"),cerrar:el("cerrar-formato-copia"),
   obtener:()=>editableSeleccion()&&actual() ? {ruta,texto:actual().texto,revision:actual().revision}:null,

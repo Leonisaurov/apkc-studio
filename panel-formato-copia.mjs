@@ -1,3 +1,4 @@
+import {previsualizarFormatoJavaCopia,aplicarFormatoJavaCopia} from "./formato-java-copia.mjs";
 import {previsualizarFormatoCopia,aplicarFormatoCopia} from "./formato-copia.mjs";
 
 // Mapea una posición cruda de fuente por los cambios ordenados de espacios,
@@ -14,7 +15,7 @@ export function posicionFormateada(n,cambios) {
   }
   return n+delta;
 }
-export function montarFormatoCopia({boton,dialogo,estado,comparacion,antes,despues,aplicar,cerrar,obtener,insertar,enfocar}) {
+export function montarFormatoCopia({boton,dialogo,titulo,estado,comparacion,antes,despues,aplicar,cerrar,obtener,insertar,enfocar}) {
   let plan=null,confirmado=false;
   function valido(s) {return !!plan&&!!s&&s.ruta===plan.ruta&&s.revision===plan.revision&&s.texto===plan.texto;}
   function limpiar() {plan=null;comparacion.hidden=true;aplicar.disabled=true;antes.textContent="";despues.textContent="";}
@@ -22,18 +23,21 @@ export function montarFormatoCopia({boton,dialogo,estado,comparacion,antes,despu
     if(boton.disabled||document.querySelector("dialog[open]"))return;
     const s=obtener();if(!s)return;
     limpiar();confirmado=false;
-    plan=previsualizarFormatoCopia(s);
+    const java=/\.java$/i.test(s.ruta);
+    titulo.textContent="Previsualizar formato "+(java?"Java":"XML");
+    plan=java?previsualizarFormatoJavaCopia(s):previsualizarFormatoCopia(s);
     estado.textContent=plan.motivo;
     if(plan.estado==="listo") {
       estado.textContent=plan.cambios.length+" cambios de espacio. "+plan.motivo;
       antes.textContent=plan.texto;despues.textContent=plan.propuesto;
       comparacion.hidden=false;aplicar.disabled=false;
-    } else if(plan.estado==="sin-cambios")estado.textContent="El XML ya tiene este formato.";
+    } else if(plan.estado==="sin-cambios")estado.textContent="El archivo ya tiene este formato.";
     dialogo.showModal();
   });
   aplicar.addEventListener("click",()=>{
     const actual=obtener();
-    const nuevo=valido(actual)?aplicarFormatoCopia(plan,actual):null;
+    const nuevo=valido(actual)?(/\.java$/i.test(actual.ruta)
+      ?aplicarFormatoJavaCopia(plan,actual):aplicarFormatoCopia(plan,actual)):null;
     if(nuevo===null) {
       limpiar();estado.textContent="El documento cambió o ya no es editable. No se aplicó el formato.";return;
     }
@@ -46,7 +50,8 @@ export function montarFormatoCopia({boton,dialogo,estado,comparacion,antes,despu
   });
   return Object.freeze({actualizar(){
     const s=obtener();
-    boton.hidden=!s||!/\.xml$/i.test(s.ruta);
+    boton.hidden=!s||!/\.(?:java|xml)$/i.test(s.ruta);
+    if(!boton.hidden)boton.textContent=/\.java$/i.test(s.ruta)?"Formato Java":"Formato XML";
     boton.disabled=boton.hidden;
     if(dialogo.open&&!valido(s)) {
       limpiar();estado.textContent="La fuente cambió. Cierra y vuelve a previsualizar.";
