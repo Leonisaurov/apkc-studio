@@ -170,3 +170,7 @@ Cualquier actualización del tablero hace fast-forward sobre coordinación. No t
 
 ### 15:00 UTC — e8bd integrado
 [Checkpoint 15:00](checkpoints/2026-12-22-1500-APKC-continuacion.md): PNG integrado, dependencias y registro Debug candidatos, margin/Wheel CI corregida, SDK Arrays en cuarentena por compilador y nuevo diferencial. Sin despliegue.
+
+
+### 15:26 UTC — inventario integrado
+[Checkpoint 15:26](checkpoints/2026-12-22-1526-APKC-avance.md): RTL+SDK+dependencias integrados, liga firma/lote fixture, inspector RTL, filas Android y teclado Java candidatos, compilador Arrays full en ejecución. Sin despliegue.
