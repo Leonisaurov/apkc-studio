@@ -24,6 +24,21 @@
       <button id="abrir-dividida-copia" type="button" aria-controls="diseno-en-linea" aria-pressed="false" disabled>Dividida</button>
       <button id="abrir-diseno-copia" type="button" aria-haspopup="dialog" disabled>Diseño de layouts</button>
     </div>
+    <p class="acciones-copia">
+      <button id="buscar-texto-copia" type="button" aria-haspopup="dialog" disabled>Buscar texto guardado</button>
+    </p>
+    <dialog id="dialogo-buscar-texto-copia" aria-labelledby="titulo-buscar-texto-copia">
+      <h2 id="titulo-buscar-texto-copia">Buscar texto en el proyecto</h2>
+      <form id="form-buscar-texto-copia">
+        <label for="consulta-texto-copia">Texto literal (distingue mayúsculas)</label>
+        <input id="consulta-texto-copia" type="search" maxlength="120" autocomplete="off" autofocus>
+        <button type="submit">Buscar</button>
+        <button id="cerrar-buscar-texto-copia" type="button">Cerrar búsqueda</button>
+      </form>
+      <p>Busca en archivos guardados de este proyecto, no en borradores.</p>
+      <p id="estado-buscar-texto-copia" role="status"></p>
+      <ul id="resultados-texto-copia" aria-label="Coincidencias"></ul>
+    </dialog>
     <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">
       <h2 id="titulo-buscador-archivos">Abrir archivo rápido</h2>
       <label for="buscar-archivo">Nombre o ruta del archivo</label>

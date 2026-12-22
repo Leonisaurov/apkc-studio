@@ -127,3 +127,9 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 
 .medir-linea-copia { position:absolute; visibility:hidden; pointer-events:none;
   white-space:pre-wrap; overflow-wrap:break-word; box-sizing:content-box; padding:0; border:0; }
+
+#dialogo-buscar-texto-copia { max-inline-size:min(36rem,85vw); }
+#resultados-texto-copia { max-block-size:45dvh; overflow:auto; padding-inline-start:1.5rem; }
+#resultados-texto-copia button { display:block; text-align:start; overflow-wrap:anywhere;
+  margin-block:.35rem; min-block-size:44px; }
+#resultados-texto-copia span { display:block; white-space:pre-wrap; }

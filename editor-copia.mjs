@@ -1,3 +1,4 @@
+import { buscarTextoGuardado, coincidenciaSigueVisible } from "./busqueda-texto-copia.mjs";
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
 import { crearLectorValoresDiseno, referenciasPngBase } from "./recursos-diseno-copia.mjs";
 import { esLayoutEditable, limpiarLienzoDiseno, mostrarLayoutCopia, montarInspectorCopia } from "./diseno-copia.mjs";
@@ -47,8 +48,11 @@ el("form-linea-copia").addEventListener("submit",e=>{
   for (let i=1;i<n;i++) inicio+=lineas[i-1].length+1;
   origenLinea=texto;
   dialogoLinea.close();
+  llevarEditorA(inicio);
+});
+function llevarEditorA(inicio,fin=inicio) {
   texto.focus({preventScroll:true});
-  texto.setSelectionRange(inicio,inicio);
+  texto.setSelectionRange(inicio,fin);
   const css=getComputedStyle(texto);
   // Mide las líneas visuales con el mismo ancho y tipografía que el textarea.
   // Usa nodos de texto, nunca HTML procedente del archivo.
@@ -59,14 +63,14 @@ el("form-linea-copia").addEventListener("submit",e=>{
   espejo.style.font=css.font;
   espejo.style.letterSpacing=css.letterSpacing;
   espejo.style.tabSize=css.tabSize;
-  espejo.textContent=contenido.slice(0,inicio)+"\u200b";
+  espejo.textContent=texto.value.slice(0,inicio)+"\u200b";
   texto.after(espejo);
   const arriba=espejo.getBoundingClientRect().height-parseFloat(css.lineHeight);
   espejo.remove();
   texto.scrollTop=Math.max(0,arriba-texto.clientHeight/3);
   texto.scrollLeft=0;
   persistirVista();
-});
+}
 const descargarArchivo=el("descargar-archivo"), rutaArchivo=el("ruta-archivo");
 const mostrarRutaArchivo=montarRutaArchivo({dialogo:el("dialogo-ruta-archivo"),campo:el("valor-ruta-archivo"),
   estado:el("estado-ruta-archivo"),copiar:el("copiar-ruta-archivo"),cerrar:el("cerrar-ruta-archivo")});
@@ -293,6 +297,7 @@ function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
   selector.disabled=trabajando || restaurando;
   rapido.disabled=selector.disabled || componiendo;
+  botonBuscarTexto.disabled=rapido.disabled;
   lanzarDiseno.disabled=rapido.disabled || rutasLayout.size===0;
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
@@ -382,6 +387,85 @@ async function abrir(rutaNueva, origen) {
   finally { trabajando=false; estadoUI(); }
 }
 
+const botonBuscarTexto=el("buscar-texto-copia"), dialogoBuscarTexto=el("dialogo-buscar-texto-copia");
+const consultaTexto=el("consulta-texto-copia"), estadoBuscarTexto=el("estado-buscar-texto-copia");
+const resultadosTexto=el("resultados-texto-copia");
+let busquedaTexto=null, navegandoDesdeBusqueda=false;
+function detenerBusquedaTexto() {busquedaTexto?.abort();busquedaTexto=null;}
+botonBuscarTexto.addEventListener("click",()=>{
+  if (botonBuscarTexto.disabled || document.querySelector("dialog[open]")) return;
+  navegandoDesdeBusqueda=false;
+  consultaTexto.value="";
+  resultadosTexto.replaceChildren();
+  estadoBuscarTexto.textContent="";
+  dialogoBuscarTexto.showModal();
+});
+el("cerrar-buscar-texto-copia").addEventListener("click",()=>dialogoBuscarTexto.close());
+dialogoBuscarTexto.addEventListener("keydown",e=>{
+  if (e.key!=="Escape" || e.isComposing || e.keyCode===229) return;
+  e.preventDefault();
+  dialogoBuscarTexto.close();
+});
+dialogoBuscarTexto.addEventListener("close",()=>{
+  if (dialogoBuscarTexto.open) return;
+  detenerBusquedaTexto();
+  if (!navegandoDesdeBusqueda) botonBuscarTexto.focus({preventScroll:true});
+});
+consultaTexto.addEventListener("input",()=>{
+  detenerBusquedaTexto();
+  resultadosTexto.replaceChildren();
+  estadoBuscarTexto.textContent="";
+});
+el("form-buscar-texto-copia").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if (!dialogoBuscarTexto.open || trabajando) return;
+  detenerBusquedaTexto();
+  const control=busquedaTexto=new AbortController(), signal=control.signal;
+  const buscar=consultaTexto.value;
+  resultadosTexto.replaceChildren();
+  estadoBuscarTexto.textContent="Buscando…";
+  try {
+    // Releer el inventario una vez; el adaptador lleva el ámbito UUID y no devuelve raíces ajenas.
+    const lista=await archivosCopia.listarActual();
+    signal.throwIfAborted();
+    const entradas=lista.filter(rel=>!esPng(rel)).map(rel=>({rel,ruta:archivosCopia.ruta(rel)}))
+      .filter(e=>opcionesArchivo.has(e.ruta));
+    const r=await buscarTextoGuardado(entradas,buscar,(ruta,signal)=>
+      navigator.locks.request(archivosCopia.contexto.candado,{mode:"shared",signal},
+        ()=>archivosCopia.fs.leer(ruta)),signal);
+    if (control!==busquedaTexto || !dialogoBuscarTexto.open) return;
+    const fila=document.createDocumentFragment();
+    for (const x of r.resultados) {
+      const item=document.createElement("li"), boton=document.createElement("button");
+      boton.type="button";
+      boton.textContent=x.rel+":"+x.linea;
+      const contexto=document.createElement("span");
+      contexto.textContent=x.extracto;
+      boton.append(contexto);
+      item.append(boton);fila.append(item);
+      boton.addEventListener("click",async()=>{
+        const entrada=opcionesArchivo.get(x.ruta);
+        if (trabajando || !entrada || !dialogoBuscarTexto.open) return;
+        navegandoDesdeBusqueda=true;
+        dialogoBuscarTexto.close();
+        const abierto=x.ruta===ruta || await abrir(x.ruta);
+        if (abierto && coincidenciaSigueVisible(texto.value,x)) llevarEditorA(x.indice,x.indice+x.buscar.length);
+        else {
+          mensaje=abierto ? "La coincidencia cambió. Guarda el archivo y repite la búsqueda." : "No se pudo abrir esa coincidencia.";
+          estadoUI();
+          (abierto ? texto : botonBuscarTexto).focus({preventScroll:true});
+        }
+      });
+    }
+    resultadosTexto.append(fila);
+    estadoBuscarTexto.textContent=r.resultados.length+" coincidencias."
+      +(r.omitidos?" Archivos no legibles: "+r.omitidos+".":"")
+      +(r.limite?" Se alcanzó un límite de búsqueda.":"");
+  } catch(e) {
+    if (control===busquedaTexto && dialogoBuscarTexto.open) estadoBuscarTexto.textContent=
+      e instanceof TypeError ? "Escribe entre 1 y 120 caracteres en una sola línea." : "No se pudieron consultar los archivos.";
+  }
+});
 const busquedaArchivos=montarBuscadorArchivos({
   vista,boton:rapido,buscador,consulta,resultados,resumenBusqueda,cancelar:el("cancelar-buscador-archivos"),
   buscar:q=>inventario.buscar(q),
@@ -985,6 +1069,7 @@ try {
   vigilanciaInventario=vigilarInventarioCopia(archivos.contexto.generacion,archivos.listarActual,incorporarPng);
   vigilanciaInventario.iniciar();
   addEventListener("pagehide",vigilanciaInventario.pausar);
+  addEventListener("pagehide",detenerBusquedaTexto);
   addEventListener("pageshow",()=>{vigilanciaInventario.iniciar();vigilanciaInventario.releer();});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)vigilanciaInventario.releer();});
   persistirVista();

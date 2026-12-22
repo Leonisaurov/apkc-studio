@@ -74,6 +74,8 @@ jobs:
         run: node --test studio/prueba-documentos-editor.mjs
       - name: Check the DocumentStore editor bridge
         run: node --test studio/prueba-documentos-pestana.mjs
+      - name: Check bounded source search
+        run: node --test studio/prueba-busqueda-texto-copia.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}

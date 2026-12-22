@@ -1394,6 +1394,32 @@ const { chromium } = require("playwright");
     assert.equal(await texto(a,ruta(idB)+"/"+historiaRuta),"\ufeffuno\r\ndos\r\n");
     await tapTab(descargaB.getByRole("button",{name:"Descartar mi borrador",exact:true}));
     console.log("PASS: ir a línea offline respeta CRLF, UTF-16, scroll, foco y borradores");
+    const buscarTexto=p=>p.getByRole("button",{name:"Buscar texto guardado",exact:true});
+    const dlgTexto=p=>p.getByRole("dialog",{name:"Buscar texto en el proyecto",exact:true});
+    async function consultarTexto(p,q) {
+      if (!await dlgTexto(p).isVisible()) await tapTab(buscarTexto(p));
+      const d=dlgTexto(p);
+      await d.getByRole("searchbox").fill(q);
+      await tapTab(d.getByRole("button",{name:"Buscar",exact:true}));
+      return d;
+    }
+    const sinBorrador=await consultarTexto(descargaA,"esto es solo un borrador");
+    await sinBorrador.getByText(/^0 coincidencias/).waitFor();
+    await tapTab(sinBorrador.getByRole("button",{name:"Cerrar búsqueda"}));
+    assert.equal(await campo(descargaA).inputValue(),"esto es solo un borrador\n");
+    const sinAjeno=await consultarTexto(descargaB,"otra revisión guardada");
+    await sinAjeno.getByText(/^0 coincidencias/).waitFor();
+    await sinAjeno.getByRole("searchbox").press("Escape");
+    await dlgTexto(descargaB).waitFor({state:"hidden"});
+    await descargaB.waitForFunction(()=>document.activeElement?.id==="buscar-texto-copia");
+    const conResultado=await consultarTexto(remotoDescarga,"revisión guardada");
+    await conResultado.getByText(/^1 coincidencias/).waitFor();
+    const resultadoTexto=conResultado.getByRole("button",{name:/historia\.txt:1/});
+    await tapTab(resultadoTexto);
+    await dlgTexto(remotoDescarga).waitFor({state:"hidden"});
+    assert.equal(await campo(remotoDescarga).evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),"revisión guardada");
+    assert.equal(await texto(a,ruta(idA)+"/"+historiaRuta),"\ufefbotra revisión guardada\r\n");
+    console.log("PASS: búsqueda literal offline por UUID abre la coincidencia y no muta el borrador");
     const layoutRel="res/layout/pantalla.xml", rotoRel="res/layout/roto.xml";
     const soloB="res/layout-land-pixel/solo_b.xml", ajenoRel="res/xml/no_es_una_pantalla.xml";
     const xmlLayout=color=>`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"

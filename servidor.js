@@ -143,7 +143,7 @@ const MIME = {
 // importa y sus datos. El wasm, `wasm_exec.js` y el jar tienen rutas propias más abajo y no pasan
 // por esta lista.
 const FICHEROS_SERVIBLES = new Set([
-  "index.html", "consulta-copia.html", "consulta-copia.mjs", "consulta-copia.css", "lectura-proyecto-opfs.mjs", "proyecto-editable-opfs.mjs", "editor-copia.html", "editor-copia.mjs", "sesion-vista-editor.mjs", "editor-copia-opfs.mjs", "exportar-copia-opfs.mjs","zip-fuentes.mjs", "build-copia-opfs.mjs", "apk-copia-registro.mjs", "hospedador-copia.mjs", "emulador-copia.mjs", "style.css", "manifest.webmanifest", "main.js", "proyectos-inicio.mjs", "temas.js", "offline.js",
+  "index.html", "consulta-copia.html", "consulta-copia.mjs", "consulta-copia.css", "lectura-proyecto-opfs.mjs", "proyecto-editable-opfs.mjs", "editor-copia.html", "editor-copia.mjs", "busqueda-texto-copia.mjs", "sesion-vista-editor.mjs", "editor-copia-opfs.mjs", "exportar-copia-opfs.mjs","zip-fuentes.mjs", "build-copia-opfs.mjs", "apk-copia-registro.mjs", "hospedador-copia.mjs", "emulador-copia.mjs", "style.css", "manifest.webmanifest", "main.js", "proyectos-inicio.mjs", "temas.js", "offline.js",
   "app.js", "pestana.js", "vistas.js", "workspace-comandos.mjs", "servicio-build.mjs", "guardado-compilacion.mjs", "catalogo-sdk.mjs", "gestor-sdk.mjs",
   "documentos-proyecto.mjs", "documentos-adaptador.mjs", "documentos-editor.mjs", "documentos-pestana.mjs",
   "almacen-proyectos.mjs", "migracion-proyectos.mjs", "copia-proyecto-legacy.mjs", "panel-copias-proyecto.mjs",
