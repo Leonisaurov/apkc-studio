@@ -50,6 +50,7 @@
       <p class="acciones-copia">
       <button id="deshacer" type="button" aria-keyshortcuts="Control+Z Meta+Z" disabled>Deshacer</button>
       <button id="rehacer" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Rehacer</button>
+      <button id="ir-linea-copia" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+G Meta+G" disabled>Ir a línea</button>
       <button id="ruta-archivo" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
       <button id="descargar-archivo" type="button" disabled>Descargar versión guardada</button>
       <button id="guardar" type="button">Guardar</button>
@@ -181,6 +182,19 @@
       <button id="descargar-png" type="button" disabled>Descargar PNG guardado</button>
       <button id="cerrar-png" type="button" autofocus>Volver al archivo</button>
     </p>
+  </dialog>
+  <dialog id="dialogo-linea-copia" aria-labelledby="titulo-linea-copia">
+    <h2 id="titulo-linea-copia">Ir a línea</h2>
+    <form id="form-linea-copia">
+      <label for="numero-linea-copia">Número de línea</label>
+      <input id="numero-linea-copia" type="text" inputmode="numeric" maxlength="12" autocomplete="off"
+        aria-describedby="estado-linea-copia" autofocus>
+      <p id="estado-linea-copia" role="status"></p>
+      <p class="acciones-copia">
+        <button type="submit">Ir</button>
+        <button id="cancelar-linea-copia" type="button">Cancelar</button>
+      </p>
+    </form>
   </dialog>
   <dialog id="dialogo-ruta-archivo" aria-labelledby="titulo-ruta-archivo">
     <h2 id="titulo-ruta-archivo">Ruta relativa al proyecto</h2>

@@ -124,3 +124,6 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #jerarquia-copia button[data-destino-orden="antes"] { box-shadow:inset 0 3px Highlight; }
 #jerarquia-copia button[data-destino-orden="despues"] { box-shadow:inset 0 -3px Highlight; }
 #recursos-propiedad-copia:not([hidden]) { margin-block-start:.5rem; }
+
+.medir-linea-copia { position:absolute; visibility:hidden; pointer-events:none;
+  white-space:pre-wrap; overflow-wrap:break-word; box-sizing:content-box; padding:0; border:0; }

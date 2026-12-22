@@ -1367,6 +1367,33 @@ const { chromium } = require("playwright");
     await tapTab(volverPng(descargaA));
     console.log("PASS: ruta relativa de texto y PNG sin conexión, con retorno de foco y copia manual si no hay permiso");
     console.log("PASS: descarga individual offline conserva bytes y nombre, separa UUID y no guarda borradores ni conflictos");
+    const ir=descargaB.getByRole("button",{name:"Ir a línea",exact:true});
+    const dlgLinea=descargaB.getByRole("dialog",{name:"Ir a línea",exact:true});
+    const numLinea=dlgLinea.getByRole("textbox",{name:"Número de línea",exact:true});
+    const campoLinea=campo(descargaB);
+    assert.equal(await campoLinea.inputValue(),"uno\ndos\n");
+    await tapTab(ir);
+    await numLinea.fill("4");
+    await dlgLinea.getByRole("button",{name:"Ir",exact:true}).click();
+    await dlgLinea.getByText("Escribe una línea entre 1 y 3.",{exact:true}).waitFor();
+    await numLinea.fill("2");await numLinea.press("Enter");
+    await dlgLinea.waitFor({state:"hidden"});
+    assert.deepEqual(await campoLinea.evaluate(e=>[e.selectionStart,e.selectionEnd,e===document.activeElement]),[4,4,true]);
+    if (process.env.APKC_PRUEBA_TACTIL!=="1") {
+      await campoLinea.press("Control+g");
+      await dlgLinea.waitFor({state:"visible"});
+      await numLinea.press("Escape");
+      assert.equal(await campoLinea.evaluate(e=>e===document.activeElement),true);
+    }
+    const largo=Array.from({length:180},(_,i)=>"🙂 Línea "+(i+1)+" abc ".repeat(i%3===0?40:1)).join("\n");
+    await campoLinea.fill(largo);
+    await tapTab(ir);await numLinea.fill("160");await numLinea.press("Enter");
+    const inicioLargo=largo.split("\n").slice(0,159).join("\n").length+1;
+    assert.deepEqual(await campoLinea.evaluate(e=>[e.selectionStart,e.selectionEnd,e.scrollTop>0]),[inicioLargo,inicioLargo,true]);
+    assert.equal(await campoLinea.inputValue(),largo);
+    assert.equal(await texto(a,ruta(idB)+"/"+historiaRuta),"\ufeffuno\r\ndos\r\n");
+    await tapTab(descargaB.getByRole("button",{name:"Descartar mi borrador",exact:true}));
+    console.log("PASS: ir a línea offline respeta CRLF, UTF-16, scroll, foco y borradores");
     const layoutRel="res/layout/pantalla.xml", rotoRel="res/layout/roto.xml";
     const soloB="res/layout-land-pixel/solo_b.xml", ajenoRel="res/xml/no_es_una_pantalla.xml";
     const xmlLayout=color=>`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"

@@ -13,6 +13,60 @@ import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } fro
 
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
+const irLinea=el("ir-linea-copia"), dialogoLinea=el("dialogo-linea-copia");
+const numeroLinea=el("numero-linea-copia"), estadoLinea=el("estado-linea-copia");
+let origenLinea=null, rutaLinea=null;
+const textoVisible=()=>!!ruta && !restaurando && !trabajando && !componiendo && !texto.hidden;
+function abrirIrLinea(origen) {
+  if (!textoVisible() || document.querySelector("dialog[open]")) return;
+  origenLinea=origen;
+  rutaLinea=ruta;
+  numeroLinea.value="";
+  const total=texto.value.split("\n").length;
+  estadoLinea.textContent="Líneas disponibles: 1 a "+total+".";
+  dialogoLinea.showModal();
+}
+el("cancelar-linea-copia").addEventListener("click",()=>dialogoLinea.close());
+dialogoLinea.addEventListener("close",()=>{
+  const origen=origenLinea;
+  origenLinea=null;
+  rutaLinea=null;
+  if (origen?.isConnected && !origen.disabled) origen.focus({preventScroll:true});
+});
+irLinea.addEventListener("click",()=>abrirIrLinea(irLinea));
+el("form-linea-copia").addEventListener("submit",e=>{
+  e.preventDefault();
+  if (!textoVisible() || ruta!==rutaLinea) {dialogoLinea.close();return;}
+  const valor=numeroLinea.value.trim(), n=/^[0-9]+$/.test(valor) ? Number(valor) : NaN;
+  const contenido=texto.value, lineas=contenido.split("\n");
+  if (!Number.isSafeInteger(n) || n<1 || n>lineas.length) {
+    estadoLinea.textContent="Escribe una línea entre 1 y "+lineas.length+".";
+    return;
+  }
+  let inicio=0;
+  for (let i=1;i<n;i++) inicio+=lineas[i-1].length+1;
+  origenLinea=texto;
+  dialogoLinea.close();
+  texto.focus({preventScroll:true});
+  texto.setSelectionRange(inicio,inicio);
+  const css=getComputedStyle(texto);
+  // Mide las líneas visuales con el mismo ancho y tipografía que el textarea.
+  // Usa nodos de texto, nunca HTML procedente del archivo.
+  const espejo=document.createElement("div");
+  espejo.setAttribute("aria-hidden","true");
+  espejo.className="medir-linea-copia";
+  espejo.style.inlineSize=Math.max(1,texto.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight))+"px";
+  espejo.style.font=css.font;
+  espejo.style.letterSpacing=css.letterSpacing;
+  espejo.style.tabSize=css.tabSize;
+  espejo.textContent=contenido.slice(0,inicio)+"\u200b";
+  texto.after(espejo);
+  const arriba=espejo.getBoundingClientRect().height-parseFloat(css.lineHeight);
+  espejo.remove();
+  texto.scrollTop=Math.max(0,arriba-texto.clientHeight/3);
+  texto.scrollLeft=0;
+  persistirVista();
+});
 const descargarArchivo=el("descargar-archivo"), rutaArchivo=el("ruta-archivo");
 const mostrarRutaArchivo=montarRutaArchivo({dialogo:el("dialogo-ruta-archivo"),campo:el("valor-ruta-archivo"),
   estado:el("estado-ruta-archivo"),copiar:el("copiar-ruta-archivo"),cerrar:el("cerrar-ruta-archivo")});
@@ -243,6 +297,7 @@ function estadoUI() {
   pintarPendientes(pendientes);
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
+  irLinea.disabled=!textoVisible();
   rutaArchivo.disabled=trabajando || !actual();
   descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
@@ -968,6 +1023,7 @@ try {
   texto.addEventListener("keydown",e=>{
     if(!puedeAtajo(e) || e.altKey || e.ctrlKey===e.metaKey || e.keyCode===229)return;
     const tecla=e.key.toLowerCase();
+    if (tecla==="g" && !e.shiftKey && !irLinea.disabled) {e.preventDefault();abrirIrLinea(texto);return;}
     const accion=tecla==="z" ? (e.shiftKey ? "rehacer" : "deshacer") :
       tecla==="y" && e.ctrlKey && !e.shiftKey ? "rehacer" : null;
     if(!accion)return;
