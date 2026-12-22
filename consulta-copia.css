@@ -193,3 +193,33 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 /* Campo nativo sobre la superficie Android guardada. */
 .apkc-campo-editable-compartido[hidden] { display:none; }
 .apkc-campo-editable-compartido::placeholder { color:var(--android-pista,currentColor); opacity:1; }
+
+/* Source-tool dialogs: keep the border box inside a narrow viewport even
+   with larger text; use their own scroll instead of clipping the controls.
+   Do not apply these rules to the shared Android or layout-design surfaces. */
+:is(#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
+    #dialogo-esquema-copia,#dialogo-reemplazo-copia,#dialogo-linea-copia,#dialogo-ruta-archivo) {
+  box-sizing:border-box;
+  max-inline-size:min(36rem,calc(100vw - 1rem));
+  max-block-size:calc(100dvh - 1rem);
+  padding:clamp(.5rem,3vw,1rem);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  color:CanvasText;
+  background:Canvas;
+}
+#dialogo-formato-copia { max-inline-size:min(56rem,calc(100vw - 1rem)); }
+:is(#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
+    #dialogo-esquema-copia,#dialogo-reemplazo-copia,#dialogo-linea-copia,#dialogo-ruta-archivo)
+  :is(button,input:not([type="checkbox"]),textarea,select) {
+  box-sizing:border-box;
+  max-inline-size:100%;
+  min-block-size:44px;
+  font:inherit;
+  overflow-wrap:anywhere;
+}
+:is(#dialogo-buscar-texto-copia,#dialogo-formato-copia,#dialogo-completar-copia,
+    #dialogo-esquema-copia,#dialogo-reemplazo-copia,#dialogo-linea-copia,#dialogo-ruta-archivo)
+  :is(button,input,textarea,select):focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+:is(#consulta-texto-copia,#numero-linea-copia,#valor-ruta-archivo) { display:block; inline-size:100%; margin-block-end:.5rem; }
+#form-buscar-texto-copia button { margin-block-end:.25rem; }
