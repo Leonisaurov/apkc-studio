@@ -20,11 +20,23 @@ Todo el compilador, el enlazador de recursos, el dexer y el firmante viajan en e
 
 ## Operating Context
 
-Trabajo continuo en un editor de código ligero dentro de una pestaña, habitualmente en escritorio; el proyecto vive en OPFS, el `android.jar` se elige una vez y el usuario vuelve a la misma pestaña. Hay atajos de teclado, consola de salida y un panel de diagnóstico con contadores locales.
+Trabajo continuo en un editor de código ligero dentro de una pestaña, en escritorio o móvil; los proyectos independientes de la evolución viven en OPFS bajo UUID. El SDK se elige por API/proveedor/revisión y se comprueba por contenido; el usuario puede volver al proyecto y a sus pestañas abiertas. Hay atajos de teclado, consola de salida y un panel de diagnóstico con contadores locales.
 
 ## Capabilities and Constraints
 
-Sin red, sin fuentes ni librerías de terceros en la página; COOP/COEP para OPFS sincrónico; los scripts inline se autorizan por hash CSP; se publica en `apkc-studio.surge.sh` con un directorio estático. La interfaz debe seguir siendo funcional con teclado y con foco visible.
+Sin servidor de compilación, sin tipografías ni librerías remotas necesarias para editar;
+COOP/COEP para OPFS sincrónico y scripts inline autorizados por hash CSP. El empaquetado de Pages
+es estático y el candidato no se confunde con el despliegue público. Dependencias desde el
+catálogo del mismo origen requieren acción explícita; importación local y SDK instalado sirven
+sin red. La copia UUID no usa WISP. Los SDK 34/35 son insumos locales/privados, no se distribuyen
+en Pages; cobertura de cada proveedor debe quedar visible. La interfaz conserva acceso por
+teclado y táctil, foco visible y estados de conflicto/guardado claros.
+
+Studio es editor y orquestador de proyectos; Emulator es autoridad del renderer y de los
+controles Android que expone, y Web es autoridad de compilación y firma. WebADB se desarrolla
+aparte y no se promete como función integrada en las pantallas de copia.
+La biblioteca APK, el build debug y el archivo de versiones release son registros distintos.
+El ZIP guardado facilita recuperación, pero el almacenamiento local no es un respaldo externo.
 
 ## Brand Commitments
 
@@ -32,11 +44,11 @@ Nombre: apkc studio. Voz directa y técnica en español; cero caracteres de otro
 
 ## Evidence on Hand
 
-`README.md`, `docs/plan.md`, `docs/evidencia.md` y `studio/EDITOR.md` documentan el producto y la página. No hay testimoniales, métricas de uso externas ni assets de marca además del favicon y los iconos PWA generados en este repo.
+[README](README.md), [EDITOR](EDITOR.md), [DESIGN](DESIGN.md) y el [workflow de evolución](.github/workflows/studio-evolution-checks.yml) documentan el producto, sus contratos y las pruebas. Las fichas de CI corresponden siempre a una revisión concreta. No hay testimoniales, métricas de uso externas ni assets de marca además del favicon y los iconos PWA generados en este repo.
 
 ## Product Principles
 
-- La herramienta funciona sin servidor y sin dependencias de terceros en la página.
-- Lo no medido se rechaza por nombre, nunca se compila a medias.
+- La edición y compilación local no dependen de un servidor de ejecución; cualquier consulta de catálogo tiene autorización explícita y alternativa local.
+- Se distingue lo comprobado de lo aproximado, parcial o pendiente; una importación o una prueba de fixture no es garantía universal.
 - El usuario conserva el proyecto y sus datos en su navegador.
 - La interfaz es un instrumento de trabajo: jerarquía clara, estado honesto y atajos descubribles.

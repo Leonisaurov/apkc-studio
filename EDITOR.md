@@ -1,6 +1,125 @@
 # El editor de apkc studio
 
-Este documento explica cómo está montada la vista **Editor** de `studio/index.html`: qué pieza
+Este documento describe dos superficies distintas. La evolución UUID que sigue está en
+la **rama de integración**: la [guía de uso](README.md) explica cómo acceder a ella y el
+estado de distribución. El resto conserva el contrato del editor clásico
+(`index.html`) y su historial; sus ids y límites no se trasladan sin más al editor UUID.
+
+## Arquitectura de la evolución UUID
+
+| Dominio | Autoridad y frontera |
+| --- | --- |
+| Identidad, registro y archivo | `almacen-proyectos.mjs`, `copia-proyecto-legacy.mjs`, `consulta-copia.mjs`, `proyecto-editable-opfs.mjs`: UUID y copia independiente de una versión guardada; no muta el original. |
+| Texto y edición | `documentos-proyecto.mjs`, `documentos-adaptador.mjs`, `documentos-editor.mjs`, `editor-copia-opfs.mjs`: DocumentStore, revisión por contenido, relectura bajo candado y aviso namespaced; el mensaje de otra ventana no es fuente de verdad. |
+| Vista y navegación | `editor-copia.mjs`, `division-editor-copia.mjs`: una autoridad de texto y una superficie de entrada activa; el otro panel es una proyección. Selección y scroll por ruta, restauración de vista por proyecto/sesión, sin duplicar buffers. |
+| Búsqueda y herramientas de fuente | `lectura-proyecto-opfs.mjs`, `busqueda-texto-copia.mjs`, `esquema-codigo-copia.mjs`, `autocompletado-copia.mjs`, `diagnostico-copia.mjs`, `formato-copia.mjs`: análisis acotados y locales, posiciones UTF-16, resultados sujetos a la revisión actual. |
+| SDK y build | `catalogo-sdk.mjs`, `gestor-sdk.mjs`, `build-copia-opfs.mjs`, `servicio-build.mjs`: identidad de API/proveedor/revisión/huella; captura verificada de fuentes guardadas, staging dedicado del Worker de Web y APK debug registrada por identidad. |
+| Dependencias | `catalogo-dependencias-copia.mjs`, `indice-dependencias.js`, `inventario-dependencias-copia.mjs`, `proyecto-editable-opfs.mjs`: catálogo explícito del mismo origen, artefacto verificado separado de activación, procedencia y propuesta de lock bajo candado UUID. |
+| Android | `emulador-copia.mjs`, `android-superficie.mjs`, `android-session.mjs`, `diseno-copia.mjs` y módulos fijados de `apkc-emulador/` y `android-diseno/`: Studio monta el renderer y los controles de Emulator, sin iframe. |
+| Biblioteca y firma | `biblioteca-apks-registro.mjs`, `firma-release-opfs.mjs`, `archivo-release-copia.mjs`: importación de APK separada del build debug y del archivo release; credenciales efímeras, artefactos verificados por identidad y huella. |
+
+### Documentos y concurrencia
+
+La copia editable desactiva el guardado automático: las operaciones de edición, diseño,
+formato y reemplazo modifican el borrador del DocumentStore. Guardar relee la revisión
+remota; los cambios incompatibles producen conflicto, no sobrescritura silenciosa.
+Exportar/compilar requieren que no haya borradores o conflictos pendientes de esa
+ventana. Descargar un archivo individual conserva el significado explícito de
+«versión guardada», que puede diferir de la edición visible.
+
+Dividir dos documentos no es dividir código/diseño. El coordinador mantiene rutas
+distintas y sus posiciones; seleccionar la ruta del otro panel intercambia roles.
+La superficie de entrada activa no se debe remontar como otro documento: cambiar
+foco, cerrar o intercambiar cuando una composición IME está en curso debe respetar
+el veto. El historial corresponde al texto de su ruta. Cerrar un archivo sucio
+o con conflicto requiere guardarlo/resolverlo o descartar explícitamente el borrador.
+El estado de vista no reemplaza una copia de seguridad del contenido.
+
+La búsqueda de proyecto conserva una lectura coherente mediante un candado compartido
+por UUID, vuelve a leer los bytes por ruta y cancela trabajo obsoleto; no utiliza
+una caché de texto basada únicamente en tamaño. Las consultas están limitadas y
+marcan resultados parciales. El plegado es una proyección, no recorta el archivo.
+El autocompletado Java utiliza datos locales y el JAR seleccionado comprobado,
+no reconstruye el sistema de tipos ni resuelve todo el classpath. Para XML no se
+infiere ausencia de recursos a partir de un inventario parcial. El diagnóstico
+aproximado no sustituye el resultado de compilación de Web.
+
+### Dependencias y lock
+
+`dependencias-copia.html#<UUID>` no acepta el consentimiento WISP del editor clásico.
+Lee el índice solo ante una acción explícita, consulta metadatos, comprueba tamaño/huella
+del archivo y permite revisar las rutas antes de activar. Los bytes verificados
+no equivalen a una instalación. La caché previa canónica sirve solo si coincide su
+contenido; no hay un segundo caché de artefactos ni una caché persistente del índice
+en esta vista. Sin red se conservan los archivos instalados e importación local.
+
+El lock no se modifica implícitamente: la confirmación de una actualización comprueba
+el hash del lock anterior y vuelve a calcular la propuesta bajo el candado. Un
+cambio de igual tamaño puede invalidarla, igual que una colisión o un lock corrupto.
+La procedencia del artefacto del catálogo no atribuye su SHA al JAR extraído del AAR:
+cada componente tiene su longitud y hash. No hay resolución de transitivas.
+El aviso de guardado a otros documentos se envía por el mismo canal y exige
+relectura; conserva su borrador/conflicto cuando corresponde.
+
+### Render Android
+
+El código de Emulator, fijado por commit y comprobado por el empaquetador, es la
+autoridad de la ejecución Android, del renderer y del módulo de edición de componentes
+que expone a Studio. Studio adapta el árbol, documentos, build y estado de sesión
+al contrato. No cambia su modelo por pintar ni duplica la implementación de EditText.
+La vista de layout opera sobre XML guardado/borrador según la acción y conserva
+las limitaciones de sus transformaciones; no equivale a ejecución.
+El diálogo de prueba de la copia utiliza una sesión independiente y vuelve a
+comprobar la identidad del APK guardado. La biblioteca importa APK ajenos bajo
+otra identidad y sin verificarlos criptográficamente. Los casos probados de
+Menú, EditText, toque, teclado, Atrás y reinicio no garantizan soporte universal
+de ventanas modales, scroll, ejecución Java, JNI o APIs de Android. WebADB no forma
+parte de estos contratos.
+
+### SDK, firma y recuperación
+
+Las API 27–35 del catálogo no son una declaración de compatibilidad completa.
+Los JAR propios AOSP se mantienen locales; el AOSP 34 reconocido es parcial y
+el 35 solo reconoce Google en esta revisión. Los SDK 34 y 35 no son artefactos
+públicos de Pages. La prueba de build y firma usa SDK 34 aportado en un entorno
+de prueba con huella fijada, no lo pone en la página.
+
+La compilación lee una captura consistente y publica solo un APK debug comprobado;
+un error no reemplaza el anterior. Release consume una captura independiente,
+autorización de una sola operación y una identidad de certificado revalidada.
+El panel cierra su Worker y limpia temporales; la recuperación de cierres abruptos
+solamente retira temporales propios verificables, sin candado activo. No garantiza
+borrado físico. Archivar release es una acción posterior explícita y no modifica
+debug ni biblioteca; la descarga del archivo revalida la huella. Véase
+[FIRMA-RELEASE-COPIA.md](FIRMA-RELEASE-COPIA.md) para el contrato de firma.
+
+### Validación del candidato
+
+El [workflow de evolución](.github/workflows/studio-evolution-checks.yml) monta
+los commits exactos de Studio, Web y Emulator, comprueba sus pines y el empaquetado
+real, sin desplegar. Contiene estas familias de pruebas:
+
+- DocumentStore/SDK: `prueba-documentos-editor.mjs`, `prueba-documentos-editor.cjs`,
+  `prueba-gestor-sdk.mjs`, `prueba-sdk-copia.cjs`.
+- Editor UUID: `prueba-editor-copia.cjs`, `prueba-division-editor-copia.cjs`,
+  `prueba-lectura-busqueda-copia.cjs`; pruebas de contratos puros de búsqueda,
+  esquema, diagnóstico, autocompletado y formato en Node.
+- Dependencias: `prueba-catalogo-dependencias-copia.cjs`,
+  `prueba-activacion-dependencias-copia.cjs`,
+  `prueba-procedencia-lock-copia.cjs` y `prueba-ciclo-dependencia-editable.cjs`;
+  revocación WISP con dobles inertes mediante `prueba-wisp-revocacion.mjs`.
+- Build, Android y firma: `prueba-build-copia.cjs`,
+  `prueba-biblioteca-apks-copia.cjs`, `prueba-biblioteca-menu-android.cjs`,
+  `prueba-biblioteca-edittext-android.cjs`, `prueba-panel-firma-release-copia.cjs`.
+  El pipeline contrasta artefactos con oráculos externos en los casos correspondientes.
+
+El perfil táctil de Chromium es emulado, no una prueba física. Los nombres de los
+tests permiten reproducirlos, pero no son un veredicto de CI: revisa el resultado de
+cada ejecución y su SHA; una prueba omitida no equivale a verde.
+
+## Referencia del editor clásico
+
+El resto explica cómo está montada la vista **Editor** de `index.html`: qué pieza
 hace qué, qué ids son contrato con las pruebas y qué límites tiene. No es una medición: las
 mediciones de la pestaña (compilar, firmar, verificar) están en `docs/evidencia.md`; el resumen de
 uso, en `studio/README.md`.
@@ -1282,7 +1401,9 @@ estan en `studio/README.md` y en `docs/evidencia.md` §140. En resumen: se copia
 `android.intent.action.VIEW`. No se usa `cmd activity`: en este aparato falla con
 `Failed transaction`.
 
-## Limites conocidos
+## Límites históricos del editor clásico
+
+Los límites enumerados aquí pertenecen a la superficie clásica documentada arriba, no al editor UUID de la evolución.
 
 - **La vista dividida es de una sola pareja.** El editor y el teléfono comparten fila; no hay dos
   grupos de pestañas ni ventanas. En pantallas de 760 px o menos el panel pasa debajo y no se

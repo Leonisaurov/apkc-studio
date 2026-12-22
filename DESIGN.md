@@ -2,6 +2,31 @@
 
 Sistema visual del editor. Superficie **Operate**: el usuario viene a terminar una tarea, así que el mundo aporta solo tipo, paleta, densidad y un gesto de firma. La navegación, los controles y el layout son los de una herramienta web estándar; no se disfrazan de otro instrumento.
 
+## Evolución: superficies orientadas a la tarea
+
+El diseño mantiene la continuidad del editor clásico. La copia UUID es una
+superficie independiente de la rama de integración; véase [la guía](README.md).
+Su jerarquía separa navegación de archivo, edición, revisión de cambios y producción de artefactos.
+Dos documentos en pantalla tienen identidad y selección independientes, pero una sola entrada
+activa y una autoridad de texto; no se confunde el editor dividido con el panel código/diseño.
+Las pestañas, botones y estado indican qué se está editando, qué se guardó y qué depende de revisión.
+No se permite que un cambio de foco o un cierre silencioso pierda una composición o borrador.
+
+El estado del documento, selección de SDK, diagnóstico aproximado y errores de compilación
+no se presentan como el mismo tipo de aviso. Para dependencias, formato, lock y firma, se separa
+la revisión de la acción irreversible o persistente. La biblioteca distingue importar,
+abrir y eliminar, y no simula instalación física. Se conservan botones con nombre accesible,
+foco visible, diálogos con salida y controles táctiles; el desplazamiento pertenece a la zona
+de contenido cuando la pantalla es estrecha. Las pruebas de navegador son contratos focales,
+no un certificado de accesibilidad, compatibilidad modal o fidelidad universal.
+
+Los controles y apariencia Android pertenecen al módulo compartido de Emulator, no a una
+segunda implementación de Studio ni a los tokens del tema del editor. El SDK y el renderer
+de ejecución son dominios diferentes. No se cambia una aplicación para que parezca la
+interfaz del editor. Los candidatos se verifican en escritorio y perfil táctil según
+los casos del [workflow](.github/workflows/studio-evolution-checks.yml); la publicación
+sigue su gate propio.
+
 ## Tres mundos, un mismo editor
 
 Los tres se eligen en **Ajustes → Interfaz** y se aplican como `data-tema` en `<html>`; `temas.js` solo escribe el atributo y `style.css` resuelve las variables. Ninguno añade dependencias ni fuentes externas.

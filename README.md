@@ -25,6 +25,142 @@ Qué hace, en el orden en que duele:
 4. **Compila, firma y verifica** en la pestaña con `apkc.wasm`; el resto de este README lo
    detalla.
 
+## Guía de la evolución (rama de integración)
+
+**Estado de distribución:** esta guía describe el código candidato de integración, no
+una publicación de producción. La [página pública de Studio](https://leonisaurov.github.io/apkc-studio/)
+usa su último despliegue de Pages; puede no mostrar todavía estos controles. El workflow
+[de integración](.github/workflows/studio-evolution-checks.yml) construye y prueba sin
+desplegar. No confundas su resultado con la actualización de la página pública.
+
+### 1. Abrir una copia independiente y trabajar
+
+1. Guarda los cambios del proyecto del editor clásico. En su menú de archivo, abre
+   **Copias guardadas…**, escribe un nombre si quieres, pulsa **Revisar copia** y confirma
+   **Guardar copia**. Se copia una versión guardada, no un borrador ni el SDK.
+2. En la lista, **Ver en otra pestaña** permite consultar la copia archivada y descargar
+   su ZIP. En esa consulta, **Abrir copia editable** crea/abre un proyecto independiente
+   identificado por UUID. La copia archivada y el proyecto clásico no se modifican al
+   editar el nuevo. Si la preparación falla, sigue el aviso de recuperación; no
+   sobrescribas el original para intentar repararla.
+3. Usa el árbol, **Abrir archivo rápido** (Ctrl+P) o las pestañas para navegar.
+   **Dividir editor** abre dos documentos distintos con selección y desplazamiento propios;
+   pulsa el documento en que quieras escribir. Las flechas navegan por las pestañas y
+   Supr cierra una pestaña limpia; guarda o descarta primero un borrador.
+4. El editor UUID guarda mediante **Guardar** (Ctrl+S/Cmd+S), no automáticamente.
+   **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
+   **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las
+   sugerencias son locales, acotados y no un compilador ni un servidor LSP.
+   El formato XML y los reemplazos permiten revisar antes/después; aplicarlos
+   cambia borradores, no el disco. La búsqueda de todo el proyecto usa solo texto guardado.
+5. **Diseño de layouts** abre un inspector para operaciones XML acotadas; **Dividida**
+   muestra código y diseño juntos (distinto de dividir dos documentos). No promete
+   todos los atributos ni la semántica de Android. En táctil usa los botones de cada
+   operación; no dependas de atajos de teclado.
+6. Resuelve un conflicto entre pestañas antes de guardar, exportar o compilar.
+   **Descartar mi borrador** vuelve a leer el archivo guardado; no es una fusión manual.
+   **Exportar proyecto guardado (.zip)** incluye fuentes, dependencias y recursos
+   guardados, no APK, SDK ni claves. Guarda un ZIP fuera del navegador: el almacenamiento
+   local se puede borrar, agotar o perder.
+
+### 2. SDK: elegir por API y proveedor
+
+Abre **Gestor SDK por API** en Compilar del editor clásico. Revisa la API, proveedor,
+revisión, licencia y cobertura. Importa el JAR reconocido o el ZIP de Google de la
+API exacta tras aceptar los términos en el sitio oficial. El gestor verifica sus
+bytes y SHA-256; una revisión diferente no sustituye a la seleccionada.
+
+El catálogo admite API 27–35: para 27–33 hay perfiles propios AOSP y de Google;
+para 34 existe un stub AOSP parcial y el JAR oficial; para 35, solo Google en esta
+revisión. Los JAR se aportan de forma privada/local: ni 34 ni 35 (ni los demás)
+se distribuyen con Pages. La disponibilidad de un descriptor no demuestra cobertura
+completa de las declaraciones ni compatibilidad de ejecución. No se descarga
+automáticamente ningún SDK. El JAR instalado se puede reutilizar sin red.
+La selección de compilación de la copia no cambia por sí sola minSdk/targetSdk
+del manifiesto ni equivale a la API de ejecución emulada.
+
+### 3. Dependencias de la copia
+
+En **Dependencias ↗** consulta el inventario (JAR, AAR ya expandido, bibliotecas
+nativas y recursos admitidos). Para incorporar un archivo local, selecciona,
+**Revisar selección** y **Confirmar activación**. Si hay una colisión, revisa las
+rutas; nunca se activa un archivo por el mero hecho de seleccionarlo.
+
+**Consultar catálogo** solicita el índice publicado en el mismo origen, únicamente tras
+el clic. Filtra por coordenadas o metadatos, abre la ficha, y pulsa **Obtener y verificar
+archivo** para revisar su tamaño y SHA-256. Descargar un artefacto verificado no lo
+instala en el proyecto. **Revisar activación en este proyecto** prepara los cambios
+y exige confirmarlos. El archivo del catálogo puede proceder de la caché canónica
+verificada ya existente; la vista usa la copia de bytes verificada y no crea otra
+caché persistente. Sin índice cargado y sin red, usa importación local. No se
+resuelve un grafo Maven ni se añaden transitivas implícitamente.
+
+**Guardar lock en este proyecto** crea el primer lock; **Revisar actualización del
+lock** permite comparar el existente con la propuesta antes de confirmar.
+**Exportar propuesta de lock** no escribe en el proyecto. Los cambios simultáneos
+o un lock corrupto se rechazan: vuelve a abrir el inventario, no lo sobrescribas
+a ciegas. La procedencia declarada incluye coordenada, licencia y huella del
+artefacto original verificado; un componente extraído del AAR conserva aparte
+su propia huella. WISP permanece deshabilitado en esta vista.
+
+### 4. Compilar y probar o abrir APK locales
+
+En **Compilar APK de prueba**, selecciona un SDK instalado, guarda todos los borradores
+y pulsa **Compilar**. El compilador de APKC Web corre en un Worker local; comprueba
+la revisión guardada y el SDK. Si falla una compilación, consulta **Problemas de la
+compilación**; la última APK verificada anterior no se reemplaza por el fallo.
+**Origen de la APK** y **Comparar con las fuentes guardadas** ayudan a distinguir una
+APK antigua de la última revisión. Descargar/probar una APK anterior no recompila.
+
+**Probar APK** abre el componente compartido de APKC Emulator; sigue **Abrir APK**
+para iniciar la sesión. Es el mismo renderer Android canónico que usa Emulator;
+Studio no implementa un segundo renderer. Menú, Atrás, reinicio, pantalla completa
+y EditText son operaciones del componente en los casos comprobados, no evidencia
+de todas las APIs, todos los diálogos o fidelidad completa de desplazamiento.
+La prueba es una sesión local, no instala en un dispositivo físico.
+
+Desde Inicio, **Biblioteca de APKs ↗** abre **APK locales**: importa un APK de hasta
+64 MiB, selecciona/abre la aplicación y cambia entre **Biblioteca** y **Android**.
+La importación comprueba estructura y huella, no certifica firma ni instala.
+Los APK importados se pueden quitar con confirmación; no son el archivo release
+de un proyecto. La compilación de una copia, la biblioteca y el archivo release
+tienen identidades independientes.
+
+### 5. Firma release y recuperación
+
+En la copia, abre **Firma release ↗**. Elige tu almacén JKS/P12, escribe la contraseña
+e **Inspeccionar clave**. Selecciona identidad, SDK y formato APK/AAB; revisa la
+huella del certificado, el proyecto y la revisión guardada. Confirma el plan y
+**Firmar localmente**. Conserva una copia de seguridad externa de tu clave: perderla
+puede impedir futuras actualizaciones.
+
+Tras verificar, **Descargar archivo firmado** ofrece los bytes verificados y
+**Guardar copia local** archiva explícitamente el artefacto (separado del debug
+y de la biblioteca). Reabrir **Versiones release guardadas** permite recuperar
+el archivo por su huella; eliminar una copia exige confirmación. Se ejercitó
+JKS RSA y verificación APK v1/v2 y AAB JAR v1 con oráculos externos; no demuestra
+validación Play, rotación, firma v4 ni todas las variantes P12.
+La contraseña no se guarda. Tras un cierre abrupto, reabrir el panel recupera
+únicamente temporales propios verificables e inactivos; muestra los demás
+sin eliminarlos. No garantiza borrado físico de memoria/almacenamiento.
+
+### Red, privacidad y recuperación
+
+El shell, compilador y SDK instalado se pueden reutilizar sin red una vez preparada
+la página y su aislamiento. El almacenamiento pertenece al origen web, no a una ruta
+o cuenta del proyecto; las páginas con el mismo origen no son una frontera de
+seguridad. No borres los datos del sitio antes de exportar lo importante.
+Los catálogos son opt-in y solo del mismo origen en la copia UUID. En el editor
+clásico WISP tiene consentimiento independiente, revocable y no heredado por la copia;
+sin confirmación de revocación se bloquean nuevas solicitudes y se muestra un error.
+No hay fallback en claro. WebADB es un desarrollo separado: esta guía no promete
+instalación física ni una conexión USB desde estas pantallas.
+
+Consulta [contratos técnicos](EDITOR.md), [sistema visual](DESIGN.md) y
+[criterios del producto](PRODUCT.md). Las secciones siguientes conservan la guía
+del editor clásico y el empaquetado histórico; no describen automáticamente la
+copia UUID ni afirman que se haya desplegado.
+
 ## Probar
 
 ```sh
@@ -112,7 +248,7 @@ Qué hace de verdad, y qué no:
 
 ## En un host estático
 
-El sitio publicado está en **https://apkc-studio.surge.sh/**. Surge no permite fijar cabeceras, así
+La documentación histórica de Surge corresponde a **https://apkc-studio.surge.sh/**; no verifica su estado actual. Surge no permite fijar cabeceras, así
 que `_headers` no sirve allí: `sw.js` pone COOP/COEP en las respuestas del mismo origen y `index.html`
 recarga la página **una vez** al abrirla para conseguir `crossOriginIsolated`. Eso es lo que hace
 posible el `createSyncAccessHandle` de OPFS. La primera carga tarda un poco más; si el navegador no
