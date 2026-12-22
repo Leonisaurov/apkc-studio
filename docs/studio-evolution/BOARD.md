@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**10:09 UTC:** A4.3 ambos gates Emulator verdes, Studio espera; perfil compartido probado desde proyecto y biblioteca, en CI. Full compiler 31,189 PASS / 163 SKIP / 3 fallos fixture ausente, 0 regresiones nuevas. Enum piloto en cierre privado.
+
 **10:06 UTC:** compact locale/recarga/rename INTEGRADOS b3cf728; arrays+relative 1e6f4e3 en CI, perfil invitado canónico dc603854 y Studio adaptador en prueba combinada. SDK grafo agotado 133+488; enum y full gate privado en curso.
 
 **10:00 UTC:** RelativeLayout 6/8→0/8, array/plurals 18/18 + 90/90; Studio A4.3 ba4729 en CI, perfil invitado opt-in ambos navegadores, no Studio todavía. Web graph3 129+488 acumuladas; full compiler 31,177 PASS y 2 discrepancias nuevas reparadas, gate repetición.
