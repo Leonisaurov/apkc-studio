@@ -44,7 +44,7 @@ if [ -n "$shared" ]; then
   shared_dir="$(dirname "$module")"
   printf '%s  %s\n' \
     6ea26777100eb7ac47c5c75d5cca27520eff31a53b6735fc6254dbadba095ce6 "$shared_dir/android-session.mjs" \
-    07fba0fb47d3e30f904c8cc67ee00e3cb402f6756b0edf69b906e2474eeb5a29 "$shared_dir/android-superficie.mjs" | sha256sum -c -
+    90f1fbc42bc03762295170b812b94a4dabdf07f6cced89cea3a353e9b101ecd2 "$shared_dir/android-superficie.mjs" | sha256sum -c -
   # The local-server copies must stay byte-for-byte the pinned upstream source.
   # Both default renderers use the same bounded RGBA decoder.
   printf '%s  %s\n' c017a7aa0c177e929b99adccfc1899b25f770ed4f870a4638e5eef917c81d60f "$shared_dir/vendor/lienzo.js" | sha256sum -c -
@@ -73,9 +73,13 @@ if [ -n "$shared" ]; then
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"
   printf '%s  %s\n' 3ef54155491ed1b3e7873597ed166341c34a68bc23ccad94e543305d7c41060c "$shared_dir/desplazamiento-guardado.mjs" | sha256sum -c -
   cmp "$shared_dir/desplazamiento-guardado.mjs" "$studio/desplazamiento-guardado.mjs"
+  printf '%s  %s\n' c39168705e5c2f95fbb8e3051b19e40bea1a652b093492d809bc0124479d4651 "$shared_dir/pantalla-marco.js" | sha256sum -c -
+  cmp "$shared_dir/pantalla-marco.js" "$studio/pantalla-marco.js"
+  printf '%s  %s\n' 6748a9fce9e9bc53751c52507f6f31be8ed5d9483a998d9a157317d7cb2c24a2 "$shared_dir/marco-guardado.mjs" | sha256sum -c -
+  cmp "$shared_dir/marco-guardado.mjs" "$studio/marco-guardado.mjs"
   printf '%s  %s\n' faba5f6f8381b1fe36c853cdcf4aae542f6329c7f2159078a2253d061152e087 "$shared_dir/permisos-simulados.mjs" | sha256sum -c -
   cmp "$shared_dir/permisos-simulados.mjs" "$studio/permisos-simulados.mjs"
-  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs,permisos-simulados.mjs} "$scratch/dist/"
+  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs,marco-guardado.mjs,pantalla-marco.js,permisos-simulados.mjs} "$scratch/dist/"
   cmp "$shared_dir/permisos-simulados.mjs" "$scratch/dist/permisos-simulados.mjs"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
   printf '%s  %s\n' \

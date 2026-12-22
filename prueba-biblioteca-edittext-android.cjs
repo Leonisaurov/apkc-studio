@@ -109,6 +109,17 @@ const {chromium}=require("playwright");
    await page.keyboard.press("Escape");assert.equal(await campo.isVisible(),false);
    await tocar(editado+"Z");await page.waitForFunction(()=>document.activeElement?.classList.contains("apkc-campo-editable-compartido"));
    assert.equal(await campo.inputValue(),editado+"Z");
+   if(process.env.APKC_VERIFICAR_MARCO){
+     await page.keyboard.press("Control+a");await page.keyboard.insertText("Marco guardado");
+     const tocarBoton=page.getByRole("button",{name:"Girar marco",exact:true});
+     if(movil)await tocarBoton.tap();else await tocarBoton.click();
+     await page.waitForFunction(()=>{const m=document.querySelector("#montaje-emulador .apkc-marco-visual").getBoundingClientRect();return m.width>m.height;});
+     if(await campo.isVisible())await page.keyboard.press("Enter");
+     await page.waitForFunction(()=>[...pintado.keys()].some(k=>k==="Marco guardado"));
+     if(!await campo.isVisible())await tocar("Marco guardado");
+     await page.waitForFunction(()=>document.activeElement?.classList.contains("apkc-campo-editable-compartido"));
+     assert.equal(await campo.inputValue(),"Marco guardado");
+   }
    assert.equal(await page.evaluate(()=>workersAndroid.length),workers);
    assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
    console.log("PASS A6.1 saved-library EditText real guest caret, Enter, IME, ordered click, Escape, stale write rejection",movil);

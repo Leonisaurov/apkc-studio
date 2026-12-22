@@ -126,6 +126,34 @@ Los APK importados se pueden quitar con confirmación; no son el archivo release
 de un proyecto. La compilación de una copia, la biblioteca y el archivo release
 tienen identidades independientes.
 
+**Interacción Android en la biblioteca (candidato de integración):**
+
+- Abre la APK importada mediante **Abrir**. Cuando la app muestra un campo de texto
+  compatible (EditText), pulsa el propio campo para escribir. En los casos comprobados,
+  el teclado, el cursor, Enter, la composición IME y Escape mantienen la edición
+  vinculada a la sesión actual; Escape no equivale a guardar un documento de Studio.
+- Si la app muestra un diálogo compatible, pulsa su acción positiva o negativa.
+  Tocar fuera lo cierra solo si la propia app lo permite; un diálogo no cancelable
+  debe permanecer abierto y no pasar el clic al contenido de atrás.
+- En una lista compatible, arrastra el contenido o usa la rueda con ratón.
+  Al elegir una fila se conserva el desplazamiento durante una actualización normal;
+  **Reiniciar Android** inicia otra sesión y vuelve al principio. No garantiza
+  que cualquier widget personalizado tenga ese mismo comportamiento.
+- Con Android en ejecución, **Permisos de la app** muestra los permisos declarados.
+  En **Permisos simulados**, únicamente los permisos declarados de lectura/escritura
+  de almacenamiento virtual admitidos se pueden conceder o revocar. Los demás se
+  muestran sin control de concesión. Algunas APK antiguas implican lectura al
+  conceder escritura; se indica en el diálogo cuando corresponde. El cambio afecta
+  a la sesión invitada de esa APK y se olvida al cerrar/reiniciar Android. No concede
+  acceso a archivos reales del dispositivo, a OPFS del anfitrión, cámara, USB ni a
+  permisos del navegador.
+
+Estos controles están incorporados al candidato del componente canónico. Los casos
+de prueba de EditText, diálogo, lista BaseAdapter y permisos simulados se ejercitan
+con APK de pruebas y órdenes verificadas por sesión. El resultado del gate pertenece
+a la revisión concreta; no se presupone su publicación ni la cobertura de todas
+las apps Android.
+
 ### 5. Firma release y recuperación
 
 En la copia, abre **Firma release ↗**. Elige tu almacén JKS/P12, escribe la contraseña
@@ -150,6 +178,25 @@ El shell, compilador y SDK instalado se pueden reutilizar sin red una vez prepar
 la página y su aislamiento. El almacenamiento pertenece al origen web, no a una ruta
 o cuenta del proyecto; las páginas con el mismo origen no son una frontera de
 seguridad. No borres los datos del sitio antes de exportar lo importante.
+
+En **Inicio → Proyectos editables → Almacenamiento local** puedes consultar la
+estimación de uso, cuota, espacio disponible, política de persistencia y número de
+versiones de caché propias del ámbito de Studio. **Actualizar estimación** vuelve a
+consultar sin modificar los proyectos. El navegador estima el origen completo,
+no los bytes por proyecto ni todo el disco del dispositivo. Si no puede obtener
+una cifra, aparece como desconocida, no como cero. La caché se cuenta por versión,
+no por tamaño; no se inspeccionan los APK ni se recorre OPFS. Mover proyectos a la
+papelera no libera espacio. Exporta un ZIP de lo importante y gestiona los datos
+del sitio desde los ajustes del navegador solo si lo deseas; la vista no borra,
+migra ni pide persistencia por sí misma.
+
+**Accesibilidad del editor UUID:** las herramientas de fuente permiten abrir, recorrer
+con Tab, cerrar con Escape y recuperar el foco. Con texto grande, los títulos de
+diagnóstico pueden saltar de línea y los diálogos permiten desplazamiento interno
+sin empujar la página horizontalmente. Se prueban perfiles de 320 y 390 px y escritorio,
+incluida fuente raíz ampliada al 200 % y espaciado de letras; esto es una prueba
+de ampliación de texto, no certificación del zoom del navegador, lector de pantalla
+ni teléfono físico.
 Los catálogos son opt-in y solo del mismo origen en la copia UUID. En el editor
 clásico WISP tiene consentimiento independiente, revocable y no heredado por la copia;
 sin confirmación de revocación se bloquean nuevas solicitudes y se muestra un error.

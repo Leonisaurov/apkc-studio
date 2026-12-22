@@ -37,6 +37,11 @@ controles Android que expone, y Web es autoridad de compilación y firma. WebADB
 aparte y no se promete como función integrada en las pantallas de copia.
 La biblioteca APK, el build debug y el archivo de versiones release son registros distintos.
 El ZIP guardado facilita recuperación, pero el almacenamiento local no es un respaldo externo.
+El panel de almacenamiento solo consulta estimaciones del origen: no libera espacio
+ni borra datos. Los permisos de almacenamiento de la APK en la biblioteca son virtuales,
+acotados a la sesión del invitado, y no conceden acceso al equipo anfitrión.
+El candidato permite probar campos de texto, diálogos y listas compatibles, sin
+prometer compatibilidad Android total ni dar por actualizada la página pública.
 
 ## Brand Commitments
 

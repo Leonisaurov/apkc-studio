@@ -76,6 +76,42 @@ Menú, EditText, toque, teclado, Atrás y reinicio no garantizan soporte univers
 de ventanas modales, scroll, ejecución Java, JNI o APIs de Android. WebADB no forma
 parte de estos contratos.
 
+Para APK guardadas, la biblioteca monta la superficie canónica y verifica la identidad
+de la sesión y la revisión de origen de las órdenes de interacción. El contrato
+de EditText local exige cursor/selección e IME, el de diálogo conserva cancelabilidad
+y acciones positiva/negativa, y el de desplazamiento (`desplazamiento-guardado.mjs`)
+conserva el offset al redibujar y lo reinicia con la sesión. Un arrastre no emite
+una selección de fila; esta solo corresponde a la fila efectivamente visible y
+vigente. El despacho modal no permite pulsar el contenido tras un diálogo bloqueante.
+
+`permisos-simulados.mjs` adapta el diálogo compartido de permisos al modelo invitado.
+Para la biblioteca de APK guardadas, la concesión solo es editable si el modelo
+declara el permiso, coincide el paquete y pertenece al conjunto admitido de lectura
+y escritura de almacenamiento virtual (`READ_EXTERNAL_STORAGE`,
+`WRITE_EXTERNAL_STORAGE`). Se comprueban estado esperado, sesión y revisión;
+una orden obsoleta o un permiso no soportado se rechaza. El permiso afecta
+al modelo invitado durante esa sesión y reiniciar la biblioteca vuelve al estado
+denegado comprobado. No hay transferencia de consentimiento a permisos reales
+del sistema operativo o del navegador, ni acceso a OPFS del anfitrión.
+
+### Cuota local y accesibilidad
+
+`cuota-almacenamiento.mjs` consulta la API de estimación y persistencia del
+navegador y cuenta exclusivamente las versiones de caché del ámbito de Studio.
+`proyectos-inicio.mjs` monta el panel informativo **Almacenamiento local** sin sustituir
+nodos de proyecto ni el estado de papelera. Una estimación parcial o un fallo
+no habilita borrado automático: se muestran datos conocidos/desconocidos,
+se permite actualizar y se mantienen los archivos intactos. La cifra es del
+origen y no un inventario de tamaños por proyecto.
+
+Los diálogos de herramientas de fuente usan cajas acotadas al viewport, controles
+de al menos 44 px de alto en los casos medidos, desplazamiento propio y foco de teclado.
+El título de diagnóstico se ajusta sin cortar texto ni ocultar el desbordamiento
+del documento. La prueba incorpora 320/390 px y escritorio, fuente raíz 200 %
+y separación de letras de 0,12 em; confronta `scrollWidth` del documento con
+viewport y anchura cliente, y verifica medidas y restauración de foco. Es una
+prueba localizada del candidato, no cobertura universal ni zoom real del navegador.
+
 ### SDK, firma y recuperación
 
 Las API 27–35 del catálogo no son una declaración de compatibilidad completa.
@@ -110,8 +146,14 @@ real, sin desplegar. Contiene estas familias de pruebas:
   revocación WISP con dobles inertes mediante `prueba-wisp-revocacion.mjs`.
 - Build, Android y firma: `prueba-build-copia.cjs`,
   `prueba-biblioteca-apks-copia.cjs`, `prueba-biblioteca-menu-android.cjs`,
-  `prueba-biblioteca-edittext-android.cjs`, `prueba-panel-firma-release-copia.cjs`.
+  `prueba-biblioteca-edittext-android.cjs`, `prueba-biblioteca-dialogo-android.cjs`,
+  `prueba-biblioteca-scroll-android.cjs`, `prueba-biblioteca-permisos-android.cjs`
+  y `prueba-panel-firma-release-copia.cjs`.
   El pipeline contrasta artefactos con oráculos externos en los casos correspondientes.
+
+- Cuota y accesibilidad: `prueba-cuota-almacenamiento.mjs`,
+  `prueba-cuota-almacenamiento.cjs` y `prueba-accesibilidad-dialogos-copia.cjs`,
+  con error de estimación, recuperación no destructiva y escenarios de reflujo.
 
 El perfil táctil de Chromium es emulado, no una prueba física. Los nombres de los
 tests permiten reproducirlos, pero no son un veredicto de CI: revisa el resultado de

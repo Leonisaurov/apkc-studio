@@ -19,6 +19,14 @@ abrir y eliminar, y no simula instalación física. Se conservan botones con nom
 foco visible, diálogos con salida y controles táctiles; el desplazamiento pertenece a la zona
 de contenido cuando la pantalla es estrecha. Las pruebas de navegador son contratos focales,
 no un certificado de accesibilidad, compatibilidad modal o fidelidad universal.
+Las herramientas de fuente de la copia UUID ajustan su caja y el título del diagnóstico
+a la anchura disponible, sin ocultar desbordamientos, con botones de altura mínima
+44 px en los casos comprobados. El gate comprueba teclado, foco y desplazamiento a
+320/390 px, escritorio, ampliación de texto raíz al 200 % y espaciado 0,12 em;
+no es una comprobación de zoom nativo ni de lector de pantalla. El panel de cuota
+identifica datos desconocidos y no ofrece ninguna limpieza destructiva automática.
+En la biblioteca Android, se distingue visualmente una concesión de almacenamiento
+simulada y limitada al invitado de un permiso del navegador o del dispositivo.
 
 Los controles y apariencia Android pertenecen al módulo compartido de Emulator, no a una
 segunda implementación de Studio ni a los tokens del tema del editor. El SDK y el renderer

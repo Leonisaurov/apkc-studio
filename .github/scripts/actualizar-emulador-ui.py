@@ -17,6 +17,8 @@ RUTAS = {
     "android-session.mjs": "android-session.mjs",
     "android-superficie.mjs": "android-superficie.mjs",
     "desplazamiento-guardado.mjs": "desplazamiento-guardado.mjs",
+    "marco-guardado.mjs": "marco-guardado.mjs",
+    "pantalla-marco.js": "pantalla-marco.js",
     "permisos-simulados.mjs": "permisos-simulados.mjs",
     "vendor/lienzo.js": "lienzo.js",
     "vendor/vista-previa.js": "vista-previa.js",

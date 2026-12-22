@@ -80,6 +80,35 @@ const {chromium}=require("playwright");
      await page.mouse.wheel(0,bounds.height*.3);
      await page.waitForFunction(prev=>document.querySelector("#montaje-emulador canvas").__espacio?.desplazamiento>prev,after);
    }
+   if(process.env.APKC_VERIFICAR_MARCO){
+     const antes=await offset(),ordenes=await page.evaluate(()=>ordenesAndroid.length);
+     const marco=page.locator("#montaje-emulador .apkc-marco-visual");
+     const proporcion=async()=>{
+       const b=await canvas.boundingBox(),m=await marco.boundingBox();
+       assert(b&&m&&b.width>0&&b.height>0);
+       assert(Math.abs(b.width/b.height-360/640)<.004,{b,m});
+       assert(b.width<=m.width+.15&&b.height<=m.height+.15);
+       return m;
+     };
+     await press(page.getByRole("button",{name:"Girar marco",exact:true}));
+     await page.waitForFunction(()=>{const m=document.querySelector("#montaje-emulador .apkc-marco-visual").getBoundingClientRect();return m.width>m.height;});
+     assert((await proporcion()).width>(await proporcion()).height);
+     assert.equal(await offset(),antes);
+     await page.getByLabel("Tamaño del marco",{exact:true}).selectOption("personalizado");
+     const controles=page.locator("#montaje-emulador .apkc-controles-marco");
+     await controles.getByLabel("Ancho",{exact:true}).fill("600");
+     await controles.getByLabel("Alto",{exact:true}).fill("960");
+     await press(controles.getByRole("button",{name:"Aplicar",exact:true}));
+     await page.waitForFunction(()=>{const m=document.querySelector("#montaje-emulador .apkc-marco-visual").getBoundingClientRect();return Math.abs(m.width/m.height-600/960)<.004;});
+     for(const width of [320,360,600]){
+       await page.setViewportSize({width,height:900});
+       await page.waitForFunction(w=>{const c=document.querySelector("#montaje-emulador canvas"),m=c.parentElement.getBoundingClientRect(),b=c.getBoundingClientRect();return m.width<=w&&Math.abs(m.width/m.height-600/960)<.004&&b.width<=m.width+.15&&b.height<=m.height+.15;},width);
+       const m=await proporcion();assert(m.width<=width);
+       assert.equal(await offset(),antes);
+     }
+     assert.equal(await page.evaluate(()=>ordenesAndroid.length),ordenes,"frame must not dispatch guest operations");
+     await canvas.scrollIntoViewIfNeeded();
+   }
    const antes=await offset(),visible=await row();
    assert(visible&&Number(visible[0])>Number(inicio[0]),JSON.stringify({inicio,visible,antes}));
    const b=await canvas.boundingBox(),x=b.x+b.width*visible[1][0],y=b.y+b.height*visible[1][1];

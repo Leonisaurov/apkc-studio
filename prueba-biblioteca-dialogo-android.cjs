@@ -65,6 +65,12 @@ const {chromium}=require("playwright");
      if(movil)await page.touchscreen.tap(x,y);else await page.mouse.click(x,y);
    };
    await wait("Pulsar");await tocar("PULSAR");await wait("Confirmar");
+   if(process.env.APKC_VERIFICAR_MARCO){
+     const n=await page.evaluate(()=>ordenesAndroid.length);
+     await press(page.getByRole("button",{name:"Girar marco",exact:true}));
+     await page.waitForFunction(()=>{const m=document.querySelector("#montaje-emulador .apkc-marco-visual").getBoundingClientRect();return m.width>m.height;});
+     await wait("Confirmar");assert.equal(await page.evaluate(()=>ordenesAndroid.length),n);
+   }
    await fondo();await wait("FUERA");
    const dismiss=await page.evaluate(()=>ordenesAndroid.find(o=>o.accion==="dialogo"));
    assert.match(dismiss.vista,/^dialogo\/afuera-/);
