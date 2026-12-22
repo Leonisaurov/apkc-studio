@@ -34,6 +34,8 @@ API35: 5,972/5,972 clases auditadas y 81,181/81,183 firmas; las dos diferencias 
 
 No se consolidan ramas ni despliega por este tablero. No desarrollar WebADB, hardware ni otros proyectos por última instrucción. Conservar claims y evidencia en checkpoint; solo Dots integra por CAS.
 
+**10:16 UTC:** candidato e1b892b Studio weight+journal pruebas exactas OK, CI en cola. No renombre real.
+
 **10:15 UTC:** A4.3 Studio ba4729 integrado tras 2 CI verdes; Web constructores privados 10/12 real, nested import pendiente.
 
 **10:13 UTC:** A4.3 visibility/weight 12→0 diferencias, 31 cajas total de 3 fixtures; gate nuevo. Journal A3 preparatorio 14/14 pruebas inertes, no renombre real aún. SDK enum pilot privado respaldado, compiler targeted en curso.
