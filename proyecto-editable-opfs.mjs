@@ -9,6 +9,8 @@ import { buildProject } from "./app.js";
 import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
 import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
+import {inventariarDependencias,RUTA_LOCK_DEPS} from "./inventario-dependencias-copia.mjs";
+
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
 const ordenValido = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
@@ -424,14 +426,14 @@ export async function crearProyectoEditablePlantilla({nombre,paquete,plantilla,a
 
 // Captura el árbol guardado con el mismo candado que usa el editor. Solo
 // sale del candado con bytes propios y metadatos de una única revisión.
-export async function capturarFuentesGuardadas(id,signal) {
+async function conCapturaGuardada(id,signal,usar) {
   const locks=navigator.locks;
   if(!locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   signal?.throwIfAborted();
   const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
   if(!inicial) throw ausente();
-  const captura=await locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
+  return locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
     signal?.throwIfAborted();
     const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
     if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
@@ -462,10 +464,49 @@ export async function capturarFuentesGuardadas(id,signal) {
     if (!archivos.some(([ruta])=>ruta === "AndroidManifest.xml"))
       throw new Error("Falta AndroidManifest.xml; el proyecto no se puede importar desde un ZIP.");
     signal?.throwIfAborted();
-    return {identidad:actual.identidad,entradas:archivos};
+    archivos.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
+    return usar({identidad:actual.identidad,entradas:archivos},dir,actual);
   });
-  captura.entradas.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
-  return captura;
+}
+
+export function capturarFuentesGuardadas(id,signal) {
+  return conCapturaGuardada(id,signal,captura=>captura);
+}
+
+// Primera materialización explícita del descriptor. No pisa un lock existente
+// (válido o no) ni modifica dependencias. Revalida la propuesta y la ausencia
+// bajo el candado del proyecto, compartido por guardado, ZIP y build.
+export async function crearLockDependenciasCopia(id,propuesta,{signal}={}) {
+  if(!(propuesta instanceof Uint8Array)||!propuesta.length||propuesta.length>2*1024*1024)
+    throw new Error("Propuesta de lock inválida.");
+  const esperada=propuesta.slice();
+  const resultado=await conCapturaGuardada(id,signal,async(captura,dir,contexto)=>{
+    const inventario=await inventariarDependencias(captura.entradas,{signal});
+    if(inventario.lockPresente)
+      throw new Error("Ya hay un lock guardado. No se reemplazó.");
+    if(!iguales(esperada,inventario.propuesta))
+      throw new Error("Las dependencias cambiaron. Actualiza y revisa la propuesta.");
+    signal?.throwIfAborted();
+    // Verificar también una carpeta homónima. Un fallo distinto de ausencia
+    // no autoriza crear ni reemplazar.
+    try {
+      await dir.getFileHandle(RUTA_LOCK_DEPS);
+      throw new Error("Ya hay un lock guardado. No se reemplazó.");
+    } catch(e) { if(e.name!=="NotFoundError")throw e; }
+    const h=await dir.getFileHandle(RUTA_LOCK_DEPS,{create:true});
+    let w;
+    try { w=await h.createWritable();await w.write(esperada);await w.close(); }
+    catch(e) {
+      try{await w?.abort();}catch{}
+      try{await dir.removeEntry(RUTA_LOCK_DEPS);}catch{}
+      throw e;
+    }
+    const real=new Uint8Array(await (await h.getFile()).arrayBuffer());
+    if(!iguales(real,esperada))throw new Error("La escritura no coincide con la propuesta; revisa el lock guardado.");
+    return {canal:contexto.generacion+"/inventario"};
+  });
+  try{const c=new BroadcastChannel(resultado.canal);c.postMessage("inventario actualizado");c.close();}catch{}
+  return true;
 }
 
 export async function duplicarProyectoEditable(id,{nombre,signal}={}) {

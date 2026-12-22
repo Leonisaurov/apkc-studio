@@ -1535,6 +1535,7 @@ try {
   sesion=crearSesionVistaEditor(id,rutas.filter(r=>!esPng(r)));
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const anteriores=sesion.abiertas, ultima=sesion.ultima;
+  el("dependencias-proyecto-copia").href="./dependencias-copia.html#"+id;
   el("vista").hidden=false;
   // Primero se relee en orden desde disco, sin mostrar o enfocar cada pestaña
   // intermedia. Un archivo eliminado, binario o ilegible no bloquea las otras.

@@ -76,6 +76,8 @@ jobs:
         run: node --test studio/prueba-documentos-pestana.mjs
       - name: Check bounded source search
         run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-formato-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
+      - name: Check portable dependency inventory
+        run: node --test studio/prueba-inventario-dependencias-copia.mjs
       - name: Check the packaged Workspace in Chromium
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
@@ -92,9 +94,11 @@ jobs:
             prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
             prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
             prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs prueba-documentos-editor.cjs \
-            prueba-manifiesto-y-cambio-proyecto.cjs prueba-migracion-proyecto-opfs.cjs prueba-copia-proyecto-legacy.cjs prueba-panel-copias-proyecto.cjs prueba-proyecto-editable-opfs.cjs prueba-editor-copia.cjs prueba-division-editor-copia.cjs; do
+            prueba-manifiesto-y-cambio-proyecto.cjs prueba-migracion-proyecto-opfs.cjs prueba-copia-proyecto-legacy.cjs prueba-panel-copias-proyecto.cjs prueba-proyecto-editable-opfs.cjs prueba-editor-copia.cjs prueba-division-editor-copia.cjs prueba-dependencias-copia.cjs; do
             SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-division-editor-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Set up JDK 17 for the synthetic Android fixture
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:

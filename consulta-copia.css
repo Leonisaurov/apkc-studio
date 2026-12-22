@@ -179,3 +179,5 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   .grupo-codigo.dos-documentos { grid-template-columns:minmax(0,1fr); }
   .dos-documentos .editor-copia { min-block-size:28vh; }
 }
+
+#dependencias-proyecto-copia { display:inline-flex; align-items:center; min-block-size:44px; padding-inline:.65rem; border:1px solid ButtonBorder; border-radius:.35rem; color:LinkText; }
