@@ -79,6 +79,7 @@
       <button id="rehacer" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Rehacer</button>
       <button id="reemplazar-seleccion-copia" type="button" aria-haspopup="dialog" disabled>Reemplazar selección</button>
       <button id="ir-linea-copia" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+G Meta+G" disabled>Ir a línea</button>
+      <button id="esquema-copia" type="button" aria-haspopup="dialog" disabled>Estructura</button>
       <button id="ruta-archivo" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
       <button id="descargar-archivo" type="button" disabled>Descargar versión guardada</button>
       <button id="guardar" type="button">Guardar</button>
@@ -210,6 +211,14 @@
       <button id="descargar-png" type="button" disabled>Descargar PNG guardado</button>
       <button id="cerrar-png" type="button" autofocus>Volver al archivo</button>
     </p>
+  </dialog>
+  <dialog id="dialogo-esquema-copia" aria-labelledby="titulo-esquema-copia">
+    <h2 id="titulo-esquema-copia">Estructura del archivo</h2>
+    <p>Lectura aproximada de la sintaxis del texto actual. No resuelve referencias.</p>
+    <p id="estado-esquema-copia" role="status"></p>
+    <p class="acciones-copia"><button id="pareja-esquema-copia" type="button" hidden></button></p>
+    <ul id="simbolos-esquema-copia" aria-label="Elementos del código"></ul>
+    <p class="acciones-copia"><button id="cerrar-esquema-copia" type="button" autofocus>Cerrar estructura</button></p>
   </dialog>
   <dialog id="dialogo-reemplazo-copia" aria-labelledby="titulo-reemplazo-copia">
     <h2 id="titulo-reemplazo-copia">Reemplazar selección</h2>

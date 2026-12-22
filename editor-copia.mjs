@@ -1,3 +1,4 @@
+import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
 import { buscarTextoGuardado, coincidenciaSigueVisible } from "./busqueda-texto-copia.mjs";
 import { borrarElemento, cambiarTipoRaiz, escribirPropiedad, insertarElemento, leerPropiedades, reordenarHijo } from "./android-diseno/layout-editor.mjs";
@@ -73,6 +74,14 @@ function llevarEditorA(inicio,fin=inicio) {
   botonReemplazo.disabled=!seleccionReemplazable();
   persistirVista();
 }
+const esquema=montarEsquemaCopia({
+  boton:el("esquema-copia"),dialogo:el("dialogo-esquema-copia"),
+  lista:el("simbolos-esquema-copia"),estado:el("estado-esquema-copia"),
+  cerrar:el("cerrar-esquema-copia"),pareja:el("pareja-esquema-copia"),
+  obtener:()=>textoVisible() && /\.(?:java|xml)$/i.test(ruta)
+    ? {ruta,texto:texto.value,cursor:texto.selectionStart} : null,
+  ir:llevarEditorA,
+});
 const botonReemplazo=el("reemplazar-seleccion-copia"), dialogoReemplazo=el("dialogo-reemplazo-copia");
 const campoReemplazo=el("valor-reemplazo-copia"), vistaReemplazo=el("preview-reemplazo-copia");
 const estadoReemplazo=el("estado-reemplazo-copia");
@@ -393,6 +402,7 @@ function estadoUI() {
   arbolArchivos?.actualizar(ruta,pendientes,trabajando || restaurando,restaurando);
   pintarPestanas(pendientes);
   irLinea.disabled=!textoVisible();
+  esquema.actualizar();
   rutaArchivo.disabled=trabajando || !actual();
   descargarArchivo.disabled=rutaArchivo.disabled || !!conflicto();
   guardar.disabled=trabajando || !sucio() || conflicto() || !formato?.editable;
