@@ -8,6 +8,7 @@ import subprocess
 STUDIO = Path(__file__).resolve().parents[2]
 WORKFLOW = STUDIO / ".github/workflows/github-pages.yml"
 BUILD = STUDIO / ".github/scripts/pages-build.sh"
+EVOLUTION_PIN = STUDIO / ".github/emulator-evolution-pin.txt"
 RUTAS = {
     "shared-emulator.mjs": "shared-emulator.mjs",
     "campo-editable.js": "campo-editable.js",
@@ -38,7 +39,7 @@ def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args])
 
 
-def preparar(repo, commit, comprobar):
+def preparar(repo, commit, comprobar, evolucion=False):
     if SHA.fullmatch(commit) is None or git(repo, "cat-file", "-t", commit).strip() != b"commit":
         raise ValueError("Indica el SHA completo de un commit de APKC Emulador")
     workflow = WORKFLOW.read_text()
@@ -79,6 +80,11 @@ def preparar(repo, commit, comprobar):
             if destino.read_bytes() != anterior:
                 raise ValueError(f"{ruta} tiene cambios locales; edítalo en APKC Emulador")
         fuente[destino] = datos
+    if evolucion:
+        if EVOLUTION_PIN.is_symlink() or (EVOLUTION_PIN.exists() and
+                (not EVOLUTION_PIN.is_file() or not re.fullmatch(r"[0-9a-f]{40}\n", EVOLUTION_PIN.read_text()))):
+            raise ValueError("El pin de evolución no es un SHA literal")
+        return {**fuente, EVOLUTION_PIN: (commit + "\n").encode(), BUILD: build.encode()}
     actualizado = PIN.sub(lambda m: m[1] + commit + m[3], workflow)
     return {**fuente, WORKFLOW: actualizado.encode(), BUILD: build.encode()}
 
@@ -88,9 +94,10 @@ def main():
     parser.add_argument("emulador", help="checkout local de APKC Emulador")
     parser.add_argument("commit", help="SHA de 40 caracteres del commit de Emulador")
     parser.add_argument("--check", action="store_true", help="falla si hay divergencias, sin escribir")
+    parser.add_argument("--evolution-only", action="store_true", help="valida o fija solo el candidato de integración; no modifica Pages")
     args = parser.parse_args()
     try:
-        archivos = preparar(args.emulador, args.commit, args.check)
+        archivos = preparar(args.emulador, args.commit, args.check, args.evolution_only)
         cambios = [(p, datos) for p, datos in archivos.items() if not p.is_file() or p.read_bytes() != datos]
         if args.check and cambios:
             parser.exit(1, "Divergencia: " + ", ".join(str(p.relative_to(STUDIO)) for p, _ in cambios) + "\n")

@@ -202,3 +202,45 @@ cualquier caída del navegador/dispositivo. El perfil táctil es emulado.
 No se prueba todavía un commit de nombre real ni el remapeo/undo de la
 sesión UUID; esos gates, y la certificación del alcance frente a versiones
 que no participan, faltan para habilitar una interfaz de renombrado.
+
+### Capacidad de movimiento OPFS (gate todavía cerrado)
+
+La prueba independiente `prueba-capacidad-move-opfs.cjs` utiliza únicamente
+archivos sintéticos en un contexto nuevo del navegador y un servidor local;
+no abre proyectos ni carga el código de Studio.
+
+```sh
+CHROME=/ruta/chromium node prueba-capacidad-move-opfs.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-capacidad-move-opfs.cjs
+```
+
+Resultado observado en Chromium 159.0.8154.112, escritorio y perfil táctil
+emulado, en ambos casos:
+
+| Caso | Resultado |
+|---|---|
+| Mover a un destino ausente | Éxito; se observa origen ausente y destino con bytes correctos |
+| Destino existente de contenido diferente | Éxito; reemplaza el destino |
+| Destino existente de contenido idéntico | Éxito; reemplaza el destino |
+| Handle previo del destino frente al handle obtenido después del movimiento | `isSameEntry` devuelve true |
+| Cierre de la ventana que movió, lectura desde otra ventana | Se observan los nombres resultantes, pero no se obtiene prueba de propiedad |
+
+La exclusión cooperativa no convierte el movimiento en una operación
+condicional/exclusiva de OPFS. El candado del proyecto sirve entre clientes
+que respetan el protocolo; no certifica a todos los clientes del origen.
+Tampoco el resultado de `isSameEntry`, el contenido idéntico ni un registro
+de respaldo demuestran la propiedad histórica de un destino después de
+cerrar la ventana. La prueba no intenta establecer la atomicidad ante una
+caída física. Si otro navegador rechaza las colisiones, se registra esa
+diferencia, pero no se interpreta como garantía universal.
+
+**Decisión:** conservar la preparación y recuperación no destructiva. No
+se proporciona un commit experimental ni se modifica el estado del
+journal para marcar uno realizado. No crear un destino provisional con
+`create:true`, ni implementar copia seguida de borrado, como sustituto
+de una publicación exclusiva. Para reconsiderar un movimiento real se
+necesita una publicación condicional que no reemplace destinos existentes,
+o un ámbito realmente cerrado y verificable para todos los escritores,
+además de recuperación del estado y prueba de identidad/propiedad.
+El gate sigue cerrado aunque la API `move` esté presente o un movimiento
+sin colisión funcione.

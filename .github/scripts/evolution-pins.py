@@ -1,7 +1,8 @@
-"""Read the exact build inputs from Studio's canonical Pages workflow.
+"""Read exact, non-deploying evolution build inputs.
 
 This intentionally accepts only the simple step layout used there. Ambiguous,
 missing or non-literal inputs stop CI rather than silently resolving a branch.
+An explicit evolution-only emulator pin leaves Pages unchanged.
 """
 
 import re
@@ -57,7 +58,22 @@ def read_pins(source):
     }
 
 
+def evolution_pins(github):
+    values = read_pins(github.joinpath("workflows/github-pages.yml").read_text())
+    candidate = github / "emulator-evolution-pin.txt"
+    if candidate.is_symlink():
+        raise SystemExit("Evolution emulator pin must be an ordinary file")
+    if candidate.exists():
+        if not candidate.is_file():
+            raise SystemExit("Evolution emulator pin must be an ordinary file")
+        ref = candidate.read_text()
+        if not re.fullmatch(r"[0-9a-f]{40}\n", ref):
+            raise SystemExit("Evolution emulator pin must be a literal full commit SHA")
+        values["emulator"] = ref.rstrip("\n")
+    return values
+
+
 if __name__ == "__main__":
-    values = read_pins(Path(__file__).resolve().parent.parent.joinpath("workflows/github-pages.yml").read_text())
+    values = evolution_pins(Path(__file__).resolve().parent.parent)
     for key, value in values.items():
         print(f"{key}={value}")
