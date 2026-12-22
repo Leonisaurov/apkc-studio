@@ -327,7 +327,7 @@ const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"),
 const propiedadLayout=el("propiedad-layout-copia"), etiquetaValor=el("etiqueta-valor-layout-copia");
 const ayudaPropiedad=el("ayuda-ancho-copia");
 const grupoRecurso=el("recursos-propiedad-copia"), recursoPropiedad=el("recurso-propiedad-copia");
-const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]]]);
+const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]],["rellenoRelativo",["dimen","dimenes"]],["margenRelativo",["dimen","dimenes"]]]);
 const formRaiz=el("cambiar-raiz-copia"), tipoRaiz=el("tipo-raiz-copia"), botonRaiz=formRaiz.querySelector("button");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
@@ -1130,6 +1130,15 @@ const PROPIEDADES_EDITABLES=new Map([
     ["android:layout_margin"+lado,{nombre:"Margen "+etiqueta,aplicar:"Aplicar margen "+etiqueta,
       valida:n=>contenedorGeometria(n.tipoPadre)}],
   ]),
+  ["android:layoutDirection",{nombre:"Dirección del layout",aplicar:"Aplicar dirección del layout",femenina:true}],
+  ...[["Start","inicio"],["End","fin"]].flatMap(([lado,etiqueta])=>[
+    ["android:padding"+lado,{nombre:"Relleno de "+etiqueta,aplicar:"Aplicar relleno de "+etiqueta,
+      valida:n=>contenedorGeometria(n.nombre)||/^(TextView|AppCompatTextView|MaterialTextView)$/.test(n.nombre)}],
+    ["android:layout_margin"+lado,{nombre:"Margen de "+etiqueta,aplicar:"Aplicar margen de "+etiqueta,
+      valida:n=>contenedorGeometria(n.tipoPadre)}],
+  ]),
+  ["android:textDirection",{nombre:"Dirección del párrafo",aplicar:"Aplicar dirección del párrafo",femenina:true}],
+  ["android:textAlignment",{nombre:"Alineación del texto",aplicar:"Aplicar alineación del texto",femenina:true}],
   ["android:layout_weight",{nombre:"Peso",aplicar:"Aplicar peso",valida:n=>n.tipoPadre==="LinearLayout"}],
   ["android:gravity",{nombre:"Alineación del contenido",aplicar:"Aplicar alineación del contenido",
     femenina:true,valida:n=>n.nombre==="LinearLayout"}],
