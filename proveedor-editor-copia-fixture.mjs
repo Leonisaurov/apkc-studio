@@ -9,6 +9,8 @@ import {capturarLecturaMapaFixture} from "./lectura-mapa-fixture.mjs";
 import {inspeccionarCopiaGuardada} from "./migracion-proyectos.mjs";
 import {abrirFuenteSnapshotBuild} from "./fuente-snapshot-build.mjs";
 import {abrirLecturaEditorSnapshot} from "./lectura-editor-snapshot.mjs";
+import {conLeaseCatalogoFixture} from "./escritor-snapshot-fixture.mjs";
+import {bytesTexto} from "./editor-copia-opfs.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 export async function abrirProveedorEditorFixture(id){
   // La sustitución de módulo del servidor de test es la selección explícita
@@ -48,12 +50,65 @@ export async function abrirProveedorEditorFixture(id){
     prepararEdicion(x){exigir();return host.prepararEdicion(x);},
     confirmar(op){exigir();return host.confirmar(op);},
   };
+  async function abrirCaptura(){
+    exigir();
+    const cap=await capturarLecturaMapaFixture(host,identidad);
+    const {huella}=await inspeccionarCopiaGuardada({fs:cap.fs,identidad});
+    const fuente=await abrirFuenteSnapshotBuild({version:1,captura:cap,huella,proyecto:id});
+    return abrirLecturaEditorSnapshot({version:1,fuente,proyecto:id});
+  }
+  async function validarRevisionBusqueda(revision){
+    exigir();
+    const c=await host.catalogo();
+    exigir();
+    return c.revision===revision;
+  }
   const archivos=Object.freeze({
     contexto:Object.freeze({identidad,rutas:{raiz},documento:id,generacion:"fixture-v2:"+id,candado:"fixture-v2:documentos:"+id,ajustesSdk:"fixture-v2:sdk:"+id}),
     ruta,
     async listarActual(){exigir();return (await host.catalogo()).filas.map(f=>f.ruta);},
     fs:Object.freeze({async leer(r){exigir();const x=await host.leerDocumento(rel(r));return {tipo:"contenido",bytes:x?.datos??null};}}),
     async leerTextoGuardado(r,esperado){const x=await host.leerDocumento(rel(r));if(!x||decoder.decode(x.datos)!==esperado)throw Error("El texto guardado cambió.");return x.datos;},
+    async conLecturaBusqueda(usar,signal){
+      if(typeof usar!=="function")throw Error("Consulta inválida.");
+      signal?.throwIfAborted();
+      const lector=await abrirCaptura();
+      let activa=true;
+      const comprobar=()=>{exigir();signal?.throwIfAborted();if(!activa)throw Error("Captura de búsqueda terminada.");};
+      try{
+        comprobar();
+        const valor=await usar(await lector.listar(),async(r,s)=>{
+          comprobar();s?.throwIfAborted();
+          const leido=await lector.fs.leer(r,s);
+          comprobar();return leido;
+        },lector.revision);
+        comprobar();
+        if(!await lector.sigueVigente())throw Error("Revisión de búsqueda obsoleta.");
+        comprobar();return valor;
+      }finally{activa=false;}
+    },
+    validarRevisionBusqueda,
+    async conLoteBusqueda(rutas,revision,usar){
+      if(!Array.isArray(rutas)||!rutas.length||rutas.length>16||new Set(rutas).size!==rutas.length||typeof usar!=="function")
+        throw Error("Lote de búsqueda inválido.");
+      // Único orden documentos → catálogo, igual al lote de dependencias.
+      // No se escribe: el callback síncrono solo prepara/aplica borradores.
+      return navigator.locks.request("fixture-v2:documentos:"+id,{mode:"exclusive"},()=>conLeaseCatalogoFixture(id,async()=>{
+        if(!await validarRevisionBusqueda(revision))throw Error("Revisión de búsqueda obsoleta.");
+        const lecturas=new Map();
+        for(const r of rutas){
+          const relativa=rel(r);
+          if(relativa==="AndroidManifest.xml")throw Error("Manifest de sólo lectura en el laboratorio.");
+          const f=await host.leerDocumento(relativa);
+          if(!f||f.revision!==revision)throw Error("Ruta o revisión obsoleta.");
+          const {texto}=await bytesTexto({async getFile(){return new Blob([f.datos]);}});
+          lecturas.set(r,Object.freeze({ruta:r,texto,revision:revisionConHuella(f.blob,texto)}));
+        }
+        if(!await validarRevisionBusqueda(revision))throw Error("Revisión de búsqueda obsoleta.");
+        // Uso inmediato y síncrono bajo el lease.
+        return usar(r=>lecturas.get(r));
+      }));
+    },
     async capturarDiseno(){
       exigir();
       const cap=await capturarLecturaMapaFixture(host,identidad);
@@ -88,7 +143,7 @@ export async function abrirProveedorEditorFixture(id){
       return r?.estado==="listo"&&r.proveedor==="v2"&&JSON.stringify(r.identidad)===JSON.stringify(identidad);}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,busqueda:true}),
     crearDocumentos(opciones){documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});return documentos;},
     ...servicios,
     registrarApertura:async()=>{}, // No registro real en este fixture.

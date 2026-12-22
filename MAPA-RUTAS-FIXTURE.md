@@ -1438,3 +1438,58 @@ exposición) y `CHROME=… node prueba-panel-metadatos-fixture.cjs <sitio-empaqu
 con `APKC_PRUEBA_TACTIL=1` también. El navegador sigue el enlace real desde
 el panel al editor-copia del fixture, verifica texto guardado, rechazo CAS,
 cancelación, recarga de papelera/restauración, foco y ancho.
+
+### Búsqueda de texto y reemplazo múltiple sobre la captura v2 (laboratorio)
+
+La página de editor real habilita el diálogo de búsqueda existente en el
+proveedor seleccionado exclusivamente por el servidor de pruebas. Reutiliza
+la fuente verificada de BuildService y el lector de snapshot, con bytes
+guardados, lista acotada por UUID, posiciones UTF-16/CRLF/BOM del buscador
+canónico y comprobación final de vigencia. El callback de lectura caduca al
+salir; las consultas canceladas no muestran resultados tardíos. Si la
+captura contiene rutas nuevas todavía no representadas en el explorador,
+se pide reabrir en vez de silenciarlas. Un resultado viejo no autoriza
+navegación sobre una revisión distinta.
+
+El reemplazo múltiple reutiliza la propuesta y la operación de borradores
+del DocumentStore; bajo el orden de candados documentos → catálogo verifica
+la revisión capturada, cada archivo seleccionado y su revisión de blob
+antes de preparar/aplicar. No sobreescribe el disco ni agenda guardado
+automático. El manifiesto sigue siendo de sólo lectura en este proveedor.
+El guardado explícito posterior de cada archivo mantiene su propio CAS;
+no se afirma un commit único de todo el lote ni se habilita renombre
+semántico XML. El proveedor OPFS mantiene su ruta habitual.
+
+Pruebas locales sobre el paquete 86236b8 con módulos del candidato servidos
+por el harness local (sin distribución/Pages):
+
+```sh
+node --test prueba-busqueda-texto-copia.mjs prueba-reemplazo-lote-copia.mjs prueba-lectura-editor-snapshot.mjs prueba-documentos-adaptador.mjs
+CHROME=/ruta/chromium node prueba-busqueda-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-busqueda-proveedor-fixture.cjs /ruta/paquete
+```
+
+33/33 Node y Chromium escritorio/táctil emulado: búsqueda de texto guardado
+offline (no borrador ni otro UUID), rango UTF-16 de emoji, BOM/CRLF intactos,
+vista previa y aplicación a dos borradores sin mutar archivos, deshacer
+múltiple, CAS de bytes idénticos a blob nuevo invalida vista y resultado,
+borrador propio protegido, manifiesto denegado, captura caducada,
+cancelación y ruta ajena. Se comprobó también el diálogo/operación OPFS
+en ambos perfiles. No se probó aquí la revisión de un proyecto de usuario
+ni se promovió el proveedor.
+
+Revalidación de composición sobre 3bc3164 (pin de estilos 3897a919):
+paquete local recién generado versión `3adb7c3c0c07`, Web F30 exacto
+(WASM SHA-256
+`0da1cecb5ed1aadabc1df274ead87c3aa9f4f64443053b8983ffaf94e3810492`).
+El directorio `android-diseno`, WASM y wasm_exec son idénticos byte a byte
+al paquete del pin; sólo cambia el editor del host y las marcas generadas
+de versión del sitio. El conjunto anterior más recursos versionados pasa
+35/35 Node. Ambos perfiles Chromium pasan nuevamente búsqueda/lote
+fixture y OPFS, Diseño real de geometría de estilos, propiedades,
+recursos PNG, borrador/undo/redo/guardar y veto de revisión/identidad
+mientras el diálogo está abierto. Ambas pruebas de metadatos pasan CAS
+multi-ventana, anti-ABA, papelera restaurable, escritor pendiente y
+preservación UUID/archivos. Las pruebas usan el servidor con módulos
+fixture explícitos; el paquete no selecciona el proveedor v2. No es una
+publicación de Pages.

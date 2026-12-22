@@ -674,7 +674,7 @@ function estadoUI() {
   pintarDivision();
   if(esProveedorFixture()){
     propiedadSiCambia(botonDivision,"disabled",!!(true));
-    propiedadSiCambia(botonBuscarTexto,"disabled",!!(true));
+    propiedadSiCambia(botonBuscarTexto,"disabled",!!(rapido.disabled || proveedorEditor.capacidades?.busqueda!==true));
     propiedadSiCambia(botonRenombre,"disabled",!!(true));
     if(botonRenombreArchivoFixture)botonRenombreArchivoFixture.disabled=bloqueadoDivision()||!ruta;
   }
@@ -780,7 +780,7 @@ async function abrir(rutaNueva, origen) {
 const botonBuscarTexto=el("buscar-texto-copia"), dialogoBuscarTexto=el("dialogo-buscar-texto-copia");
 const consultaTexto=el("consulta-texto-copia"), estadoBuscarTexto=el("estado-buscar-texto-copia");
 const resultadosTexto=el("resultados-texto-copia");
-let busquedaTexto=null, navegandoDesdeBusqueda=false, indiceTexto=null;
+let busquedaTexto=null, navegandoDesdeBusqueda=false, indiceTexto=null, revisionBusqueda=null;
 const panelLote=el("reemplazo-lote-copia"), valorLote=el("valor-lote-copia");
 const previsualizarLote=el("previsualizar-lote-copia"), aplicarLote=el("aplicar-lote-copia");
 const estadoLote=el("estado-lote-copia"), previewLote=el("preview-lote-copia");
@@ -793,10 +793,11 @@ function limpiarLote() {
   previsualizarLote.disabled=!marcas.some(({check})=>check.checked);
 }
 function reiniciarLote() {
-  marcas=[]; originalesLote=new Map(); panelLote.hidden=true; valorLote.value="";
+  marcas=[]; originalesLote=new Map(); revisionBusqueda=null; panelLote.hidden=true; valorLote.value="";
   limpiarLote();
 }
 function ejecutarEnLote(rutas,usar) {
+  if(esProveedorFixture())return archivosCopia.conLoteBusqueda(rutas,revisionBusqueda,usar);
   return documentos.conInstantaneaGuardada(rutas,
     tarea=>navigator.locks.request(archivosCopia.contexto.candado,{mode:"shared"},tarea),usar);
 }
@@ -937,15 +938,16 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
   estadoBuscarTexto.textContent="Buscando…";
   try {
     // Releer el inventario una vez; el adaptador lleva el ámbito UUID y no devuelve raíces ajenas.
-    const r=await archivosCopia.conLecturaBusqueda((lista,leer)=>{
+    const r=await archivosCopia.conLecturaBusqueda(async(lista,leer,revision)=>{
       signal.throwIfAborted();
+      if(esProveedorFixture()&&lista.some(rel=>!opcionesArchivo.has(archivosCopia.ruta(rel))))throw Error("Actualiza el inventario del editor.");
       const entradas=lista.filter(rel=>!esPng(rel)).map(rel=>({rel,ruta:archivosCopia.ruta(rel)}))
         .filter(e=>opcionesArchivo.has(e.ruta));
-      return buscarTextoGuardado(entradas,buscar,leer,signal,indiceTexto);
+      return {...await buscarTextoGuardado(entradas,buscar,leer,signal,indiceTexto),revision};
     },signal);
     if (control!==busquedaTexto || !dialogoBuscarTexto.open) return;
     const fila=document.createDocumentFragment();
-    originalesLote=r.originales;
+    originalesLote=r.originales; revisionBusqueda=r.revision??null;
     for (const x of r.resultados) {
       const item=document.createElement("li"), boton=document.createElement("button");
       boton.type="button";
@@ -955,6 +957,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       boton.append(contexto);
       const check=document.createElement("input");
       check.type="checkbox";
+      if(esProveedorFixture()&&x.rel==="AndroidManifest.xml"){check.disabled=true;check.title="Manifest de sólo lectura en el laboratorio.";}
       check.setAttribute("aria-label","Marcar "+x.rel+":"+x.linea+" (posición "+(x.indice+1)+")");
       check.addEventListener("change",limpiarLote);
       marcas.push({x,check});
@@ -962,10 +965,19 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       boton.addEventListener("click",async()=>{
         const entrada=opcionesArchivo.get(x.ruta);
         if (trabajando || !entrada || !dialogoBuscarTexto.open) return;
+        const rev=revisionBusqueda;
+        if(esProveedorFixture()){
+          let vigente=false;
+          try{vigente=await archivosCopia.validarRevisionBusqueda(rev);}catch{}
+          if(!dialogoBuscarTexto.open||revisionBusqueda!==rev||control!==busquedaTexto)return;
+          if(!vigente){reiniciarLote();resultadosTexto.replaceChildren();estadoBuscarTexto.textContent="La revisión cambió. Repite la búsqueda.";return;}
+        }
         navegandoDesdeBusqueda=true;
         dialogoBuscarTexto.close();
         const abierto=x.ruta===ruta || await abrir(x.ruta);
-        if (abierto && coincidenciaSigueVisible(texto.value,x)) llevarEditorA(x.indice,x.indice+x.buscar.length);
+        let vigente=true;
+        if(esProveedorFixture())try{vigente=await archivosCopia.validarRevisionBusqueda(rev);}catch{vigente=false;}
+        if (abierto && vigente && ruta===x.ruta && coincidenciaSigueVisible(texto.value,x)) llevarEditorA(x.indice,x.indice+x.buscar.length);
         else {
           mensaje=abierto ? "La coincidencia cambió. Guarda el archivo y repite la búsqueda." : "No se pudo abrir esa coincidencia.";
           estadoUI();
@@ -980,7 +992,7 @@ el("form-buscar-texto-copia").addEventListener("submit",async e=>{
       +(r.limite?" Se alcanzó un límite de búsqueda.":"");
   } catch(e) {
     if (control===busquedaTexto && dialogoBuscarTexto.open) estadoBuscarTexto.textContent=
-      e instanceof TypeError ? "Escribe entre 1 y 120 caracteres en una sola línea." : "No se pudieron consultar los archivos.";
+      e instanceof TypeError ? "Escribe entre 1 y 120 caracteres en una sola línea." : esProveedorFixture()&&e.message==="Actualiza el inventario del editor." ? "Reabre el proyecto para actualizar el inventario." : "No se pudieron consultar los archivos.";
   }
 });
 // Reutiliza el lock del proyecto y el lote de DocumentStore. Captura también
@@ -1797,7 +1809,7 @@ try {
 
   if(esProveedorFixture()){
     const avisoProveedor=document.createElement("p");
-    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; sin emulador, firma release, gestor SDK, búsqueda de texto/recurso, división ni dependencias. Diseño con recursos de revisión verificada y propiedades del borrador; importación/estructura aún no disponible.";
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; sin emulador, firma release, renombre de recursos ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada y propiedades del borrador; importación/estructura aún no disponible.";
     el("vista").prepend(avisoProveedor);
     el("dependencias-proyecto-copia").remove();
     el("firma-release-enlace").remove();
