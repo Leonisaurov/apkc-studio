@@ -1418,7 +1418,7 @@ const { chromium } = require("playwright");
     await tapTab(resultadoTexto);
     await dlgTexto(remotoDescarga).waitFor({state:"hidden"});
     assert.equal(await campo(remotoDescarga).evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),"revisión guardada");
-    assert.equal(await texto(a,ruta(idA)+"/"+historiaRuta),"\ufefbotra revisión guardada\r\n");
+    assert.equal(await texto(a,ruta(idA)+"/"+historiaRuta),"\ufeffotra revisión guardada\r\n");
     console.log("PASS: búsqueda literal offline por UUID abre la coincidencia y no muta el borrador");
     const layoutRel="res/layout/pantalla.xml", rotoRel="res/layout/roto.xml";
     const soloB="res/layout-land-pixel/solo_b.xml", ajenoRel="res/xml/no_es_una_pantalla.xml";
