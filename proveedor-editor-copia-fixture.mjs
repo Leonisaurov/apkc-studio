@@ -5,13 +5,14 @@ import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs"
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
 import {crearServiciosEditorFixture} from "./servicios-editor-proveedor-fixture.mjs";
 import {crearSelectorProveedorProyecto} from "./selector-proveedor-proyecto.mjs";
-import {crearLecturaPngGuardado} from "./visor-png-copia.mjs";
+import {decodificarPng,crearLecturaPngGuardado} from "./visor-png-copia.mjs";
 import {capturarLecturaMapaFixture} from "./lectura-mapa-fixture.mjs";
 import {inspeccionarCopiaGuardada} from "./migracion-proyectos.mjs";
 import {abrirFuenteSnapshotBuild} from "./fuente-snapshot-build.mjs";
 import {abrirLecturaEditorSnapshot} from "./lectura-editor-snapshot.mjs";
 import {conLeaseCatalogoFixture} from "./escritor-snapshot-fixture.mjs";
-import {bytesTexto} from "./editor-copia-opfs.mjs";
+import {bytesTexto,rutaNuevaPng} from "./editor-copia-opfs.mjs";
+import {analizarXml} from "./android-diseno/vista-xml.mjs";
 import {revisionConHuella} from "./documentos-adaptador.mjs";
 export async function abrirProveedorEditorFixture(id){
   // La sustitución de módulo del servidor de test es la selección explícita
@@ -74,6 +75,7 @@ export async function abrirProveedorEditorFixture(id){
     exigir();
     return c.revision===revision;
   }
+  const capturasDiseno=new WeakSet();
   const archivos=Object.freeze({
     contexto:Object.freeze({identidad,rutas:{raiz},documento:id,generacion:"fixture-v2:"+id,candado:"fixture-v2:documentos:"+id,ajustesSdk:"fixture-v2:sdk:"+id}),
     ruta,
@@ -134,7 +136,7 @@ export async function abrirProveedorEditorFixture(id){
           doc.revision===revisionConHuella(f.blob,doc.guardado)&&await sigueVigente());
       }
       if(!await sigueVigente())throw Error("La revisión de diseño cambió.");
-      return Object.freeze({proyecto:id,revision:cap.revision,sigueVigente,validarDocumento,
+      const vista=Object.freeze({proyecto:id,revision:cap.revision,sigueVigente,validarDocumento,
         async conEdicion(doc,usar){
           if(typeof usar!=="function")throw Error("Edición de diseño inválida.");
           // Mismo orden que el lote de borradores. No se escribe al catálogo;
@@ -151,6 +153,48 @@ export async function abrirProveedorEditorFixture(id){
         },
         leerImagen:lector.leerImagen,
       });
+      capturasDiseno.add(vista);return vista;
+    },
+    async importarPng(layout,nombre,imagen,vigente,{vista,doc}={}){
+      exigir();
+      if(typeof vigente!=="function"||!capturasDiseno.has(vista)||vista.proyecto!==id||doc?.ruta!==ruta(layout))
+        throw Error("Selección de diseño ajena u obsoleta.");
+      rutaNuevaPng(layout,nombre,[]); // valida la solicitud antes de decodificar
+      if(!(imagen instanceof Blob)||imagen.size>1024*1024)throw Error("El PNG supera la cota de 1 MiB del laboratorio.");
+      // Materializa exactamente los bytes que pasarán al escritor; ni el
+      // archivo ni su etiqueta MIME deciden si es un PNG.
+      const datos=new Uint8Array(await imagen.arrayBuffer());
+      if(datos.byteLength!==imagen.size)throw Error("El tamaño del PNG cambió.");
+      const bitmap=await decodificarPng(new Blob([datos],{type:"image/png"}));bitmap.close();
+      if(!vigente())return null;
+      return navigator.locks.request("fixture-v2:documentos:"+id,{mode:"exclusive"},async()=>{
+        if(!vigente())return null;
+        if(!await vista.validarDocumento(doc))throw Error("La revisión guardada cambió; vuelve a abrir el diseño.");
+        const cat=await host.catalogo();
+        if(cat.revision!==vista.revision)throw Error("La revisión guardada cambió; vuelve a abrir el diseño.");
+        const destino=rutaNuevaPng(layout,nombre,cat.filas.map(f=>f.ruta));
+        if(cat.filas.length>=64||cat.filas.reduce((n,f)=>n+f.bytes,0)+datos.length>1024*1024)
+          throw Error("La importación supera la cota de 64 archivos o 1 MiB del catálogo del laboratorio.");
+        // Una declaración drawable en values (también variantes) reserva
+        // el nombre sin que exista un fichero drawable homónimo.
+        const base=(layout.startsWith("src/main/")?"src/main/":"")+"res/";
+        for(const f of cat.filas){
+          if(!f.ruta.startsWith(base)||!/^values(?:-[^/]+)?\/[^/]+\.xml$/i.test(f.ruta.slice(base.length)))continue;
+          const xml=await vista.leer(ruta(f.ruta));
+          if(xml===null)throw Error("No se pudo verificar el inventario XML de recursos.");
+          const raiz=analizarXml(xml,{estricto:true});
+          if(raiz.nombre!=="resources")throw Error("Inventario XML de recursos no verificable.");
+          if(raiz.hijos.some(n=>n.atributos?.name===nombre&&(n.nombre==="drawable"||n.atributos?.type==="drawable")))
+            throw Error("Ya existe un drawable con ese nombre. Elige otro.");
+        }
+        if(!vigente())return null;
+        if(!await vista.sigueVigente())throw Error("La revisión guardada cambió; vuelve a abrir el diseño.");
+        // El escritor toma lease de catálogo y verifica CAS/ausencia dentro
+        // de su transacción. No tomar ese lease también aquí.
+        await host.aplicarLote({revision:cat.revision,operacion:crypto.randomUUID(),
+          cambios:[{ruta:destino,anterior:null,datos}],vigente:()=>{exigir();return vigente();}});
+        return destino;
+      });
     },
     leerImagen:crearLecturaPngGuardado({relativa:rel,async abrir(r){
       exigir();
@@ -165,7 +209,7 @@ export async function abrirProveedorEditorFixture(id){
       r.revision===revisionMetadatos;}});
   return Object.freeze({
     modo:"fixture-v2",archivos,get fallido(){return fallido;},
-    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,disenoEstructura:true,busqueda:true,renombreXml:true}),
+    capacidades:Object.freeze({exportar:true,build:true,publicacion:true,leerPng:true,disenoLectura:true,disenoPropiedades:true,disenoEstructura:true,importarPng:true,busqueda:true,renombreXml:true}),
     crearDocumentos(opciones){
       documentos=abrirDocumentosSnapshotFixture({version:2,identidad,host:protegido,...opciones});
       notificarVista=()=>opciones?.alCambiar?.(documentos.foto(),{motivo:"seleccion-obsoleta"});

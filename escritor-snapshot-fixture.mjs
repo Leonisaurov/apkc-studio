@@ -162,9 +162,10 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
     // Lote indivisible de nuevas rutas o sustituciones con bytes esperados.
     // Ninguna entrada se elimina. Objetos y recibo se añaden junto al único
     // CAS del catálogo en la misma transacción IDB estricta.
-    async aplicarLote({revision,cambios,operacion,signal}={}){
-      if(!valido(operacion)||!Array.isArray(cambios)||!cambios.length||cambios.length>64)
+    async aplicarLote({revision,cambios,operacion,signal,vigente=()=>true}={}){
+      if(typeof vigente!=="function"||!valido(operacion)||!Array.isArray(cambios)||!cambios.length||cambios.length>64)
         throw error("Lote inválido.");
+      const comprobar=()=>{signal?.throwIfAborted();if(vigente()!==true)throw error("Lote cancelado o selección obsoleta.");};
       const vistos=new Set();let bytesNuevos=0;
       const copias=cambios.map(x=>{
         if(!x||!rutaLote(x.ruta)||x.ruta==="AndroidManifest.xml"||vistos.has(x.ruta)||
@@ -174,7 +175,7 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
         vistos.add(x.ruta);
         return {ruta:x.ruta,anterior:x.anterior?.slice()??null,datos:x.datos.slice()};
       });
-      signal?.throwIfAborted();
+      comprobar();
       const {c,filas}=await foto();
       if(c.revision!==revision)throw error("Catálogo cambió; vuelve a revisar el lote.");
       const actuales=new Map(c.filas.map(f=>[f.ruta,f])),datosActuales=new Map(filas.map(f=>[f.ruta,f.datos]));
@@ -191,12 +192,12 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
       }
       const siguiente=catalogo({...c,revision:c.revision+1,filas:[...actuales.values()]},proyecto);
       const recibo=reciboLote({version:2,tipo:"lote",proyecto,operacion,revision,estado:"confirmado",cambios:refs},proyecto,operacion);
-      signal?.throwIfAborted();
+      comprobar();
       return tx("readwrite",({c:oCat,o,j,next,ret})=>next(oCat.get(proyecto),actual=>{
-        signal?.throwIfAborted();
+        comprobar();
         if(!mismo(catalogo(actual,proyecto),c))throw error("CAS catálogo obsoleto.");
         next(o.getAll(),lista=>{
-          signal?.throwIfAborted();
+          comprobar();
           // Revalidar todas las referencias, no sólo las rutas modificadas.
           const existentes=new Map(lista.filter(x=>x.proyecto===proyecto).map(x=>[x.id,x]));
           for(const f of c.filas){
@@ -206,13 +207,13 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
           if(lista.length+objetos.length>MAX_OBJETOS||lista.reduce((n,x)=>n+x.datos.length,0)+bytesNuevos>MAX_TOTAL)
             throw error("Cota objetos fixture.");
           next(j.count(),count=>{
-            signal?.throwIfAborted();
+            comprobar();
             if(count>=MAX_JOURNALS)throw error("Cota journals fixture.");
             for(const nuevo of objetos)o.add(nuevo);
             oCat.put(siguiente);
             // add() también impide reutilizar una operación ya confirmada;
             // si falla cualquier petición se aborta el lote completo.
-            next(j.add(recibo),()=>ret(recibo));
+            next(j.add(recibo),()=>{if(vigente()!==true)throw error("Lote cancelado o selección obsoleta.");ret(recibo);});
           });
         });
       }));

@@ -339,13 +339,13 @@ const bajarComponente=el("bajar-componente-copia");
 const grupoQuitar=el("quitar-componente-copia"), quitarComponente=el("pedir-quitar-componente-copia");
 const confirmarQuitar=el("confirmar-quitar-componente-copia");
 const aceptarQuitar=el("confirmar-quitar-copia"), cancelarQuitar=el("cancelar-quitar-copia");
-let validandoDiseno=false, ultimoAvisoPropiedad=null;
+let validandoDiseno=false, ultimoAvisoPropiedad=null, intentoPng=null, pngPorPreparar=null;
 let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
 let seleccionQuitar=null, solicitudQuitar=null, seleccionRaiz=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
   titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho,
-  orden:{capturar:nodo=>{const s=fichaOrden(nodo);return !validandoDiseno&&seleccionEditable(s)?s:null;},
-    vigente:s=>!validandoDiseno&&seleccionEditable(s),mover:moverAIndice}});
+  orden:{capturar:nodo=>{const s=fichaOrden(nodo);return !validandoDiseno&&!(esProveedorFixture()&&importandoPng)&&seleccionEditable(s)?s:null;},
+    vigente:s=>!validandoDiseno&&!(esProveedorFixture()&&importandoPng)&&seleccionEditable(s),mover:moverAIndice}});
 const id=location.hash.slice(1);
 const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
@@ -1206,7 +1206,7 @@ function cargarCampoPropiedad() {
             ? " Quita el valor general si quieres editar cada lado por separado." : "");
   }
   cargarRecursosPropiedad(p);
-  panelImportarPng.hidden=p?.nombre!=="android:src" || esProveedorFixture();
+  panelImportarPng.hidden=p?.nombre!=="android:src" || !importarPngDisponible();
   nombrePng.value="";
   estadoPng.textContent="";
   const a=ultimoAvisoPropiedad;
@@ -1221,20 +1221,22 @@ function seleccionEditable(s) {
     (!esProveedorFixture() || proveedorEditor.capacidades?.disenoPropiedades===true &&
       ultimaVistaDiseno?.snapshotValido===true && formato.textoExacto(texto.value)===s.xml));
 }
+const importarPngDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidades?.importarPng===true;
 const estructuraDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidades?.disenoEstructura===true;
 function sincronizarAncho() {
-  botonAncho.disabled=validandoDiseno || !propiedadActual() || !seleccionEditable(seleccionAncho);
-  botonImportarPng.disabled=nombrePng.disabled=esProveedorFixture() || botonAncho.disabled || importandoPng;
-  botonPaleta.disabled=tipoComponente.disabled=validandoDiseno||!seleccionEditable(seleccionPaleta);
+  const editando=validandoDiseno||esProveedorFixture()&&importandoPng;
+  botonAncho.disabled=editando || !propiedadActual() || !seleccionEditable(seleccionAncho);
+  botonImportarPng.disabled=nombrePng.disabled=!importarPngDisponible() || botonAncho.disabled || importandoPng;
+  botonPaleta.disabled=tipoComponente.disabled=editando||!seleccionEditable(seleccionPaleta);
   formRaiz.hidden=!seleccionRaiz;
-  tipoRaiz.disabled=validandoDiseno||!seleccionEditable(seleccionRaiz);
+  tipoRaiz.disabled=editando||!seleccionEditable(seleccionRaiz);
   botonRaiz.disabled=tipoRaiz.disabled || tipoRaiz.value===seleccionRaiz?.nombre;
   grupoOrden.hidden=!seleccionOrden;
-  const ordenVigente=!validandoDiseno&&seleccionEditable(seleccionOrden);
+  const ordenVigente=!editando&&seleccionEditable(seleccionOrden);
   subirComponente.disabled=!ordenVigente || !seleccionOrden.puedeSubir;
   bajarComponente.disabled=!ordenVigente || !seleccionOrden.puedeBajar;
   grupoQuitar.hidden=!seleccionQuitar;
-  quitarComponente.disabled=validandoDiseno||!seleccionEditable(seleccionQuitar);
+  quitarComponente.disabled=editando||!seleccionEditable(seleccionQuitar);
   if (quitarComponente.disabled || seleccionQuitar!==solicitudQuitar) ocultarConfirmarQuitar();
   ayudaPaleta.textContent=!estructuraDisponible()?"El laboratorio permite editar propiedades del borrador; la estructura sigue deshabilitada.":seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
@@ -1287,6 +1289,17 @@ function mostrarAncho(nodo) {
     propiedadLayout.value=permitidas.some(p=>p.nombre===previa) ? previa : permitidas[0].nombre;
     cargarCampoPropiedad();
   } else cargarRecursosPropiedad(propiedadActual());
+  if(pngPorPreparar){
+    const p=pngPorPreparar,s=seleccionAncho;
+    pngPorPreparar=null;
+    // La captura ya se repintó; sólo ofrecer la referencia a la misma
+    // ficha de XML y propiedad. No aplicar ni guardar XML implícitamente.
+    if(s&&p.rel===s.rel&&p.xml===s.xml&&p.revision===s.revision&&
+      p.ruta===s.ruta.join(".")&&propiedadActual()?.nombre==="android:src"&&
+      ultimaVistaDiseno?.snapshotValido===true&&referenciasPngBase(s.rel,inventario.listar()).includes(p.ref)){
+      campoAncho.value=p.ref;estadoPng.textContent="PNG guardado. Pulsa Aplicar imagen para cambiar el borrador.";
+    }
+  }
   sincronizarAncho();
 }
 function ajustarSeleccion(original, nuevo, posicion) {
@@ -1305,7 +1318,7 @@ function posicionExactaCon(fuente, campo, p) {
   const exacta=i=>fuente.textoExacto(campo.slice(0,i)).length;
   return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba]};
 }
-propiedadLayout.addEventListener("change",()=>{ultimoAvisoPropiedad=null;cargarCampoPropiedad();sincronizarAncho();});
+propiedadLayout.addEventListener("change",()=>{ultimoAvisoPropiedad=null;pngPorPreparar=null;cargarCampoPropiedad();sincronizarAncho();});
 recursoPropiedad.addEventListener("change",()=>{
   const seleccion=recursoPropiedad.value;
   if (seleccion && seleccionEditable(seleccionAncho) && !recursoPropiedad.disabled &&
@@ -1319,27 +1332,40 @@ recursoPropiedad.addEventListener("change",()=>{
 });
 botonImportarPng.addEventListener("click",()=>{
   if (botonImportarPng.disabled || panelImportarPng.hidden) return;
+  if(esProveedorFixture()){
+    intentoPng={seleccion:seleccionAncho,vista:ultimaVistaDiseno?.recursos?.vista,doc:actual(),nombre:nombrePng.value.trim()};
+  }
   archivoPng.value="";
   archivoPng.click();
 });
+archivoPng.addEventListener("cancel",()=>{intentoPng=null;});
 archivoPng.addEventListener("change",async()=>{
   const f=archivoPng.files?.[0], seleccion=seleccionAncho;
+  const intento=intentoPng;intentoPng=null;
   if (!f || botonImportarPng.disabled || panelImportarPng.hidden) return;
   const nombre=nombrePng.value.trim();
-  const vigente=()=>seleccionAncho===seleccion && seleccionEditable(seleccion) && propiedadActual()?.nombre==="android:src";
+  if(esProveedorFixture()&&(!intento||intento.seleccion!==seleccion||intento.nombre!==nombre||
+    intento.vista!==ultimaVistaDiseno?.recursos?.vista))return;
+  const vigente=()=>seleccionAncho===seleccion && seleccionEditable(seleccion) && propiedadActual()?.nombre==="android:src" &&
+    (!esProveedorFixture()||intento.vista===ultimaVistaDiseno?.recursos?.vista && nombrePng.value.trim()===nombre);
   importandoPng=true;sincronizarAncho();estadoPng.textContent="Importando PNG…";
   try {
-    const rel=await archivosCopia.importarPng(seleccion.rel,nombre,f,vigente);
+    const rel=await archivosCopia.importarPng(seleccion.rel,nombre,f,vigente,intento??undefined);
     if (!rel) return;
+    const preparar=vigente();
+    if(esProveedorFixture()&&preparar)pngPorPreparar={rel:seleccion.rel,xml:seleccion.xml,revision:seleccion.revision,ruta:seleccion.ruta.join("."),ref:"@drawable/"+nombre};
     incorporarPng([rel]);
     vigilanciaInventario?.publicar();
-    if (vigente()) {
+    if (!esProveedorFixture() && vigente()) {
       cargarRecursosPropiedad(propiedadActual());
       campoAncho.value="@drawable/"+nombre;
       estadoPng.textContent="PNG guardado. Pulsa Aplicar imagen para cambiar el borrador.";
     }
   } catch(e) {
-    if (vigente()) estadoPng.textContent=e?.message || "No se pudo importar el PNG.";
+    if (vigente()) {
+      estadoPng.textContent=e?.message || "No se pudo importar el PNG.";
+      if(esProveedorFixture()&&e?.message?.includes("revisión guardada cambió"))ultimaVistaDiseno.snapshotValido=false;
+    }
   } finally { importandoPng=false;sincronizarAncho(); }
 });
 campoAncho.addEventListener("compositionstart",()=>{componiendoAncho=true;sincronizarAncho();});
@@ -1363,7 +1389,7 @@ function aplicarCambioDiseno(xml) {
 // conserva la ejecución síncrona existente; el snapshot v2 valida la
 // revisión guardada bajo el lease antes de llamar al mismo mutador.
 function editarDisenoVerificado(s,comprobar,aplicar,estado) {
-  if(validandoDiseno||!seleccionEditable(s)||!comprobar())return;
+  if(validandoDiseno||esProveedorFixture()&&importandoPng||!seleccionEditable(s)||!comprobar())return;
   if(!esProveedorFixture()){aplicar();return;}
   const foto=ultimaVistaDiseno,vista=foto?.recursos?.vista,doc=actual();
   validandoDiseno=true;
@@ -1493,7 +1519,7 @@ function limpiarDiseno() {
   timerDiseno=null;
   limpiarRenderDiseno();
   ultimaVistaDiseno=null;
-  seleccionNueva=null;ultimoAvisoPropiedad=null;
+  seleccionNueva=null;ultimoAvisoPropiedad=null;pngPorPreparar=null;intentoPng=null;
   estadoPaleta.textContent="";
   inspector.mostrar(null);
   estadoDiseno.textContent="";
@@ -1733,6 +1759,7 @@ function incorporarPng(lista) {
   }
   if (!entradas.length) return;
   ++revisionInventario;
+  if(esProveedorFixture())lectorValores?.invalidar();
   arbolArchivos.agregarTodos(entradas);
   busquedaArchivos.actualizar();
   if (propiedadActual()?.nombre==="android:src") cargarRecursosPropiedad(propiedadActual());
@@ -1857,7 +1884,7 @@ try {
 
   if(esProveedorFixture()){
     const avisoProveedor=document.createElement("p");
-    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; renombre XML literal en borradores; sin emulador, firma release ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada, estructura y propiedades del borrador; importación PNG aún no disponible.";
+    avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; renombre XML literal en borradores; sin emulador, firma release ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada, estructura y propiedades del borrador; importación PNG nueva bajo revisión (sin reemplazar).";
     el("vista").prepend(avisoProveedor);
     el("dependencias-proyecto-copia").remove();
     el("firma-release-enlace").remove();

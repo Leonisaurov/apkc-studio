@@ -1613,3 +1613,55 @@ usa dos inserciones distintas en la misma frontera, conserva el borrador
 y descarta el lienzo; no confunde una fusión exitosa con un conflicto.
 La regresión previa de propiedades/Diseño/estilos/ciclo de vida también
 sigue pasando en escritorio y táctil emulado.
+
+### A3: importar un PNG nuevo desde Diseño (laboratorio)
+
+El inspector de ImageView habilita el selector de archivo existente para
+el proveedor v2 certificado. La selección de UUID, nodo, XML y revisión se
+captura antes de abrir el selector; el PNG se materializa una sola vez y
+se decodifica por la misma función que usa el visor. Se conservan las cotas
+del decodificador y del catálogo fixture (64 ficheros, 1 MiB agregado),
+además de las del journal/objetos. No se añade almacenamiento binario
+paralelo.
+
+La regla de ruta nueva es compartida con OPFS: nombre Android válido, mismo
+árbol de recursos y no colisión con archivos de ninguna variante drawable
+(incluido el nombre base de .9.png). En v2 se comprueban además las
+declaraciones drawable de values/variantes por el lector XML estricto de la
+captura; la lectura no verificable veta el import. No se reemplaza ni se
+elimina ningún recurso. El efecto es un solo lote con anterior ausente,
+blob inmutable nuevo, revisión CAS y recibo durable, bajo el orden de
+candados documentos → catálogo. El escritor admite una guarda síncrona
+optativa de vigencia en sus comprobaciones antes de confirmar; se verifica
+también al recibir la petición final del journal. Sus llamadas anteriores
+no necesitan cambiar. El cierre de Diseño o un cambio de selección antes
+de confirmación veta el lote; después de un commit confirmado no se
+revierte/elimina automáticamente el archivo.
+
+La vista invalida los recursos y repinta desde la nueva captura. Si la
+ficha sigue siendo la misma, prepara la referencia @drawable en el campo
+del inspector; no modifica el XML. La persona debe pulsar Aplicar y
+guardar explícitamente como antes. El flujo legacy usa la misma función
+de cálculo de ruta y el resto de su comportamiento anterior.
+
+Prueba local desde 1e93ac3, página real con módulos candidatos y artefacto
+del sitio base, sin Go ni distribución:
+
+```sh
+node --test prueba-escritor-snapshot-fixture.mjs prueba-lote-dependencias-puro.mjs prueba-lectura-png-guardado.mjs prueba-recursos-diseno-versionado.mjs
+CHROME=/ruta/chromium node prueba-importar-png-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-importar-png-proveedor-fixture.cjs /ruta/paquete
+```
+
+8/8 Node. Chromium escritorio/táctil emulado comprueba selector real
+cancelado, PNG ilegible/truncado/fuera de cota, colisiones base/variante y
+alias de values, otro UUID denegado, bytes originales intactos, nuevo
+PNG con recibo durable, ninguna edición XML implícita, color anterior hasta
+aplicar y nuevo color tras aplicar, guardado explícito, ZIP con ambos PNG
+y XML exactos y reapertura del mismo UUID. Cerrar Diseño mientras el lease
+espera y una revisión guardada obsoleta vetan la creación. La prueba inyecta
+cancelación en la última devolución del journal después de pedir las
+adiciones IDB y verifica las cuentas de catálogo, objetos y journal
+idénticas, revisión sin cambio, sin ruta ni recibo. Regresiones de lote
+de dependencias y el flujo anterior de PNG OPFS pasan en ambos perfiles.
+No hay migración ni nuevo proveedor de producto.
