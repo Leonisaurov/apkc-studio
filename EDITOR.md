@@ -44,6 +44,44 @@ no reconstruye el sistema de tipos ni resuelve todo el classpath. Para XML no se
 infiere ausencia de recursos a partir de un inventario parcial. El diagnóstico
 aproximado no sustituye el resultado de compilación de Web.
 
+### Renombrado conservador de valores XML
+
+`renombre-recurso-copia.mjs` usa posiciones UTF-16 de `formato-copia.mjs`
+tras validar el subconjunto XML. Solo propone declaraciones de valores
+`string`, `color`, `dimen`, `array` (incluye las etiquetas string-array,
+integer-array y array como un mismo tipo de recurso), y `plurals`, así como
+referencias literales completas de atributo o texto de hoja reconocido.
+Las referencias en elementos de estilos y colecciones se tratan con la misma
+regla literal; no se resuelven estilos heredados, recursos dinámicos, tipos
+de Java, dependencias binarias ni el grafo semántico de AAPT.
+
+La propuesta observa el inventario y los textos guardados de XML de recursos,
+manifiesto y código Java/Kotlin local dentro de un candado compartido.
+Rechaza una declaración duplicada en la misma configuración, colisiones con
+el nombre nuevo, referencias no literales (incluidos accesos R evidentes en
+expresiones XML), dependencias editables y menciones textuales de los nombres
+en Java/Kotlin. Una variante de valores puede conservar otra declaración
+en su propia configuración. La revisión vuelve a cotejar el inventario y
+texto exacto antes de aplicar un lote de borradores al DocumentStore,
+con relectura de revisiones y veto de conflicto. No cambia nombres de archivo,
+escribe automáticamente ni afirma que la falta de mención textual sea ausencia
+semántica de referencias. Límites: 128 archivos observados, 512 KiB por
+archivo, 4 MiB de lectura, 16 archivos modificados y 100 fragmentos.
+
+**Refactorización de rutas no habilitada:** el adaptador UUID
+(`editor-copia-opfs.mjs`) permite escribir únicamente archivos ya existentes
+y el lote del DocumentStore conserva sus rutas. Un movimiento individual en OPFS,
+si el navegador lo soporta, no es una transacción de ruta más las referencias
+de varios archivos ni garantiza recuperación tras un cierre abrupto. La operación
+legacy de copiar y borrar tampoco satisface el contrato atómico que incluso la
+migración exige (`migracion-proyectos.mjs`). Por ello no se ofrece renombrar un
+layout o drawable por nombre de fichero, ni un color definido por archivo;
+haría falta un contrato de cambios de ruta con registro recuperable,
+revalidación, rollback y deshacer de todo el lote. Los estilos como símbolos
+tampoco se renombrarán sin resolver padres implícitos. Las pruebas de
+`prueba-renombre-recurso-copia.mjs` y `prueba-renombre-recurso-copia.cjs`
+comprueban que estas fronteras no introducen cambios parciales.
+
 ### Dependencias y lock
 
 `dependencias-copia.html#<UUID>` no acepta el consentimiento WISP del editor clásico.

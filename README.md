@@ -51,8 +51,16 @@ desplegar. No confundas su resultado con la actualización de la página públic
    **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
    **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las
    sugerencias son locales, acotados y no un compilador ni un servidor LSP.
-   **Renombrar recurso XML** propone cambios literales de recursos locales string, color y dimen; no renombra símbolos Java ni resuelve referencias dinámicas. El formato XML y los reemplazos permiten revisar antes/después; aplicarlos
+   **Renombrar recurso XML** propone cambios literales de valores locales
+   `string`, `color`, `dimen`, `array` (incluye string-array e integer-array) y `plurals`.
+   Revisa también referencias XML exactas en variantes, estilos y elementos de colecciones.
+   No renombra estilos como símbolos, Java/Kotlin, referencias dinámicas ni archivos
+   layout/drawable. El formato XML y los reemplazos permiten revisar antes/después; aplicarlos
    cambia borradores, no el disco. La búsqueda de todo el proyecto usa solo texto guardado.
+   En un renombre, una colisión o un cambio posterior de cualquier fuente observada
+   invalida la propuesta. Puedes deshacer el lote antes de editar/guardar sus miembros.
+   No hay un cambio de ruta transaccional en este flujo: los nombres de archivos
+   se conservan y se revisa explícitamente cada guardado.
 5. **Diseño de layouts** abre un inspector para operaciones XML acotadas; **Dividida**
    muestra código y diseño juntos (distinto de dividir dos documentos). No promete
    todos los atributos ni la semántica de Android. En táctil usa los botones de cada

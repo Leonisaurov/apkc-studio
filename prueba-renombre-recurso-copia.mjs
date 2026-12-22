@@ -73,3 +73,59 @@ test("color and dimen exact direct values; resource path collision and encoded i
  assert.throws(()=>plan([doc("res/values/strings.xml",'<resources><item type="str&#105;ng" name="titulo">x</item></resources>')]),/no literal/);
  assert.throws(()=>plan([...originales,doc("res/values/new.xml",'<resources><item type="str&#105;ng" name="encabezado">x</item></resources>')]),/ya está declarado/);
 });
+
+test("string references in styles, array variants and plurals remain exact; nested names and comments are untouched",()=>{
+ const d=[
+  doc("res/values/strings.xml",'<resources><string name="titulo">Hola</string></resources>'),
+  doc("res/values/styles.xml",'<resources><style name="Tema" parent="Tema.Base"><item name="android:text">@string/titulo</item><item name="titulo">@string/titulo_extra</item></style></resources>'),
+  doc("res/values/arrays.xml",'<resources><string-array name="items"><item>@string/titulo</item><!-- @string/titulo --><item>@string/titulo_extra</item></string-array><plurals name="mensajes"><item quantity="one">@string/titulo</item></plurals></resources>'),
+  doc("res/values-es/arrays.xml",'<resources><array name="items"><item>@string/titulo</item></array></resources>'),
+ ];
+ const p=plan(d);assert.equal(p.coincidencias,5);
+ const style=p.cambios.find(c=>c.rel.endsWith("styles.xml"));
+ assert.equal(style.despues,style.antes.replace('>@string/titulo</item>','>@string/encabezado</item>'));
+ const array=p.cambios.find(c=>c.rel==="res/values/arrays.xml");
+ assert.equal(array.despues,array.antes.replaceAll('>@string/titulo</item>','>@string/encabezado</item>'));
+});
+
+test("all array declarations share the array type, with variants, styles and literal aliases",()=>{
+ const d=[
+  doc("res/values/arrays.xml",'<resources><string-array name="titulo"><item>@string/otro</item></string-array><item type="array" name="alias">@array/titulo</item></resources>'),
+  doc("res/values-es/arrays.xml",'<resources><integer-array name="titulo"><item>1</item></integer-array></resources>'),
+  doc("res/values-night/arrays.xml",'<resources><array name="titulo"><item>5</item></array></resources>'),
+  doc("res/values/styles.xml",'<resources><style name="Tema.Base"><item name="android:entries">@array/titulo</item></style></resources>'),
+  doc("res/layout/main.xml",'<Spinner xmlns:android="http://schemas.android.com/apk/res/android" android:entries="@array/titulo" />'),
+ ];
+ const p=plan(d,{tipo:"array"});assert.equal(p.coincidencias,6);
+ assert.equal(p.cambios.length,5);
+ assert.equal(p.cambios.find(c=>c.rel==="res/values/arrays.xml").despues,d[0].texto.replace('name="titulo"','name="encabezado"').replace("@array/titulo","@array/encabezado"));
+ for(const [i,t] of [[0,"string-array"],[1,"integer-array"],[2,"array"]])assert.ok(p.cambios.find(c=>c.rel===d[i].rel).despues.includes('<'+t+' name="encabezado"'));
+ for(const t of ['<array name="titulo"/>','<integer-array name="encabezado"/>','<item type="array" name="encabezado">@array/otra</item>'])
+   assert.throws(()=>plan([...d,doc("res/values/colision.xml","<resources>"+t+"</resources>")],{tipo:"array"}),Error,t);
+ assert.throws(()=>plan([...d,doc("res/__deps/lib/values/x.xml",'<resources><string-array name="titulo"><item>A</item></string-array></resources>')],{tipo:"array"}),/dependencia/);
+ assert.throws(()=>plan([...d,doc("src/X.java","class X { int a = R.array.titulo; }")],{tipo:"array"}),/código/);
+});
+
+test("plurals variants and aliases preserve quantity and string refs; hash inventory rejects equal-size changes",()=>{
+ const d=[
+  doc("res/values/plurals.xml",'<resources><plurals name="titulo"><item quantity="one">@string/otro</item><item quantity="other">Hola</item></plurals><item name="alias" type="plurals">@plurals/titulo</item></resources>'),
+  doc("res/values-es/plurals.xml",'<resources><plurals name="titulo"><item quantity="other">Hola</item></plurals></resources>'),
+ ];
+ const p=plan(d,{tipo:"plurals"});assert.equal(p.coincidencias,3);
+ assert.equal(p.cambios[0].despues,p.cambios[0].antes.replace('name="titulo"','name="encabezado"').replace("@plurals/titulo","@plurals/encabezado"));
+ assert.equal(verificarRenombreXml(p,raiz,d),true);
+ assert.equal(verificarRenombreXml(p,raiz,d.map(x=>({...x,texto:x.texto.replace("Hola","Olah")}))),false);
+ assert.throws(()=>plan([...d,doc("res/values/collision.xml",'<resources><plurals name="encabezado"><item quantity="other">X</item></plurals></resources>')],{tipo:"plurals"}));
+});
+
+test("file and style renames are explicitly unavailable; new mixed or qualified references and binding R access veto",()=>{
+ for(const tipo of ["layout","drawable","style"])assert.throws(()=>plan(originales,{tipo}),/no está disponible/i);
+ for(const t of [
+  '<x a="prefix @string/encabezado"/>','<x a="@com.ejemplo:string/encabezado"/>',
+  '<x a="@*com.ejemplo:string/titulo"/>','<x a="@+string/titulo"/>',
+  '<x a="@{R.string.titulo}"/>','<x a="@{foo.R . string . encabezado}"/>',
+  '<x a="&#64;string/encabezado"/>',
+ ])assert.throws(()=>plan([...originales,doc("res/layout/ambiguo.xml",t)]),/Referencia/i,t);
+ const p=plan([...originales,doc("res/layout/otro.xml",'<x a="@string/titulo_extra" b="@string/encabezado_extra"/>')]);
+ assert.equal(p.cambios.some(c=>c.rel==="res/layout/otro.xml"),false);
+});

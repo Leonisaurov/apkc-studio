@@ -3,7 +3,7 @@
 import {examinarFuenteXml} from "./formato-copia.mjs";
 import {decodificarEntidades} from "./android-diseno/vista-xml.mjs";
 
-const TIPOS=new Set(["string","color","dimen"]), nombreValido=/^[a-z][a-z0-9_]{0,47}$/;
+const TIPOS=new Set(["string","color","dimen","array","plurals"]), nombreValido=/^[a-z][a-z0-9_]{0,47}$/;
 const uuid=/^\/proyectos\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_ARCHIVOS=128, MAX_ARCHIVO=512*1024, MAX_TOTAL=4*1024*1024, MAX_CAMBIOS=100, MAX_EDITADOS=16;
 const encoder=new TextEncoder(), planes=new WeakSet();
@@ -35,6 +35,11 @@ function textoExactoDocumentos(documentos) {
   return Object.freeze(fichas);
 }
 const atributo=(e,n)=>e.atributos.find(a=>a.nombre===n);
+// Android puts string-array, integer-array and generic array in the same
+// resource type. No implicit style inheritance or file-backed symbols.
+const declaracionTipo=(tag,tipo,tipoItem)=>tag===tipo ||
+  tipo==="array"&&["string-array","integer-array"].includes(tag) ||
+  tag==="item"&&tipoItem===tipo;
 function agregar(fragmentos, inicio, antes, despues, clase) {
   fragmentos.push(Object.freeze({inicio,fin:inicio+antes.length,antes,despues,clase}));
 }
@@ -47,11 +52,17 @@ function reemplazarExacto(texto,cambios) {
   return salida+texto.slice(cursor);
 }
 export function previsualizarRenombreXml({raiz,tipo,anterior,nuevo,documentos}={}) {
+  if(["layout","drawable"].includes(tipo))throw Error("Renombrar un recurso de archivo exige una operación atómica de ruta y referencias; no está disponible.");
+  if(tipo==="style")throw Error("Renombrar estilos requiere resolver su herencia y padres implícitos; no está disponible.");
   if(typeof raiz!=="string"||!uuid.test(raiz)||!TIPOS.has(tipo)||typeof anterior!=="string"||typeof nuevo!=="string"||!nombreValido.test(anterior)||
-     !nombreValido.test(nuevo)||anterior===nuevo)throw Error("Elige string, color o dimen y nombres distintos válidos (1–48 caracteres).");
+     !nombreValido.test(nuevo)||anterior===nuevo)throw Error("Elige string, color, dimen, array o plurals y nombres distintos válidos (1–48 caracteres).");
   const originales=textoExactoDocumentos(documentos);
   const ref="@"+tipo+"/"+anterior, destino="@"+tipo+"/"+nuevo;
   const token=new RegExp("(^|[^A-Za-z0-9_$])("+anterior+"|"+nuevo+")($|[^A-Za-z0-9_$])");
+  // Reject an obvious mention of the old OR new symbol if syntax is not an
+  // exact unqualified literal. Do not resolve data binding or qualified names.
+  const candidatoRef=new RegExp("@(?:\\*?[A-Za-z0-9_.]+:)?\\+?"+tipo+"/("+anterior+"|"+nuevo+")(?=$|[^A-Za-z0-9_])");
+  const candidatoCodigo=new RegExp("(^|[^A-Za-z0-9_$])R\\s*\\.\\s*"+tipo+"\\s*\\.\\s*("+anterior+"|"+nuevo+")(?=$|[^A-Za-z0-9_$])");
   const definiciones=new Set(), arboles=new Set(), cambios=[];
   const arbolesRaiz=new Set(originales.filter(d=>rutaRecursos.test(d.rel)&&!dependencia.test(d.rel)).map(d=>d.rel.startsWith("src/main/")?"src/main/":""));
   if(arbolesRaiz.size>1)throw Error("Dos árboles de recursos locales: alcance ambiguo del renombre.");
@@ -80,12 +91,11 @@ export function previsualizarRenombreXml({raiz,tipo,anterior,nuevo,documentos}={
       const t=e.valor.trim(), dec=decodificarEntidades(t);
       if(dec===destino)throw Error("El nombre nuevo ya aparece como referencia en "+d.rel+".");
       if(dec!==ref) {
-        // Cadenas mixtas, paquete explícito, entidades, interpolación o
-        // escapes requieren una decisión humana; no cambiarles un substring.
-        if(dec.includes(ref)||new RegExp("@[A-Za-z0-9_.]+:"+tipo+"/"+anterior+"(?=$|[^A-Za-z0-9_])").test(dec)) {
-          if(new RegExp("@"+tipo+"/"+anterior+"(?=$|[^A-Za-z0-9_])").test(dec)||!dec.includes(ref))
-            throw Error("Referencia no literal o con paquete explícito en "+d.rel+".");
-        }
+        // Mixed strings, explicitly packaged names, interpolations,
+        // escaped references and R accesses can bind the old or new symbol.
+        // The absence of such a lexical mention is not semantic resolution.
+        if(candidatoRef.test(dec)||candidatoCodigo.test(dec))
+          throw Error("Referencia no literal o con paquete explícito en "+d.rel+".");
         return;
       }
       if(!exacta||t!==dec||dependencia.test(d.rel))throw Error("Referencia ambigua o de dependencia en "+d.rel+".");
@@ -95,7 +105,7 @@ export function previsualizarRenombreXml({raiz,tipo,anterior,nuevo,documentos}={
       if(e.tipo==="elemento") {
         const p=elementos.get(e.padre), n=atributo(e,"name"), t=atributo(e,"type");
         const dir=d.rel.match(rutaValores)?.[1], tipoItem=t?decodificarEntidades(t.valor):null,
-          recurso=e.nombre===tipo || e.nombre==="item"&&tipoItem===tipo;
+          recurso=declaracionTipo(e.nombre,tipo,tipoItem);
         if(dependencia.test(d.rel)&&n&&[anterior,nuevo].includes(decodificarEntidades(n.valor))&&
             (recurso||tipoItem===tipo))throw Error("Posible declaración de dependencia en "+d.rel+".");
         if(dir&&p?.nombre==="resources"&&n && (decodificarEntidades(n.valor)===anterior||decodificarEntidades(n.valor)===nuevo)) {

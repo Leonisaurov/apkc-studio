@@ -27,7 +27,14 @@ const {chromium}=require("playwright");
    const layout='<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:text="@string/titulo"/>';
    const otro='<resources><string name="otro">A</string></resources>';
    const rutaValores="res/values/strings.xml",rutaLayout="res/layout/main.xml",rutaOtro="res/values/otro.xml";
-   const archivos={"AndroidManifest.xml":manifest,[rutaValores]:valores,[rutaLayout]:layout,[rutaOtro]:otro,"src/Main.java":"class Main { }"};
+   const rutaArray="res/values/arrays.xml",rutaVariante="res/values-es/arrays.xml",rutaEstilo="res/values/styles.xml",rutaSpinner="res/layout/spinner.xml",rutaPlural="res/values/plurals.xml";
+   const arrays='\ufeff<resources>\r\n<string-array name="lista"><item>@string/otro</item></string-array>\r\n<item type="array" name="alias">@array/lista</item>\r\n<string-array name="lista_extra"><item>Otro</item></string-array>\r\n</resources>\r\n';
+   const variante='<resources><string-array name="lista"><item>Otro</item></string-array></resources>';
+   const estilo='<resources><style name="Tema.Base"><item name="android:entries">@array/lista</item></style></resources>';
+   const spinner='<Spinner xmlns:android="http://schemas.android.com/apk/res/android" android:entries="@array/lista"/>';
+   const plurales='<resources><plurals name="mensajes"><item quantity="one">@string/otro</item><item quantity="other">Otros</item></plurals><item type="plurals" name="alias_plural">@plurals/mensajes</item></resources>';
+   const archivos={"AndroidManifest.xml":manifest,[rutaValores]:valores,[rutaLayout]:layout,[rutaOtro]:otro,"src/Main.java":"class Main { }",
+      [rutaArray]:arrays,[rutaVariante]:variante,[rutaEstilo]:estilo,[rutaSpinner]:spinner,[rutaPlural]:plurales};
    await a.evaluate(async({id,archivos})=>{
      const {hospedador}=await import("./pestana.js");
      const {abrirRegistroCopias,crearCopiaProyectoLegacy}=await import("./copia-proyecto-legacy.mjs");
@@ -59,12 +66,16 @@ const {chromium}=require("playwright");
    const verificarOriginales=async()=>{
      assert.equal(await leer(rutaValores),valores);assert.equal(await leer(rutaLayout),layout);
    };
-   const abrir=async()=>{
+   const preparar=async(tipo,anterior,nuevo)=>{
      await tocar(p.locator("#renombrar-recurso-copia"));await p.locator("#dialogo-renombre-copia").waitFor();
-     await p.locator("#anterior-renombre-copia").fill("titulo");await p.locator("#nuevo-renombre-copia").fill("encabezado");
-     await tocar(p.locator("#revisar-renombre-copia"));await p.locator("#preview-renombre-copia").waitFor();
-     assert.match(await p.locator("#estado-renombre-copia").innerText(),/2 cambios en 2 archivos/);
-     assert.equal(await p.locator("#cambios-renombre-copia li").count(),2);
+     await p.locator("#tipo-renombre-copia").selectOption(tipo);
+     await p.locator("#anterior-renombre-copia").fill(anterior);await p.locator("#nuevo-renombre-copia").fill(nuevo);
+     await tocar(p.locator("#revisar-renombre-copia"));
+   };
+   const abrir=async(tipo="string",anterior="titulo",nuevo="encabezado",cantidad=2,files=2)=>{
+     await preparar(tipo,anterior,nuevo);await p.locator("#preview-renombre-copia").waitFor();
+     assert.match(await p.locator("#estado-renombre-copia").innerText(),new RegExp(cantidad+" cambios en "+files+" archivos"));
+     assert.equal(await p.locator("#cambios-renombre-copia li").count(),files);
    };
    // A dirty document, then a conflict from a real second window, must veto
    // opening the rename tool without dropping the local text.
@@ -110,7 +121,59 @@ const {chromium}=require("playwright");
    }
    assert.equal(await leer(rutaValores),valores.replace('name="titulo"','name="encabezado"'));
    assert.equal(await leer(rutaLayout),layout.replace("@string/titulo","@string/encabezado"));
+   // Array resource definitions and a style item, with a variant + layout.
+   // Existing destination is a hard collision and never exposes Apply.
+   const originalesArray=async(esperadoEstilo=estilo)=>{
+     assert.equal(await leer(rutaArray),arrays);assert.equal(await leer(rutaVariante),variante);
+     assert.equal(await leer(rutaEstilo),esperadoEstilo);assert.equal(await leer(rutaSpinner),spinner);
+     assert.equal(await leer(rutaPlural),plurales);
+   };
+   await preparar("array","lista","lista_extra");
+   await p.getByText(/El nuevo nombre ya está declarado/).waitFor();
+   assert.equal(await p.locator("#preview-renombre-copia").isVisible(),false);
+   await originalesArray();await tocar(p.locator("#cerrar-renombre-copia"));
+   await abrir("array","lista","opciones",5,4);await originalesArray();
+   await tocar(p.locator("#cerrar-renombre-copia"));await originalesArray();
+   await abrir("array","lista","opciones",5,4);
+   const estiloB=estilo.replace("Tema.Base","Tema.BasE");
+   await sel(b,rutaEstilo);await b.locator("#texto").fill(estiloB);await tocar(b.locator("#guardar"));
+   await b.getByText("Guardado.",{exact:true}).waitFor();await originalesArray(estiloB);
+   await tocar(p.locator("#aplicar-renombre-copia"));
+   await p.getByText(/No se cambió ningún borrador/).waitFor();await originalesArray(estiloB);
+   await tocar(p.locator("#cerrar-renombre-copia"));
+   await abrir("array","lista","opciones",5,4);await tocar(p.locator("#aplicar-renombre-copia"));
+   await p.locator("#dialogo-renombre-copia").waitFor({state:"hidden"});await originalesArray(estiloB);
+   await sel(p,rutaEstilo);assert.equal(await p.locator("#texto").inputValue(),estiloB.replace("@array/lista","@array/opciones"));
+   await sel(p,rutaSpinner);assert.equal(await p.locator("#texto").inputValue(),spinner.replace("@array/lista","@array/opciones"));
+   await tocar(p.locator("#deshacer-lote-copia"));await originalesArray(estiloB);
+   assert.equal(await p.locator("#texto").inputValue(),spinner);
+   await abrir("array","lista","opciones",5,4);await tocar(p.locator("#aplicar-renombre-copia"));
+   await p.locator("#dialogo-renombre-copia").waitFor({state:"hidden"});
+   for(const rel of [rutaArray,rutaVariante,rutaEstilo,rutaSpinner]){
+     await sel(p,rel);await tocar(p.locator("#guardar"));await p.getByText("Guardado.",{exact:true}).waitFor();
+   }
+   assert.equal(await leer(rutaArray),arrays.replace('name="lista"','name="opciones"').replace("@array/lista","@array/opciones"));
+   assert.equal(await leer(rutaVariante),variante.replace('name="lista"','name="opciones"'));
+   assert.equal(await leer(rutaEstilo),estiloB.replace("@array/lista","@array/opciones"));
+   assert.equal(await leer(rutaSpinner),spinner.replace("@array/lista","@array/opciones"));
+
+   // Plurals rename changes name and alias, not quantity or string reference.
+   await abrir("plurals","mensajes","textos",2,1);assert.equal(await leer(rutaPlural),plurales);
+   await tocar(p.locator("#aplicar-renombre-copia"));await p.locator("#dialogo-renombre-copia").waitFor({state:"hidden"});
+   await sel(p,rutaPlural);
+   assert.equal(await p.locator("#texto").inputValue(),plurales.replace('name="mensajes"','name="textos"').replace("@plurals/mensajes","@plurals/textos"));
+   assert.equal(await leer(rutaPlural),plurales);
+   await tocar(p.locator("#guardar"));await p.getByText("Guardado.",{exact:true}).waitFor();
+   assert.equal(await leer(rutaPlural),plurales.replace('name="mensajes"','name="textos"').replace("@plurals/mensajes","@plurals/textos"));
+   // Every source path remains present exactly, no implicit file operation.
+   const rutasFinales=await a.evaluate(async id=>{
+     const raiz=await navigator.storage.getDirectory(),d=await (await raiz.getDirectoryHandle("proyectos")).getDirectoryHandle(id);
+     const lista=[];async function recorrer(dir,prefix){for await(const e of dir.values()){const r=prefix+e.name;if(e.kind==="directory")await recorrer(e,r+"/");else lista.push(r);}}
+     await recorrer(d,"");return lista.sort();
+   },nuevoId);
+   assert.deepEqual(rutasFinales,Object.keys(archivos).sort());
+   assert.equal(await leer("AndroidManifest.xml"),manifest);assert.equal(await leer("src/Main.java"),archivos["src/Main.java"]);
    assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
-   console.log("Renombre XML offline: dirty/conflict veto, cancel, same-size stale other file, two drafts, batch undo, BOM/CRLF exact explicit save; touch="+movil);
+   console.log("Renombre XML offline: dirty/conflict veto, cancel, same-size stale other file, two drafts, batch undo, BOM/CRLF exact explicit save, array variants/style refs/plurals, collision and stale, all paths intact; touch="+movil);
  }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -54,10 +54,10 @@
     </dialog>
     <dialog id="dialogo-renombre-copia" aria-labelledby="titulo-renombre-copia">
       <h2 id="titulo-renombre-copia">Renombrar recurso XML</h2>
-      <p>Declaraciones y referencias XML literales locales. No resuelve símbolos Java, referencias dinámicas ni dependencias binarias. Guarda antes los borradores y revisa la propuesta.</p>
+      <p>Declaraciones de valores y referencias XML literales locales, incluidas colecciones. No renombra archivos layout/drawable ni estilos, símbolos Java, referencias dinámicas o dependencias binarias. Guarda antes los borradores y revisa la propuesta.</p>
       <form id="form-renombre-copia">
         <label for="tipo-renombre-copia">Tipo de recurso</label>
-        <select id="tipo-renombre-copia"><option value="string">string</option><option value="color">color</option><option value="dimen">dimen</option></select>
+        <select id="tipo-renombre-copia"><option value="string">string</option><option value="color">color</option><option value="dimen">dimen</option><option value="array">array</option><option value="plurals">plurals</option></select>
         <label for="anterior-renombre-copia">Nombre actual</label>
         <input id="anterior-renombre-copia" type="text" maxlength="48" spellcheck="false" autocomplete="off" required autofocus>
         <label for="nuevo-renombre-copia">Nombre nuevo</label>
