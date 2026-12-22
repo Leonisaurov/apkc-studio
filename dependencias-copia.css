@@ -1,0 +1,9 @@
+#filtrar { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.4rem .65rem; }
+#archivos { list-style:none; padding:0; display:grid; gap:.5rem; }
+#archivos li { min-inline-size:0; border:1px solid ButtonBorder; border-radius:.4rem; overflow-wrap:anywhere; }
+#archivos summary { box-sizing:border-box; min-block-size:44px; cursor:pointer; padding:.6rem .7rem; }
+#archivos details[open] summary { border-block-end:1px solid ButtonBorder; }
+#archivos details p { margin:.45rem .7rem; font-size:.9rem; }
+#archivos summary:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
+#avisos { overflow-wrap:anywhere; max-block-size:30vh; overflow:auto; }
+#avisos:empty { display:none; }

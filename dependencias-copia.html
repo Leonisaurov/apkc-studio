@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types apkc-studio">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dependencias · APKC Studio</title>
+<link rel="stylesheet" href="./consulta-copia.css">
+<link rel="stylesheet" href="./dependencias-copia.css">
+<script type="module" src="./dependencias-copia.mjs"></script>
+</head>
+<body>
+<main>
+  <a id="volver" href="./">APKC Studio</a>
+  <h1>Dependencias del proyecto</h1>
+  <p id="nombre-proyecto"></p>
+  <p>Inventario de archivos guardados; no instala ni cambia dependencias. Una coincidencia de huella verifica los bytes, no el proveedor declarado ni sus transitivas.</p>
+  <p class="acciones-copia">
+    <button id="actualizar" type="button">Actualizar</button>
+    <button id="exportar-lock" type="button" disabled>Exportar propuesta de lock</button>
+  </p>
+  <p id="estado" role="status">Leyendo archivos guardados…</p>
+  <ul id="avisos" aria-label="Avisos"></ul>
+  <label for="filtrar">Filtrar por archivo, formato o coordenada</label>
+  <input id="filtrar" type="search" autocomplete="off" disabled>
+  <p id="conteo" role="status"></p>
+  <ul id="archivos" aria-label="Dependencias"></ul>
+  <p class="acciones-copia"><button id="mas" type="button" hidden>Mostrar más</button></p>
+</main>
+</body>
+</html>
