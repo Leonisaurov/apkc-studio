@@ -136,6 +136,9 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
           export CHROME="$(command -v google-chrome)"
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-evolution-caret"
+          node emulator-ui/laboratorio/pages/test-permiso-virtual-guardado.mjs
+          node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
           node studio/.github/scripts/pages-default-edittext.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
           node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
           APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log

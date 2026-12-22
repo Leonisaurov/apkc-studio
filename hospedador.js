@@ -14,6 +14,7 @@ import { crearFs } from "./fs-fragmento.js";
 import {modeloDeSalida,autorizaFilaGuardada} from "./vista-previa.js";
 import {menuAutorizaItem} from "./menu-app.js";
 import {campoModeloGuardado,textoGuardadoValido} from "./campo-editable.js";
+import {ordenPermisoVirtualGuardado} from "./permisos-simulados.mjs";
 
 // Cabecera de un módulo wasm: 00 61 73 6d. Un cuerpo truncado puede venir con 200 y pasar el
 // `ok` del fetch, así que se comprueba antes de confiar en los bytes.
@@ -421,6 +422,12 @@ async function operacionAndroidGuardada(m) {
        anterior.paquete!==m.paquete||anterior.actividad!==m.actividad||
        !dialogoAutorizaAccion(anterior.modelo,m.vista))return resultadoAndroidGuardado("dialogo-obsoleto");
     args=["--pulsar",m.vista];
+  }
+  else if(m.accion==="permiso-virtual"){
+    if(!anterior||!Number.isSafeInteger(m.revisionCampo)||anterior.revisionCampo!==m.revisionCampo||
+       anterior.paquete!==m.paquete)return resultadoAndroidGuardado("permiso-obsoleto");
+    args=ordenPermisoVirtualGuardado(anterior.modelo,m);
+    if(!args)return resultadoAndroidGuardado("permiso-obsoleto");
   }
   else if(m.accion==="escribir"){
     // No permite argv de la página ni una ruta/ID arbitrarios. La revisión

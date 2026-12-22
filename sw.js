@@ -130,7 +130,7 @@ const SHELL = [
   "./previa-panel.js", "./shared-emulator.mjs", "./locale-app.js", "./menu-app.js", "./metodos-dex.mjs", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
   "./android-diseno/index.mjs", "./android-diseno/vista-xml.mjs", "./android-diseno/layout-editor.mjs",
   "./android-diseno/xml-editor.mjs", "./android-diseno/autocompletado-datos.mjs", "./android-diseno/geometria.mjs",
-  "./android-session.mjs", "./android-superficie.mjs", "./desplazamiento-guardado.mjs", "./android-reproductor.mjs", "./campo-editable.js", "./android-transporte-studio.mjs", "./previa-compartida.mjs",
+  "./android-session.mjs", "./android-superficie.mjs", "./permisos-simulados.mjs", "./desplazamiento-guardado.mjs", "./android-reproductor.mjs", "./campo-editable.js", "./android-transporte-studio.mjs", "./previa-compartida.mjs",
   "./archivo-compartido.mjs", "./panel-archivo-compartido.mjs", "./archivo-compartido-studio.mjs",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js", "./workspace-comandos.mjs",

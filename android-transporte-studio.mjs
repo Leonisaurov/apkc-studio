@@ -1,3 +1,4 @@
+import {ordenPermisoVirtualGuardado} from "./permisos-simulados.mjs";
 // Opt-in adapter: el controlador compartido nunca recibe el Worker, el
 // almacenamiento de Studio ni una concesión que pueda reutilizar.
 const aperturasRechazadas = new Set([
@@ -69,6 +70,15 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
           throw Error("El hospedador no admite diálogo guardado.");
         Object.assign(peticion,{revisionCampo:f.revisionCampo,vista:datos?.vista,
           paquete:datos?.paquete,actividad:datos?.actividad});
+      }
+      else if(accion==="permiso-virtual"){
+        const nombre=datos?.nombre,conceder=datos?.conceder,paquete=f.modelo?.paquete;
+        const esperado=f.modelo?.ejecucion?.permisosSimulados?.declarados?.find?.(p=>p?.nombre===nombre)?.explicito;
+        const decision={paquete,nombre,conceder,esperado};
+        if(!Number.isSafeInteger(f.revisionCampo)||f.revisionCampo<=0||
+           !ordenPermisoVirtualGuardado(f.modelo,decision))
+          throw Error("La decisión de almacenamiento virtual no corresponde a la APK visible.");
+        Object.assign(peticion,{revisionCampo:f.revisionCampo,...decision});
       }
       else if(accion==="escribir"){
         if(!Number.isSafeInteger(f.revisionCampo)||f.revisionCampo<=0)

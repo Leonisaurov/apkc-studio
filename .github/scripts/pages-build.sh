@@ -73,7 +73,10 @@ if [ -n "$shared" ]; then
   cmp "$shared_dir/android-superficie.mjs" "$studio/android-superficie.mjs"
   printf '%s  %s\n' 3ef54155491ed1b3e7873597ed166341c34a68bc23ccad94e543305d7c41060c "$shared_dir/desplazamiento-guardado.mjs" | sha256sum -c -
   cmp "$shared_dir/desplazamiento-guardado.mjs" "$studio/desplazamiento-guardado.mjs"
-  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs} "$scratch/dist/"
+  printf '%s  %s\n' faba5f6f8381b1fe36c853cdcf4aae542f6329c7f2159078a2253d061152e087 "$shared_dir/permisos-simulados.mjs" | sha256sum -c -
+  cmp "$shared_dir/permisos-simulados.mjs" "$studio/permisos-simulados.mjs"
+  cp "$module" "$shared_dir/"{android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs,permisos-simulados.mjs} "$scratch/dist/"
+  cmp "$shared_dir/permisos-simulados.mjs" "$scratch/dist/permisos-simulados.mjs"
   cp "$studio/"{android-transporte-studio.mjs,previa-compartida.mjs} "$scratch/dist/"
   printf '%s  %s\n' \
     352c722460f69e99ee6285a8e4211b877d7bbc8c84e255d341c7e7f3d7019493 "$shared_dir/archivo-compartido.mjs" \
