@@ -305,6 +305,23 @@ export function crearAlmacenDocumentos(entrada = {}) {
     });
   }
 
+  // Sólo estado de vista: un proveedor explícito ya confirmó el cambio
+  // durable y revalidó bytes/revisión. No renombra ni escribe archivos.
+  function remapearRutaLimpia(de,a,{revision,texto}={}) {
+    const origen=normalizarRuta(de),destino=normalizarRuta(a),doc=docs.get(origen);
+    if(!doc||docs.has(destino)||origen===destino||doc.guardando||doc.conflicto||
+       doc.texto!==doc.guardado||temporizadores.has(origen)||
+       doc.revision!==revision||doc.guardado!==texto)
+      return Object.freeze({ok:false,motivo:"documento no remapeable"});
+    docs.delete(origen);
+    doc.ruta=destino;doc.historial.ruta=destino;
+    docs.set(destino,doc);
+    pestanas=pestanas.map(r=>r===origen?destino:r);
+    if(activa===origen)activa=destino;
+    if(estadoAuto.ruta===origen)ponerEstado(estadoAuto.estado,destino,estadoAuto.motivo);
+    return Object.freeze({ok:true,estado:congelarEstado(doc)});
+  }
+
   function activar(ruta) {
     const doc = exigirDoc(ruta);
     activa = doc.ruta;
@@ -938,6 +955,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
     ventanaId,
     abrir,
     cerrar,
+    remapearRutaLimpia,
     activar,
     estado,
     listar,

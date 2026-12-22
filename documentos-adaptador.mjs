@@ -499,6 +499,21 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     return resultado;
   }
 
+  async function remapearRutaLimpia(de,a) {
+    // El huésped opt-in mantiene la exclusión de sesión y el proveedor
+    // durable ya cambió la ruta. No se llama durante guardado ni creación.
+    if(fs.remapeoVersionado!==true)return {ok:false,motivo:"proveedor sin remapeo versionado"};
+    const doc=almacen.estado(de);
+    if(!doc||creacionesAutorizadas.has(de)||creacionesAutorizadas.has(a)||
+       doc.sucio||["guardando","conflicto","pendiente"].includes(almacen.estadoAutoguardado(de).estado))
+      return {ok:false,motivo:"documento ocupado"};
+    if(await leerDocumento(de)!==null)return {ok:false,motivo:"origen todavía existe"};
+    const remoto=await leerDocumento(a);
+    if(!remoto||remoto.revision!==doc.revision||remoto.texto!==doc.guardado)
+      return {ok:false,motivo:"destino no verificado"};
+    return almacen.remapearRutaLimpia(de,a,remoto);
+  }
+
   async function guardar(ruta) {
     const estadoDoc = almacen.estado(ruta);
     if (!estadoDoc) return almacen.guardar(ruta);
@@ -754,6 +769,7 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     desconectar,
     abrir,
     cerrar,
+    remapearRutaLimpia,
     activar: almacen.activar,
     estado: almacen.estado,
     listar: almacen.listar,

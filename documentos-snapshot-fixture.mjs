@@ -49,6 +49,7 @@ export function abrirDocumentosSnapshotFixture({version,identidad:entrada,host,l
     return {tipo:"contenido",bytes:bytes.slice()};
   }
   const fs=Object.freeze({
+    remapeoVersionado:true,
     refrescar(ruta){exigir();rel(ruta);cache.delete(ruta);return {tipo:"refrescado"};},
     leer,
     async escribir(){throw Error("Fixture exige revisión explícita; no usa guardado físico.");},

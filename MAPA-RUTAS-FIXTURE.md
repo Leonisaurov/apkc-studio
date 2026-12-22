@@ -634,3 +634,83 @@ se rechazan. El lector histórico aún accede al árbol antiguo
 intacto: no se disfraza como frontera global. Regresión
 adicional del DocumentStore real de fixture pasa en escritorio.
 Ningún proyecto del usuario ni servicio externo se abrió.
+
+## Sesión nueva de editor por proveedor v2 (frontera de componentes)
+
+`sesion-editor-proveedor-fixture.mjs` ensaya un proyecto **nuevo**
+del escritor v2, con UUID del fixture, sin importación/migración de
+una copia OPFS. Requiere versión explícita 2, certificado de ámbito
+y un lease exclusivo de sesión por UUID; otra sesión de interfaz
+queda vetada. No se afirma exclusión de clientes ajenos. Usa la
+fachada DocumentStore del bloque anterior, inventario real
+`crearInventarioCopia` y la misma captura/huella de exportación
+ZIP y BuildService. Durante una operación asíncrona la sesión
+no admite otra edición, composición ni navegación; mantiene
+operaciones de guardado manual, no simula autoguardado.
+
+Para renombrar, antes del CAS exige que no haya composición activa
+ni documentos sucios/conflictos/pendientes/guardando/error. Identifica
+la entrada del catálogo por UUID de documento. Después de que el
+proveedor confirma, exige que UUID de documento, blob y huella
+permanezcan, y remapea la pestaña abierta sólo después de releer
+origen ausente y nuevo destino con misma revisión y texto. El
+método `remapearRutaLimpia` del almacén puro conserva el mismo
+estado interno de documento, ruta del historial en memoria, orden
+de pestañas, activa, selección y scroll; falla cerrado si hay un
+documento ocupado, ruta destino abierta o texto/revisión diferentes.
+La fachada adaptadora requiere `fs.remapeoVersionado:true`
+(se añade sólo al proveedor fixture). El adaptador OPFS antiguo
+no lo ofrece. El método no modifica archivos ni historiales
+persistidos. Si falla el remapeo tras CAS, la sesión queda
+bloqueada y requiere reapertura; no intenta revertir el catálogo
+ni borrar nada. El inventario se reconstruye desde catálogo,
+no se añade el nuevo nombre dejando el antiguo visible.
+
+### Prueba de componentes, no página alternativa
+
+No se monta el editor completo `editor-copia.mjs` para un
+proyecto lógico: esa página todavía abre `abrirArchivosEditables`
+directamente, registra la apertura OPFS, enlaza dependencias/firma,
+usa importación PNG/lectura de imagen/diseño, SDK/última APK/build,
+exporta por `exportarCopiaGuardada` físico y tiene vigilancia del
+inventario centrada en añadir PNG. Fingir esos métodos sería
+degradar funcionalidad. En su lugar, la prueba monta el **componente
+real `montarArbolArchivos`**, con el inventario canónico, la fachada
+DocumentStore real y las funciones existentes
+`posicionCampoEditor/restaurarCampoEditor`. Los botones/textarea
+mínimos del harness son controles de prueba; no constituyen otra
+UI de producto. El modelo de pestañas es el real de DocumentStore;
+no se monta el renderizador completo de pestañas/diseño.
+
+```sh
+node --test prueba-sesion-editor-proveedor-fixture.mjs prueba-documentos-adaptador.mjs prueba-documentos-editor.mjs prueba-documentos-proyecto.mjs prueba-documentos-snapshot-fixture.mjs prueba-seleccion-proveedor-fixture.mjs
+CHROME=/ruta/chromium node prueba-sesion-editor-proveedor-fixture.cjs
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-sesion-editor-proveedor-fixture.cjs
+```
+
+Resultado: 61/61 Node incluidas regresiones. Chromium escritorio y
+táctil emulado: click/tap reales del explorador abren dos archivos;
+se edita y se verifica veto de renombre con borrador intacto,
+se guarda, se simula el evento de inicio de composición y se
+verifica el veto (no prueba de IME físico). Luego concluye composición,
+se confirma el CAS de nombre, conserva identidad documental/blob,
+orden de pestañas, activa y selección [1,5], historial disponible
+para deshacer, el explorador ya no muestra nombre viejo y marca
+activo el nuevo. Prueba Node adicional comprueba scroll y deshacer
+del historial preservados y rechazo de proveedor legacy. La
+captura ZIP y huella BuildService corresponden a la misma revisión
+2, recurso con nombre y bytes nuevos, sin nombre anterior.
+Hash de fuentes BuildService
+`41db47c6587a23e43803cc23f57bb1abbb8045c7835a7aef10ecce9267590826`
+en ambos perfiles. No se ejecutó un compilador ni se creó OPFS.
+Otra sesión fixture simultánea se rechaza.
+
+Queda pendiente un punto de entrada real con proveedor versionado que
+pueda cubrir **todos** los servicios de editor-copia, incluido
+inventario/explorador con eliminación por identidad sin recreación
+de controles, persistencia de vista/divisiones con remapeo, y
+coordinación de borradores/IME en varias sesiones sin exigir lease
+único. La selección no la puede determinar un parámetro de URL
+ni una clase de CSS; debe provenir de un registro de proyecto
+versionado y verificado. No hay producción ni UI pública nueva,
+ni renombre real habilitado.

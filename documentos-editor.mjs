@@ -502,6 +502,7 @@ export function crearDocumentosEditor(entrada = {}) {
     abrir: conAviso("abrir", (opciones) => adaptador.abrir(opciones)),
     abrirRuta,
     cerrar: conAviso("cerrar", (ruta, opciones) => adaptador.cerrar(ruta, opciones)),
+    remapearRutaLimpia:conAviso("remapear",(de,a)=>adaptador.remapearRutaLimpia(de,a)),
     activar: conAviso("activar", (ruta) => adaptador.activar(ruta)),
     estado: (ruta) => adaptador.estado(ruta),
     listar: () => adaptador.listar(),
