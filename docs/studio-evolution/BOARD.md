@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 06:09 UTC) **2844a5a351c057e089f07de943150c7fe7e224c9**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 06:40 UTC) **7e0422f9cf2b6d7081355a698b2d6124a31529e5**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -240,3 +240,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 06:31 UTC — captura genérica WASM y continuidad
 [Checkpoint 06:31](checkpoints/2026-12-23-0631-capture-wasm-studio-open.md): Web matriz 41/41, compiler privado compuesto; JComboBox CI verde; Studio nueva apertura verificada en CI. Tres golden visuales antiguos auditados. Sin Pages.
+
+
+### 23 dic. 06:40 UTC — fundamentos y gates de entrega
+[Checkpoint 06:40](checkpoints/2026-12-23-0640-apkc-next-gates.md): textos integrados, test de referencia canónica corregido y nueva batería privada exacta. Auditoría de plan prioriza operaciones reales UUID, inspector y genéricos de fuente. Sin Pages.
