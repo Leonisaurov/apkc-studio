@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada **92f5f15b50814b1aac26caede969dff1a38f9586**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 04:56 UTC) **3456dd19f12392d4c0f15f05bd5ce00797de1c9c**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -214,3 +214,9 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 04:22 UTC — recuperación de entorno y CI
 [Checkpoint 04:22](checkpoints/2026-12-23-0422-APKC-recovery.md): Studio timeout de CI corregido sin cambiar pruebas; Web árbol exacto 31,405 restaurado desde respaldos, siguientes mejoras en reconstrucción. Sin despliegue.
+
+
+### 2026-12-23 04:56 UTC — consolidación y control de regresiones
+- Studio candidato 3456dd19f12392d4c0f15f05bd5ce00797de1c9c integrado por CAS desde 92f5; test 51245138893 y evolución 51245138981 completos en éxito. Logs prueban cuatro shell dev/publicado desktop/touch 140 módulos offline, panel foco/CAS ambos, estilo geometry, estructura y PNG nuevo con rechazo de revisión y lease cancelado, SDK real, firma APK/AAB y build de dos UUID. Sin Pages. Siguientes candidatos cuota bd5a6a62, duplicar 771128 y UI a06eda en CI; no salto de orden.
+- Emulator 51250696187 volvió a fallar exclusivamente en raster estricto de la etiqueta Theme/Tools en runner, aun con igualdad local x4 y arreglo general de clipping. Los controles Java/X11, otros gates y pruebas estilo metadata siguen verdes. Diagnóstico cross-host dedicado, no relajar el oráculo ni integrar hasta resolver. 
+- Web suite completa y build WASM siguen activos sobre 144eb12; metadata SDK29/30 round3 exacta, class-bound focal separado. Véase [checkpoint 0455](checkpoints/2026-12-23-0455-APKC-ui-raster.md).
