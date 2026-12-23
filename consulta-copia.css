@@ -275,3 +275,12 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 .cuota-fixture dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.35rem .6rem; }
 .cuota-fixture dd { margin:0; text-align:end; }
 .cuota-fixture button { min-block-size:44px; font:inherit; }
+
+/* Creación de fuente: misma caja modal acotada y objetivos táctiles del editor. */
+#dialogo-nuevo-archivo-copia { box-sizing:border-box; inline-size:min(32rem,calc(100vw - 1.5rem));
+  max-block-size:88dvh; padding:1rem; border:1px solid ButtonBorder; border-radius:.55rem; overflow:auto; }
+#dialogo-nuevo-archivo-copia::backdrop { background:rgb(0 0 0 / .55); }
+#dialogo-nuevo-archivo-copia h2 { margin:0 0 .5rem; font-size:1.2rem; }
+#dialogo-nuevo-archivo-copia input { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.4rem .6rem; }
+#dialogo-nuevo-archivo-copia label { margin-block-start:.5rem; }
+#dialogo-nuevo-archivo-copia p { overflow-wrap:anywhere; }

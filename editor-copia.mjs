@@ -19,6 +19,7 @@ import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { crearInventarioCopia, vigilarInventarioCopia } from "./inventario-copia.mjs";
 import { montarBuscadorArchivos } from "./buscador-archivos-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
+import { prepararFuenteNueva, esFuenteNuevaCopia } from "./creacion-archivo-copia.mjs";
 import { formatoTexto, ArchivoNoTextualError } from "./editor-copia-opfs.mjs";
 import { abrirProveedorEditorCopia } from "./proveedor-editor-copia.mjs";
 import { crearDivisionEditorCopia } from "./division-editor-copia.mjs";
@@ -660,6 +661,7 @@ function estadoUI() {
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
   propiedadSiCambia(selector,"disabled",!!(proveedorEditor?.fallido===true || trabajando || restaurando || plegado.componiendo || componiendo));
   propiedadSiCambia(rapido,"disabled",!!(selector.disabled || componiendo));
+  propiedadSiCambia(botonNuevoArchivo,"disabled",!!(selector.disabled || componiendoAncho || typeof archivosCopia?.crearFuenteNueva!=="function"));
   propiedadSiCambia(botonBuscarTexto,"disabled",!!(rapido.disabled));
   propiedadSiCambia(botonRenombre,"disabled",!!(rapido.disabled || hayPendientes || !archivosCopia));
   propiedadSiCambia(botonDeshacerLote,"hidden",!!(!ticketLote));
@@ -1385,7 +1387,7 @@ archivoPng.addEventListener("change",async()=>{
     if (!rel) return;
     const preparar=vigente();
     if(esProveedorFixture()&&preparar)pngPorPreparar={rel:seleccion.rel,xml:seleccion.xml,revision:seleccion.revision,ruta:seleccion.ruta.join("."),ref:"@drawable/"+nombre};
-    incorporarPng([rel]);
+    incorporarArchivosNuevos([rel]);
     vigilanciaInventario?.publicar();
     if (!esProveedorFixture() && vigente()) {
       cargarRecursosPropiedad(propiedadActual());
@@ -1781,15 +1783,17 @@ function registrarArchivoEnVista(rel, destino) {
   return entrada;
 }
 
-function incorporarPng(lista) {
+function incorporarArchivosNuevos(lista) {
   const entradas=[];
   for (const rel of lista) {
-    if (!/^(?:src\/main\/)?res\/drawable\/[a-z][a-z0-9_]{0,47}\.png$/.test(rel)) continue;
+    if (!/^(?:src\/main\/)?res\/drawable\/[a-z][a-z0-9_]{0,47}\.png$/.test(rel) &&
+        (esProveedorFixture()||!esFuenteNuevaCopia(rel))) continue;
     const entrada=registrarArchivoEnVista(rel,selector);
     if (entrada) entradas.push(entrada);
   }
   if (!entradas.length) return;
   ++revisionInventario;
+  sesion?.incorporarRutas(entradas.filter(e=>!esPng(e.ruta)).map(e=>e.ruta));
   if(esProveedorFixture())lectorValores?.invalidar();
   arbolArchivos.agregarTodos(entradas);
   busquedaArchivos.actualizar();
@@ -1797,6 +1801,60 @@ function incorporarPng(lista) {
   apkAnterior=!!apk;
   estadoUI();
 }
+
+const botonNuevoArchivo=el("nuevo-archivo-copia"),dlgNuevoArchivo=el("dialogo-nuevo-archivo-copia");
+const tipoNuevoArchivo=el("tipo-nuevo-archivo-copia"),nombreNuevoArchivo=el("nombre-nuevo-archivo-copia");
+const rutaNuevoArchivo=el("ruta-nuevo-archivo-copia"),estadoNuevoArchivo=el("estado-nuevo-archivo-copia");
+const confirmarNuevoArchivo=el("confirmar-nuevo-archivo-copia"),cancelarNuevoArchivo=el("cancelar-nuevo-archivo-copia");
+let planNuevoArchivo=null,creandoArchivo=false,nuevoCreado=false;
+function revisarNuevoArchivo(){
+  planNuevoArchivo=null;estadoNuevoArchivo.textContent="";rutaNuevoArchivo.textContent="";
+  if(nombreNuevoArchivo.value)try{
+    planNuevoArchivo=prepararFuenteNueva(archivosCopia.contexto.identidad.package,tipoNuevoArchivo.value,
+      nombreNuevoArchivo.value,inventario.listar().map(e=>e.rel));
+    rutaNuevoArchivo.textContent=planNuevoArchivo.ruta;
+  }catch(e){estadoNuevoArchivo.textContent=e.message;}
+  confirmarNuevoArchivo.disabled=!planNuevoArchivo||creandoArchivo;
+}
+botonNuevoArchivo.addEventListener("click",()=>{
+  if(botonNuevoArchivo.disabled||document.querySelector("dialog[open]"))return;
+  nuevoCreado=false;nombreNuevoArchivo.value="";tipoNuevoArchivo.value="java";revisarNuevoArchivo();
+  dlgNuevoArchivo.showModal();
+});
+tipoNuevoArchivo.addEventListener("change",revisarNuevoArchivo);
+nombreNuevoArchivo.addEventListener("input",revisarNuevoArchivo);
+cancelarNuevoArchivo.addEventListener("click",()=>{if(!creandoArchivo)dlgNuevoArchivo.close();});
+dlgNuevoArchivo.addEventListener("cancel",e=>{if(creandoArchivo)e.preventDefault();});
+dlgNuevoArchivo.addEventListener("close",()=>{if(!dlgNuevoArchivo.open&&!nuevoCreado&&!botonNuevoArchivo.disabled)botonNuevoArchivo.focus({preventScroll:true});});
+el("form-nuevo-archivo-copia").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const plan=planNuevoArchivo;
+  if(!plan||creandoArchivo||trabajando||componiendo||plegado.componiendo||componiendoAncho||!dlgNuevoArchivo.open)return;
+  creandoArchivo=true;trabajando=true;
+  confirmarNuevoArchivo.disabled=cancelarNuevoArchivo.disabled=tipoNuevoArchivo.disabled=nombreNuevoArchivo.disabled=true;
+  estadoNuevoArchivo.textContent="Creando archivo…";estadoUI();
+  let creada;
+  try{
+    creada=await archivosCopia.crearFuenteNueva(plan.tipo,plan.nombre,plan.ruta);
+    incorporarArchivosNuevos([creada]);
+    nuevoCreado=true;dlgNuevoArchivo.close();
+  }catch(e){
+    estadoNuevoArchivo.textContent=e?.message||"No se pudo crear el archivo.";
+    vigilanciaInventario?.releer();
+  }finally{
+    creandoArchivo=false;trabajando=false;
+    cancelarNuevoArchivo.disabled=tipoNuevoArchivo.disabled=nombreNuevoArchivo.disabled=false;
+    confirmarNuevoArchivo.disabled=!planNuevoArchivo;estadoUI();
+  }
+  if(creada){
+    if(await abrir(archivosCopia.ruta(creada))){
+      mensaje="Archivo nuevo guardado.";estadoUI();plegado.enfocar();
+    }else{
+      mensaje="El archivo se creó, pero no se pudo abrir. Búscalo en el inventario.";estadoUI();
+      botonNuevoArchivo.focus({preventScroll:true});
+    }
+  }
+});
 
 let presenciaEditor=null, proveedorEditor=null, remapeandoProveedor=false, falloProveedorVista=false, botonRenombreArchivoFixture=null;
 const esProveedorFixture=()=>proveedorEditor?.modo==="fixture-v2";
@@ -1806,6 +1864,7 @@ try {
   presenciaEditor=await adquirirPresenciaEditor(id);
   proveedorEditor=await abrirProveedorEditorCopia(id);
   const archivos=archivosCopia=proveedorEditor.archivos;
+  botonNuevoArchivo.hidden=typeof archivos.crearFuenteNueva!=="function";
   inventario=crearInventarioCopia(archivos.ruta);
   indiceTexto=crearIndiceTextoCopia(archivos.contexto.rutas.raiz);
   visorPng=crearVisorPng({dialogo:el("visor-png"),canvas:el("imagen-png"),
@@ -1902,7 +1961,7 @@ try {
     estadoUI();
   }
   restaurando=false;
-  vigilanciaInventario=vigilarInventarioCopia(archivos.contexto.generacion,archivos.listarActual,incorporarPng);
+  vigilanciaInventario=vigilarInventarioCopia(archivos.contexto.generacion,archivos.listarActual,incorporarArchivosNuevos);
   vigilanciaInventario.iniciar();
   addEventListener("pagehide",vigilanciaInventario.pausar);
   addEventListener("pagehide",detenerBusquedaTexto);

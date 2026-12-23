@@ -16,7 +16,7 @@ concurrency:
 jobs:
   workspace:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -193,6 +193,9 @@ jobs:
           node --test studio/prueba-clasificacion-texto-copia.mjs
           node studio/prueba-apertura-binario-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-binario-copia.cjs
+          node --test studio/prueba-creacion-archivo-copia.mjs
+          node studio/prueba-nuevo-archivo-copia.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-nuevo-archivo-copia.cjs
           node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node --test studio/prueba-recuperacion-seleccion-fixture.mjs
@@ -335,6 +338,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           export DEXDUMP="$ANDROID_HOME/build-tools/35.0.0/dexdump"
           test -x "$DEXDUMP"
+          node studio/prueba-build-fuentes-nuevas.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-build-fuentes-nuevas.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-ciclo-dependencia-editable.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"

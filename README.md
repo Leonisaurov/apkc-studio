@@ -47,6 +47,11 @@ desplegar. No confundas su resultado con la actualización de la página públic
    **Dividir editor** abre dos documentos distintos con selección y desplazamiento propios;
    pulsa el documento en que quieras escribir. Las flechas navegan por las pestañas y
    Supr cierra una pestaña limpia; guarda o descarta primero un borrador.
+   **Nuevo archivo** crea una clase Java en el paquete del proyecto o un layout
+   XML en su raíz de recursos inequívoca. Confirma la ruta y se guarda una
+   plantilla nueva, sin reemplazar archivos ni guardar otros borradores. Requiere
+   movimiento de archivos OPFS; si no está disponible, no se crea la fuente.
+   No habilita renombrado o borrado de rutas en el editor UUID.
 4. El editor UUID guarda mediante **Guardar** (Ctrl+S/Cmd+S), no automáticamente.
    **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
    **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las

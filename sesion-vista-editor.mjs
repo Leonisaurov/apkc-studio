@@ -60,6 +60,9 @@ export function crearSesionVistaEditor(id,rutas,almacen) {
     get ultima(){return ultima;},
     get abiertas(){return abiertas===null ? null : [...abiertas];},
     get division(){return division;},
+    incorporarRutas(rutas) {
+      for(const r of rutas)if(typeof r==="string"&&r.length>0&&r.length<=MAX_RUTA)candidatas.add(r);
+    },
     recordarDivision(d) {
       division=validarDivision(d,abiertas);
       if(division && division[division.activo]!==ultima)division=null;

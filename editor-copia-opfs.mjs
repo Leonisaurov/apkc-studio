@@ -1,5 +1,6 @@
-// Adaptador del DocumentStore: solo archivos existentes de una raíz editable registrada.
+// Adaptador del DocumentStore: archivos existentes (y creación explícita separada) de una raíz editable registrada.
 // No usa el trabajador ni las rutas de guardado del proyecto legacy.
+import { prepararFuenteNueva, publicarFuenteNueva } from "./creacion-archivo-copia.mjs";
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
 
@@ -47,7 +48,7 @@ export function formatoTexto(texto) {
 
 // Enumerate fresh under the caller's project lock. Abort between directory
 // records as well as before/after asynchronous file reads.
-async function listarDesde(raiz, signal) {
+async function listarDesde(raiz, signal, reserva=0) {
   const pendientes=[["",raiz]], rutas=[];
   let nodos=0;
   while (pendientes.length) {
@@ -55,7 +56,7 @@ async function listarDesde(raiz, signal) {
     const [base,d]=pendientes.pop();
     for await (const h of d.values()) {
       signal?.throwIfAborted();
-      if (++nodos>MAX_NODOS) throw new Error("El proyecto supera el límite de archivos del editor.");
+      if (++nodos>MAX_NODOS-reserva) throw new Error("El proyecto supera el límite de archivos del editor.");
       const r=base+h.name;
       try { partesDe(r); } catch { continue; }
       if (h.kind==="directory") pendientes.push([r+"/",h]);
@@ -225,6 +226,29 @@ export async function abrirArchivosEditables(id, {
     conLecturaBusqueda(usar,signal) {
       return conLecturaTextoBusqueda({locks,candado:contexto.candado,raiz,
         validarRaiz:validarRaizActual,abrirRaiz:carpeta,usar,signal});
+    },
+    async crearFuenteNueva(tipo,nombre,rutaEsperada,{signal}={}) {
+      // El usuario confirma una ruta concreta, no una raíz elegida de nuevo.
+      let intento=false;
+      try{
+        return await locks.request(contexto.candado,{mode:"exclusive",...(signal?{signal}:{})},async()=>{
+          signal?.throwIfAborted();
+          await validarRaizActual();
+          const base=await carpeta();
+          // Reservar espacio en el límite para nuevas carpetas de paquete.
+          const rutas=await listarDesde(base,signal,128);
+          const plan=prepararFuenteNueva(contexto.identidad.package,tipo,nombre,rutas);
+          if(plan.ruta!==rutaEsperada)throw Error("La raíz fuente cambió. Revisa la nueva ruta antes de crear.");
+          let staging=await storage.getDirectory();
+          for(const parte of ["estado-proyectos",id,"creacion-fuente-v1"])staging=await staging.getDirectoryHandle(parte,{create:true});
+          intento=true;
+          return publicarFuenteNueva({raiz:base,staging,plan,signal});
+        });
+      }finally{
+        // Incluso en una publicación no verificable, los otros editores
+        // deben releer; no se les atribuye una confirmación ni se envían rutas.
+        if(intento)try{const c=new BroadcastChannel(contexto.generacion+"/inventario");c.postMessage("inventario actualizado");c.close();}catch{}
+      }
     },
     async importarPng(layout, nombre, imagen, vigente) {
       if (!esLayoutEditable(layout) || !/^[a-z][a-z0-9_]{0,47}$/.test(nombre))

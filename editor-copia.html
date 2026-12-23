@@ -18,6 +18,7 @@
   <section id="vista" aria-label="Archivos del proyecto editable" hidden>
     <p class="acciones-copia">
       <a id="dependencias-proyecto-copia" target="_blank" rel="noopener" aria-label="Dependencias del proyecto (nueva pestaña)">Dependencias ↗</a>
+      <button id="nuevo-archivo-copia" type="button" aria-haspopup="dialog" hidden disabled>Nuevo archivo</button>
       <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
     </p>
     <div class="acciones-copia modos-layout" role="group" aria-label="Vista del layout">
@@ -69,6 +70,19 @@
         <ul id="cambios-renombre-copia"></ul>
         <p class="acciones-copia"><button id="aplicar-renombre-copia" type="button">Aplicar a los borradores</button></p>
       </section>
+    </dialog>
+    <dialog id="dialogo-nuevo-archivo-copia" aria-labelledby="titulo-nuevo-archivo">
+      <h2 id="titulo-nuevo-archivo">Nuevo archivo</h2>
+      <form id="form-nuevo-archivo-copia">
+        <label for="tipo-nuevo-archivo-copia">Tipo</label>
+        <select id="tipo-nuevo-archivo-copia"><option value="java">Clase Java</option><option value="layout">Layout XML</option></select>
+        <label for="nombre-nuevo-archivo-copia">Nombre sin extensión</label>
+        <input id="nombre-nuevo-archivo-copia" type="text" required maxlength="64" autocomplete="off" spellcheck="false" autofocus>
+        <p id="ruta-nuevo-archivo-copia" role="status"></p>
+        <p>Se crea una plantilla guardada. No reemplaza archivos ni guarda otros borradores.</p>
+        <p id="estado-nuevo-archivo-copia" role="status"></p>
+        <div class="acciones-copia"><button id="confirmar-nuevo-archivo-copia" type="submit" disabled>Crear archivo</button><button id="cancelar-nuevo-archivo-copia" type="button">Cancelar</button></div>
+      </form>
     </dialog>
     <dialog id="buscador-archivos" aria-labelledby="titulo-buscador-archivos">
       <h2 id="titulo-buscador-archivos">Abrir archivo rápido</h2>
