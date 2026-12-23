@@ -7,6 +7,8 @@ import { recursosDeRutas } from "./autocompletado-datos.js";
 import { montarFallosBuildCopia } from "./panel-diagnostico-build-copia.mjs";
 import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
+import { montarDeclaracionRecurso } from "./panel-declaracion-recurso-copia.mjs";
+import { esFuenteDeclaracionXml,referenciaXmlEn,rutasDeclaracionXml,buscarDeclaracionesXml } from "./declaracion-recurso-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
 import { rutasParaRenombreXml,previsualizarRenombreXml,verificarRenombreXml } from "./renombre-recurso-copia.mjs";
@@ -96,6 +98,59 @@ const esquema=montarEsquemaCopia({
   obtener:()=>textoVisible() && /\.(?:java|xml)$/i.test(ruta)
     ? {ruta,texto:texto.value,cursor:texto.selectionStart} : null,
   ir:llevarEditorA,
+});
+// Read-only cross-file resource declaration navigation. Re-read the exact
+// saved UUID snapshot before jumping; a chooser is not an Android resolver.
+function origenDeclaracion(){
+  if(!textoVisible()||!archivosCopia||esProveedorFixture()||!formato?.editable||
+     plegado.componiendo||bloqueadaRecuperacion()||documentosPendientes().length)return null;
+  const doc=actual(),rel=opcionesArchivo.get(ruta)?.rel;
+  if(!doc||!esFuenteDeclaracionXml(rel))return null;
+  return {raiz:archivosCopia.contexto.rutas.raiz,rel,ruta,texto:doc.texto,revision:doc.revision,
+    inicio:formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length,
+    fin:formato.textoExacto(texto.value.slice(0,texto.selectionEnd)).length};
+}
+function vigenteOrigenDeclaracion(o){
+  const a=origenDeclaracion();
+  return !!a&&["raiz","rel","ruta","texto","revision"].every(k=>a[k]===o[k]);
+}
+async function capturaDeclaracion(o,signal){
+  if(!vigenteOrigenDeclaracion(o))throw Error("El documento original cambió. Repite la búsqueda.");
+  const ref=referenciaXmlEn(o);
+  if(!ref)throw Error("Sitúa el cursor en una referencia XML literal local (@string, @color, @dimen, @array o @plurals).");
+  return archivosCopia.conLecturaBusqueda(async(lista,leer)=>{
+    const documentosGuardados=[],decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+    const rutas=rutasDeclaracionXml(lista,ref);
+    if(!lista.includes(o.rel))throw Error("El documento original ya no existe.");
+    let total=0,fuente=null;
+    for(const rel of new Set([o.rel,...rutas])){
+      const leido=await leer(archivosCopia.ruta(rel),signal);
+      if(!leido?.bytes||(total+=leido.bytes.byteLength)>4*1024*1024)throw Error("Inventario XML ilegible o supera 4 MiB.");
+      const contenido=decoder.decode(leido.bytes);
+      if(rel===o.rel)fuente=contenido;
+      if(rutas.includes(rel))documentosGuardados.push({rel,texto:contenido});
+    }
+    signal.throwIfAborted();
+    if(fuente!==o.texto||!vigenteOrigenDeclaracion(o))throw Error("El documento original cambió. Repite la búsqueda.");
+    return {ref,documentosGuardados,coincidencias:buscarDeclaracionesXml({raiz:o.raiz,ref,documentos:documentosGuardados})};
+  },signal);
+}
+const declaracion=montarDeclaracionRecurso({
+  boton:el("declaracion-recurso-copia"),dialogo:el("dialogo-declaracion-copia"),
+  lista:el("declaraciones-copia"),estado:el("estado-declaracion-copia"),cerrar:el("cerrar-declaracion-copia"),
+  obtener:origenDeclaracion,capturar:capturaDeclaracion,
+  navegar:async(o,plan,d,signal,vigente)=>{
+    const nueva=await capturaDeclaracion(o,signal);
+    if(!vigente()||JSON.stringify(nueva.documentosGuardados)!==JSON.stringify(plan.documentosGuardados))
+      throw Error("Las declaraciones cambiaron. Cierra y repite la búsqueda.");
+    const destino=archivosCopia.ruta(d.rel);
+    if(!opcionesArchivo.has(destino)||!vigenteOrigenDeclaracion(o))throw Error("El destino ya no está disponible.");
+    if(destino!==ruta&&!await abrir(destino))throw Error("No se pudo abrir la declaración.");
+    if(!vigente()||ruta!==destino||sucio()||conflicto()||actual()?.texto!==d.texto||archivosCopia.contexto.rutas.raiz!==o.raiz)
+      throw Error("El destino cambió. No se seleccionó una posición obsoleta.");
+    return ()=>llevarEditorA(formatoTexto(d.texto.slice(0,d.inicio)).visible.length,
+      formatoTexto(d.texto.slice(0,d.fin)).visible.length);
+  },
 });
 let aplicarHistorialPlegado=null;
 const plegado=montarPlegadoCopia({
@@ -366,13 +421,20 @@ function revelarPestana(b) {
   else if(r.right>fin)pestanasArchivos.scrollLeft+=Math.ceil(r.right-fin);
 }
 let anchoTirasPestanas=0;
+const revelarAlRedimensionar=()=>{
+  if(pestanasArchivos.clientWidth)revelarPestana(pestanasArchivos.contains(document.activeElement)
+    ? document.activeElement : pestanaRevelada);
+};
 new ResizeObserver(()=>{
   const ancho=pestanasArchivos.clientWidth;
   if(ancho===anchoTirasPestanas)return;
   anchoTirasPestanas=ancho;
-  if(ancho)revelarPestana(pestanasArchivos.contains(document.activeElement)
-    ? document.activeElement : pestanaRevelada);
+  revelarAlRedimensionar();
 }).observe(pestanasArchivos);
+// A real viewport resize can clamp scrollLeft before the size observer is
+// delivered (or coalesce a widen/shrink into its former width). Reveal on
+// the viewport event as well; ordinary repaint/focus/scroll never calls it.
+addEventListener("resize",revelarAlRedimensionar);
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const ejecutar=el("ejecutar-copia"),cancelarRun=el("cancelar-ejecutar-copia"),estadoRun=el("estado-ejecutar-copia");
 let abortoRun=null;
@@ -729,6 +791,7 @@ function estadoUI() {
   }
   propiedadSiCambia(irLinea,"disabled",!!(!textoVisible()));
   esquema.actualizar();
+  declaracion.actualizar();
   propiedadSiCambia(rutaArchivo,"disabled",!!(trabajando || !actual()));
   propiedadSiCambia(descargarArchivo,"disabled",!!(rutaArchivo.disabled || !!conflicto()));
   propiedadSiCambia(guardar,"disabled",!!(proveedorEditor?.fallido===true || bloqueadaRecuperacion() || trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable));

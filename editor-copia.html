@@ -136,6 +136,7 @@
       <button id="expandir-todo-copia" type="button" hidden disabled>Expandir todo</button>
       <button id="formato-xml-copia" type="button" aria-haspopup="dialog" hidden disabled>Formato XML</button>
       <button id="completar-copia" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Space" disabled>Completar</button>
+      <button id="declaracion-recurso-copia" type="button" aria-haspopup="dialog" disabled>Ir a declaración</button>
       <button id="esquema-copia" type="button" aria-haspopup="dialog" disabled>Estructura</button>
       <button id="ruta-archivo" type="button" aria-haspopup="dialog" disabled>Ruta relativa</button>
       <button id="descargar-archivo" type="button" disabled>Descargar versión guardada</button>
@@ -322,6 +323,12 @@
     <p id="estado-completar-copia" role="status"></p>
     <ul id="lista-completar-copia" aria-label="Sugerencias"></ul>
     <p class="acciones-copia"><button id="cerrar-completar-copia" type="button" autofocus>Cerrar</button></p>
+  </dialog>
+  <dialog id="dialogo-declaracion-copia" aria-labelledby="titulo-declaracion-copia">
+    <h2 id="titulo-declaracion-copia">Declaraciones locales</h2>
+    <p id="estado-declaracion-copia" role="status"></p>
+    <ul id="declaraciones-copia" aria-label="Declaraciones"></ul>
+    <p class="acciones-copia"><button id="cerrar-declaracion-copia" type="button" autofocus>Cerrar</button></p>
   </dialog>
   <dialog id="dialogo-esquema-copia" aria-labelledby="titulo-esquema-copia">
     <h2 id="titulo-esquema-copia">Estructura del archivo</h2>

@@ -98,6 +98,24 @@ const profiles=[[1366,900,false],[360,640,true],[390,720,true],[768,1024,true]];
     await e.waitForFunction(()=>{const t=document.querySelector("#pestanas-archivos"),b=t.querySelector('[aria-selected="true"]'),r=b.getBoundingClientRect(),p=t.getBoundingClientRect();return r.left>=p.left-1&&r.right<=p.right+1;});
     await e.setViewportSize({width,height});
     await e.waitForFunction(()=>{const t=document.querySelector("#pestanas-archivos"),b=t.querySelector('[aria-selected="true"]'),r=b.getBoundingClientRect(),p=t.getBoundingClientRect();return r.left>=p.left-1&&r.right<=p.right+1;});
+    // A rapid resize can clamp the strip's horizontal offset before
+    // ResizeObserver has delivered the intervening width. Exercise actual
+    // viewport changes, forcing the widened layout and then checking the
+    // same visibility invariant after returning to tablet width.
+    if(width===768){
+      for(let ciclo=0;ciclo<20;ciclo++){
+        await e.setViewportSize({width:width+90,height});
+        await pestañaVisible();
+        await e.setViewportSize({width,height});
+        await e.waitForFunction(()=>{
+          const t=document.querySelector("#pestanas-archivos"),b=t.querySelector('[aria-selected="true"]'),
+            r=b.getBoundingClientRect(),p=t.getBoundingClientRect();
+          return r.left>=p.left-1&&r.right<=p.right+1;
+        });
+        assert.equal(await field.evaluate(x=>x===document.activeElement),true);
+      }
+      console.log("TAB_RESIZE_20_CYCLES_VISIBLE_FOCUS_OK");
+    }
     await primera.focus();await e.keyboard.press("End");
     assert.equal(await tabs.getByRole("tab",{name:long.at(-1),exact:true}).evaluate(x=>x===document.activeElement),true);
     await e.keyboard.press("Enter");await medir("navegación teclado");
