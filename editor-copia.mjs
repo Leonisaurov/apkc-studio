@@ -329,7 +329,7 @@ const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"),
 const propiedadLayout=el("propiedad-layout-copia"), etiquetaValor=el("etiqueta-valor-layout-copia");
 const ayudaPropiedad=el("ayuda-ancho-copia");
 const grupoRecurso=el("recursos-propiedad-copia"), recursoPropiedad=el("recurso-propiedad-copia");
-const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]],["tamanoTexto",["dimen","dimenes"]],["rellenoRelativo",["dimen","dimenes"]],["margenRelativo",["dimen","dimenes"]]]);
+const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]],["medida",["dimen","dimenes"]],["tamanoTexto",["dimen","dimenes"]],["rellenoRelativo",["dimen","dimenes"]],["margenRelativo",["dimen","dimenes"]]]);
 const formRaiz=el("cambiar-raiz-copia"), tipoRaiz=el("tipo-raiz-copia"), botonRaiz=formRaiz.querySelector("button");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
@@ -1234,6 +1234,12 @@ const PROPIEDADES_EDITABLES=new Map([
     ["android:layout_margin"+lado,{nombre:"Margen "+etiqueta,aplicar:"Aplicar margen "+etiqueta,
       valida:n=>contenedorGeometria(n.tipoPadre)}],
   ]),
+  ...[["Horizontal","horizontal"],["Vertical","vertical"]].flatMap(([eje,etiqueta])=>[
+    ["android:padding"+eje,{nombre:"Relleno "+etiqueta,aplicar:"Aplicar relleno "+etiqueta,
+      valida:n=>contenedorGeometria(n.nombre)}],
+    ["android:layout_margin"+eje,{nombre:"Margen "+etiqueta,aplicar:"Aplicar margen "+etiqueta,
+      valida:n=>contenedorGeometria(n.tipoPadre)}],
+  ]),
   ["android:layoutDirection",{nombre:"Dirección del layout",aplicar:"Aplicar dirección del layout",femenina:true}],
   ...[["Start","inicio"],["End","fin"]].flatMap(([lado,etiqueta])=>[
     ["android:padding"+lado,{nombre:"Relleno de "+etiqueta,aplicar:"Aplicar relleno de "+etiqueta,
@@ -1256,9 +1262,9 @@ function propiedadActual() {
 function cargarRecursosPropiedad(p) {
   const tipo=tiposReferencia.get(p?.tipo);
   const mapa=tipo && ultimaVistaDiseno?.recursos?.resultado?.[tipo[1]];
-  const refs=p?.nombre==="android:src" && seleccionAncho
+  const refs=p?.soloQuitar ? [] : p?.nombre==="android:src" && seleccionAncho
     ? referenciasPngBase(seleccionAncho.rel,inventario.listar())
-    : Object.keys(mapa??{}).sort().map(n=>"@"+tipo[0]+"/"+n);
+    : Object.keys(mapa??{}).filter(n=>p.tipo!=="medida" || /^\d+(?:\.\d+)?\s*(?:dip|dp|sp|px|pt|in|mm)$/.test(mapa[n])).sort().map(n=>"@"+tipo[0]+"/"+n);
   grupoRecurso.hidden=!refs.length;
   recursoPropiedad.replaceChildren(new Option("Elegir referencia…",""),
     ...refs.map(ref=>new Option(ref,ref)));
@@ -1314,7 +1320,8 @@ function sincronizarAncho() {
   ayudaPaleta.textContent=!estructuraDisponible()?"El laboratorio permite editar propiedades del borrador; la estructura sigue deshabilitada.":seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
     : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
-  recursoPropiedad.disabled=propiedadLayout.disabled=botonAncho.disabled;
+  propiedadLayout.disabled=botonAncho.disabled;
+  recursoPropiedad.disabled=botonAncho.disabled || !!propiedadActual()?.soloQuitar;
   // No deshabilitar durante la composición del propio campo: perdería el IME.
   campoAncho.readOnly=!componiendoAncho && botonAncho.disabled;
 }
@@ -1488,6 +1495,12 @@ formAncho.addEventListener("submit",e=>{
   editarDisenoVerificado(s,()=>seleccionAncho===s&&propiedadActual()?.nombre===propiedad&&campoAncho.value===valor,()=>{
     if (propiedadActual().tipo==="gravedad" && valor.split("|").some(p=>/^(?:fill|clip)(?:_|$)/.test(p.trim()))) {
       estadoAncho.textContent="La vista previa no admite fill ni clip. No se cambió el XML.";
+      return;
+    }
+    const dimen=propiedadActual().tipo==="medida" && /^@dimen\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(valor.trim());
+    const valorDimen=dimen && ultimaVistaDiseno?.recursos?.resultado?.dimenes?.[dimen[1]];
+    if (valor!==s.valores[propiedad] && typeof valorDimen==="string" && Number.parseFloat(valorDimen)<0) {
+      estadoAncho.textContent="La medida no admite una referencia negativa. No se cambió el XML.";
       return;
     }
     const resultado=escribirPropiedad(s.xml,s.ruta,propiedad,valor);
