@@ -300,3 +300,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 10:10 UTC — integración de captura y nuevas funciones
 [Checkpoint 10:10](checkpoints/2026-12-23-1010-apkc-lease-sdk.md): lease SDK/almacenamiento integrado tras CI completa, tablet reproducido y corregido, selector SDK aún validando touch. Web API29 auditado. Sin Pages.
+
+
+### 23 dic. 11:00 UTC — SDK, A8 y foco del invitado
+[Checkpoint 11:00](checkpoints/2026-12-23-1100-apkc-sdk-terminal.md): foco Emulator validado en CI, Studio acumulativo en CI, cobertura histórica SDK y composición Web privada. Sin Pages.
