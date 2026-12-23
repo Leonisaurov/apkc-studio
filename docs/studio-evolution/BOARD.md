@@ -232,3 +232,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 06:09 UTC — IME y revisión de regresiones
 [Checkpoint 06:09](checkpoints/2026-12-23-0609-studio-ime-layout.md): IME integrado, descarte de borrador candidato; se detiene promoción layout por fallo real de vuelta a Vista previa. Corrección en curso, sin Pages.
+
+
+### 23 dic. 06:21 UTC — correcciones y nuevos gates
+[Checkpoint 06:21](checkpoints/2026-12-23-0621-apkc-correcciones.md): corregidos mensajes/regresiones Studio y nueva CI, JComboBox HTML medido, Web captura 41/41 nativa y dos golden antiguos que requieren auditoría. Sin Pages.
