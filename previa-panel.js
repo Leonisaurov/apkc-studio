@@ -172,9 +172,9 @@ const ESPERA_PREVIA = 120;
 const ESPERA_ESCRITURA = 220;
 const MENSAJE_SIN_EJECUCION = "El modelo no trae ejecución: el apk se leyó con --sin-ejecutar o no " +
   "tiene classes.dex. Sin capturas ni avisos.";
-const MENSAJE_SIN_LAYOUT = "El proyecto no tiene ningún layout en res/ ni src/main/res/. Crea un layout en el " +
+const MENSAJE_SIN_LAYOUT = "El proyecto no tiene ningún res/layout/*.xml ni src/main/res/layout/*.xml. Crea un layout en el " +
   "explorador o abre uno para verlo aquí.";
-const MENSAJE_SIN_ABRIR = "Abre un XML de layout del proyecto en el editor para ver aquí el layout dibujado, " +
+const MENSAJE_SIN_ABRIR = "Abre un res/layout/*.xml (o src/main/res/layout/*.xml) en el editor para ver aquí el layout dibujado, " +
   "sin compilar.";
 const MENSAJE_SIN_PULSOS = "Compila el proyecto (Editor → Compilar → Compilar debug) para ver las " +
   "vistas que responden a un clic.";
