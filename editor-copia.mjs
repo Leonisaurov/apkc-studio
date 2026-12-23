@@ -1398,7 +1398,7 @@ function cargarCampoPropiedad() {
             ? " Quita el valor general si quieres editar cada lado por separado." : "");
   }
   cargarRecursosPropiedad(p);
-  panelImportarPng.hidden=p?.nombre!=="android:src" || !importarPngDisponible();
+  propiedadSiCambia(panelImportarPng,"hidden",p?.nombre!=="android:src" || !importarPngDisponible());
   nombrePng.value="";
   estadoPng.textContent="";
   const a=ultimoAvisoPropiedad;
