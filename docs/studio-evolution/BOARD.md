@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 07:00 UTC) **9c0466d22088bb3201a6204281657a2cff5f1169**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 07:05 UTC) **933269abd6ab13ca524683acc468a99fa2be25c0**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -252,3 +252,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:00 UTC — raíz de recursos integrada y pin canónico
 [Checkpoint 07:00](checkpoints/2026-12-23-0700-studio-layout-inspector.md): raíz de recursos integrada, inspector canónico CI verde y aterriza en Studio, corrección allowlist desarrollo. Sin Pages.
+
+
+### 23 dic. 07:05 UTC — descarte integrado
+[Checkpoint 07:05](checkpoints/2026-12-23-0705-studio-discard.md): protección ante lecturas fallidas y estado manual verificados, nueva navegación y selección directa en desarrollo. Sin despliegue.
