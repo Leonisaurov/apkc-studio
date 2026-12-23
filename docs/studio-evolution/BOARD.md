@@ -304,3 +304,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 11:00 UTC — SDK, A8 y foco del invitado
 [Checkpoint 11:00](checkpoints/2026-12-23-1100-apkc-sdk-terminal.md): foco Emulator validado en CI, Studio acumulativo en CI, cobertura histórica SDK y composición Web privada. Sin Pages.
+
+
+### 23 dic. 11:37 UTC — integración SDK, responsive y A8
+[Checkpoint 11:37](checkpoints/2026-12-23-1137-apkc-integration.md): 7 commits integrados tras 218 gates de navegador; declaración Java verificada localmente, API32 y anotaciones comprobadas. Pages sin despliegue.
