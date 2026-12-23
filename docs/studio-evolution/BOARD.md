@@ -210,3 +210,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 16:38 UTC — Web aridad full verde y edición estructural
 [Checkpoint 16:38](checkpoints/2026-12-22-1638-APKC-continuacion.md): 31,443 pruebas Web sin fallos; SDK29/30 y matriz exactos. A3 edición estructural en CI, PNG pendiente de reversión; Java slider y estilos texto candidatos. Sin despliegue.
+
+
+### 23 dic. 04:22 UTC — recuperación de entorno y CI
+[Checkpoint 04:22](checkpoints/2026-12-23-0422-APKC-recovery.md): Studio timeout de CI corregido sin cambiar pruebas; Web árbol exacto 31,405 restaurado desde respaldos, siguientes mejoras en reconstrucción. Sin despliegue.
