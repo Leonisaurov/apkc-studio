@@ -276,3 +276,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:45 UTC — creación y módulo de inspector integrados
 [Checkpoint 07:45](checkpoints/2026-12-23-0745-studio-create-inspector.md): APK v2, DEX y layout comprobados tras crear fuentes; inspector canónico exacto. Sin Pages.
+
+
+### 23 dic. 08:10 UTC — Inicio, historial, espaciado y SDK
+[Checkpoint 08:10](checkpoints/2026-12-23-0810-apkc-home-spacing-sdk.md): candidatos Studio en CI, recuperación OPFS escritorio, espaciado canónico y enum SDK; nuevo negativo del compilador detectado. Sin Pages.
