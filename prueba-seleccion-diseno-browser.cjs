@@ -78,8 +78,9 @@ const mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript"
     seleccion=await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd));assert.match(seleccion,/^<TextView android:id="@\+id\/segundo"/);
     const rangoSegundo=await rango();await press(primero);assert.deepEqual(await rango(),rangoSegundo);
     await press(irXml);seleccion=await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd));assert.match(seleccion,/^<TextView android:id="@\+id\/primero"/);
-    await campo.evaluate(x=>{x.focus();const i=x.value.indexOf("Uno 😀");x.setSelectionRange(i,i);x.dispatchEvent(new Event("select",{bubbles:true}));});
-    await e.waitForFunction(()=>document.querySelector('[aria-label="Componente 1.1 · TextView · @+id/primero"]')?.getAttribute("aria-current")==="true");
+    await campo.evaluate(x=>{x.focus();const i=x.value.indexOf("Dos");x.setSelectionRange(i-1,i-1);});
+    await e.keyboard.press("ArrowRight");
+    await e.waitForFunction(()=>document.querySelector('[aria-label="Componente 1.2 · TextView · @+id/segundo"]')?.getAttribute("aria-current")==="true");
     assert.equal(await campo.evaluate(x=>x===document.activeElement),true);
   }
   assert.equal(await campo.inputValue(),visible);assert.deepEqual(await foto(),{revision:0,texto:layout});

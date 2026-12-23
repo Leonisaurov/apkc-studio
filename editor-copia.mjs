@@ -335,7 +335,7 @@ const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-compone
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
 const panelImportarPng=el("importar-imagen-copia"), nombrePng=el("nombre-drawable-copia");
 const archivoPng=el("archivo-drawable-copia"), botonImportarPng=el("elegir-png-copia"), estadoPng=el("estado-png-importado-copia");
-const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText","ImageView"]);
+const ayudaPaleta=el("ayuda-paleta-copia"), tiposPaleta=new Set(["TextView","Button","EditText","ImageView","LinearLayout","FrameLayout"]);
 const grupoOrden=el("orden-componente-copia"), subirComponente=el("subir-componente-copia");
 const bajarComponente=el("bajar-componente-copia");
 const grupoQuitar=el("quitar-componente-copia"), quitarComponente=el("pedir-quitar-componente-copia");
@@ -1578,7 +1578,7 @@ cancelarQuitar.addEventListener("click",()=>{
 // el lienzo visible ni conserva un árbol editable de la versión anterior.
 const lienzoAuxiliarDiseno=document.createElement("canvas");
 const contornoDiseno=el("contorno-diseno-copia");
-let enlaceXmlDiseno=null;
+let enlaceXmlDiseno=null, seleccionXmlPendiente=null, teclaXmlDiseno=null, punteroXmlDiseno=null;
 function contextoSeleccionDiseno(){
   const foto=ultimaVistaDiseno,doc=actual();
   return foto?.geometria && disenoVisible() && !abriendoLayout && !trabajando && !restaurando &&
@@ -1594,6 +1594,7 @@ function dibujarSeleccionDiseno(nodo){
     width:(100*r.ancho)+"%",height:(100*r.alto)+"%"});
 }
 function navegarXmlDiseno(nodo,{cerrar=false}={}){
+  seleccionXmlPendiente=null;
   const foto=contextoSeleccionDiseno();
   if(!foto||!nodo||validandoDiseno||componiendoAncho||esProveedorFixture()&&importandoPng)return;
   const visible=i=>formatoTexto(foto.xml.slice(0,i)).visible.length;
@@ -1609,7 +1610,7 @@ function seleccionDiseno(nodo,origen){
   // Selecting a component in the inspector only changes its property sheet.
   // Do not steal the source cursor (also used by the undo history) unless
   // the person explicitly selects the drawing or asks to navigate to XML.
-  if(origen==="jerarquia")enlaceXmlDiseno=null;
+  if(origen==="jerarquia"){enlaceXmlDiseno=null;seleccionXmlPendiente=null;}
   else if(origen==="lienzo")navegarXmlDiseno(nodo);
 }
 irXmlDiseno.addEventListener("click",()=>{
@@ -1627,11 +1628,36 @@ lienzoDiseno.addEventListener("click",e=>{
   lienzoDiseno.focus({preventScroll:true});
   if(inspector.seleccionarRuta(ruta,"lienzo"))panelInspector.open=true;
 });
-function seleccionarDesdeXml(){
-  if(document.activeElement!==texto||diseno.open||!contextoSeleccionDiseno())return;
-  inspector.seleccionarPosicion(formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length);
+function seleccionarDesdeXml(e){
+  const tecla=e.type==="keyup", gesto=tecla?teclaXmlDiseno===e.code:punteroXmlDiseno===e.pointerId;
+  if(tecla)teclaXmlDiseno=null;else punteroXmlDiseno=null;
+  // Programmatic selection/focus when opening the split, undoing an edit or
+  // restoring a tab isn't a navigation request. A source key/pointer
+  // gesture is: if the frame hasn't caught up yet, retain only its exact
+  // document intent until that same revision is painted.
+  if(!gesto||!e.isTrusted||e.isComposing||e.keyCode===229||document.activeElement!==texto||
+    diseno.open||!disenoVisible()||abriendoLayout||trabajando||restaurando||
+    componiendo||plegado.componiendo||conflicto()||!formato?.editable)return;
+  const doc=actual(),rel=layoutActivo();
+  if(!doc||rel!==layouts.value||formato.textoExacto(texto.value)!==doc.texto)return;
+  const posicion=formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length;
+  if(contextoSeleccionDiseno()){
+    seleccionXmlPendiente=null;
+    inspector.seleccionarPosicion(posicion);
+  }else seleccionXmlPendiente={rel,xml:doc.texto,revision:doc.revision,posicion};
 }
-for(const evento of ["select","keyup","pointerup"])texto.addEventListener(evento,seleccionarDesdeXml);
+texto.addEventListener("keydown",e=>{if(e.isTrusted)teclaXmlDiseno=e.code;});
+texto.addEventListener("pointerdown",e=>{if(e.isTrusted)punteroXmlDiseno=e.pointerId;});
+for(const evento of ["keyup","pointerup"])texto.addEventListener(evento,seleccionarDesdeXml);
+texto.addEventListener("pointercancel",()=>{punteroXmlDiseno=null;});
+texto.addEventListener("blur",()=>{teclaXmlDiseno=null;punteroXmlDiseno=null;});
+function aplicarSeleccionXmlPendiente(foto){
+  const p=seleccionXmlPendiente;
+  seleccionXmlPendiente=null;
+  if(p&&p.rel===foto.rel&&p.xml===foto.xml&&p.revision===foto.revision&&
+    document.activeElement===texto&&!diseno.open&&contextoSeleccionDiseno()===foto)
+    inspector.seleccionarPosicion(p.posicion);
+}
 let rutaUltimoRenderDiseno=null;
 function limpiarRenderDiseno() {
   rutaUltimoRenderDiseno=null;
@@ -1646,7 +1672,7 @@ function limpiarDiseno() {
   timerDiseno=null;
   limpiarRenderDiseno();
   ultimaVistaDiseno=null;
-  enlaceXmlDiseno=null;
+  enlaceXmlDiseno=null;seleccionXmlPendiente=null;
   seleccionNueva=null;ultimoAvisoPropiedad=null;pngPorPreparar=null;intentoPng=null;
   estadoPaleta.textContent="";
   inspector.mostrar(null);
@@ -1722,6 +1748,7 @@ function renovarDiseno() {
   contornoDiseno.hidden=true;
   irXmlDiseno.disabled=true;
   if (xml===undefined || enConflicto) {
+    seleccionXmlPendiente=null;
     limpiarRenderDiseno();
     seleccionNueva=null;
     estadoPaleta.textContent="";
@@ -1736,7 +1763,7 @@ function renovarDiseno() {
     recursos===lectorValores?.obtener(rel);
   const falloSnapshot=mensaje=>{
     if(!vigente())return;
-    foto.snapshotValido=false;limpiarRenderDiseno();inspector.mostrar(null);
+    foto.snapshotValido=false;seleccionXmlPendiente=null;limpiarRenderDiseno();inspector.mostrar(null);
     estadoDiseno.textContent=mensaje;
   };
   const pintar=mapas=>{
@@ -1750,6 +1777,7 @@ function renovarDiseno() {
       leerPng:nombre=>(recursos?.vista?.leerImagen??archivosCopia.leerImagen)(archivosCopia.ruta(prefijo+"res/drawable/"+nombre+".png")),
     });
     if (!elementos.length) {
+      seleccionXmlPendiente=null;
       seleccionNueva=null;
       estadoPaleta.textContent="";
       inspector.mostrar(null);
@@ -1777,10 +1805,8 @@ function renovarDiseno() {
     inspector.mostrar(rel,elementos,destino);
     if (!destino) {
       estadoPaleta.textContent="";
-      // An XML edit may have moved the caret before the measured frame was
-      // ready. Only the active source editor may drive this synchronization.
-      seleccionarDesdeXml();
-    }
+      aplicarSeleccionXmlPendiente(foto);
+    }else seleccionXmlPendiente=null;
     if (actualizarImagenes) void actualizarImagenes().then(async nota=>{
       if (!nota || !vigente()) return;
       if(recursos?.vista&&!await recursos.vista.sigueVigente()){

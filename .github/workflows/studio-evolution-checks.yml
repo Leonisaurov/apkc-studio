@@ -219,6 +219,10 @@ jobs:
           node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-manifiesto-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-reabrir-inspector-browser.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-reabrir-inspector-browser.cjs
+          node studio/prueba-paleta-contenedores-browser.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-paleta-contenedores-browser.cjs
           node studio/prueba-inspector-cursor-browser.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-inspector-cursor-browser.cjs
           node studio/prueba-seleccion-diseno-browser.cjs
