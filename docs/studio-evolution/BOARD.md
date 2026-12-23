@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 07:12 UTC) **cc571d9910a778def90364cd6d3520309eee0ef1**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 07:26 UTC) **7c82b05cf62119721a3fba4f66e45b33b3ab3a53**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -264,3 +264,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:21 UTC — selección de lienzo y fuente genérica
 [Checkpoint 07:21](checkpoints/2026-12-23-0721-apkc-canvas-generics.md): candidato A4.1 comprobado, Web primera parte de declaraciones y primer shard completo. Sin Pages.
+
+
+### 23 dic. 07:26 UTC — apertura segura y layouts con borrador
+[Checkpoint 07:26](checkpoints/2026-12-23-0726-apkc-open-draft.md): apertura/archivo binario y draft layout integrados, nueva navegación en CI, selección lienzo retenida por regresión antigua. Sin Pages.
