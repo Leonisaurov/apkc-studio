@@ -2942,8 +2942,7 @@ export function pintarModelo(canvas, modelo, medir) {
         : Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       const hueco = Number.isFinite(huecoBase)
         ? Math.max(0, huecoBase - (marca && marca.hueco ? marca.hueco : 0)) : huecoBase;
-      xTexto = r.boton ? r.x + r.ancho / 2 : r.x +
-        (r.relleno.izq + (r.medidaHoja?.izquierda || 0)) * escalaTexto;
+      xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
       // La casilla, el círculo y la marca van a la IZQUIERDA: su hueco desplaza la etiqueta. La
       // pista del interruptor va a la DERECHA; sumar su hueco aquí metería el texto dentro de ella.
       // Para el Switch el hueco se reserva ensanchando el rect en `modeloConLineas` y restando el
@@ -3017,7 +3016,12 @@ export function pintarModelo(canvas, modelo, medir) {
     ctx.beginPath();
     // La caja del renglón no es una vista con borde: no le corresponde el margen de un píxel que
     // se aplica a los rectángulos reales, o el ascenso del glifo queda cortado en la primera fila.
-    if (sinAltura || r.medidaHoja) ctx.rect(r.x, r.y, r.ancho, altoTexto);
+    // Una etiqueta sin adornos tiene por límite su caja efectiva, no un
+    // borde ficticio de 1px. La medida en vivo (medidaHoja) sólo es una
+    // diferencia del origen del modelo; no puede determinar el recorte.
+    const etiquetaPura = !!visibleTexto && !r.boton && !marca &&
+      !r.imagen && !r.recurso && !r.iconoSistema;
+    if (sinAltura || r.medidaHoja || etiquetaPura) ctx.rect(r.x, r.y, r.ancho, altoTexto);
     else ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, altoTexto - 2));
     ctx.clip();
     // Una vista con `android:src` pinta su drawable. El modelo publica los píxeles del recurso
@@ -3176,13 +3180,23 @@ export function pintarModelo(canvas, modelo, medir) {
           if (medida.medido && medida.sube !== null && medida.baja !== null) {
             ctx.textBaseline = "alphabetic";
             let base = y + (medida.sube - medida.baja) / 2;
+            // La tinta puede sobresalir a la izquierda del origen tipográfico
+            // según la fuente del navegador (p. ej. T en DejaVu Sans). Design
+            // medía este exceso antes de colocar la vista, pero el JSON de APK
+            // no lleva esa medida. Calcularlo aquí con la fuente final hace que
+            // ambos modelos pinten el mismo renglón sin recortar ese glifo.
+            const compensaIzquierda = esTextoSimple(r) && alineacion === "left" &&
+              !r.imagen && !r.recurso && !r.iconoSistema && !marca;
+            const tinta = compensaIzquierda || r.medidaHoja && lineas.length === 1
+              ? ctx.measureText(lineas[i].texto) : null;
             if (r.medidaHoja && lineas.length === 1) {
-              const tinta = ctx.measureText(lineas[i].texto);
               const min = r.y + tinta.actualBoundingBoxAscent;
               const max = r.y + altoTexto - tinta.actualBoundingBoxDescent;
               if (min <= max) base = Math.min(max, Math.max(min, base));
             }
-            ctx.fillText(lineas[i].texto, xTextoFinal, base);
+            const izquierda = compensaIzquierda && Number.isFinite(tinta?.actualBoundingBoxLeft)
+              ? Math.max(0, tinta.actualBoundingBoxLeft) : 0;
+            ctx.fillText(lineas[i].texto, xTextoFinal + izquierda, base);
           } else {
             ctx.textBaseline = "middle";
             ctx.fillText(lineas[i].texto, xTextoFinal, y);

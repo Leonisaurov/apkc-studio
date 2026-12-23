@@ -711,8 +711,6 @@ export function crearPreviaPanel({
   let arbol = null;
   let strings = null;
   let stringsEn = 0;
-  let colores = null;
-  let coloresEn = 0;
   let arbolEn = 0;
   let lectorValoresVivo=null, arbolValoresVivo=null;
   let estadoEstilosVivo="sin-valores";
@@ -4566,7 +4564,6 @@ export function crearPreviaPanel({
     }
     arbolEn = ahora;
     strings = null;
-    colores = null;
     return arbol;
   }
 
@@ -4587,26 +4584,6 @@ export function crearPreviaPanel({
     }
     strings = mapa;
     stringsEn = ahora;
-    return mapa;
-  }
-
-  // Los colores de `res/values*/colors.xml`, con la misma caché que los `@string`. Sirven para que
-  // un `android:background="@color/azul"` se vea en el dibujo sin compilar.
-  async function coloresDelProyecto() {
-    const ahora = Date.now();
-    if (colores && ahora - coloresEn < 5000) return colores;
-    const nodos = await nodosDelProyecto();
-    const mapa = Object.create(null);
-    for (const ruta of nodos.filter((r) => /\/res\/values[^/]*\/colors\.xml$/.test(r))) {
-      try {
-        const texto = await hospedador.texto(ruta);
-        for (const m of String(texto).matchAll(/<color\s+name="([^"]+)"[^>]*>([^<]*)<\/color>/g)) {
-          if (!(m[1] in mapa)) mapa[m[1]] = decodificarEntidades(m[2]);
-        }
-      } catch (e) { /* un values ilegible no impide pintar los demás */ }
-    }
-    colores = mapa;
-    coloresEn = ahora;
     return mapa;
   }
 
@@ -4659,7 +4636,7 @@ export function crearPreviaPanel({
   function invalidarValoresVivos(){
     lectorValoresVivo?.invalidar();
     arbolValoresVivo=null;arbolEn=0;
-    strings=null;colores=null;
+    strings=null;
     ++turnoVivo;
   }
 
@@ -4724,7 +4701,6 @@ export function crearPreviaPanel({
     }
     if (turno !== turnoVivo) return;
     const stringsMap = await stringsDelProyecto();
-    const coloresMap = await coloresDelProyecto();
     if (turno !== turnoVivo) return;
     const recursos=await valoresParaLayout(ruta);
     if (turno !== turnoVivo) return;
@@ -4733,7 +4709,10 @@ export function crearPreviaPanel({
     try{dimenes=dimenesDiseno(analizarXml(texto),recursos.dimenes,recursos.catalogoEstilos);}
     catch(_){/* modeloDeLayout conserva el último render si el XML es inválido */}
     const resultado = disenoAndroid.modeloDeLayout(texto, {
-      layout:ruta,strings:stringsMap,colores:coloresMap,dimenes,
+      // Comparte la misma instantánea base (y borradores/conflictos) que
+      // Diseño de copia y el catálogo de estilos. Cualquier values/*.xml
+      // puede contener <color>; un archivo colors.xml no es requisito.
+      layout:ruta,strings:stringsMap,colores:recursos.colores??Object.create(null),dimenes,
       manifiesto:recursos.manifiesto??null,catalogoEstilos:recursos.catalogoEstilos,
     });
     if (!resultado.ok) {
