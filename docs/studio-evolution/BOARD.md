@@ -280,3 +280,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 08:10 UTC — Inicio, historial, espaciado y SDK
 [Checkpoint 08:10](checkpoints/2026-12-23-0810-apkc-home-spacing-sdk.md): candidatos Studio en CI, recuperación OPFS escritorio, espaciado canónico y enum SDK; nuevo negativo del compilador detectado. Sin Pages.
+
+
+### 23 dic. 08:55 UTC — Run, recuperación, canonical y SDK
+[Checkpoint 08:55](checkpoints/2026-12-23-0855-apkc-gates-sdk.md): regresiones completas Web, Run y recuperación reales, espacio/reordenación/X11, CI diagnóstico y corrección de FrameLayout. Sin despliegue.
