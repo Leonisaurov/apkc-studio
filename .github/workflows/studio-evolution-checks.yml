@@ -182,6 +182,8 @@ jobs:
           node studio/prueba-layout-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-atajos-ime-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-atajos-ime-copia.cjs
+          node studio/prueba-pestanas-uuid-descarte.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-uuid-descarte.cjs
           node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node --test studio/prueba-recuperacion-seleccion-fixture.mjs

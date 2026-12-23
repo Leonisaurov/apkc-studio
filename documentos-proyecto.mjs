@@ -738,6 +738,32 @@ export function crearAlmacenDocumentos(entrada = {}) {
     });
   }
 
+  // Captura una intención explícita de descartar sin cerrar la pestaña.
+  // Se entrega al adaptador para que relea la revisión guardada antes de
+  // modificar el documento. Una respuesta tardía no descarta otra edición
+  // ni una pestaña cerrada y abierta con la misma ruta.
+  function prepararDescarte(ruta) {
+    const r=normalizarRuta(ruta),doc=docs.get(r);
+    if(!doc||doc.guardando||(!doc.conflicto&&doc.texto===doc.guardado))return null;
+    const {texto,guardado,revision,conflicto,historial}=doc;
+    const {actual,next}=historial;
+    return remoto=>{
+      if(docs.get(r)!==doc||doc.guardando||doc.texto!==texto||doc.guardado!==guardado||
+        doc.revision!==revision||doc.conflicto!==conflicto||doc.historial!==historial||
+        historial.actual!==actual||historial.next!==next)
+        return Object.freeze({ok:false,ruta:r,motivo:"El documento cambió durante la lectura; no se descartó."});
+      const nuevo=normalizarTexto(remoto.texto),rev=normalizarRevision(remoto.revision);
+      const nuevoHistorial=Historial.crear(r,nuevo);
+      cancelarTemporizador(r);
+      // Como el antiguo cierre explícito, reinicia el historial del
+      // borrador descartado. No cambia las demás pestañas ni su historial.
+      doc.texto=nuevo;doc.guardado=nuevo;doc.revision=rev;doc.conflicto=null;
+      doc.historial=nuevoHistorial;doc.seleccion=ajustarSeleccion(doc.seleccion,nuevo);
+      if(estadoAuto.ruta===r)ponerEstado("inactivo",null);
+      return Object.freeze({ok:true,estado:"descartado",ruta:r,revision:rev,texto:nuevo});
+    };
+  }
+
   function descartarConflicto(ruta) {
     const doc = exigirDoc(ruta);
     if (doc.guardando) {
@@ -969,6 +995,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
     guardar,
     recibirRemoto,
     descartarConflicto,
+    prepararDescarte,
     resolverConflicto,
     vaciarAutoguardado,
     exportar,
