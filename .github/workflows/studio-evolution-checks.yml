@@ -241,6 +241,10 @@ jobs:
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-descarte-estado-copia.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-borradores-uuid.cjs
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-borradores-uuid.cjs
+          APKC_WIDTH=1366 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-responsive-uuid.cjs
+          APKC_WIDTH=360 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-responsive-uuid.cjs
+          APKC_WIDTH=390 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-responsive-uuid.cjs
+          APKC_WIDTH=768 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-responsive-uuid.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-fallida-copia.cjs
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-fallida-copia.cjs
           python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-clasificacion-texto-copia.mjs

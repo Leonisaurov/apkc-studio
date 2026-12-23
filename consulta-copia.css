@@ -42,8 +42,9 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 .barra-archivos { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; margin-block:.5rem; }
 .barra-archivos[hidden] { display:none; }
 #pestanas-archivos { flex:1 1 15rem; min-inline-size:0; display:flex; gap:.25rem; overflow:auto; padding:.25rem; }
-#pestanas-archivos [role="tab"], #cerrar-archivo { min-block-size:44px; font:inherit; }
-#pestanas-archivos [role="tab"] { flex:none; max-inline-size:min(20rem,70vw); overflow:hidden; text-overflow:ellipsis;
+#pestanas-archivos [role="tab"], #cerrar-archivo, #dividir-documentos { min-block-size:44px; font:inherit; }
+#dividir-documentos { min-inline-size:44px; }
+#pestanas-archivos [role="tab"] { flex:none; max-inline-size:min(20rem,70vw,100%); overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; border:1px solid ButtonBorder; border-block-end:3px solid transparent; border-radius:.3rem; }
 #pestanas-archivos [aria-selected="true"] { border-block-end-color:Highlight; font-weight:650; }
 #pestanas-archivos [role="tab"]:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }

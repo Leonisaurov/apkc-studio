@@ -355,7 +355,23 @@ const resumen=el("pendientes-copia");
 const barraArchivos=el("barra-archivos"), pestanasArchivos=el("pestanas-archivos"), panelArchivo=el("panel-archivo");
 const cerrarActivo=el("cerrar-archivo"), avisoArchivo=el("aviso-archivo");
 const controlesPestana=new Map();
-let siguientePestana=0;
+let siguientePestana=0, pestanaRevelada=null;
+function revelarPestana(b) {
+  if(!b || barraArchivos.hidden || !pestanasArchivos.clientWidth)return;
+  // Move only the tab strip, not the document or its focused editor.
+  const zona=pestanasArchivos.getBoundingClientRect(),r=b.getBoundingClientRect();
+  const inicio=zona.left+pestanasArchivos.clientLeft,fin=inicio+pestanasArchivos.clientWidth;
+  if(r.left<inicio)pestanasArchivos.scrollLeft+=Math.floor(r.left-inicio);
+  else if(r.right>fin)pestanasArchivos.scrollLeft+=Math.ceil(r.right-fin);
+}
+let anchoTirasPestanas=0;
+new ResizeObserver(()=>{
+  const ancho=pestanasArchivos.clientWidth;
+  if(ancho===anchoTirasPestanas)return;
+  anchoTirasPestanas=ancho;
+  if(ancho)revelarPestana(pestanasArchivos.contains(document.activeElement)
+    ? document.activeElement : pestanaRevelada);
+}).observe(pestanasArchivos);
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
 const ejecutar=el("ejecutar-copia"),cancelarRun=el("cancelar-ejecutar-copia"),estadoRun=el("estado-ejecutar-copia");
 let abortoRun=null;
@@ -579,6 +595,15 @@ function pintarPestanas(pendientes) {
     propiedadSiCambia(b,"tabIndex",r===marcada ? 0 : -1);
   }
   propiedadSiCambia(barraArchivos,"hidden",restaurando || !rutas.length);
+  // Selecting a document from the file tree or quick-open must reveal its
+  // selected tab even if the browser did not focus it. Repaint/focus events
+  // do not snap back a user's manually scrolled tab strip.
+  const nuevaActiva=activa ? controlesPestana.get(activa) : null;
+  if(!nuevaActiva)pestanaRevelada=null;
+  else if(!barraArchivos.hidden && nuevaActiva!==pestanaRevelada){
+    pestanaRevelada=nuevaActiva;
+    revelarPestana(nuevaActiva);
+  }
   propiedadSiCambia(panelArchivo,"hidden",!activa);
   atributoSiCambia(panelArchivo,"aria-labelledby",activa?controlesPestana.get(activa).id:null);
   propiedadSiCambia(cerrarActivo,"disabled",trabajando || !activa);
