@@ -1000,10 +1000,6 @@ export function crearPreviaPanel({
   let jerarquiaVisible = false;
   let jerarquiaPlegada = new Set();
   let claveJerarquia = "";
-  // Los PNG importados, ya decodificados: la clave es `@drawable/nombre`. `null` = no se pudo leer
-  // (se pinta el marcador con el nombre) y se reintenta al volver a importar.
-  const imagenes = new Map();
-
   const conDocumento = () => typeof document !== "undefined" && !!document.getElementById;
   const el = (id) => (conDocumento() ? document.getElementById(id) : null);
 
@@ -4648,6 +4644,11 @@ export function crearPreviaPanel({
     if (!visible) return;
     const canvas = el("previa-vivo-canvas");
     if (!canvas) return;
+    // Una actualización explícita consume el reintento ya programado.
+    // Dejarlo pendiente permitiría que una captura obsoleta invalidara
+    // este cuadro nuevo mientras espera la lectura asíncrona de imágenes.
+    clearTimeout(temporizadorVivo);
+    temporizadorVivo = 0;
     const turno = ++turnoVivo;
     const base = { abierta: estadoPestana ? estadoPestana.ruta : null, layout: layoutDelModelo(), proyecto: carpeta };
     let ruta = null;
@@ -4673,6 +4674,7 @@ export function crearPreviaPanel({
       if (turno !== turnoVivo) return;
       if (!(await intentar(candidatosDeLayout({ ...base, nodos })))) {
         rutaViva = null;
+        cerrarImagenesModelo(modeloVivo);
         modeloVivo = null;
         for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasVivo));
         ponerEstadoVivo(nodos.length || error
@@ -4708,11 +4710,19 @@ export function crearPreviaPanel({
       actualizarPropiedades();
       return;
     }
+    // La lectura de imágenes forma parte del nuevo cuadro. Un resultado
+    // tardío de otra raíz no debe reemplazar ni cerrar el cuadro activo.
+    const nuevo = resultado.modelo;
+    await cargarImagenes(nuevo);
+    if (turno !== turnoVivo) {
+      cerrarImagenesModelo(nuevo);
+      return;
+    }
+    cerrarImagenesModelo(modeloVivo);
     rutaViva = ruta;
-    modeloVivo = resultado.modelo;
+    modeloVivo = nuevo;
     estadoEstilosVivo=recursos.estilosEstado;
     estadoVivo(modeloVivo, ruta);
-    await cargarImagenes(modeloVivo);
     pintarVivo();
   }
 
@@ -4760,7 +4770,7 @@ export function crearPreviaPanel({
     document.addEventListener("apkc:proyecto-cambio",e=>{
       const d=e?.detail??{};
       const rutas=[d.ruta,d.origen,d.destino,...(Array.isArray(d.rutas)?d.rutas:[])];
-      if(d.tipo==="proyecto"||rutas.some(recursoVivo)){
+      if(d.tipo==="proyecto"||rutas.some(r=>recursoVivo(r)||drawableVivo(r))){
         invalidarValoresVivos();
         if(visible)programarVivo(ESPERA_ARBOL);
       }
@@ -5580,24 +5590,50 @@ export function crearPreviaPanel({
     return salida;
   }
 
+  function directorioDrawable(ruta) {
+    if (!esDelProyecto(ruta, carpeta)) return null;
+    const prefijo = ruta.startsWith(carpeta + "/src/main/") ? "src/main/" : "";
+    return carpeta + "/" + prefijo + "res/drawable/";
+  }
+
+  function drawableVivo(ruta) {
+    return typeof ruta === "string" && ruta.startsWith(carpeta + "/") &&
+      /^(?:src\/main\/)?res\/drawable\/[a-zA-Z_][a-zA-Z_0-9]*\.(?:png|jpe?g|webp|xml)$/i.test(ruta.slice(carpeta.length+1));
+  }
+
+  function cerrarImagenesModelo(modelo) {
+    const bitmaps = new Set(nodosConRecurso(modelo).map(n=>n.imagen).filter(Boolean));
+    for (const bitmap of bitmaps) bitmap.close?.();
+  }
+
   async function cargarImagenes(modelo) {
     if (!modelo || typeof createImageBitmap !== "function" || !hospedador || !hospedador.bytes) return;
+    const directorio = directorioDrawable(modelo.layout);
+    if (!directorio) return;
+    // Cache acotada al cuadro y a su raíz. Reutiliza una sola lectura para
+    // las vistas repetidas, pero nunca una imagen de una revisión anterior.
+    const imagenes = new Map();
     for (const nodo of nodosConRecurso(modelo)) {
       const m = /^@drawable\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(String(nodo.recurso || ""));
       if (!m) continue;
-      const clave = "@drawable/" + m[1];
+      const clave = directorio + m[1];
       if (!imagenes.has(clave)) {
         let bitmap = null;
         for (const ext of EXTENSIONES_IMAGEN) {
+          const ruta = clave + ext;
+          // Un PNG no tiene borrador textual renderizable. Un conflicto o
+          // borrador activo no autoriza recuperar ni sustituir el disco.
+          try { if (typeof borradorRecurso==="function" && borradorRecurso(ruta)!==undefined) break; }
+          catch (_) { break; }
           try {
-            const bytes = await hospedador.bytes(carpeta + "/res/drawable/" + m[1] + ext);
+            const bytes = await hospedador.bytes(ruta);
             if (bytes && bytes.length) {
               bitmap = await createImageBitmap(new Blob([bytes]));
               break;
             }
           } catch (e) { /* sin fichero o formato que el navegador no lee */ }
         }
-        imagenes.set(clave, bitmap || null);
+        imagenes.set(clave, bitmap);
       }
       nodo.imagen = imagenes.get(clave);
     }
@@ -5642,20 +5678,20 @@ export function crearPreviaPanel({
     return base.slice(0, 48) || "imagen";
   }
 
-  async function nombreDrawableLibre(base, extension) {
+  async function nombreDrawableLibre(base, extension, directorio) {
     for (let n = 0; n < 100; n++) {
       const nombre = n ? base + "_" + (n + 1) : base;
       let ocupado = false;
       // un `drawable/<nombre>.xml` (vector) ocupa el mismo nombre de recurso que el PNG nuevo
       for (const ext of EXTENSIONES_IMAGEN.concat([".xml"])) {
         try {
-          const bytes = await hospedador.bytes(carpeta + "/res/drawable/" + nombre + ext);
+          const bytes = await hospedador.bytes(directorio + nombre + ext);
           if (bytes && bytes.length) { ocupado = true; break; }
         } catch (e) { /* no existe */ }
       }
-      if (!ocupado) return { nombre, ruta: carpeta + "/res/drawable/" + nombre + extension };
+      if (!ocupado) return { nombre, ruta: directorio + nombre + extension };
     }
-    return { nombre: base, ruta: carpeta + "/res/drawable/" + base + extension };
+    return { nombre: base, ruta: directorio + base + extension };
   }
 
   async function importarImagen(archivo, campo) {
@@ -5686,10 +5722,12 @@ export function crearPreviaPanel({
       return false;
     }
     const extension = ".png";
+    const directorio = directorioDrawable(rutaViva);
+    if (!directorio) { avisarEdicion("No hay una raíz de recursos editable."); return false; }
     // Elegir un nombre libre y escribir la imagen van bajo el mismo bloqueo: dos ventanas que
     // importen a la vez no pueden escoger el mismo `res/drawable/<nombre>` y pisarse el PNG.
     const { libre, escrito } = await bloquear(async () => {
-      const elegido = await nombreDrawableLibre(nombreDeDrawable(archivo.name), extension);
+      const elegido = await nombreDrawableLibre(nombreDeDrawable(archivo.name), extension, directorio);
       const r = await hospedador.escribir(elegido.ruta, png);
       return { libre: elegido, escrito: r };
     });
@@ -5698,8 +5736,7 @@ export function crearPreviaPanel({
       return false;
     }
     const valor = "@drawable/" + libre.nombre;
-    imagenes.delete(valor);
-    try { await hospedador.refrescar(carpeta + "/res"); } catch (e) { /* el árbol se refresca al compilar */ }
+    try { await hospedador.refrescar(directorio.replace(/drawable\/$/, "")); } catch (e) { /* el árbol se refresca al compilar */ }
     return aplicarPropiedad("android:src", valor, campo);
   }
 
