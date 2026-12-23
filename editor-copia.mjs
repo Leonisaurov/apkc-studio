@@ -2045,11 +2045,17 @@ try {
     await abrir(r);
   });
   document.addEventListener("keydown",e=>{
-    if(!document.querySelector("dialog[open]") && e.ctrlKey && e.code==="Space" && !e.isComposing &&
+    // No consumir combinaciones que pertenecen al IME, AltGr, navegador
+    // u otro controlador. Algunos IME reportan 229 o composición interna
+    // sin marcar KeyboardEvent.isComposing durante todo el ciclo.
+    if(e.defaultPrevented || e.isComposing || e.keyCode===229 ||
+      componiendo || plegado.componiendo || componiendoAncho ||
+      e.altKey || e.shiftKey || e.ctrlKey===e.metaKey || document.querySelector("dialog[open]"))return;
+    if(e.ctrlKey && e.code==="Space" && !el("completar-copia").disabled &&
         (document.activeElement===texto||document.activeElement===el("texto-plegado-copia"))){
       e.preventDefault();void completadoCopia.abrir();return;
     }
-    if(!document.querySelector("dialog[open]") && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
+    if(e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
   addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });

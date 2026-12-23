@@ -1716,3 +1716,13 @@ horizontal, controles recortados ni doble apertura por Enter/toque. El
 caso ampliado pasó de scrollWidth 1010px a 254px disponibles. El gate
 repite la misma prueba sobre el paquete; no asevera zoom nativo ni lector
 de pantalla.
+
+### A5: atajos de edición y composición IME
+
+El editor de copias conserva sus atajos normales, pero no consume eventos
+de composición interna, isComposing o keyCode 229, combinaciones AltGr,
+Shift/doble modificador, eventos ya cancelados ni la apertura de
+completado deshabilitada. En Chromium, DOM/OPFS fixture reales, el
+completado XML escribe sólo el borrador, deshacer restaura su texto y
+Ctrl+S explícito confirma exactamente una revisión. Escritorio y móvil
+emulado verifican la ruta; no se afirma prueba con teclado IME físico.
