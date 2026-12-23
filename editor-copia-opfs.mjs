@@ -66,6 +66,14 @@ async function listarDesde(raiz, signal) {
   return rutas.sort();
 }
 
+// Sólo se emite después de obtener los bytes del archivo correctamente.
+// No clasifica como binario errores de OPFS, límites ni huellas inválidas.
+export class ArchivoNoTextualError extends Error {
+  constructor() {
+    super("El archivo contiene datos binarios o UTF-8 no válido.");
+    this.name="ArchivoNoTextualError";
+  }
+}
 export async function bytesTexto(h, signal) {
   signal?.throwIfAborted();
   const f=await h.getFile();
@@ -73,9 +81,11 @@ export async function bytesTexto(h, signal) {
   if (f.size>MAX_ARCHIVO) throw new Error("El archivo supera 512 KiB.");
   const bytes=new Uint8Array(await f.arrayBuffer());
   signal?.throwIfAborted();
-  const texto=decoder.decode(bytes);
+  let texto;
+  try {texto=decoder.decode(bytes);}
+  catch {throw new ArchivoNoTextualError();}
   // Valid UTF8 alone does not establish that a file is editable text.
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(texto)) throw new Error("El archivo contiene datos binarios.");
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(texto)) throw new ArchivoNoTextualError();
   return {bytes,texto};
 }
 

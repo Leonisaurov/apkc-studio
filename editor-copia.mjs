@@ -19,7 +19,7 @@ import { crearVisorPng, esPng } from "./visor-png-copia.mjs";
 import { crearInventarioCopia, vigilarInventarioCopia } from "./inventario-copia.mjs";
 import { montarBuscadorArchivos } from "./buscador-archivos-copia.mjs";
 import { montarArbolArchivos } from "./arbol-archivos-copia.mjs";
-import { formatoTexto } from "./editor-copia-opfs.mjs";
+import { formatoTexto, ArchivoNoTextualError } from "./editor-copia-opfs.mjs";
 import { abrirProveedorEditorCopia } from "./proveedor-editor-copia.mjs";
 import { crearDivisionEditorCopia } from "./division-editor-copia.mjs";
 import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } from "./sesion-vista-editor.mjs";
@@ -783,6 +783,16 @@ async function abrir(rutaNueva, origen) {
     mensaje=formato.editable ? "" : "Este archivo mezcla finales de línea y se muestra en solo lectura.";
     return true;
   } catch(e) {
+    if(e instanceof ArchivoNoTextualError) {
+      // Selección válida de un archivo no editable, no fallo de lectura.
+      // Ocultar la superficie de texto sin cerrar ni descartar documentos.
+      if(!vistaEnLinea.hidden)limpiarDiseno();
+      ruta=null;formato=null;antesEdicion=null;
+      texto.hidden=true;texto.value="";
+      selector.value=nueva.rel;
+      mensaje=e.message;
+      return false;
+    }
     mensaje="No se pudo abrir el archivo."+(e?.message ? " "+e.message : "");
     if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
     else selector.selectedIndex=-1;
