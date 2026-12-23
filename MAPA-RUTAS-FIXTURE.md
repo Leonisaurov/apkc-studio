@@ -1704,3 +1704,15 @@ compartidos de laboratorio. La prueba abre el proveedor fixture real en
 Chromium con IndexedDB, verifica la revisión tras una edición confirmada,
 que consultar no modifica los datos, y que cerrar el panel o invalidar la
 selección descarta una respuesta tardía. Escritorio y táctil emulado pasan.
+
+### A8: explorador profundo con texto ampliado
+
+El árbol de archivos conserva la semántica y la acción de apertura, pero
+acota la sangría según el ancho disponible después del séptimo nivel y
+permite envolver nombres largos. En la superficie HTML/CSS real (sin el
+arranque del proveedor), Chromium verificó 1440px escritorio y 320px táctil
+con texto base y con fuente al 200% más espaciado .12em; sin desplazamiento
+horizontal, controles recortados ni doble apertura por Enter/toque. El
+caso ampliado pasó de scrollWidth 1010px a 254px disponibles. El gate
+repite la misma prueba sobre el paquete; no asevera zoom nativo ni lector
+de pantalla.

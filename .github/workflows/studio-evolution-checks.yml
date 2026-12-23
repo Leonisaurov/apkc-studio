@@ -123,6 +123,7 @@ jobs:
           node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-arbol-estable.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-arbol-accesible-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
