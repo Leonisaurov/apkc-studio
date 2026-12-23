@@ -344,7 +344,7 @@ let validandoDiseno=false, ultimoAvisoPropiedad=null, intentoPng=null, pngPorPre
 let seleccionAncho=null, componiendoAncho=false, seleccionPaleta=null, seleccionOrden=null, seleccionNueva=null;
 let seleccionQuitar=null, solicitudQuitar=null, seleccionRaiz=null;
 const inspector=montarInspectorCopia({panel:panelInspector, lista:el("jerarquia-copia"),
-  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:mostrarAncho,
+  titulo:el("elemento-inspector-copia"), propiedades:el("atributos-copia"), alternativaFoco:layouts, alSeleccionar:seleccionDiseno,
   orden:{capturar:nodo=>{const s=fichaOrden(nodo);return !validandoDiseno&&!(esProveedorFixture()&&importandoPng)&&seleccionEditable(s)?s:null;},
     vigente:s=>!validandoDiseno&&!(esProveedorFixture()&&importandoPng)&&seleccionEditable(s),mover:moverAIndice}});
 const id=location.hash.slice(1);
@@ -1543,10 +1543,54 @@ cancelarQuitar.addEventListener("click",()=>{
 // Un único búfer de tamaño fijo del pintor. Un intento fallido no toca
 // el lienzo visible ni conserva un árbol editable de la versión anterior.
 const lienzoAuxiliarDiseno=document.createElement("canvas");
+const contornoDiseno=el("contorno-diseno-copia");
+let enlaceXmlDiseno=null;
+function contextoSeleccionDiseno(){
+  const foto=ultimaVistaDiseno,doc=actual();
+  return foto?.geometria && disenoVisible() && !abriendoLayout && !trabajando && !restaurando &&
+    !componiendo && !plegado.componiendo && !conflicto() && foto.rel===layoutActivo() && foto.rel===layouts.value &&
+    foto.xml===doc?.texto && foto.revision===doc?.revision && formato?.editable &&
+    formato.textoExacto(texto.value)===foto.xml && foto.recursos===lectorValores?.obtener(foto.rel) &&
+    (!esProveedorFixture()||foto.snapshotValido===true) ? foto : null;
+}
+function dibujarSeleccionDiseno(nodo){
+  const r=nodo&&contextoSeleccionDiseno()?.geometria.rect(nodo.ruta);
+  contornoDiseno.hidden=!r;
+  if(r)Object.assign(contornoDiseno.style,{left:(100*r.x)+"%",top:(100*r.y)+"%",
+    width:(100*r.ancho)+"%",height:(100*r.alto)+"%"});
+}
+function seleccionDiseno(nodo,origen){
+  mostrarAncho(nodo);
+  dibujarSeleccionDiseno(nodo);
+  const foto=contextoSeleccionDiseno();
+  if(!foto||!nodo||!["lienzo","jerarquia"].includes(origen))return;
+  const visible=i=>formatoTexto(foto.xml.slice(0,i)).visible.length;
+  const enlace={rel:foto.rel,xml:foto.xml,revision:foto.revision,inicio:visible(nodo.desde),fin:visible(nodo.hasta)};
+  if(diseno.open)enlaceXmlDiseno=enlace;
+  else llevarEditorA(enlace.inicio,enlace.fin);
+}
+lienzoDiseno.addEventListener("click",e=>{
+  const foto=contextoSeleccionDiseno();
+  if(!foto||lienzoDiseno.hidden)return;
+  const b=lienzoDiseno.getBoundingClientRect();
+  const sx=b.width/lienzoDiseno.offsetWidth,sy=b.height/lienzoDiseno.offsetHeight;
+  const x=(e.clientX-b.left-lienzoDiseno.clientLeft*sx)/(lienzoDiseno.clientWidth*sx);
+  const y=(e.clientY-b.top-lienzoDiseno.clientTop*sy)/(lienzoDiseno.clientHeight*sy);
+  const ruta=foto.geometria.golpe(x,y);
+  if(!ruta)return;
+  lienzoDiseno.focus({preventScroll:true});
+  if(inspector.seleccionarRuta(ruta,"lienzo"))panelInspector.open=true;
+});
+function seleccionarDesdeXml(){
+  if(document.activeElement!==texto||diseno.open||!contextoSeleccionDiseno())return;
+  inspector.seleccionarPosicion(formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length);
+}
+for(const evento of ["select","keyup","pointerup"])texto.addEventListener(evento,seleccionarDesdeXml);
 let rutaUltimoRenderDiseno=null;
 function limpiarRenderDiseno() {
   rutaUltimoRenderDiseno=null;
   limpiarLienzoDiseno(lienzoDiseno);
+  contornoDiseno.hidden=true;
   lienzoDiseno.removeAttribute("aria-describedby");
 }
 
@@ -1555,6 +1599,7 @@ function limpiarDiseno() {
   timerDiseno=null;
   limpiarRenderDiseno();
   ultimaVistaDiseno=null;
+  enlaceXmlDiseno=null;
   seleccionNueva=null;ultimoAvisoPropiedad=null;pngPorPreparar=null;intentoPng=null;
   estadoPaleta.textContent="";
   inspector.mostrar(null);
@@ -1627,6 +1672,7 @@ function renovarDiseno() {
   if (ultimaVistaDiseno?.rel===rel && ultimaVistaDiseno.xml===xml &&
       ultimaVistaDiseno.enConflicto===enConflicto && ultimaVistaDiseno.recursos===recursos && ultimaVistaDiseno.revision===doc?.revision) return;
   const foto=ultimaVistaDiseno={rel,xml,enConflicto,recursos,revision:doc?.revision};
+  contornoDiseno.hidden=true;
   if (xml===undefined || enConflicto) {
     limpiarRenderDiseno();
     seleccionNueva=null;
@@ -1651,7 +1697,7 @@ function renovarDiseno() {
       return;
     }
     const prefijo=rel.startsWith("src/main/") ? "src/main/" : "";
-    const {mensaje,elementos,actualizarImagenes}=mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined,{
+    const {mensaje,elementos,actualizarImagenes,capturarGeometria}=mostrarLayoutCopia(lienzoAuxiliarDiseno,xml,rel,mapas??undefined,{
       vigente,
       leerPng:nombre=>(recursos?.vista?.leerImagen??archivosCopia.leerImagen)(archivosCopia.ruta(prefijo+"res/drawable/"+nombre+".png")),
     });
@@ -1659,6 +1705,7 @@ function renovarDiseno() {
       seleccionNueva=null;
       estadoPaleta.textContent="";
       inspector.mostrar(null);
+      contornoDiseno.hidden=true;
       if (rutaUltimoRenderDiseno===rutaRender && !lienzoDiseno.hidden) {
         lienzoDiseno.setAttribute("aria-describedby",estadoDiseno.id);
         estadoDiseno.textContent="Mostrando la última vista válida. Edición visual desactivada. "+mensaje;
@@ -1675,11 +1722,17 @@ function renovarDiseno() {
     lienzoDiseno.removeAttribute("aria-describedby");
     lienzoDiseno.hidden=false;
     rutaUltimoRenderDiseno=rutaRender;
+    foto.geometria=capturarGeometria();
     estadoDiseno.textContent=mensaje;
     const destino=seleccionNueva?.rel===rel && seleccionNueva.xml===xml ? seleccionNueva : undefined;
     seleccionNueva=null;
     inspector.mostrar(rel,elementos,destino);
-    if (!destino) estadoPaleta.textContent="";
+    if (!destino) {
+      estadoPaleta.textContent="";
+      // An XML edit may have moved the caret before the measured frame was
+      // ready. Only the active source editor may drive this synchronization.
+      seleccionarDesdeXml();
+    }
     if (actualizarImagenes) void actualizarImagenes().then(async nota=>{
       if (!nota || !vigente()) return;
       if(recursos?.vista&&!await recursos.vista.sigueVigente()){
@@ -1687,6 +1740,8 @@ function renovarDiseno() {
       }
       if(!vigente())return;
       copiarLienzo();
+      foto.geometria=capturarGeometria();
+      dibujarSeleccionDiseno(inspector.seleccionado);
       estadoDiseno.textContent=nota;
     }).catch(()=>falloSnapshot("No se pudo verificar la revisión de diseño."));
   };
@@ -1757,8 +1812,11 @@ cerrarDiseno.addEventListener("click",()=>{ if (!abriendoLayout) diseno.close();
 diseno.addEventListener("cancel",e=>{ if (abriendoLayout) e.preventDefault(); });
 diseno.addEventListener("close",()=>{
   if (diseno.open) return;
+  const enlace=enlaceXmlDiseno,doc=actual();
+  const vigente=enlace&&enlace.rel===layoutActivo()&&enlace.xml===doc?.texto&&enlace.revision===doc?.revision&&!conflicto()&&formato?.editable;
   limpiarDiseno();
-  regresoDiseno?.focus({preventScroll:true});
+  if(vigente)llevarEditorA(enlace.inicio,enlace.fin);
+  else regresoDiseno?.focus({preventScroll:true});
   regresoDiseno=null;
 });
 

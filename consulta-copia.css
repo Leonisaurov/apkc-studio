@@ -88,9 +88,13 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #diseno-copia::backdrop { background:rgb(0 0 0 / .55); }
 #diseno-copia h2 { margin:0 0 .65rem; font-size:1.2rem; }
 #diseno-copia [aria-disabled="true"] { opacity:.6; }
+.marco-lienzo-diseno-copia { position:relative; box-sizing:border-box;
+  inline-size:min(100%,29dvh,360px); margin-inline:auto; }
 #lienzo-diseno-copia:not([hidden]) { display:block; box-sizing:border-box;
-  inline-size:min(100%, 29dvh, 360px); block-size:auto; aspect-ratio:9 / 16;
-  margin-inline:auto; border:1px solid ButtonBorder; }
+  inline-size:100%; block-size:auto; aspect-ratio:9 / 16; border:1px solid ButtonBorder; cursor:crosshair; }
+.capa-contorno-diseno-copia { position:absolute; inset:1px; overflow:hidden; pointer-events:none; }
+#contorno-diseno-copia:not([hidden]) { position:absolute; box-sizing:border-box;
+  border:2px solid Highlight; box-shadow:inset 0 0 0 1px HighlightText; pointer-events:none; }
 
 #panel-inspector-copia { min-inline-size:0; margin-block:.6rem; border:1px solid ButtonBorder; border-radius:.35rem; }
 #panel-inspector-copia summary { padding:.5rem; min-block-size:44px; box-sizing:border-box; cursor:pointer; }

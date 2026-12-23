@@ -29,7 +29,7 @@ function jerarquiaDe(raiz) {
       atributos.find(([k])=>k.endsWith(":id"))?.[1] ?? "";
     const hijos=nodo.hijos.filter(hijo=>hijo.nombre!=="#texto");
     elementos.push({
-      clave:ruta.join("."), ruta,
+      clave:ruta.join("."), ruta, desde:nodo.desde, hasta:nodo.hasta, fin:nodo.fin,
       numero:ruta.length ? ruta.map(i=>i+1).join(".") : "",
       nivel:ruta.length, nombre:nodo.nombre, id, idPadre, tipoPadre, atributos, tieneHijos:hijos.length>0, autocierre:nodo.fin===nodo.hasta,
       puedeSubir:padreLineal && ruta.at(-1)>0,
@@ -70,7 +70,41 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigen
       layout: rel, strings:recursos.strings, colores:recursos.colores, dimenes,
       manifiesto:recursos.manifiesto??null,catalogoEstilos:recursos.catalogoEstilos,
     });
-    const dibujar=()=>resultado.ok && render.pintarModelo(canvas,resultado.modelo,pantalla)?.valida;
+    let pintado;
+    const dibujar=()=>resultado.ok && (pintado=render.pintarModelo(canvas,resultado.modelo,pantalla))?.valida;
+    // Consume the same prepared geometry that was actually painted, not an
+    // estimate from the raw XML (wrap_content and measured lines can differ).
+    const capturarGeometria=()=>{
+      const marco=pintado;
+      const zona=()=>{
+        if(!marco?.valida)return null;
+        const caja=render.escalaPara(marco.modelo,marco.ancho,marco.alto);
+        if(!caja.valida)return null;
+        return {caja,arriba:marco.decor?.arriba||0,abajo:marco.decor?.abajo||0,
+          ancho:marco.ancho,alto:marco.alto};
+      };
+      return {
+        golpe(x,y){
+          const z=zona();if(!z||!Number.isFinite(x)||!Number.isFinite(y))return null;
+          const p={x:x*z.ancho,y:y*z.alto};
+          if(p.x<0||p.x>=z.ancho||p.y<z.arriba||p.y>=z.alto-z.abajo)return null;
+          const dp=diseno.puntoModeloEnCaja(z.caja,{x:p.x,y:p.y-z.arriba});
+          return dp?diseno.golpeEn(marco.modelo,dp.x,dp.y)?.ruta??null:null;
+        },
+        rect(ruta){
+          const z=zona();if(!z)return null;
+          let n=marco.modelo.raiz;
+          for(const i of ruta)n=n?.hijos?.[i];
+          if(!n?.rect||diseno.nodosOcultos(marco.modelo).has(n))return null;
+          const r=n.rect,c=z.caja,sy=diseno.escalaYDe(c);
+          const x=Math.max(0,c.x+r.x*c.escala),y=Math.max(z.arriba,c.y+z.arriba+r.y*sy);
+          const derecha=Math.min(z.ancho,c.x+(r.x+r.ancho)*c.escala);
+          const abajo=Math.min(z.alto-z.abajo,c.y+z.arriba+(r.y+r.alto)*sy);
+          if(derecha<=x||abajo<=y)return null;
+          return {x:x/z.ancho,y:y/z.alto,ancho:(derecha-x)/z.ancho,alto:(abajo-y)/z.alto};
+        },
+      };
+    };
     if (!dibujar()) {
       limpiarLienzoDiseno(canvas);
       return { mensaje:"No se pudo dibujar este layout.", elementos:[] };
@@ -114,7 +148,7 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigen
       } catch { return null; }
       finally { for (const imagen of imagenes.values()) imagen?.close(); }
     } : null;
-    return { mensaje:notas.join(" "), elementos:jerarquiaDe(raiz), actualizarImagenes };
+    return { mensaje:notas.join(" "), elementos:jerarquiaDe(raiz), actualizarImagenes, capturarGeometria };
   } catch (_) {
     limpiarLienzoDiseno(canvas);
     return { mensaje:"No se pudo dibujar este layout. Revisa la estructura del XML.", elementos:[] };
@@ -182,7 +216,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
     if(texto!==undefined) nodo.textContent=texto;
     return nodo;
   };
-  function seleccionar(el) {
+  function seleccionar(el,origen="render") {
     if (!el) return;
     botones.get(seleccionado?.clave)?.removeAttribute("aria-current");
     seleccionado=el;
@@ -194,7 +228,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
       fragmento.append(crear("dt",nombre),crear("dd",valor==="" ? "“”" : valor));
     }
     propiedades.replaceChildren(fragmento);
-    alSeleccionar(el);
+    alSeleccionar(el,origen);
   }
   function mostrar(rel,nuevos=[],destino) {
     cancelarArrastre();
@@ -213,7 +247,7 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
       b.type="button";
       b.className="nivel-"+Math.min(el.nivel,4);
       b.setAttribute("aria-label",(el.numero ? "Componente "+el.numero : "Raíz")+" · "+etiqueta);
-      b.addEventListener("click",()=>seleccionar(el));
+      b.addEventListener("click",()=>seleccionar(el,"jerarquia"));
       prepararArrastre(b,el);
       li.append(b);
       fragmento.append(li);
@@ -233,5 +267,20 @@ export function montarInspectorCopia({ panel, lista, titulo, propiedades, altern
     }
     if (conFoco || (nuevo && destino.enfocar?.())) (botones.get(seleccionado?.clave) ?? alternativaFoco).focus({preventScroll:true});
   }
-  return { mostrar };
+  function seleccionarRuta(ruta,origen){
+    if(!Array.isArray(ruta))return false;
+    const el=elementos.find(x=>x.clave===ruta.join("."));
+    if(!el)return false;
+    seleccionar(el,origen);
+    return true;
+  }
+  function seleccionarPosicion(posicion){
+    if(!Number.isInteger(posicion))return false;
+    const el=elementos.reduce((mejor,n)=>posicion>=n.desde&&posicion<n.fin&&
+      (!mejor||n.nivel>mejor.nivel)?n:mejor,null);
+    if(!el)return false;
+    if(seleccionado!==el)seleccionar(el,"xml");
+    return true;
+  }
+  return { mostrar, seleccionarRuta, seleccionarPosicion, get seleccionado(){return seleccionado;} };
 }

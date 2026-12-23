@@ -198,7 +198,10 @@
     <select id="layout-copia" autofocus></select>
     <p id="estado-diseno-copia" role="status"></p>
     <div class="cuerpo-diseno-copia">
-      <canvas id="lienzo-diseno-copia" width="0" height="0" role="img" aria-label="Vista previa del layout" hidden></canvas>
+      <div class="marco-lienzo-diseno-copia">
+        <canvas id="lienzo-diseno-copia" width="0" height="0" role="img" tabindex="0" aria-label="Vista previa del layout; toca una vista para seleccionarla" hidden></canvas>
+        <div class="capa-contorno-diseno-copia" aria-hidden="true"><div id="contorno-diseno-copia" hidden></div></div>
+      </div>
       <details id="panel-inspector-copia" hidden>
         <summary>Jerarquía e inspector</summary>
         <ol id="jerarquia-copia" aria-label="Componentes del layout"></ol>
