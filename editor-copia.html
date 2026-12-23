@@ -17,10 +17,12 @@
   <p id="estado" role="status">Abriendo el proyecto…</p>
   <section id="vista" aria-label="Archivos del proyecto editable" hidden>
     <p class="acciones-copia">
-      <a id="dependencias-proyecto-copia" target="_blank" rel="noopener" aria-label="Dependencias del proyecto (nueva pestaña)">Dependencias ↗</a>
+      <a id="dependencias-en-editor" class="enlace-proyecto-copia" aria-describedby="estado-navegacion-dependencias">Dependencias</a>
+      <a id="dependencias-proyecto-copia" class="enlace-proyecto-copia" target="_blank" rel="noopener" title="Dependencias en otra pestaña" aria-label="Dependencias del proyecto (nueva pestaña)">↗</a>
       <button id="nuevo-archivo-copia" type="button" aria-haspopup="dialog" hidden disabled>Nuevo archivo</button>
       <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
     </p>
+    <p id="estado-navegacion-dependencias" role="status" hidden></p>
     <div class="acciones-copia modos-layout" role="group" aria-label="Vista del layout">
       <button id="solo-codigo-copia" type="button" aria-pressed="true">Código</button>
       <button id="abrir-dividida-copia" type="button" aria-controls="diseno-en-linea" aria-pressed="false" disabled>Dividida</button>
@@ -184,11 +186,13 @@
       <label for="sdk-copia">SDK de compilación</label>
       <select id="sdk-copia"></select>
       <p class="acciones-copia">
-        <a id="firma-release-enlace" target="_blank" rel="noopener" aria-label="Firmar release en nueva pestaña">Firma release ↗</a>
+        <a id="firma-en-editor" class="enlace-proyecto-copia" aria-describedby="estado-navegacion-firma">Publicar · Firma release</a>
+        <a id="firma-release-enlace" class="enlace-proyecto-copia" target="_blank" rel="noopener" title="Firma release en otra pestaña" aria-label="Firmar release en nueva pestaña">↗</a>
         <button id="compilar-copia" type="button" disabled>Compilar</button>
         <button id="abrir-emulador" type="button" hidden>Probar APK</button>
         <button id="descargar-apk" type="button" hidden>Descargar APK</button>
       </p>
+      <p id="estado-navegacion-firma" role="status" hidden></p>
     </details>
   </section>
   <dialog id="diseno-copia" aria-labelledby="titulo-diseno-copia">

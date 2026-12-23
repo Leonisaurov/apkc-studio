@@ -288,3 +288,8 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 #dialogo-nuevo-archivo-copia input { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.4rem .6rem; }
 #dialogo-nuevo-archivo-copia label { margin-block-start:.5rem; }
 #dialogo-nuevo-archivo-copia p { overflow-wrap:anywhere; }
+
+/* Navegación primaria y alternativa explícita de nueva pestaña. */
+.enlace-proyecto-copia { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box;
+  min-block-size:44px; min-inline-size:44px; padding:.3rem .6rem; font:inherit; overflow-wrap:anywhere; }
+.enlace-proyecto-copia:focus-visible { outline:2px solid Highlight; outline-offset:2px; }

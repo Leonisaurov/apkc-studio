@@ -193,6 +193,8 @@ jobs:
           node --test studio/prueba-clasificacion-texto-copia.mjs
           node studio/prueba-apertura-binario-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-binario-copia.cjs
+          node studio/prueba-ruta-uuid-copia.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-ruta-uuid-copia.cjs
           node --test studio/prueba-creacion-archivo-copia.mjs
           node studio/prueba-nuevo-archivo-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-nuevo-archivo-copia.cjs

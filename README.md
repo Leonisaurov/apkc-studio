@@ -52,6 +52,12 @@ desplegar. No confundas su resultado con la actualización de la página públic
    plantilla nueva, sin reemplazar archivos ni guardar otros borradores. Requiere
    movimiento de archivos OPFS; si no está disponible, no se crea la fuente.
    No habilita renombrado o borrado de rutas en el editor UUID.
+   **Dependencias** y **Publicar · Firma release** permiten continuar en la
+   misma pestaña y volver al editor del mismo UUID, conservando las pestañas
+   y selección guardadas. Si hay borradores, conflictos o una operación en
+   curso, primero resuélvelos o usa la opción explícita **↗** para abrir otra
+   pestaña sin abandonar la actual. No se guarda ni descarta contenido por
+   navegar. Inicio conserva por ahora la apertura de proyectos en otra pestaña.
 4. El editor UUID guarda mediante **Guardar** (Ctrl+S/Cmd+S), no automáticamente.
    **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
    **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las
@@ -94,7 +100,7 @@ del manifiesto ni equivale a la API de ejecución emulada.
 
 ### 3. Dependencias de la copia
 
-En **Dependencias ↗** consulta el inventario (JAR, AAR ya expandido, bibliotecas
+En **Dependencias** consulta en la misma pestaña el inventario (JAR, AAR ya expandido, bibliotecas
 nativas y recursos admitidos). Para incorporar un archivo local, selecciona,
 **Revisar selección** y **Confirmar activación**. Si hay una colisión, revisa las
 rutas; nunca se activa un archivo por el mero hecho de seleccionarlo.
@@ -169,7 +175,7 @@ las apps Android.
 
 ### 5. Firma release y recuperación
 
-En la copia, abre **Firma release ↗**. Elige tu almacén JKS/P12, escribe la contraseña
+En la copia, abre **Publicar · Firma release**. Elige tu almacén JKS/P12, escribe la contraseña
 e **Inspeccionar clave**. Selecciona identidad, SDK y formato APK/AAB; revisa la
 huella del certificado, el proyecto y la revisión guardada. Confirma el plan y
 **Firmar localmente**. Conserva una copia de seguridad externa de tu clave: perderla

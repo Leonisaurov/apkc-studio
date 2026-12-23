@@ -659,6 +659,10 @@ function estadoUI() {
     return;
   }
   const pendientes=documentosPendientes(), hayPendientes=pendientes.length>0;
+  if(navegacionProyectoCopia.some(({estado})=>!estado.hidden)&&!motivoNavegacionProyecto(hayPendientes))for(const {estado} of navegacionProyectoCopia){
+    propiedadSiCambia(estado,"hidden",true);
+    propiedadSiCambia(estado,"textContent","");
+  }
   propiedadSiCambia(selector,"disabled",!!(proveedorEditor?.fallido===true || trabajando || restaurando || plegado.componiendo || componiendo));
   propiedadSiCambia(rapido,"disabled",!!(selector.disabled || componiendo));
   propiedadSiCambia(botonNuevoArchivo,"disabled",!!(selector.disabled || componiendoAncho || typeof archivosCopia?.crearFuenteNueva!=="function"));
@@ -711,6 +715,34 @@ function estadoUI() {
   sincronizarAncho();
   propiedadSiCambia(estado,"textContent",conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia.")));
+}
+
+// La navegación local no descarta documentos ni intenta guardarlos. El
+// enlace explícito de nueva pestaña sigue disponible y conserva el editor
+// actual para la persona que no desea resolver sus borradores todavía.
+const navegacionProyectoCopia=[
+  {local:el("dependencias-en-editor"),externa:el("dependencias-proyecto-copia"),estado:el("estado-navegacion-dependencias"),pagina:"dependencias-copia.html"},
+  {local:el("firma-en-editor"),externa:el("firma-release-enlace"),estado:el("estado-navegacion-firma"),pagina:"firma-release-copia.html"},
+];
+function motivoNavegacionProyecto(hayPendientes=documentosPendientes().length>0){
+  if(bloqueadoDivision()||validandoDiseno||importandoPng||abriendoLayout)
+    return "Espera a que termine la operación o la composición del editor.";
+  return hayPendientes
+    ? "Guarda o descarta los borradores y resuelve los conflictos antes de salir. También puedes abrir en otra pestaña."
+    : "";
+}
+for(const {local,estado} of navegacionProyectoCopia)local.addEventListener("click",e=>{
+  if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+  const motivo=motivoNavegacionProyecto();
+  if(motivo){e.preventDefault();estado.textContent=motivo;estado.hidden=false;return;}
+  estado.hidden=true;estado.textContent="";
+  persistirVista();arbolArchivos?.persistir();
+});
+function inicializarNavegacionProyecto(){
+  for(const {local,externa,estado,pagina} of navegacionProyectoCopia){
+    if(esProveedorFixture()){local.remove();externa.remove();estado.remove();continue;}
+    local.href=externa.href="./"+pagina+"#"+id;
+  }
 }
 
 function recordarVista() {
@@ -1984,8 +2016,7 @@ try {
   sesion=crearSesionVistaEditor(id,rutas.filter(r=>!esPng(r)));
   const predeterminado=lista.includes("AndroidManifest.xml") ? "AndroidManifest.xml" : lista[0];
   const anteriores=sesion.abiertas, ultima=sesion.ultima;
-  el("dependencias-proyecto-copia").href="./dependencias-copia.html#"+id;
-  el("firma-release-enlace").href="./firma-release-copia.html#"+id;
+  inicializarNavegacionProyecto();
   el("vista").hidden=false;
   // Primero se relee en orden desde disco, sin mostrar o enfocar cada pestaña
   // intermedia. Un archivo eliminado, binario o ilegible no bloquea las otras.
@@ -2037,8 +2068,6 @@ try {
     const avisoProveedor=document.createElement("p");
     avisoProveedor.textContent="Proveedor v2 experimental aislado: ZIP y compilación Debug verificables con registro local de laboratorio; búsqueda de texto guardado y reemplazo en borradores por revisión; renombre XML literal en borradores; sin emulador, firma release ni división; la gestión de dependencias se prueba en su página separada. Diseño con recursos de revisión verificada, estructura y propiedades del borrador; importación PNG nueva bajo revisión (sin reemplazar).";
     el("vista").prepend(avisoProveedor);
-    el("dependencias-proyecto-copia").remove();
-    el("firma-release-enlace").remove();
     botonRenombreArchivoFixture=document.createElement("button");
     botonRenombreArchivoFixture.id="renombrar-archivo-fixture";
     botonRenombreArchivoFixture.type="button";
