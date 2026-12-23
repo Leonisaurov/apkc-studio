@@ -43,7 +43,7 @@ import * as renderAndroid from "./vista-previa.js";
 import { montarCampoEditable, posicionarRectEditable } from "./campo-editable.js";
 import { crearDisenoAndroid, resumenEjecucion, menuDeModelo } from "./android-diseno/index.mjs";
 export { resumenEjecucion, menuDeModelo };
-import { modeloDeLayout, analizarXml, decodificarEntidades, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
+import { modeloDeLayout, analizarXml, paddingDe, contenedorDe, atributoLocal } from "./vista-xml.js";
 import {crearLectorValoresDiseno, rutaValoresBase, dimenesDiseno, notaEstilosDiseno} from "./recursos-diseno-copia.mjs";
 import {
   insertarElemento, moverEnMarco, reordenarHijo, borrarElemento,
@@ -709,8 +709,6 @@ export function crearPreviaPanel({
   let rutaViva = null;
   let modeloVivo = null;
   let arbol = null;
-  let strings = null;
-  let stringsEn = 0;
   let arbolEn = 0;
   let lectorValoresVivo=null, arbolValoresVivo=null;
   let estadoEstilosVivo="sin-valores";
@@ -4563,28 +4561,7 @@ export function crearPreviaPanel({
       arbol = [];
     }
     arbolEn = ahora;
-    strings = null;
     return arbol;
-  }
-
-  // Los `@string` del proyecto, del `values` base y sus variantes. Es una lectura de OPFS por
-  // refresco (con caché de 5 s); si un values está roto, los demás siguen valiendo.
-  async function stringsDelProyecto() {
-    const ahora = Date.now();
-    if (strings && ahora - stringsEn < 5000) return strings;
-    const nodos = await nodosDelProyecto();
-    const mapa = Object.create(null);
-    for (const ruta of nodos.filter((r) => /\/res\/values[^/]*\/strings\.xml$/.test(r))) {
-      try {
-        const texto = await hospedador.texto(ruta);
-        for (const m of String(texto).matchAll(/<string\s+name="([^"]+)"[^>]*>([^<]*)<\/string>/g)) {
-          if (!(m[1] in mapa)) mapa[m[1]] = decodificarEntidades(m[2]);
-        }
-      } catch (e) { /* un values ilegible no impide pintar los demás */ }
-    }
-    strings = mapa;
-    stringsEn = ahora;
-    return mapa;
   }
 
   async function leerLayout(ruta) {
@@ -4636,7 +4613,6 @@ export function crearPreviaPanel({
   function invalidarValoresVivos(){
     lectorValoresVivo?.invalidar();
     arbolValoresVivo=null;arbolEn=0;
-    strings=null;
     ++turnoVivo;
   }
 
@@ -4700,8 +4676,6 @@ export function crearPreviaPanel({
       }
     }
     if (turno !== turnoVivo) return;
-    const stringsMap = await stringsDelProyecto();
-    if (turno !== turnoVivo) return;
     const recursos=await valoresParaLayout(ruta);
     if (turno !== turnoVivo) return;
     if(recursos.obsoleta){programarVivo(0);return;}
@@ -4711,8 +4685,9 @@ export function crearPreviaPanel({
     const resultado = disenoAndroid.modeloDeLayout(texto, {
       // Comparte la misma instantánea base (y borradores/conflictos) que
       // Diseño de copia y el catálogo de estilos. Cualquier values/*.xml
-      // puede contener <color>; un archivo colors.xml no es requisito.
-      layout:ruta,strings:stringsMap,colores:recursos.colores??Object.create(null),dimenes,
+      // puede contener strings y colores; no se adivinan variantes ni se
+      // vuelve a la versión guardada de un recurso en conflicto.
+      layout:ruta,strings:recursos.strings??Object.create(null),colores:recursos.colores??Object.create(null),dimenes,
       manifiesto:recursos.manifiesto??null,catalogoEstilos:recursos.catalogoEstilos,
     });
     if (!resultado.ok) {

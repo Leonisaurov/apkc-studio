@@ -178,6 +178,7 @@ jobs:
           node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_ESTILO_CAPTURA=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-estilo-texto-compartido.cjs "$RUNNER_TEMP/apkc-studio" emulator-ui/laboratorio/pruebas-estilo-texto
+          node studio/prueba-textos-diseno-compartido.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-atajos-ime-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-atajos-ime-copia.cjs
           node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
