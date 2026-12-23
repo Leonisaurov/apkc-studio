@@ -284,3 +284,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 08:55 UTC — Run, recuperación, canonical y SDK
 [Checkpoint 08:55](checkpoints/2026-12-23-0855-apkc-gates-sdk.md): regresiones completas Web, Run y recuperación reales, espacio/reordenación/X11, CI diagnóstico y corrección de FrameLayout. Sin despliegue.
+
+
+### 23 dic. 08:58 UTC — G01 y diseñador integrados
+[Checkpoint 08:58](checkpoints/2026-12-23-0858-studio-g01-integrated.md): candidata acumulada Home/Dependencias/Publicar/historial/selección aprobada e integrada. Sin Pages.
