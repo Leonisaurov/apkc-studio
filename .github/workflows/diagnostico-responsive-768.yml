@@ -1,0 +1,44 @@
+name: Studio responsive 768 diagnosis only
+on:
+  push:
+    branches: ['ci/dots/responsive-768-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: studio
+          persist-credentials: false
+      - name: Read exact existing CI pins
+        id: pins
+        run: python3 studio/.github/scripts/evolution-pins.py >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+      - name: Browser exactly as evolution gate
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          google-chrome --version
+          node --version
+          fc-match sans-serif
+          fc-match system-ui
+          fc-list | sort
+          npm install --prefix "$RUNNER_TEMP/studio-browser" --no-audit --no-fund --ignore-scripts "playwright@$PLAYWRIGHT_VERSION"
+      - name: Unchanged original 768 gate
+        shell: bash
+        run: |
+          export CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          APKC_WIDTH=768 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-responsive-uuid.cjs
+      - name: Instrumented same 768 assertions
+        if: always()
+        shell: bash
+        run: |
+          export CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
+          APKC_WIDTH=768 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-responsive-uuid-diagnostico.cjs
