@@ -81,10 +81,25 @@ const {chromium}=require('playwright');
   // for presence first; no ordinary lock acquisition can slip ahead.
   await control.evaluate(async id=>{
     const {crearGuardaPresenciaRenombre}=await import('./presencia-editor-renombre.mjs');
-    window.exclusiva=crearGuardaPresenciaRenombre(id,{certificarAlcance:()=>true}).conExclusiva(id,async()=>{
+    const {conCapturaGuardada}=await import('./proyecto-editable-opfs.mjs');
+    window.exclusiva=crearGuardaPresenciaRenombre(id,{certificarAlcance:()=>true}).conExclusiva(id,async lease=>{
+      window.exclusiveToken=lease;
+      window.capturaConExclusiva=await conCapturaGuardada(id,undefined,async captura=>{
+        const {held,pending}=await navigator.locks.query();
+        return {id:captura.identidad.id,ambos:held.some(x=>x.name==='apkc-studio:presencia-editor-proyecto:'+id&&x.mode==='exclusive')&&held.some(x=>x.name==='apkc-studio:/proyectos/'+id&&x.mode==='exclusive'),sinAnidado:!pending.some(x=>x.name==='apkc-studio:presencia-editor-proyecto:'+id)};
+      },{presenciaExclusiva:lease});
       window.held=true;await new Promise(r=>window.soltar=r);return true;
     });
   },id);await control.waitForFunction(()=>window.held===true);
+  assert.deepEqual(await control.evaluate(()=>window.capturaConExclusiva),{id,ambos:true,sinAnidado:true});
+  const rechazaExclusiva=await control.evaluate(async({id,vecino})=>{
+    const {conCapturaGuardada}=await import('./proyecto-editable-opfs.mjs');
+    const {adquirirPresenciaEditor}=await import('./presencia-editor-renombre.mjs');
+    const err=async (p,lease)=>{try{await conCapturaGuardada(p,undefined,()=>{throw Error('UNEXPECTED callback')},{presenciaExclusiva:lease});return false;}catch(e){return /exclusiva de captura inválida o vencida/.test(e.message);}};
+    const fabricada=await err(id,{}),ajena=await err(vecino,window.exclusiveToken);
+    const compartida=await adquirirPresenciaEditor(vecino),noExclusiva=await err(vecino,compartida);compartida.liberar();
+    return [fabricada,ajena,noExclusiva];
+  },{id,vecino});assert.deepEqual(rechazaExclusiva,[true,true,true]);
   console.log("Holding experimental exclusive presence; opening provider and dependency writer");
   const lector=await nueva(),escritor=await nueva();
   await lector.evaluate(id=>{window.obtenido=false;window.tarea=(async()=>{const {abrirProveedorEditorCopia}=await import('./proveedor-editor-copia.mjs');window.p=await abrirProveedorEditorCopia(id);window.obtenido=true;return true;})();},id);
@@ -101,6 +116,10 @@ const {chromium}=require('playwright');
   },vecino),'B original');await otro.close();
   console.log("Both queued; independent UUID succeeded; releasing");
   await control.evaluate(()=>window.soltar());assert.equal(await control.evaluate(()=>window.exclusiva),true);
+  assert.equal(await control.evaluate(async id=>{
+    const {conCapturaGuardada}=await import('./proyecto-editable-opfs.mjs');
+    try{await conCapturaGuardada(id,undefined,()=>{throw Error('UNEXPECTED callback')},{presenciaExclusiva:window.exclusiveToken});return false;}catch(e){return /exclusiva de captura inválida o vencida/.test(e.message);}
+  },id),true);
   assert.equal(await lector.evaluate(()=>window.tarea),true);assert.notEqual(await escritor.evaluate(()=>window.tarea),'unexpected');
   const original=await lector.evaluate(async()=>{
     const f=await p.archivos.fs.leer(p.archivos.ruta('res/raw/nota.txt'));return new TextDecoder().decode(f.bytes);
@@ -109,7 +128,31 @@ const {chromium}=require('playwright');
     const docs=p.crearDocumentos({programar:()=>Symbol(),cancelar:()=>{}}),r=p.archivos.ruta('res/raw/nota.txt');await docs.abrirRuta(r);docs.cambiarTexto(r,'A guardado explícito');return (await docs.guardar(r)).ok;
   });assert.equal(documentos,true);
   await lector.close();await escritor.close();await control.waitForFunction(async n=>!(await navigator.locks.query()).held.some(x=>x.name===n),nombre);
+  // Even if trusted host forgets to await the nested operation, it must
+  // not release exclusive presence while that capture holds the project lock.
+  await control.evaluate(async id=>{
+    const {crearGuardaPresenciaRenombre}=await import('./presencia-editor-renombre.mjs');
+    const {conCapturaGuardada}=await import('./proyecto-editable-opfs.mjs');
+    window.detachedGuard=crearGuardaPresenciaRenombre(id,{certificarAlcance:()=>true}).conExclusiva(id,lease=>{
+      window.detachedToken=lease;
+      window.detachedCapture=conCapturaGuardada(id,undefined,async captura=>{
+        window.detachedReady=true;await new Promise(r=>window.finishDetached=r);return captura.identidad.id;
+      },{presenciaExclusiva:lease});
+      return 'callback returned';
+    }).then(x=>{window.detachedGuardDone=true;return x;});
+  },id);
+  await control.waitForFunction(()=>window.detachedReady===true);
+  assert.equal(await control.evaluate(()=>window.detachedGuardDone===true),false);
+  assert.equal((await foto()).held.filter(x=>[nombre,candado].includes(x.name)&&x.mode==='exclusive').length,2);
+  assert.equal(await control.evaluate(async id=>{
+    const {conCapturaGuardada}=await import('./proyecto-editable-opfs.mjs');
+    try{await conCapturaGuardada(id,undefined,()=>{throw Error('UNEXPECTED callback')},{presenciaExclusiva:window.detachedToken});return false;}catch(e){return /exclusiva de captura inválida o vencida/.test(e.message);}
+  },id),true);
+  await control.evaluate(()=>window.finishDetached());
+  assert.equal(await control.evaluate(()=>window.detachedCapture),id);
+  assert.equal(await control.evaluate(()=>window.detachedGuard),'callback returned');
+  await control.waitForFunction(async n=>!(await navigator.locks.query()).held.some(x=>x.name===n),nombre);
   assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
-  console.log('PASS provider presence: real UUID direct store, one UI lease, forged/expired rejection, two waiting operations, independent UUID, explicit save; touch='+touch);
+  console.log('PASS provider presence: real UUID direct store, one UI lease, forged/expired rejection, two waiting operations, independent UUID, explicit save, branded exclusive capture, deferred release; touch='+touch);
  }finally{await browser?.close();server.closeAllConnections?.();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});

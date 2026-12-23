@@ -265,3 +265,12 @@ producto en dos ventanas, con OPFS y locks reales. Un vecino sigue siendo
 independiente; ningún escritor adquiere el candado de proyecto antes de la
 presencia bajo exclusión experimental. La prueba de capacidad nativa sigue
 siendo decisiva: `move(nombre)` no dispone de no-reemplazar atómico.
+
+La propia guarda exclusiva experimental entrega a su callback una capacidad
+opaca y válida sólo durante esa adquisición y para ese proyecto. El selector
+fixture que ya posee esa guarda usa la capacidad al capturar fuentes para
+no solicitar recursivamente una presencia compartida. El candado ordinario
+UUID sigue siendo obligatorio. Una capacidad fabricada, compartida, ajena o
+vencida no autoriza capturar; las operaciones registradas deben finalizar
+antes de soltar la presencia aunque el callback no espere su promesa. Esto
+no certifica alcance de otros clientes ni habilita el renombrado real.

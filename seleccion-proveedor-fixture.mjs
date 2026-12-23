@@ -69,11 +69,11 @@ export function abrirSeleccionProveedorFixture(proyecto,{version,certificarAlcan
     if(!mismos(actual,antes))throw err("CAS selector obsoleto.");return nuevo;
   });}
   async function bajoCaptura(usar){
-    return guarda.conExclusiva(proyecto,()=>conCapturaGuardada(proyecto,undefined,async captura=>{
+    return guarda.conExclusiva(proyecto,lease=>conCapturaGuardada(proyecto,undefined,async captura=>{
       if(captura.identidad.id!==proyecto)throw err("Captura de otro UUID.");
       const inv=await inventario(captura.entradas);await certificar();
       return usar(inv);
-    }));
+    },{presenciaExclusiva:lease}));
   }
   async function verificado(r,inv){
     if(r.huella!==inv.huella)throw err("Origen guardado cambió; conservar.");

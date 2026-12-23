@@ -13,7 +13,7 @@ import {RUTA_LOCK_DEPS,planificarEscrituraLock} from "./inventario-dependencias-
 import {revalidarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
 import {nombreCanalProyecto} from "./documentos-proyecto.mjs";
 import {sha256Hex} from "./planes-dependencias.js";
-import {conPresenciaOperacion} from "./presencia-editor-renombre.mjs";
+import {conPresenciaOperacion,conPresenciaExclusivaAdquirida} from "./presencia-editor-renombre.mjs";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
@@ -464,47 +464,52 @@ export async function crearProyectoEditablePlantilla({nombre,paquete,plantilla,a
 
 // Captura el árbol guardado con el mismo candado que usa el editor. Solo
 // sale del candado con bytes propios y metadatos de una única revisión.
-export async function conCapturaGuardada(id,signal,usar) {
+export async function conCapturaGuardada(id,signal,usar,{presenciaExclusiva}={}) {
   const locks=navigator.locks;
   if(!locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
   signal?.throwIfAborted();
-  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
-  const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
-  if(!inicial) throw ausente();
-  return conPresenciaOperacion(id,()=>locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
-    signal?.throwIfAborted();
-    const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
-    if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
-    const opfs = await navigator.storage.getDirectory();
-    const dir = await (await opfs.getDirectoryHandle(RAIZ_PROYECTOS.slice(1))).getDirectoryHandle(id);
-    const pendientes = [[dir,""]], archivos = [];
-    let suma = 0, nodos = 0;
-    while (pendientes.length) {
-      const [padre,prefijo] = pendientes.pop();
-      for await (const entrada of padre.values()) {
-        signal?.throwIfAborted();
-        if (++nodos > MAX_NODOS) throw new Error("El proyecto supera el límite de 9 999 entradas para el ZIP.");
-        if (excluirFuenteZip(entrada.name,!prefijo)) continue;
-        const ruta = prefijo + entrada.name + (entrada.kind === "directory" ? "/" : "");
-        if (!rutaDeFuentesZip(ruta))
-          throw new Error("El proyecto contiene una ruta que no se puede exportar.");
-        if (entrada.kind === "directory") {
-          archivos.push([ruta,new Uint8Array()]);
-          pendientes.push([entrada,ruta]);
-        } else {
-          const f = await entrada.getFile();
-          suma += f.size;
-          if (suma > MAX_BYTES) throw new Error("El proyecto supera 32 MiB de fuentes y recursos para el ZIP.");
-          archivos.push([ruta,new Uint8Array(await f.arrayBuffer())]);
+  const capturar=async()=>{
+    const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+    const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
+    if(!inicial) throw ausente();
+    return locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
+      signal?.throwIfAborted();
+      const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+      if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
+      const opfs = await navigator.storage.getDirectory();
+      const dir = await (await opfs.getDirectoryHandle(RAIZ_PROYECTOS.slice(1))).getDirectoryHandle(id);
+      const pendientes = [[dir,""]], archivos = [];
+      let suma = 0, nodos = 0;
+      while (pendientes.length) {
+        const [padre,prefijo] = pendientes.pop();
+        for await (const entrada of padre.values()) {
+          signal?.throwIfAborted();
+          if (++nodos > MAX_NODOS) throw new Error("El proyecto supera el límite de 9 999 entradas para el ZIP.");
+          if (excluirFuenteZip(entrada.name,!prefijo)) continue;
+          const ruta = prefijo + entrada.name + (entrada.kind === "directory" ? "/" : "");
+          if (!rutaDeFuentesZip(ruta))
+            throw new Error("El proyecto contiene una ruta que no se puede exportar.");
+          if (entrada.kind === "directory") {
+            archivos.push([ruta,new Uint8Array()]);
+            pendientes.push([entrada,ruta]);
+          } else {
+            const f = await entrada.getFile();
+            suma += f.size;
+            if (suma > MAX_BYTES) throw new Error("El proyecto supera 32 MiB de fuentes y recursos para el ZIP.");
+            archivos.push([ruta,new Uint8Array(await f.arrayBuffer())]);
+          }
         }
       }
-    }
-    if (!archivos.some(([ruta])=>ruta === "AndroidManifest.xml"))
-      throw new Error("Falta AndroidManifest.xml; el proyecto no se puede importar desde un ZIP.");
-    signal?.throwIfAborted();
-    archivos.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
-    return usar({identidad:actual.identidad,entradas:archivos},dir,actual);
-  }),{locks,signal});
+      if (!archivos.some(([ruta])=>ruta === "AndroidManifest.xml"))
+        throw new Error("Falta AndroidManifest.xml; el proyecto no se puede importar desde un ZIP.");
+      signal?.throwIfAborted();
+      archivos.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
+      return usar({identidad:actual.identidad,entradas:archivos},dir,actual);
+    });
+  };
+  return presenciaExclusiva===undefined
+    ? conPresenciaOperacion(id,capturar,{locks,signal})
+    : conPresenciaExclusivaAdquirida(id,presenciaExclusiva,capturar);
 }
 
 export function capturarFuentesGuardadas(id,signal) {

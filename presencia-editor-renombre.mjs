@@ -4,6 +4,7 @@
 // necesita un lock exclusivo y una atestación explícita de alcance conocido.
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const leases=new WeakSet();
+const exclusivas=new WeakMap();
 export const PROTOCOLO_PRESENCIA_EDITOR="apkc-studio-presencia-editor-v1";
 export function nombrePresenciaEditor(proyecto){
   if(typeof proyecto!=="string"||!UUID.test(proyecto))throw Error("Proyecto UUID inválido para presencia.");
@@ -62,6 +63,20 @@ export async function conPresenciaOperacion(proyecto,usar,{locks=globalThis.navi
   });
 }
 
+// Una operación ya dentro de una guarda exclusiva genuina puede reutilizarla
+// sin pedir un lock compartido del mismo nombre (eso se autobloquearía).
+// La capacidad es opaca, válida para un UUID y una sola adquisición. Retener
+// explícitamente las operaciones registradas hasta terminar también cubre a
+// un consumidor que por error no espere su promesa antes de salir del callback.
+export async function conPresenciaExclusivaAdquirida(proyecto,lease,usar){
+  const estado=exclusivas.get(lease);
+  if(!estado||estado.proyecto!==proyecto||!estado.acepta||typeof usar!=="function")
+    throw Error("Presencia exclusiva de captura inválida o vencida.");
+  const tarea=Promise.resolve().then(usar);
+  estado.operaciones.add(tarea);
+  try{return await tarea;}finally{estado.operaciones.delete(tarea);}
+}
+
 /**
  * El consumidor debe poder certificar el conjunto de ventanas pertinentes.
  * El protocolo no descubre ventanas anteriores, páginas no cooperantes,
@@ -89,10 +104,17 @@ export function crearGuardaPresenciaRenombre(proyecto,{
         if(!lock)throw Error("Hay un editor cooperativo abierto u otra preparación activa; cierra las ventanas o espera antes de preparar el respaldo.");
         if(lock.name!==nombre||lock.mode!=="exclusive"||activa)throw Error("Guarda exclusiva no confirmada.");
         activa=true;
+        const lease=Object.freeze({}), estado={proyecto,acepta:true,operaciones:new Set()};
         try{
           if(!await certificado())throw Error("El alcance de ventanas dejó de estar certificado.");
-          return await usar();
-        }finally{activa=false;}
+          exclusivas.set(lease,estado);
+          return await usar(lease);
+        }finally{
+          estado.acepta=false;
+          // No soltar presencia antes de finalizar capturas ya registradas.
+          await Promise.allSettled([...estado.operaciones]);
+          exclusivas.delete(lease);activa=false;
+        }
       });
     },
     async estadoDocumentos(p,rutas){
