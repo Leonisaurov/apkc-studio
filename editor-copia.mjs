@@ -315,6 +315,7 @@ const resultados=el("resultados-archivos"), resumenBusqueda=el("resumen-buscador
 const vista=el("vista");
 const diseno=el("diseno-copia"), lanzarDiseno=el("abrir-diseno-copia");
 const layouts=el("layout-copia"), lienzoDiseno=el("lienzo-diseno-copia"), estadoDiseno=el("estado-diseno-copia");
+const irXmlDiseno=el("ir-xml-diseno-copia");
 const cerrarDiseno=el("cerrar-diseno-copia"), rutasLayout=new Map();
 let archivosCopia, inventario, vigilanciaInventario, importandoPng=false, revisionInventario=0;
 let abriendoLayout=false, regresoDiseno=null, ultimaVistaDiseno=null, timerDiseno, quiereDividida=false, lectorValores;
@@ -1293,6 +1294,7 @@ const importarPngDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidad
 const estructuraDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidades?.disenoEstructura===true;
 function sincronizarAncho() {
   const editando=validandoDiseno||esProveedorFixture()&&importandoPng;
+  irXmlDiseno.disabled=editando||componiendoAncho||!inspector.seleccionado||!contextoSeleccionDiseno();
   botonAncho.disabled=editando || !propiedadActual() || !seleccionEditable(seleccionAncho);
   botonImportarPng.disabled=nombrePng.disabled=!importarPngDisponible() || botonAncho.disabled || importandoPng;
   botonPaleta.disabled=tipoComponente.disabled=editando||!seleccionEditable(seleccionPaleta);
@@ -1591,19 +1593,31 @@ function dibujarSeleccionDiseno(nodo){
   if(r)Object.assign(contornoDiseno.style,{left:(100*r.x)+"%",top:(100*r.y)+"%",
     width:(100*r.ancho)+"%",height:(100*r.alto)+"%"});
 }
+function navegarXmlDiseno(nodo,{cerrar=false}={}){
+  const foto=contextoSeleccionDiseno();
+  if(!foto||!nodo||validandoDiseno||componiendoAncho||esProveedorFixture()&&importandoPng)return;
+  const visible=i=>formatoTexto(foto.xml.slice(0,i)).visible.length;
+  const enlace={rel:foto.rel,xml:foto.xml,revision:foto.revision,inicio:visible(nodo.desde),fin:visible(nodo.hasta)};
+  if(diseno.open){
+    enlaceXmlDiseno=enlace;
+    if(cerrar)diseno.close();
+  }else llevarEditorA(enlace.inicio,enlace.fin);
+}
 function seleccionDiseno(nodo,origen){
   mostrarAncho(nodo);
   dibujarSeleccionDiseno(nodo);
-  const foto=contextoSeleccionDiseno();
-  if(!foto||!nodo||!["lienzo","jerarquia"].includes(origen))return;
-  const visible=i=>formatoTexto(foto.xml.slice(0,i)).visible.length;
-  const enlace={rel:foto.rel,xml:foto.xml,revision:foto.revision,inicio:visible(nodo.desde),fin:visible(nodo.hasta)};
-  if(diseno.open)enlaceXmlDiseno=enlace;
-  else llevarEditorA(enlace.inicio,enlace.fin);
+  // Selecting a component in the inspector only changes its property sheet.
+  // Do not steal the source cursor (also used by the undo history) unless
+  // the person explicitly selects the drawing or asks to navigate to XML.
+  if(origen==="jerarquia")enlaceXmlDiseno=null;
+  else if(origen==="lienzo")navegarXmlDiseno(nodo);
 }
+irXmlDiseno.addEventListener("click",()=>{
+  if(!irXmlDiseno.disabled)navegarXmlDiseno(inspector.seleccionado,{cerrar:true});
+});
 lienzoDiseno.addEventListener("click",e=>{
   const foto=contextoSeleccionDiseno();
-  if(!foto||lienzoDiseno.hidden)return;
+  if(!foto||lienzoDiseno.hidden||validandoDiseno||componiendoAncho||esProveedorFixture()&&importandoPng)return;
   const b=lienzoDiseno.getBoundingClientRect();
   const sx=b.width/lienzoDiseno.offsetWidth,sy=b.height/lienzoDiseno.offsetHeight;
   const x=(e.clientX-b.left-lienzoDiseno.clientLeft*sx)/(lienzoDiseno.clientWidth*sx);
@@ -1623,6 +1637,7 @@ function limpiarRenderDiseno() {
   rutaUltimoRenderDiseno=null;
   limpiarLienzoDiseno(lienzoDiseno);
   contornoDiseno.hidden=true;
+  irXmlDiseno.disabled=true;
   lienzoDiseno.removeAttribute("aria-describedby");
 }
 
@@ -1705,6 +1720,7 @@ function renovarDiseno() {
       ultimaVistaDiseno.enConflicto===enConflicto && ultimaVistaDiseno.recursos===recursos && ultimaVistaDiseno.revision===doc?.revision) return;
   const foto=ultimaVistaDiseno={rel,xml,enConflicto,recursos,revision:doc?.revision};
   contornoDiseno.hidden=true;
+  irXmlDiseno.disabled=true;
   if (xml===undefined || enConflicto) {
     limpiarRenderDiseno();
     seleccionNueva=null;

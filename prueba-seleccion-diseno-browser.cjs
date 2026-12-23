@@ -44,8 +44,11 @@ const mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript"
     const posicion={x:1+x*(b.width-2)/360,y:1+y*(b.height-2)/640};
     if(touch)await canvas.tap({position:posicion});else await canvas.click({position:posicion});
   }
-  await press(e.locator("#abrir-diseno-copia"));await canvas.waitFor({state:"visible"});
-  if(!await e.locator("#panel-inspector-copia").evaluate(x=>x.open))await press(e.locator("#panel-inspector-copia summary"));
+  const rango=()=>campo.evaluate(x=>[x.selectionStart,x.selectionEnd,x.selectionDirection,x.scrollTop,x.scrollLeft]);
+  await campo.evaluate(x=>{x.setSelectionRange(3,12,"backward");x.dispatchEvent(new Event("select"));});
+  const inicial=await rango();
+  const abrirModal=async()=>{await press(e.locator("#abrir-diseno-copia"));await canvas.waitFor({state:"visible"});if(!await e.locator("#panel-inspector-copia").evaluate(x=>x.open))await press(e.locator("#panel-inspector-copia summary"));};
+  await abrirModal();
   const scrollModal=await dlg.evaluate(d=>{d.scrollTop=Math.min(30,d.scrollHeight-d.clientHeight);return d.scrollTop;});
   if(touch)assert.ok(scrollModal>0,"mobile modal actually scrolled");
   await tocar(50,40);
@@ -56,13 +59,25 @@ const mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript"
   assert.equal(await segundo.getAttribute("aria-current"),"true","overlapping invisible view must not steal touch");
   assert.notEqual(await contorno.evaluate(x=>x.getAttribute("style")),uno);
   await press(primero);assert.equal(await contorno.evaluate(x=>x.getAttribute("style")),uno);
+  // A subsequent hierarchy selection cancels the pending canvas navigation.
   await press(dlg.getByRole("button",{name:"Volver al código"}));
-  assert.equal(await campo.evaluate(x=>x===document.activeElement),true);
+  assert.deepEqual(await rango(),inicial);
+  await abrirModal();await press(primero);
+  const irXml=e.getByRole("button",{name:"Ir al XML",exact:true});
+  assert.equal(await irXml.isEnabled(),true);await press(irXml);
+  await e.waitForFunction(()=>document.querySelector("#texto")===document.activeElement);
   let seleccion=await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd));assert.match(seleccion,/^<TextView android:id="@\+id\/primero"/);assert.ok(seleccion.endsWith("/>"));
+  // Explicit canvas selection still navigates when returning from the modal.
+  await abrirModal();await tocar(200,120);
+  await press(dlg.getByRole("button",{name:"Volver al código"}));
+  await e.waitForFunction(()=>document.querySelector("#texto")===document.activeElement);
+  seleccion=await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd));assert.match(seleccion,/^<TextView android:id="@\+id\/segundo"/);
   if(!touch){
     await press(e.locator("#abrir-dividida-copia"));await canvas.waitFor({state:"visible"});
     await tocar(200,120);assert.equal(await segundo.getAttribute("aria-current"),"true");
     seleccion=await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd));assert.match(seleccion,/^<TextView android:id="@\+id\/segundo"/);
+    const rangoSegundo=await rango();await press(primero);assert.deepEqual(await rango(),rangoSegundo);
+    await press(irXml);seleccion=await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd));assert.match(seleccion,/^<TextView android:id="@\+id\/primero"/);
     await campo.evaluate(x=>{x.focus();const i=x.value.indexOf("Uno 😀");x.setSelectionRange(i,i);x.dispatchEvent(new Event("select",{bubbles:true}));});
     await e.waitForFunction(()=>document.querySelector('[aria-label="Componente 1.1 · TextView · @+id/primero"]')?.getAttribute("aria-current")==="true");
     assert.equal(await campo.evaluate(x=>x===document.activeElement),true);
