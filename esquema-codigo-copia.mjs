@@ -217,3 +217,16 @@ export function diagnosticarDelimitadoresJava(s,maximo=80) {
   problemas.sort((a,b)=>a.inicio-b.inicio);
   return {problemas:problemas.slice(0,limite),limitado};
 }
+
+// The declaration navigator needs a stricter contract than the tolerant
+// outline: reject unsupported Java unicode escapes and incomplete lexemes.
+export function tokensJavaDeclaracion(texto) {
+  if(typeof texto!=="string"||texto.length>MAX_TEXTO||/\\u+[0-9a-fA-F]{4}/.test(texto)||/\r(?!\n)/.test(texto))
+    throw Error("Fuente Java fuera del subconjunto léxico de navegación.");
+  const r=lexerJava(texto);
+  if(r.truncado||r.problemas.length)throw Error("Fuente Java incompleta o fuera de cota.");
+  const {mapa,truncado}=paresJava(r.tokens);
+  if(truncado||r.tokens.some((t,i)=>(Object.hasOwn(pares,t.v)||cierres.has(t.v))&&!mapa.has(i)))
+    throw Error("Delimitadores Java incompletos; no se elige una declaración.");
+  return {tokens:r.tokens,parejas:mapa};
+}

@@ -10,6 +10,7 @@ import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
 import { montarDeclaracionRecurso } from "./panel-declaracion-recurso-copia.mjs";
 import { esFuenteDeclaracionXml,referenciaXmlEn,rutasDeclaracionXml,buscarDeclaracionesXml } from "./declaracion-recurso-copia.mjs";
+import { esFuenteDeclaracionJava,capturarDeclaracionJava,mismaCapturaDeclaracionJava } from "./declaracion-java-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
 import { rutasParaRenombreXml,previsualizarRenombreXml,verificarRenombreXml } from "./renombre-recurso-copia.mjs";
@@ -100,13 +101,13 @@ const esquema=montarEsquemaCopia({
     ? {ruta,texto:texto.value,cursor:texto.selectionStart} : null,
   ir:llevarEditorA,
 });
-// Read-only cross-file resource declaration navigation. Re-read the exact
-// saved UUID snapshot before jumping; a chooser is not an Android resolver.
+// Read-only local declaration navigation for XML and bounded Java syntax.
+// Re-read the exact saved UUID snapshot before jumping; not a semantic resolver.
 function origenDeclaracion(){
   if(!textoVisible()||!archivosCopia||esProveedorFixture()||!formato?.editable||
      plegado.componiendo||bloqueadaRecuperacion()||documentosPendientes().length)return null;
   const doc=actual(),rel=opcionesArchivo.get(ruta)?.rel;
-  if(!doc||!esFuenteDeclaracionXml(rel))return null;
+  if(!doc||(!esFuenteDeclaracionXml(rel)&&!esFuenteDeclaracionJava(rel)))return null;
   return {raiz:archivosCopia.contexto.rutas.raiz,rel,ruta,texto:doc.texto,revision:doc.revision,
     inicio:formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length,
     fin:formato.textoExacto(texto.value.slice(0,texto.selectionEnd)).length};
@@ -117,6 +118,10 @@ function vigenteOrigenDeclaracion(o){
 }
 async function capturaDeclaracion(o,signal){
   if(!vigenteOrigenDeclaracion(o))throw Error("El documento original cambió. Repite la búsqueda.");
+  if(esFuenteDeclaracionJava(o.rel))
+    return archivosCopia.conLecturaBusqueda((lista,leer)=>capturarDeclaracionJava({
+      origen:o,lista,leer:(rel,s)=>leer(archivosCopia.ruta(rel),s),signal,vigente:vigenteOrigenDeclaracion,
+    }),signal);
   const ref=referenciaXmlEn(o);
   if(!ref)throw Error("Sitúa el cursor en una referencia XML literal local (@string, @color, @dimen, @array o @plurals).");
   return archivosCopia.conLecturaBusqueda(async(lista,leer)=>{
@@ -142,7 +147,9 @@ const declaracion=montarDeclaracionRecurso({
   obtener:origenDeclaracion,capturar:capturaDeclaracion,
   navegar:async(o,plan,d,signal,vigente)=>{
     const nueva=await capturaDeclaracion(o,signal);
-    if(!vigente()||JSON.stringify(nueva.documentosGuardados)!==JSON.stringify(plan.documentosGuardados))
+    const coincide=esFuenteDeclaracionJava(o.rel)?mismaCapturaDeclaracionJava(plan,nueva):
+      JSON.stringify(nueva.documentosGuardados)===JSON.stringify(plan.documentosGuardados);
+    if(!vigente()||!coincide)
       throw Error("Las declaraciones cambiaron. Cierra y repite la búsqueda.");
     const destino=archivosCopia.ruta(d.rel);
     if(!opcionesArchivo.has(destino)||!vigenteOrigenDeclaracion(o))throw Error("El destino ya no está disponible.");
