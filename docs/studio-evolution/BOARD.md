@@ -236,3 +236,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 06:21 UTC — correcciones y nuevos gates
 [Checkpoint 06:21](checkpoints/2026-12-23-0621-apkc-correcciones.md): corregidos mensajes/regresiones Studio y nueva CI, JComboBox HTML medido, Web captura 41/41 nativa y dos golden antiguos que requieren auditoría. Sin Pages.
+
+
+### 23 dic. 06:31 UTC — captura genérica WASM y continuidad
+[Checkpoint 06:31](checkpoints/2026-12-23-0631-capture-wasm-studio-open.md): Web matriz 41/41, compiler privado compuesto; JComboBox CI verde; Studio nueva apertura verificada en CI. Tres golden visuales antiguos auditados. Sin Pages.
