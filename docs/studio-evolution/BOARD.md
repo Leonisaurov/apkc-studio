@@ -244,3 +244,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 06:40 UTC — fundamentos y gates de entrega
 [Checkpoint 06:40](checkpoints/2026-12-23-0640-apkc-next-gates.md): textos integrados, test de referencia canónica corregido y nueva batería privada exacta. Auditoría de plan prioriza operaciones reales UUID, inspector y genéricos de fuente. Sin Pages.
+
+
+### 23 dic. 06:52 UTC — nuevas fuentes y tipografía
+[Checkpoint 06:52](checkpoints/2026-12-23-0652-apkc-source-inspector.md): creación real de Java/XML, inspector canónico y CI de Java Unicode. Web exact latest ya dividido en tres grupos. Sin Pages.
