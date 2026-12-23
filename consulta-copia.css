@@ -13,7 +13,8 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 
 .acciones-copia { display:flex; flex-wrap:wrap; gap:.5rem; margin-block:.8rem; }
 .acciones-copia[hidden] { display:none; }
-.acciones-copia button { min-block-size:44px; font:inherit; padding:.3rem .8rem; }
+.acciones-copia button, #ir-xml-diseno-copia { min-block-size:44px; font:inherit; padding:.3rem .8rem; }
+#ir-xml-diseno-copia { min-inline-size:44px; }
 .editor-copia { box-sizing:border-box; inline-size:100%; min-block-size:45vh;
   font: .95rem/1.5 ui-monospace, monospace; padding:.75rem; resize:vertical; }
 .columna-codigo { position:relative; }
@@ -136,7 +137,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 }
 
 #editar-ancho-copia:not([hidden]), #agregar-componente-copia, #cambiar-raiz-copia:not([hidden]) { margin-block-start:.7rem; padding-block-start:.65rem; border-block-start:1px solid ButtonBorder; }
-#ancho-layout-copia, #tipo-componente-copia, #tipo-raiz-copia, #recurso-propiedad-copia { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.35rem .45rem; }
+#ancho-layout-copia, #tipo-componente-copia, #tipo-raiz-copia, #recurso-propiedad-copia, #nombre-drawable-copia { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; padding:.35rem .45rem; }
 #ayuda-ancho-copia, #estado-ancho-copia, #ayuda-paleta-copia, #ayuda-raiz-copia, #estado-paleta-copia { font-size:.85rem; margin-block:.35rem; }
 
 #orden-componente-copia[hidden], #quitar-componente-copia[hidden] { display:none; }
