@@ -63,6 +63,37 @@ const {chromium}=require("playwright");
       await p.locator("#crear-proyecto").waitFor({state:"visible"});
       const exports=await p.evaluate(async()=>Object.keys(await import("./recursos-diseno-copia.mjs")));
       assert(exports.includes("crearLectorValoresDiseno"));
+      const modulosBorrador=await p.evaluate(async()=>[
+        typeof (await import("./borradores-uuid.mjs")).abrirBorradoresUuid,
+        typeof (await import("./panel-borradores-uuid.mjs")).montarPanelBorradoresUuid,
+      ]);
+      assert.deepEqual(modulosBorrador,["function","function"],tipo+" módulos privados disponibles sin conexión");
+      const id=await p.evaluate(async()=>{
+        const {zipDelArbol}=await import("./proyecto.js"),{importarProyectoEditableZip}=await import("./proyecto-editable-opfs.mjs");
+        const enc=s=>new TextEncoder().encode(s);
+        const manifest='<manifest package="com.ejemplo.offline" xmlns:a="http://schemas.android.com/apk/res/android"><uses-sdk a:minSdkVersion="21" a:targetSdkVersion="34"/><application/></manifest>';
+        const zip=zipDelArbol([["AndroidManifest.xml",enc(manifest)],["res/raw/nota.txt",enc("Base offline")]]);
+        return (await importarProyectoEditableZip(new Blob([zip]),{nombre:"Respaldo offline",api:34})).identidad.id;
+      });
+      p.on("dialog",d=>d.type()==="beforeunload"?d.accept():d.dismiss());
+      await p.goto(url+"editor-copia.html#"+id);
+      await p.locator("#borradores-privados-copia").waitFor();
+      await p.locator("#archivos").selectOption("res/raw/nota.txt");
+      await p.locator("#texto").fill("Cambio offline");
+      await p.locator("#estado-borradores-privados").filter({hasText:"Borrador privado confirmado"}).waitFor();
+      await p.reload();
+      const recuperar=p.getByRole("button",{name:"Recuperar borrador: res/raw/nota.txt"});
+      await recuperar.waitFor();
+      if(touch)await recuperar.tap();else await recuperar.click();
+      await p.waitForFunction(()=>document.querySelector("#texto").value==="Cambio offline");
+      assert.equal(await p.locator("#guardar").isDisabled(),false);
+      const fuente=await p.evaluate(async()=>{
+        const {abrirProveedorEditorCopia}=await import("./proveedor-editor-copia.mjs");
+        const x=await abrirProveedorEditorCopia(location.hash.slice(1));
+        const f=await x.archivos.fs.leer(x.archivos.ruta("res/raw/nota.txt"));
+        return new TextDecoder().decode(f.bytes);
+      });
+      assert.equal(fuente,"Base offline",tipo+" fuente guardada sin cambios");
       assert.deepEqual(errors,[]);
       console.log(JSON.stringify({tipo,touch,modulosCache:shell.length,offline:true,estilos:true}));
       await ctx.close();

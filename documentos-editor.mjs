@@ -275,6 +275,7 @@ export function crearDocumentosEditor(entrada = {}) {
       revision: doc.revision,
       sucio: doc.sucio,
       seleccion: doc.seleccion,
+      direccion: doc.direccion??"none",
       scroll: doc.scroll,
       autoguardado: adaptador.estadoAutoguardado(doc.ruta),
     }));

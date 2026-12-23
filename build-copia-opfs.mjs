@@ -71,7 +71,49 @@ export async function procesarFuentes(origen,destino=null,mapaFuentes=null) {
   return sha256(new TextEncoder().encode(JSON.stringify(entradas)));
 }
 
-export async function compilarCopiaDebug(id, descriptorId) {
+// El Run captura la revisión de las fuentes antes de crear una build. La
+// comprobación se repite bajo el candado exclusivo que usa el compilador.
+export async function revisionGuardadaParaRun(id,{signal}={}) {
+  signal?.throwIfAborted();
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+  if(!inicial||!navigator.locks?.request)throw Error("El proyecto editable no está listo.");
+  return navigator.locks.request(inicial.candado,{mode:"shared",...(signal&&{signal})},async()=>{
+    const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+    if(!contexto||contexto.candado!==inicial.candado)throw Error("El proyecto editable no está listo.");
+    const origen=await carpeta(await navigator.storage.getDirectory(),contexto.rutas.raiz);
+    const revision=await procesarFuentes(origen);
+    signal?.throwIfAborted();return revision;
+  });
+}
+
+// Mantén el candado compartido hasta que Android haya abierto el Blob exacto.
+// Ningún escritor cooperativo puede cambiar las fuentes mientras arranca.
+export async function conApkActualParaRun(id,recibo,{signal,usar}={}) {
+  if(typeof usar!=="function")throw TypeError("Falta el destino Android.");
+  signal?.throwIfAborted();
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+  if(!inicial||!navigator.locks?.request)throw Error("El proyecto editable no está listo.");
+  return navigator.locks.request(inicial.candado,{mode:"shared",...(signal&&{signal})},async()=>{
+    const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+    if(!contexto||contexto.candado!==inicial.candado)throw Error("El proyecto editable no está listo.");
+    const {referencia,blob}=await recuperarApkVerificado(contexto,recibo);
+    const origen=await carpeta(await navigator.storage.getDirectory(),contexto.rutas.raiz);
+    if(referencia.sdk!==recibo.sdk||referencia.revisionProyecto!==recibo.revisionProyecto||
+      await procesarFuentes(origen)!==referencia.revisionProyecto)
+      throw Error("Las fuentes o el SDK cambiaron. Ejecuta una compilación nueva.");
+    signal?.throwIfAborted();
+    const resultado=await usar(Object.freeze({referencia,blob,paquete:contexto.identidad.package}));
+    signal?.throwIfAborted();
+    const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+    if(!actual||actual.candado!==contexto.candado||actual.identidad.package!==contexto.identidad.package||
+      actual.identidad.build.compileSdk!==contexto.identidad.build.compileSdk||
+      await procesarFuentes(origen)!==referencia.revisionProyecto)
+      throw Error("Las fuentes cambiaron durante el arranque. No se conservó esta sesión.");
+    signal?.throwIfAborted();return resultado;
+  });
+}
+
+export async function compilarCopiaDebug(id, descriptorId,{revisionEsperada,signal}={}) {
   if (!globalThis.crossOriginIsolated || !navigator.locks)
     throw new Error("Esta página no puede iniciar una compilación aislada.");
   const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
@@ -83,7 +125,9 @@ export async function compilarCopiaDebug(id, descriptorId) {
   const rutaSdk=CATALOGO_SDK.rutaCanonica(ficha);
   const rutaJks=rutas.llavesPrivadas+"/"+JKS;
   const rutaApk=rutas.raiz+"/build/app.apk";
-  return navigator.locks.request(contexto.candado,async()=>{
+  signal?.throwIfAborted();
+  return navigator.locks.request(contexto.candado,signal?{signal}:{},async()=>{
+    signal?.throwIfAborted();
     if (!await leerContextoProyectoEditable(id,{errorSiPapelera:true}))
       throw new Error("El proyecto editable no está listo.");
     const opfs=await navigator.storage.getDirectory();
@@ -95,11 +139,17 @@ export async function compilarCopiaDebug(id, descriptorId) {
     const nombre=crypto.randomUUID();
     const staging=await temporales.getDirectoryHandle(nombre,{create:true});
     let work;
+    const cancelar=()=>work?.cerrar();
+    signal?.addEventListener("abort",cancelar,{once:true});
     try {
+      signal?.throwIfAborted();
       const origen=await carpeta(opfs,rutas.raiz);
       const destino=await carpeta(staging,rutas.raiz,true);
       const mapaFuentes=new Map();
       const revisionProyecto=await procesarFuentes(origen,destino,mapaFuentes);
+      signal?.throwIfAborted();
+      if(revisionEsperada!==undefined&&revisionEsperada!==revisionProyecto)
+        throw Error("Las fuentes cambiaron antes de compilar. Ejecuta de nuevo.");
       // El mismo analizador inerte del editor evita pasar XML no confiable a
       // un sumidero de TrustedHTML. APKC valida el documento al compilar.
       const xml=analizarXml(await (await fichero(destino,MANIFEST)).text());
@@ -142,6 +192,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
         if (ultima?.size || await existeApkPublicado(contexto)) throw new Error("Falta la clave debug de la última APK. No se cambió su firma.");
       }
 
+      signal?.throwIfAborted();
       work=abrirHospedadorCopia();
       await work.enviar({tipo:"raiz",raiz:staging});
       await work.enviar({tipo:"cwd",ruta:rutas.raiz});
@@ -163,6 +214,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
       }
       if (!veredictoVerificacionValido(await correr(["verify",rutaApk])))
         throw new Error("El APK de la copia no pasó la verificación.");
+      signal?.throwIfAborted();
       const datos=await (await fichero(staging,rutaApk)).arrayBuffer();
       const artefacto=await crearArtefactoBuild(solicitud,{ruta:contexto.ultimaApk,bytes:datos});
       if (!existente) await escribir(llaves,JKS,await fichero(llavesTemporales,"/"+JKS));
@@ -170,6 +222,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
       const registro=crearRegistroApkDebug(identidad,{confirmar:async({referencia})=>{
         // Este callback corre bajo el mismo candado de copia que protege todo
         // el build. Verifica fuente actual y que la firma usada se conserve.
+        signal?.throwIfAborted();
         const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
         if(!actual||actual.identidad.id!==identidad.id||actual.identidad.package!==identidad.package||
           actual.identidad.root!==identidad.root||actual.identidad.build.compileSdk!==ficha.api||
@@ -177,8 +230,10 @@ export async function compilarCopiaDebug(id, descriptorId) {
           await procesarFuentes(origen)!==revisionProyecto)return false;
         return await sha256(await (await fichero(llaves,"/"+JKS)).arrayBuffer())===firmaCompilada;
       }});
+      signal?.throwIfAborted();
       return await registro.publicar({solicitud,artefacto,datos,revisionProyecto});
     } finally {
+      signal?.removeEventListener("abort",cancelar);
       work?.cerrar();
       // Un fallo de limpieza no invalida un APK ya verificado. Solo borramos nuestra carpeta.
       await temporales.removeEntry(nombre,{recursive:true}).catch(()=>{});

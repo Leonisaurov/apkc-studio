@@ -24,8 +24,8 @@ conserva en OPFS antes de publicar. Se retira el espacio de trabajo al
 terminar normalmente o por un error manejado; cerrar el navegador durante una
 compilación puede dejar un directorio temporal, que no se vuelve a usar.
 No se escribe sobre el proyecto original, su copia archivada ni el SDK común.
-La vista de emulador no está conectada para esta página. Si abres el enlace antes
-de que el Service Worker controle Studio, puedes editar igual; para compilar,
+Si abres el enlace antes de que el Service Worker controle Studio, puedes editar
+igual; para compilar,
 abre APKC Studio y vuelve a abrir tu copia. Al reabrir **Compilar APK de prueba**,
 **Descargar APK anterior** recupera el último APK verificado sin recompilar, incluso
 sin red si el editor está disponible. Se comprueba su huella y no se admite un APK
@@ -43,6 +43,22 @@ real del editor con la CSP del Service Worker, y que se descarga el mismo APK
 cuyos bytes quedaron verificados. También recarga sin red, aborta la transacción
 que iba a sustituir un APK y comprueba que tanto sus bytes como el registro anterior
 siguen accesibles. No se habilita una política TrustedHTML ni se modifica la firma.
+
+## Ejecutar la revisión actual de un proyecto UUID
+
+**Ejecutar** abre el panel de SDK local si es necesario y usa exactamente la
+selección canónica instalada. No inicia descargas. Guarda o descarta primero
+los borradores y termina la composición del teclado. La revisión guardada se
+captura bajo candado compartido y el compilador vuelve a comprobarla bajo su
+candado exclusivo. Si cambió antes de compilar, se rechaza. El recibo nuevo
+incluye el UUID, SDK, revisión y SHA-256. No se recurre a una publicación vieja.
+
+El Blob exacto se verifica junto con las fuentes actuales en el mismo candado
+compartido hasta que Android abre una sesión. Esta apertura reutiliza el mismo
+componente canónico que **Probar APK**, sin otro renderer. Si se cancela, cierra
+la ventana o cambia la revisión, no se conserva esta sesión. **Compilar** y
+**Descargar APK** siguen siendo acciones independientes; una compilación que
+llegó a publicar un resultado válido puede seguir disponible tras cancelar.
 
 ## Probar el APK guardado en Android
 

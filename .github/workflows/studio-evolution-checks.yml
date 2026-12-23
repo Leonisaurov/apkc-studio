@@ -188,6 +188,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-uuid-descarte.cjs
           node studio/prueba-descarte-estado-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-descarte-estado-copia.cjs
+          node studio/prueba-borradores-uuid.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-borradores-uuid.cjs
           node studio/prueba-apertura-fallida-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-fallida-copia.cjs
           node --test studio/prueba-clasificacion-texto-copia.mjs
@@ -346,6 +348,8 @@ jobs:
           unzip -p "$RUNNER_TEMP/studio-google34.zip" "*/android.jar" > "$GOOGLE_JAR_34"
           echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $GOOGLE_JAR_34" | sha256sum -c -
           node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-fuente-snapshot-build.cjs "$RUNNER_TEMP/apkc-studio"

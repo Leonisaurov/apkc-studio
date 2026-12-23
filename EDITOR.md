@@ -1537,3 +1537,7 @@ Los límites enumerados aquí pertenecen a la superficie clásica documentada ar
 
 Estas fronteras son las de la pagina, no las de `apkc`. Lo que el subconjunto Java acepta o
 rechaza esta en el inventario de la Fase 5 de `docs/plan.md`.
+
+### Recuperación privada de borradores UUID
+
+En editor OPFS UUID, cada pestaña mantiene en IndexedDB una copia privada de los borradores confirmados (hasta 24 archivos, 512 KiB por texto/base y 4 MiB en total). Es una copia aislada de la fuente guardada, no una operación de guardado. La confirmación exige finalización de transacción con durabilidad estricta; si falla la cuota o el almacenamiento, permanece visible el error y se puede reintentar. Una recarga de la misma pestaña ofrece recuperar o descartar explícitamente antes de editar. Si la base o revisión cambió, no se restaura sobre la nueva fuente; puede verse o copiarse el contenido privado. Una pestaña duplicada con una sesión viva obtiene otra identidad. No se persiste composición IME provisional. Se conserva la selección y su dirección; los registros anteriores sin dirección siguen siendo válidos. Guardar o descartar limpia la copia privada sin cambiar las garantías de revisión del DocumentStore.

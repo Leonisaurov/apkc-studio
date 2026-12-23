@@ -21,10 +21,13 @@
     <p class="acciones-copia">
       <a id="dependencias-en-editor" class="enlace-proyecto-copia" aria-describedby="estado-navegacion-dependencias">Dependencias</a>
       <a id="dependencias-proyecto-copia" class="enlace-proyecto-copia" target="_blank" rel="noopener" title="Dependencias en otra pestaña" aria-label="Dependencias del proyecto (nueva pestaña)">↗</a>
+      <button id="ejecutar-copia" type="button" aria-describedby="estado-ejecutar-copia" hidden disabled>Ejecutar</button>
+      <button id="cancelar-ejecutar-copia" type="button" hidden>Cancelar ejecución</button>
       <button id="nuevo-archivo-copia" type="button" aria-haspopup="dialog" hidden disabled>Nuevo archivo</button>
       <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
     </p>
     <p id="estado-navegacion-dependencias" role="status" hidden></p>
+    <p id="estado-ejecutar-copia" role="status" hidden></p>
     <div class="acciones-copia modos-layout" role="group" aria-label="Vista del layout">
       <button id="solo-codigo-copia" type="button" aria-pressed="true">Código</button>
       <button id="abrir-dividida-copia" type="button" aria-controls="diseno-en-linea" aria-pressed="false" disabled>Dividida</button>

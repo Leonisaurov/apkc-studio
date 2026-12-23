@@ -24,6 +24,8 @@ import { formatoTexto, ArchivoNoTextualError } from "./editor-copia-opfs.mjs";
 import { abrirProveedorEditorCopia } from "./proveedor-editor-copia.mjs";
 import { crearDivisionEditorCopia } from "./division-editor-copia.mjs";
 import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } from "./sesion-vista-editor.mjs";
+import { abrirBorradoresUuid } from "./borradores-uuid.mjs";
+import { montarPanelBorradoresUuid } from "./panel-borradores-uuid.mjs";
 
 const el = id => document.getElementById(id);
 const selector=el("archivos"), texto=el("texto"), estado=el("estado"), guardar=el("guardar"), descartar=el("descartar");
@@ -355,6 +357,8 @@ const cerrarActivo=el("cerrar-archivo"), avisoArchivo=el("aviso-archivo");
 const controlesPestana=new Map();
 let siguientePestana=0;
 const compilar=el("compilar-copia"), sdk=el("sdk-copia"), descarga=el("descargar-apk");
+const ejecutar=el("ejecutar-copia"),cancelarRun=el("cancelar-ejecutar-copia"),estadoRun=el("estado-ejecutar-copia");
+let abortoRun=null;
 const emulador=el("abrir-emulador"), ventanaAndroid=el("ventana-android");
 const exportar=el("exportar-copia"), estadoExportar=el("estado-exportar");
 const estadoBuild=el("estado-compilar"), estadoApk=el("estado-apk"), fichaApk=el("ficha-apk-copia");
@@ -364,6 +368,18 @@ const camposFichaApk=["sdk","revision","huella","tamano"].map(c=>el("ficha-"+c+"
 let apk=null, apkAnterior=false, moduloBuild=null, estadoSdk="pendiente", versionSdk=0, versionRecibo=0, compilando=false;
 let documentos, arbolArchivos, visorPng, ruta, formato, trabajando=false, sesion, timerVista, restaurando=true;
 let mensaje="", antesEdicion=null, componiendo=false;
+let borradoresPrivados=null,panelBorradores=null;
+const bloqueadaRecuperacion=()=>!!borradoresPrivados?.bloqueada();
+function actualizarRespaldoPrivado(){
+  if(!borradoresPrivados||restaurando||componiendo||plegado.componiendo||componiendoAncho)return;
+  const foto=documentos.foto().documentos.map(d=>{
+    if(trabajando||d.ruta!==ruta||texto.hidden||!formato?.editable||
+       formato.textoExacto(texto.value)!==d.texto||!d.sucio)return d;
+    // Posición visible actual, no la selección que tenía el último input.
+    return {...d,posicionActual:true,...posicionExactaCon(formato,texto.value,posicionCampoEditor(texto))};
+  });
+  borradoresPrivados.actualizar(foto);
+}
 let division=null, rutaInactiva=null, ticketComposicion=null;
 // The inactive view is derived from the exact current DocumentStore text only.
 // Never cache OPFS reads or use timestamps/revisions as a substitute for bytes.
@@ -689,10 +705,10 @@ function estadoUI() {
   esquema.actualizar();
   propiedadSiCambia(rutaArchivo,"disabled",!!(trabajando || !actual()));
   propiedadSiCambia(descargarArchivo,"disabled",!!(rutaArchivo.disabled || !!conflicto()));
-  propiedadSiCambia(guardar,"disabled",!!(proveedorEditor?.fallido===true || trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable));
+  propiedadSiCambia(guardar,"disabled",!!(proveedorEditor?.fallido===true || bloqueadaRecuperacion() || trabajando || componiendo || plegado.componiendo || !sucio() || conflicto() || !formato?.editable));
   propiedadSiCambia(descartar,"hidden",!!(!sucio() && !conflicto()));
   propiedadSiCambia(descartar,"disabled",!!(trabajando || plegado.componiendo));
-  propiedadSiCambia(texto,"readOnly",!!(proveedorEditor?.fallido===true || trabajando || !formato?.editable || conflicto()));
+  propiedadSiCambia(texto,"readOnly",!!(proveedorEditor?.fallido===true || bloqueadaRecuperacion() || trabajando || !formato?.editable || conflicto()));
   plegado.actualizar();
   diagnosticoCopia.actualizar();
   completadoCopia.actualizar();
@@ -701,11 +717,14 @@ function estadoUI() {
   const doc=actual();
   propiedadSiCambia(deshacer,"disabled",!!(texto.readOnly || componiendo || !doc?.puedeDeshacer));
   propiedadSiCambia(rehacer,"disabled",!!(texto.readOnly || componiendo || !doc?.puedeRehacer));
-  propiedadSiCambia(compilar,"disabled",!!(trabajando || componiendo || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value));
+  propiedadSiCambia(compilar,"disabled",!!(bloqueadaRecuperacion() || trabajando || componiendo || plegado.componiendo || hayPendientes || estadoSdk!=="listo" || !sdk.value));
+  propiedadSiCambia(ejecutar,"hidden",!!esProveedorFixture());
+  propiedadSiCambia(ejecutar,"disabled",!!(bloqueadaRecuperacion()||proveedorEditor?.fallido||motivoNavegacionProyecto(hayPendientes)));
+  propiedadSiCambia(cancelarRun,"hidden",!abortoRun);
   propiedadSiCambia(sdk,"disabled",!!(trabajando || estadoSdk!=="listo" || sdk.options.length<=1));
   propiedadSiCambia(descarga,"disabled",!!(trabajando || esProveedorFixture() && hayPendientes));
   propiedadSiCambia(compararFuentes,"disabled",!!(trabajando || !!comparando || !apk));
-  propiedadSiCambia(exportar,"disabled",!!(esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true || trabajando || componiendo || plegado.componiendo || hayPendientes));
+  propiedadSiCambia(exportar,"disabled",!!(bloqueadaRecuperacion() || esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true || trabajando || componiendo || plegado.componiendo || hayPendientes));
   propiedadSiCambia(estadoExportar,"textContent",esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true ? "Exportación de la página aún no conectada al proveedor fixture." : hayPendientes
     ? "Guarda o descarta los cambios pendientes para exportar el proyecto." : mensajeZip);
   propiedadSiCambia(emulador,"hidden",!!(esProveedorFixture() || !apk));
@@ -716,6 +735,9 @@ function estadoUI() {
   sincronizarAncho();
   propiedadSiCambia(estado,"textContent",conflicto() ? "Otra pestaña cambió este archivo. Tu borrador no se guardó. Puedes copiarlo antes de descartarlo." :
     (mensaje || (sucio() ? "Cambios sin guardar." : "Guardado manual. La copia guardada no cambia.")));
+  // Solo ediciones confirmadas por el DocumentStore. No persiste texto
+  // intermedio del teclado IME, inspector ni editor plegado.
+  actualizarRespaldoPrivado();
 }
 
 // La navegación local no descarta documentos ni intenta guardarlos. El
@@ -767,6 +789,7 @@ function persistirVista() {
 
 function programarVista() {
   if(!ruta || trabajando || texto.hidden)return;
+  actualizarRespaldoPrivado();
   clearTimeout(timerVista);
   timerVista=setTimeout(persistirVista,150);
 }
@@ -2007,6 +2030,32 @@ el("form-nuevo-archivo-copia").addEventListener("submit",async e=>{
   }
 });
 
+async function recuperarBorradorPrivado(copia){
+  if(!borradoresPrivados?.bloqueada()||restaurando||trabajando||componiendo||plegado.componiendo||componiendoAncho)
+    throw Error("El editor está ocupado. Revisa el borrador de nuevo.");
+  if(!opcionesArchivo.has(copia.ruta)||copia.texto===copia.base||
+      !formatoTexto(copia.texto).editable||!formatoTexto(copia.base).editable)
+    throw Error("No se puede recuperar sobre una fuente editable actual. Puedes copiar el contenido privado o descartarlo.");
+  trabajando=true;estadoUI();
+  try{
+    const fresco=await documentos.leerDocumento(copia.ruta);
+    if(!fresco||fresco.revision!==copia.revision||fresco.texto!==copia.base)
+      throw Error("La base guardada cambió. No se recuperó ni sobrescribió nada. Revisa o copia el contenido privado.");
+    const doc=await documentos.abrirRuta(copia.ruta);
+    if(!doc||doc.sucio||documentos.estadoAutoguardado(copia.ruta)?.estado==="conflicto"||
+       doc.revision!==copia.revision||doc.guardado!==copia.base)
+      throw Error("El documento cambió durante la revisión. No se recuperó el borrador.");
+    // No se escribe en disco. El guardado explícito posterior sigue
+    // pasando por la comprobación normal del DocumentStore.
+    documentos.cambiarTexto(copia.ruta,copia.texto,{seleccion:copia.seleccion,scroll:copia.scroll,direccion:copia.direccion??"none"});
+    borradoresPrivados.recuperado(copia.ruta,documentos.foto().documentos);
+  }finally{trabajando=false;estadoUI();}
+  if(await abrir(copia.ruta)){
+    restaurarCampoEditor(texto,posicionVisibleDe(actual()));
+    persistirVista();mensaje="Borrador recuperado. No se guardó en el proyecto.";estadoUI();
+  }
+}
+
 let presenciaEditor=null, proveedorEditor=null, remapeandoProveedor=false, falloProveedorVista=false, botonRenombreArchivoFixture=null;
 const esProveedorFixture=()=>proveedorEditor?.modo==="fixture-v2";
 try {
@@ -2109,6 +2158,19 @@ try {
     selector.selectedIndex=-1;
     mensaje="Elige un archivo para abrirlo.";
     estadoUI();
+  }
+  if(!esProveedorFixture()){
+    el("vista").inert=true;
+    let estadoPrivado=null;
+    try{
+      borradoresPrivados=await abrirBorradoresUuid(id,{raiz:archivos.contexto.rutas.raiz,
+        alEstado:x=>{estadoPrivado=x;panelBorradores?.estado(x);}});
+      panelBorradores=montarPanelBorradoresUuid({estadoGeneral:estado,vista:el("vista"),
+        almacen:borradoresPrivados,recuperar:recuperarBorradorPrivado,alResolver:estadoUI});
+      if(estadoPrivado)panelBorradores.estado(estadoPrivado);
+    }catch(e){
+      panelBorradores=montarPanelBorradoresUuid({estadoGeneral:estado,vista:el("vista"),fallo:true});
+    }
   }
   restaurando=false;
   vigilanciaInventario=vigilarInventarioCopia(archivos.contexto.generacion,archivos.listarActual,incorporarArchivosNuevos);
@@ -2234,7 +2296,7 @@ try {
   texto.addEventListener("input",e=>{
     const antes=antesEdicion?.ruta===ruta ? antesEdicion.posicion : undefined;
     antesEdicion=null;
-    if(!ruta || trabajando || !formato?.editable || conflicto()) return;
+    if(!ruta || bloqueadaRecuperacion() || trabajando || !formato?.editable || conflicto()) return;
     // A non-cancelable native undo may reach input. Never let the textarea's
     // buffer (which survives tab switches) become the document's history.
     if(e.inputType==="historyUndo" || e.inputType==="historyRedo") {
@@ -2270,13 +2332,18 @@ try {
       if(r.ok) {
         apkAnterior=!!apk;
         actualizarContenido();
+        if(borradoresPrivados){
+          actualizarRespaldoPrivado();
+          try{await borradoresPrivados.esperar();}
+          catch{mensaje="Guardado. No se confirmó la limpieza del respaldo privado.";}
+        }
       }
     } catch(e) { mensaje=e?.message || "No se guardó el archivo."; }
     finally { trabajando=false; estadoUI(); }
   }
   guardar.addEventListener("click",()=>{void guardarActual();});
   descartar.addEventListener("click",async()=>{
-    if(!ruta || trabajando || componiendo || plegado.componiendo || (!sucio() && !conflicto())) return;
+    if(!ruta || bloqueadaRecuperacion() || trabajando || componiendo || plegado.componiendo || (!sucio() && !conflicto())) return;
     const r=ruta;
     persistirVista();
     trabajando=true;mensaje="Leyendo la versión guardada…";estadoUI();
@@ -2292,6 +2359,11 @@ try {
       // persistente que oculte el contrato de guardado manual.
       aviso("");mensaje="";
       renovarDiseno();
+      if(borradoresPrivados){
+        actualizarRespaldoPrivado();
+        try{await borradoresPrivados.esperar();}
+        catch{mensaje="Borrador descartado. No se confirmó la limpieza del respaldo privado.";}
+      }
     }catch(e){
       mensaje=confirmado?"Borrador descartado, pero no se pudo actualizar la vista.":"No se pudo leer la versión guardada; no se descartó el borrador.";
       aviso(mensaje);
@@ -2302,7 +2374,7 @@ try {
     // No consumir combinaciones que pertenecen al IME, AltGr, navegador
     // u otro controlador. Algunos IME reportan 229 o composición interna
     // sin marcar KeyboardEvent.isComposing durante todo el ciclo.
-    if(e.defaultPrevented || e.isComposing || e.keyCode===229 ||
+    if(bloqueadaRecuperacion() || e.defaultPrevented || e.isComposing || e.keyCode===229 ||
       componiendo || plegado.componiendo || componiendoAncho ||
       e.altKey || e.shiftKey || e.ctrlKey===e.metaKey || document.querySelector("dialog[open]"))return;
     if(e.ctrlKey && e.code==="Space" && !el("completar-copia").disabled &&
@@ -2311,7 +2383,7 @@ try {
     }
     if(e.key.toLowerCase()==="s"){e.preventDefault();void guardarActual();}
   });
-  addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando){e.preventDefault();e.returnValue="";}});
+  addEventListener("beforeunload",e=>{if(documentosPendientes().length||trabajando||borradoresPrivados?.pendiente()){e.preventDefault();e.returnValue="";}});
   addEventListener("hashchange",()=>{ if(location.hash.slice(1)!==id) history.replaceState(null,"","#"+id); });
 
   el("exportacion").hidden=esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true;
@@ -2352,10 +2424,18 @@ try {
       soloEnEstaPestana=false;return true;
     } catch { soloEnEstaPestana=true;return false; }
   }
-  build.addEventListener("toggle",async()=>{
-    if(compilando) return;
-    const version=++versionSdk;
-    if(!build.open) return;
+  let consultaPanel=null;
+  function consultarPanel(){
+    if(!build.open||compilando)return Promise.resolve();
+    if(!consultaPanel)consultaPanel=leerPanelCompilacion(++versionSdk);
+    return consultaPanel;
+  }
+  build.addEventListener("toggle",()=>{
+    if(compilando)return;
+    if(!build.open){++versionSdk;consultaPanel=null;return;}
+    void consultarPanel();
+  });
+  async function leerPanelCompilacion(version){
     // La recuperación usa solo el registro local, sin pedir Wasm, Android SDK
     // ni aislamiento del navegador. La comprobación no sustituye un build actual.
     const recibo=++versionRecibo;
@@ -2410,7 +2490,7 @@ try {
       estadoBuild.textContent=e?.message || "No se pudieron consultar los SDK.";
     }
     estadoUI();
-  });
+  }
   sdk.addEventListener("change",()=>{
     if(estadoSdk!=="listo" || trabajando)return;
     const guardado=guardarPreferenciaSdk(sdk.value || null);
@@ -2440,30 +2520,36 @@ try {
   let montaje=null, cambioAndroid=null, abortoAndroid=null, revisionAndroid=0;
   function cerrarEmulador() {
     ++revisionAndroid;
+    abortoRun?.abort();
     abortoAndroid?.abort();abortoAndroid=null;cambioAndroid?.dispose();cambioAndroid=null;
-    const anterior=montaje;
-    montaje=null;
+    const anterior=montaje;montaje=null;
     if(anterior) void anterior.dispose().catch(()=>{});
   }
   ventanaAndroid.addEventListener("close",()=>{if(!ventanaAndroid.open)cerrarEmulador();});
   el("cerrar-emulador").addEventListener("click",()=>{cerrarEmulador();ventanaAndroid.close();});
   addEventListener("pagehide",()=>{cerrarEmulador();if(ventanaAndroid.open)ventanaAndroid.close();});
   document.addEventListener("visibilitychange",()=>{montaje?.visible(!document.hidden);if(document.hidden)cambioAndroid?.cancelar();});
-  emulador.addEventListener("click",async()=>{
-    if(trabajando || !apk || ventanaAndroid.open || emulador.disabled)return;
-    const referencia=apk, turno=++revisionAndroid;
-    const aviso=el("estado-emulador");
+  async function abrirVentanaAndroid(referencia,{captura=null,signal=null,vigente=()=>{},encender=false}={}){
+    if(ventanaAndroid.open)throw Error("Ya está abierto el emulador.");
+    const turno=++revisionAndroid, aviso=el("estado-emulador"),aborto=new AbortController();
+    abortoAndroid=aborto;
+    const comprobar=()=>{
+      signal?.throwIfAborted();aborto.signal.throwIfAborted();vigente();
+      if(turno!==revisionAndroid||!ventanaAndroid.open)throw new DOMException("Sesión cerrada.","AbortError");
+    };
+    const cancelar=()=>{if(turno===revisionAndroid){cerrarEmulador();if(ventanaAndroid.open)ventanaAndroid.close();}};
+    signal?.addEventListener("abort",cancelar,{once:true});
     aviso.textContent="Preparando el emulador…";
     ventanaAndroid.showModal();
-    try {
-      const aborto=new AbortController();abortoAndroid=aborto;
+    try{
       const [{montarEmuladorApk},{capturarApkCopia,montarActualizacionApkCopia}]=await Promise.all([
         import("./emulador-copia.mjs"),import("./actualizacion-apk-copia.mjs")]);
-      if(turno!==revisionAndroid || !ventanaAndroid.open||aborto.signal.aborted)return;
-      let inicial=null;
-      try{inicial=await capturarApkCopia(id,{esperado:referencia,signal:aborto.signal});}
-      catch(e){if(aborto.signal.aborted)return;}
-      if(turno!==revisionAndroid || !ventanaAndroid.open||aborto.signal.aborted)return;
+      comprobar();
+      let inicial=captura;
+      if(!inicial)try{inicial=await capturarApkCopia(id,{esperado:referencia,signal:aborto.signal});}
+      catch(e){if(aborto.signal.aborted||encender)throw e;}
+      comprobar();
+      if(encender&&!inicial)throw Error("No hay una APK nueva verificada para ejecutar.");
       const paquete=archivos.contexto.identidad.package;
       montaje=montarEmuladorApk(el("montaje-emulador"),{
         clave:"copia-"+id,leerApk:r=>r.blob,paqueteEsperado:r=>r.paquete,
@@ -2474,6 +2560,10 @@ try {
         },
       });
       montaje.visible(!document.hidden);
+      if(encender){
+        aviso.textContent="Abriendo la APK recién compilada…";
+        await montaje.abrirReferencia(inicial);comprobar();
+      }
       cambioAndroid=montarActualizacionApkCopia(ventanaAndroid,{
         id,paquete,superficie:montaje,inicial,signal:aborto.signal,antesDe:el("montaje-emulador"),
         alCambiar(nueva){
@@ -2484,10 +2574,68 @@ try {
           estadoApk.textContent="APK verificada seleccionada. No se cambiaron ni se compararon las fuentes.";
         },
       });
-      aviso.textContent="Se probará una copia inmutable de la APK seleccionada, no los cambios posteriores.";
-    } catch {
+      aviso.textContent=encender?"APK recién verificada · SDK "+referencia.sdk+" · SHA-256 "+referencia.sha256:
+        "Se probará una copia inmutable de la APK seleccionada, no los cambios posteriores.";
+    }catch(e){
+      if(encender)throw e;
       if(turno===revisionAndroid && ventanaAndroid.open)
         aviso.textContent="No se pudo cargar el emulador. Cierra esta vista y vuelve a intentarlo.";
+    }finally{signal?.removeEventListener("abort",cancelar);}
+  }
+  emulador.addEventListener("click",()=>{
+    if(trabajando||!apk||ventanaAndroid.open||emulador.disabled)return;
+    void abrirVentanaAndroid(apk);
+  });
+  function informarRun(mensaje){estadoRun.hidden=!mensaje;estadoRun.textContent=mensaje;}
+  cancelarRun.addEventListener("click",()=>abortoRun?.abort());
+  ejecutar.addEventListener("click",async()=>{
+    if(ejecutar.disabled||bloqueadaRecuperacion()||esProveedorFixture()||ventanaAndroid.open||motivoNavegacionProyecto())return;
+    if(!crossOriginIsolated){informarRun("Abre APKC Studio en un contexto aislado para ejecutar esta copia.");return;}
+    const aborto=new AbortController();abortoRun=aborto;
+    const revision=revisionInventario;
+    let elegido=null,recibo=null;
+    const vigente=()=>{
+      aborto.signal.throwIfAborted();
+      if(abortoRun!==aborto||location.hash.slice(1)!==id||revisionInventario!==revision||proveedorEditor?.fallido||
+        bloqueadaRecuperacion()||documentosPendientes().length||componiendo||plegado.componiendo||componiendoAncho||validandoDiseno||importandoPng||abriendoLayout||elegido!==null&&sdk.value!==elegido)
+        throw Error("El proyecto, el SDK o los cambios pendientes variaron. Ejecuta de nuevo.");
+    };
+    trabajando=true;estadoUI();informarRun("Comprobando SDK local…");
+    try{
+      // Si está cerrado, abre el panel para que la selección explícita esté
+      // disponible. La consulta deduplica el evento toggle, no descarga nada.
+      if(!build.open){consultaPanel=null;build.open=true;}
+      else if(estadoSdk!=="cargando" && (estadoSdk!=="listo" || !sdk.value))consultaPanel=null;
+      await consultarPanel();vigente();
+      if(estadoSdk!=="listo"||!sdk.value){informarRun("Elige un SDK canónico instalado para ejecutar. No se abrió ninguna APK.");return;}
+      elegido=sdk.value;
+      ++versionRecibo;fallosBuild.limpiar();compilando=true;
+      estadoBuild.textContent="Compilando y verificando…";informarRun("Compilando las fuentes guardadas…");
+      const m=await cargarModuloBuild();vigente();
+      const revisionEsperada=await m.revisionGuardadaParaRun(id,{signal:aborto.signal});vigente();
+      recibo=await m.compilarCopiaDebug(id,elegido,{revisionEsperada,signal:aborto.signal});vigente();
+      if(recibo.proyecto!==id||recibo.sdk!==elegido||recibo.revisionProyecto!==revisionEsperada||!/^[0-9a-f]{64}$/.test(recibo.sha256))
+        throw Error("El recibo no corresponde a esta ejecución.");
+      asignarApk(recibo);apkAnterior=false;estadoApk.hidden=true;
+      estadoBuild.textContent="APK de prueba verificado.";
+      informarRun("Abriendo la APK verificada…");
+      await m.conApkActualParaRun(id,recibo,{signal:aborto.signal,usar:captura=>{
+        vigente();return abrirVentanaAndroid(recibo,{captura,signal:aborto.signal,vigente,encender:true});
+      }});
+      vigente();
+      informarRun("Ejecutando la APK recién verificada · SHA-256 "+recibo.sha256);
+    }catch(e){
+      const cancelado=aborto.signal.aborted;
+      // No hay fallback al recibo previo. Si falló el arranque, libera la
+      // sesión incluso si Android llegó a publicar un modelo.
+      if(ventanaAndroid.open){cerrarEmulador();ventanaAndroid.close();}
+      apkAnterior=!!apk;
+      const mensaje=cancelado?"Ejecución cancelada. No se abrió ninguna APK anterior.":e?.message||"No se pudo ejecutar esta copia.";
+      if(compilando){estadoBuild.textContent=mensaje;fallosBuild.mostrar(e?.diagnostico);}
+      informarRun(mensaje);
+    }finally{
+      if(abortoRun===aborto)abortoRun=null;
+      compilando=false;trabajando=false;estadoUI();
     }
   });
   descarga.addEventListener("click",async()=>{

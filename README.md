@@ -62,7 +62,8 @@ desplegar. No confundas su resultado con la actualización de la página públic
    conserva la opción de otra pestaña, sin abandonar el documento actual. Las
    composiciones de teclado, cambios pendientes y operaciones en curso bloquean
    la salida local. Volver a Inicio no activa automáticamente el editor clásico.
-   Este recorrido todavía no unifica la ejecución ni la firma reales por UUID.
+   **Ejecutar** usa la revisión guardada de ese UUID y abre Android directamente
+   con la APK nueva verificada. Sigue sin unificar la firma release real.
 4. El editor UUID guarda mediante **Guardar** (Ctrl+S/Cmd+S), no automáticamente.
    **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
    **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las
@@ -135,6 +136,12 @@ la revisión guardada y el SDK. Si falla una compilación, consulta **Problemas 
 compilación**; la última APK verificada anterior no se reemplaza por el fallo.
 **Origen de la APK** y **Comparar con las fuentes guardadas** ayudan a distinguir una
 APK antigua de la última revisión. Descargar/probar una APK anterior no recompila.
+
+**Ejecutar** (junto a Dependencias) consulta el SDK local sin descargarlo, recompila
+la revisión guardada y abre Android con la nueva APK verificada en una sola acción.
+Si no hay SDK seleccionado, el panel permite elegir uno. Los borradores y la
+composición del editor bloquean Run. Puedes cancelar antes del arranque; un fallo
+no abre ninguna APK anterior.
 
 **Probar APK** abre el componente compartido de APKC Emulator; sigue **Abrir APK**
 para iniciar la sesión. Es el mismo renderer Android canónico que usa Emulator;
