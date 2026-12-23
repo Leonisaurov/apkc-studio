@@ -328,7 +328,7 @@ const campoAncho=el("ancho-layout-copia"), estadoAncho=el("estado-ancho-copia"),
 const propiedadLayout=el("propiedad-layout-copia"), etiquetaValor=el("etiqueta-valor-layout-copia");
 const ayudaPropiedad=el("ayuda-ancho-copia");
 const grupoRecurso=el("recursos-propiedad-copia"), recursoPropiedad=el("recurso-propiedad-copia");
-const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]],["rellenoRelativo",["dimen","dimenes"]],["margenRelativo",["dimen","dimenes"]]]);
+const tiposReferencia=new Map([["texto",["string","strings"]],["color",["color","colores"]],["dimension",["dimen","dimenes"]],["tamanoTexto",["dimen","dimenes"]],["rellenoRelativo",["dimen","dimenes"]],["margenRelativo",["dimen","dimenes"]]]);
 const formRaiz=el("cambiar-raiz-copia"), tipoRaiz=el("tipo-raiz-copia"), botonRaiz=formRaiz.querySelector("button");
 const formPaleta=el("agregar-componente-copia"), tipoComponente=el("tipo-componente-copia");
 const botonPaleta=formPaleta.querySelector("button"), estadoPaleta=el("estado-paleta-copia");
@@ -1184,6 +1184,9 @@ const PROPIEDADES_EDITABLES=new Map([
   ["android:text",{nombre:"Texto",aplicar:"Aplicar texto"}],
   ["android:background",{nombre:"Fondo",aplicar:"Aplicar fondo"}],
   ["android:textColor",{nombre:"Color del texto",aplicar:"Aplicar color del texto"}],
+  ["android:textSize",{nombre:"Tamaño del texto",aplicar:"Aplicar tamaño del texto"}],
+  ["android:textStyle",{nombre:"Estilo del texto",aplicar:"Aplicar estilo del texto"}],
+  ["android:visibility",{nombre:"Visibilidad",aplicar:"Aplicar visibilidad",femenina:true}],
   ["android:src",{nombre:"Imagen",aplicar:"Aplicar imagen",femenina:true}],
   ["android:hint",{nombre:"Pista",aplicar:"Aplicar pista",femenina:true}],
   ["android:orientation",{nombre:"Orientación",aplicar:"Aplicar orientación",femenina:true}],
