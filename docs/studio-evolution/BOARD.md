@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 07:05 UTC) **933269abd6ab13ca524683acc468a99fa2be25c0**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 07:12 UTC) **cc571d9910a778def90364cd6d3520309eee0ef1**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -256,3 +256,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:05 UTC — descarte integrado
 [Checkpoint 07:05](checkpoints/2026-12-23-0705-studio-discard.md): protección ante lecturas fallidas y estado manual verificados, nueva navegación y selección directa en desarrollo. Sin despliegue.
+
+
+### 23 dic. 07:12 UTC — drawable integrado
+[Checkpoint 07:12](checkpoints/2026-12-23-0712-studio-drawable.md): dieciséis estados exactos, sin lecturas durante conflicto. Sin Pages.
