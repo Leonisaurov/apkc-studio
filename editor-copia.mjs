@@ -1788,7 +1788,7 @@ try {
     programar:()=>Symbol("guardado-manual"), cancelar:()=>{},
     alCambiar(_foto,e) {
       if(remapeandoProveedor)return;
-      if(esProveedorFixture()&&["guardar","resolverConflicto","descartarConflicto","abrir"].includes(e.motivo))lectorValores?.invalidar();
+      if(esProveedorFixture()&&["guardar","resolverConflicto","descartarConflicto","descartarBorrador","abrir"].includes(e.motivo))lectorValores?.invalidar();
       if(e.motivo==="remoto") {
         lectorValores?.invalidar();
         apkAnterior=!!apk;
@@ -2040,9 +2040,25 @@ try {
   descartar.addEventListener("click",async()=>{
     if(!ruta || trabajando || componiendo || plegado.componiendo || (!sucio() && !conflicto())) return;
     const r=ruta;
-    const cerrado=documentos.cerrar(r,{forzar:true});
-    if(!cerrado?.ok){ mensaje="No se pudo descartar el borrador."; estadoUI(); return; }
-    await abrir(r);
+    persistirVista();
+    trabajando=true;mensaje="Leyendo la versión guardada…";estadoUI();
+    let confirmado=false;
+    try {
+      const resultado=await documentos.descartarBorrador(r);
+      if(!resultado?.ok){mensaje=resultado?.motivo||"No se pudo descartar el borrador.";aviso(mensaje);return;}
+      confirmado=true;antesEdicion=null;apkAnterior=!!apk;
+      plegado.expandirTodo();actualizarContenido();
+      restaurarCampoEditor(texto,sesion.posicion(r));
+      // Ya se ve la versión guardada. Recuperar el estado de reposo
+      // (como al abrir un archivo limpio), no dejar un aviso de éxito
+      // persistente que oculte el contrato de guardado manual.
+      aviso("");mensaje="";
+      renovarDiseno();
+    }catch(e){
+      mensaje=confirmado?"Borrador descartado, pero no se pudo actualizar la vista.":"No se pudo leer la versión guardada; no se descartó el borrador.";
+      aviso(mensaje);
+    }
+    finally{trabajando=false;estadoUI();persistirVista();}
   });
   document.addEventListener("keydown",e=>{
     // No consumir combinaciones que pertenecen al IME, AltGr, navegador

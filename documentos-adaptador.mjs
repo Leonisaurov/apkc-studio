@@ -648,6 +648,21 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     catch (e) { return { error: e }; }
   }
 
+  // Sólo adoptar una versión guardada verificada. Si no existe o falla
+  // la lectura, la intención capturada no se ejecuta y el borrador queda.
+  async function descartarBorrador(ruta) {
+    const descartar=almacen.prepararDescarte(ruta);
+    if(!descartar)return Object.freeze({ok:false,ruta,motivo:"No hay un borrador disponible para descartar."});
+    return conBloqueoDocumento(ruta,async()=>{
+      const remoto=await leerRemotoActualParaConflicto(ruta);
+      if(remoto?.error)return Object.freeze({ok:false,ruta,motivo:"No se pudo leer la versión guardada; no se descartó."});
+      if(remoto===null)return Object.freeze({ok:false,ruta,motivo:"No existe una versión guardada; no se descartó."});
+      const resultado=descartar(remoto);
+      if(resultado.ok)creacionesAutorizadas.delete(ruta);
+      return resultado;
+    });
+  }
+
   async function descartarConflicto(ruta) {
     const estadoActual = almacen.estado(ruta);
     if (!estadoActual) return Object.freeze({ ok: false, motivo: "no abierto", ruta });
@@ -765,6 +780,7 @@ export function crearAdaptadorDocumentos(entrada = {}) {
     vaciarAutoguardado: almacen.vaciarAutoguardado,
     recibirRemoto,
     descartarConflicto,
+    descartarBorrador,
     resolverConflicto,
     desconectar,
     abrir,

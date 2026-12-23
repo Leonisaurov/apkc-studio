@@ -520,6 +520,7 @@ export function crearDocumentosEditor(entrada = {}) {
     guardar: conAviso("guardar", (ruta) => adaptador.guardar(ruta)),
     vaciarAutoguardado: conAviso("vaciarAutoguardado", () => adaptador.vaciarAutoguardado()),
     recibirRemoto: conAviso("recibirRemoto", (mensaje) => adaptador.recibirRemoto(mensaje)),
+    descartarBorrador: conAviso("descartarBorrador", (ruta) => adaptador.descartarBorrador(ruta)),
     descartarConflicto: conAviso("descartarConflicto", (ruta) => adaptador.descartarConflicto(ruta)),
     resolverConflicto: conAviso("resolverConflicto", (ruta, textoFinal, revisionMostrada) =>
       adaptador.resolverConflicto(ruta, textoFinal, revisionMostrada)),

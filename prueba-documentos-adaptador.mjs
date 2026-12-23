@@ -1456,3 +1456,65 @@ test("nombres de canal y candado se namespacian por proyecto", async () => {
     B.adaptador.desconectar();
   }
 });
+
+test("descartar borrador relee antes de mutar, conserva orden y rechaza edición concurrente", async()=>{
+  const mundo=crearMundo(),rutas=[RUTA,RUTA_B,"/proyecto/C.java"];
+  for(const r of rutas)mundo.fs.ponerArchivo(r,"base "+r+"\n");
+  const A=crearVentana(mundo,"A");
+  try{
+    for(const r of rutas)await abrirEn(A,r);
+    const a=A.adaptador;
+    a.cambiarTexto(RUTA,"otro borrador intacto");
+    a.activar(RUTA_B);
+    a.cambiarTexto(RUTA_B,"borrador local");
+    const previo=a.estado(RUTA_B),otro=a.estado(RUTA),orden=a.pestanas();
+    mundo.fs.errorLectura="EIO";
+    assert.match((await a.descartarBorrador(RUTA_B)).motivo,/no se descartó/);
+    assert.deepEqual(a.estado(RUTA_B),previo);assert.deepEqual(a.pestanas(),orden);
+    mundo.fs.errorLectura=null;
+    mundo.archivos.delete(RUTA_B);
+    assert.match((await a.descartarBorrador(RUTA_B)).motivo,/no existe/i);
+    assert.deepEqual(a.estado(RUTA_B),previo);
+    mundo.fs.ponerArchivo(RUTA_B,"guardado nuevo");
+    let liberar,iniciar;
+    const listo=new Promise(r=>iniciar=r),espera=new Promise(r=>liberar=r);
+    mundo.fs.alLeer=async r=>{if(r===RUTA_B){iniciar();await espera;}};
+    const descarte=a.descartarBorrador(RUTA_B);
+    await listo;
+    a.cambiarTexto(RUTA_B,"edición concurrente");
+    a.deshacer(RUTA_B); // ABA de texto: el historial sí cambió.
+    liberar();mundo.fs.alLeer=null;
+    assert.match((await descarte).motivo,/cambió/);
+    assert.equal(a.estado(RUTA_B).texto,previo.texto);
+    assert.equal(a.estado(RUTA_B).puedeRehacer,true);
+    // La intención nueva adopta solamente la versión que acaba de leerse.
+    const resultado=await a.descartarBorrador(RUTA_B);
+    assert.equal(resultado.ok,true);assert.equal(a.estado(RUTA_B).texto,"guardado nuevo");
+    assert.equal(a.estado(RUTA_B).sucio,false);
+    assert.equal(a.estado(RUTA_B).puedeDeshacer,false);assert.equal(a.estado(RUTA_B).puedeRehacer,false);
+    assert.equal(a.activa(),RUTA_B);assert.deepEqual(a.pestanas(),orden);
+    assert.deepEqual(a.estado(RUTA),otro);assert.equal(mundo.fs.escrituras.length,0);
+  }finally{A.adaptador.desconectar();}
+});
+
+test("fallo de lectura conserva conflicto al descartar; reintento usa remoto fresco",async()=>{
+  const mundo=crearMundo();mundo.fs.ponerArchivo(RUTA,"base\n");mundo.fs.ponerArchivo(RUTA_B,"otro\n");
+  const A=crearVentana(mundo,"A");
+  try{
+    await abrirEn(A,RUTA);await abrirEn(A,RUTA_B);const a=A.adaptador;
+    a.cambiarTexto(RUTA,"local\n");a.cambiarTexto(RUTA_B,"otro borrador\n");
+    mundo.fs.ponerArchivo(RUTA,"remoto\n");await a.recibirRemoto({ruta:RUTA});
+    assert.equal(a.estadoAutoguardado(RUTA).estado,"conflicto");
+    const previo=a.estado(RUTA),otro=a.estado(RUTA_B),orden=a.pestanas();
+    mundo.fs.errorLectura="EIO";
+    assert.equal((await a.descartarBorrador(RUTA)).ok,false);
+    assert.deepEqual(a.estado(RUTA),previo);
+    assert.equal(a.estadoAutoguardado(RUTA).estado,"conflicto");
+    mundo.fs.errorLectura=null;mundo.fs.ponerArchivo(RUTA,"remoto posterior\n");
+    assert.equal((await a.descartarBorrador(RUTA)).ok,true);
+    assert.equal(a.estado(RUTA).texto,"remoto posterior\n");
+    assert.equal(a.estadoAutoguardado(RUTA).estado,"inactivo");
+    assert.deepEqual(a.estado(RUTA_B),otro);assert.deepEqual(a.pestanas(),orden);
+    assert.equal(mundo.fs.escrituras.length,0);
+  }finally{A.adaptador.desconectar();}
+});
