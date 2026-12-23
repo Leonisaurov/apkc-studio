@@ -1351,28 +1351,35 @@ const importarPngDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidad
 const estructuraDisponible=()=>!esProveedorFixture()||proveedorEditor.capacidades?.disenoEstructura===true;
 function sincronizarAncho() {
   const editando=validandoDiseno||esProveedorFixture()&&importandoPng;
-  irXmlDiseno.disabled=editando||componiendoAncho||!inspector.seleccionado||!contextoSeleccionDiseno();
-  botonAncho.disabled=editando || !propiedadActual() || !seleccionEditable(seleccionAncho);
-  botonImportarPng.disabled=nombrePng.disabled=!importarPngDisponible() || botonAncho.disabled || importandoPng;
-  botonPaleta.disabled=tipoComponente.disabled=editando||!seleccionEditable(seleccionPaleta);
-  formRaiz.hidden=!seleccionRaiz;
-  tipoRaiz.disabled=editando||!seleccionEditable(seleccionRaiz);
-  botonRaiz.disabled=tipoRaiz.disabled || tipoRaiz.value===seleccionRaiz?.nombre;
-  grupoOrden.hidden=!seleccionOrden;
+  // estadoUI también se ejecuta al alternar pestañas con el inspector cerrado.
+  // Mantener los mismos guardas, sin reescribir atributos/ayuda idénticos.
+  propiedadSiCambia(irXmlDiseno,"disabled",editando||componiendoAncho||!inspector.seleccionado||!contextoSeleccionDiseno());
+  propiedadSiCambia(botonAncho,"disabled",editando || !propiedadActual() || !seleccionEditable(seleccionAncho));
+  const pngDeshabilitado=!importarPngDisponible() || botonAncho.disabled || importandoPng;
+  propiedadSiCambia(nombrePng,"disabled",pngDeshabilitado);
+  propiedadSiCambia(botonImportarPng,"disabled",pngDeshabilitado);
+  const paletaDeshabilitada=editando||!seleccionEditable(seleccionPaleta);
+  propiedadSiCambia(tipoComponente,"disabled",paletaDeshabilitada);
+  propiedadSiCambia(botonPaleta,"disabled",paletaDeshabilitada);
+  propiedadSiCambia(formRaiz,"hidden",!seleccionRaiz);
+  propiedadSiCambia(tipoRaiz,"disabled",editando||!seleccionEditable(seleccionRaiz));
+  propiedadSiCambia(botonRaiz,"disabled",tipoRaiz.disabled || tipoRaiz.value===seleccionRaiz?.nombre);
+  propiedadSiCambia(grupoOrden,"hidden",!seleccionOrden);
   const ordenVigente=!editando&&seleccionEditable(seleccionOrden);
-  subirComponente.disabled=!ordenVigente || !seleccionOrden.puedeSubir;
-  bajarComponente.disabled=!ordenVigente || !seleccionOrden.puedeBajar;
-  grupoQuitar.hidden=!seleccionQuitar;
-  quitarComponente.disabled=editando||!seleccionEditable(seleccionQuitar);
+  propiedadSiCambia(subirComponente,"disabled",!ordenVigente || !seleccionOrden.puedeSubir);
+  propiedadSiCambia(bajarComponente,"disabled",!ordenVigente || !seleccionOrden.puedeBajar);
+  propiedadSiCambia(grupoQuitar,"hidden",!seleccionQuitar);
+  propiedadSiCambia(quitarComponente,"disabled",editando||!seleccionEditable(seleccionQuitar));
   if (quitarComponente.disabled || seleccionQuitar!==solicitudQuitar) ocultarConfirmarQuitar();
-  ayudaPaleta.textContent=!estructuraDisponible()?"El laboratorio permite editar propiedades del borrador; la estructura sigue deshabilitada.":seleccionPaleta
+  propiedadSiCambia(ayudaPaleta,"textContent",!estructuraDisponible()?"El laboratorio permite editar propiedades del borrador; la estructura sigue deshabilitada.":seleccionPaleta
     ? "Se agrega al final del contenedor seleccionado, sin guardar."
-    : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.";
-  propiedadLayout.disabled=botonAncho.disabled;
-  recursoPropiedad.disabled=botonAncho.disabled || !!propiedadActual()?.soloQuitar;
+    : "Selecciona un LinearLayout o FrameLayout con el espacio de nombres de Android.");
+  propiedadSiCambia(propiedadLayout,"disabled",botonAncho.disabled);
+  propiedadSiCambia(recursoPropiedad,"disabled",botonAncho.disabled || !!propiedadActual()?.soloQuitar);
   // No deshabilitar durante la composición del propio campo: perdería el IME.
-  campoAncho.readOnly=!componiendoAncho && botonAncho.disabled;
+  propiedadSiCambia(campoAncho,"readOnly",!componiendoAncho && botonAncho.disabled);
 }
+
 function fichaOrden(nodo) {
   const foto=ultimaVistaDiseno;
   return estructuraDisponible() && foto?.xml && (nodo?.puedeSubir || nodo?.puedeBajar)
@@ -1613,7 +1620,7 @@ bajarComponente.addEventListener("click",()=>moverComponente(1));
 
 function ocultarConfirmarQuitar() {
   solicitudQuitar=null;
-  confirmarQuitar.hidden=true;
+  propiedadSiCambia(confirmarQuitar,"hidden",true);
 }
 function quitarSeleccion(s,control) {
   if (s!==seleccionQuitar || !seleccionEditable(s)) return;
