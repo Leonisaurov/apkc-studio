@@ -96,7 +96,9 @@ jobs:
         run: node --test studio/prueba-inventario-apks-copia.mjs
       - name: Check read-only storage estimates
         run: node --test studio/prueba-cuota-almacenamiento.mjs
-      - name: Check the packaged Workspace in Chromium
+      - name: Check Chromium test watchdog and descendant cleanup
+        run: python3 studio/.github/scripts/test-run-browser-test.py
+      - name: Set up Chromium dependencies for Workspace tests
         env:
           PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
         shell: bash
@@ -108,137 +110,204 @@ jobs:
           browser_deps="$RUNNER_TEMP/studio-browser"
           npm install --prefix "$browser_deps" --no-audit --no-fund --ignore-scripts "playwright@$PLAYWRIGHT_VERSION"
           export NODE_PATH="$browser_deps/node_modules"
+      - name: Check Workspace navigation, responsive UI and SDK in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
           for archivo in prueba-navegacion-workspace.cjs prueba-paleta-comandos.cjs \
             prueba-responsive-workspace.cjs prueba-apariencia-workspace.cjs \
             prueba-tema-claro-workspace.cjs prueba-apariencia-movil.cjs \
-            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs prueba-documentos-editor.cjs \
-            prueba-manifiesto-y-cambio-proyecto.cjs prueba-migracion-proyecto-opfs.cjs prueba-copia-proyecto-legacy.cjs prueba-panel-copias-proyecto.cjs prueba-proyecto-editable-opfs.cjs prueba-editor-copia.cjs prueba-division-editor-copia.cjs prueba-dependencias-copia.cjs prueba-lectura-busqueda-copia.cjs prueba-catalogo-dependencias-copia.cjs prueba-procedencia-lock-copia.cjs; do
-            SDK_BYTES_CHECK=1 node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
+            prueba-tablet-teclado.cjs prueba-panel-teclado.cjs prueba-sdk-multiventana.cjs prueba-gestor-sdk-ui.cjs prueba-documentos-editor.cjs; do
+            SDK_BYTES_CHECK=1 python3 studio/.github/scripts/run-browser-test.py node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
           done
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-division-editor-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-estado-estable.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-estado-estable.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-arbol-estable.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-arbol-accesible-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-lote-dependencias-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-lote-dependencias-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-busqueda-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-catalogo-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-procedencia-lock-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-cuota-almacenamiento.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-cuota-almacenamiento.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-renombre-recurso-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-renombre-recurso-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_JOURNAL_EXACTO=1 node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_JOURNAL_EXACTO=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRESENCIA_EXACTA=1 node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRESENCIA_EXACTA=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-capacidad-move-opfs.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-capacidad-move-opfs.cjs
-          node studio/prueba-mapa-rutas-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-mapa-rutas-fixture.cjs
-          node studio/prueba-lectura-mapa-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-mapa-fixture.cjs
-          node studio/prueba-referencias-mapa-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-referencias-mapa-fixture.cjs
-          node studio/prueba-lectura-editor-snapshot.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-editor-snapshot.cjs
-          node studio/prueba-escritor-snapshot-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-escritor-snapshot-fixture.cjs
-          node studio/prueba-panel-cuota-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-cuota-fixture.cjs
-          node studio/prueba-documentos-snapshot-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-documentos-snapshot-fixture.cjs
-          node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-sesion-editor-proveedor-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-sesion-editor-proveedor-fixture.cjs
-          node studio/prueba-metadatos-proyecto-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-metadatos-proyecto-fixture.cjs
-          node studio/prueba-duplicar-proyecto-fixture.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-duplicar-proyecto-fixture.cjs
-          node --test studio/prueba-recursos-diseno-versionado.mjs
-          node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node --test studio/prueba-panel-metadatos-fixture.mjs
-          node studio/prueba-panel-metadatos-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-metadatos-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-estilo-diseno-host.mjs
-          node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_ESTILO_CAPTURA=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-estilo-texto-compartido.cjs "$RUNNER_TEMP/apkc-studio" emulator-ui/laboratorio/pruebas-estilo-texto
-          node studio/prueba-textos-diseno-compartido.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-layout-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-layout-borrador-diseno.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-drawable-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-atajos-ime-copia.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-atajos-ime-copia.cjs
-          node studio/prueba-pestanas-uuid-descarte.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-uuid-descarte.cjs
-          node studio/prueba-descarte-estado-copia.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-descarte-estado-copia.cjs
-          node studio/prueba-borradores-uuid.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-borradores-uuid.cjs
-          node studio/prueba-apertura-fallida-copia.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-fallida-copia.cjs
-          node --test studio/prueba-clasificacion-texto-copia.mjs
-          node studio/prueba-apertura-binario-copia.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-binario-copia.cjs
-          node studio/prueba-ruta-uuid-copia.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-ruta-uuid-copia.cjs
-          node studio/prueba-inicio-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-inicio-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node --test studio/prueba-creacion-archivo-copia.mjs
-          node studio/prueba-nuevo-archivo-copia.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-nuevo-archivo-copia.cjs
-          node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node --test studio/prueba-recuperacion-seleccion-fixture.mjs
-          node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          GOROOT="$(go env GOROOT)" node studio/prueba-shell-coherencia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_LAYOUTPARAMS_FIXTURE=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_ESTILO_CAPTURA=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_LAYOUTPARAMS_FIXTURE=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-estructura-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-estructura-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-importar-png-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-importar-png-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-selector-proveedor-proyecto.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-selector-proveedor-proyecto.cjs
-          node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-manifiesto-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-reabrir-inspector-browser.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-reabrir-inspector-browser.cjs
-          node studio/prueba-paleta-contenedores-browser.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-paleta-contenedores-browser.cjs
-          node studio/prueba-inspector-cursor-browser.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-inspector-cursor-browser.cjs
-          node studio/prueba-seleccion-diseno-browser.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-seleccion-diseno-browser.cjs
-          node studio/prueba-inspector-texto-browser.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-inspector-texto-browser.cjs
-          node studio/prueba-inspector-espaciado-browser.cjs
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-inspector-espaciado-browser.cjs
-          node studio/prueba-inspector-relativo-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-inspector-relativo-browser.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+      - name: Check Workspace project opening and core editor in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
+          for archivo in prueba-manifiesto-y-cambio-proyecto.cjs prueba-migracion-proyecto-opfs.cjs prueba-copia-proyecto-legacy.cjs prueba-panel-copias-proyecto.cjs prueba-proyecto-editable-opfs.cjs prueba-editor-copia.cjs prueba-division-editor-copia.cjs prueba-dependencias-copia.cjs prueba-lectura-busqueda-copia.cjs prueba-catalogo-dependencias-copia.cjs prueba-procedencia-lock-copia.cjs; do
+            SDK_BYTES_CHECK=1 python3 studio/.github/scripts/run-browser-test.py node "studio/$archivo" "$RUNNER_TEMP/apkc-studio"
+          done
+      - name: Check Workspace tabs, dependencies and accessibility in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-division-editor-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-pestanas-estables.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estado-estable.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estado-estable.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inactivo-cache.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-arbol-estable.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-arbol-accesible-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-dependencias-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lote-dependencias-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lote-dependencias-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-busqueda-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-catalogo-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-procedencia-lock-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-cuota-almacenamiento.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-cuota-almacenamiento.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-accesibilidad-dialogos-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-renombre-recurso-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-renombre-recurso-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-proyectos-turno.cjs "$RUNNER_TEMP/apkc-studio"
+      - name: Check Workspace OPFS transactions and snapshot providers in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
+          APKC_JOURNAL_EXACTO=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_JOURNAL_EXACTO=1 APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRESENCIA_EXACTA=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRESENCIA_EXACTA=1 APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-capacidad-move-opfs.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-capacidad-move-opfs.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-mapa-rutas-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-mapa-rutas-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-mapa-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-mapa-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-referencias-mapa-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-referencias-mapa-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-editor-snapshot.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-editor-snapshot.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-escritor-snapshot-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-escritor-snapshot-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-cuota-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-cuota-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-documentos-snapshot-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-documentos-snapshot-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-sesion-editor-proveedor-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-sesion-editor-proveedor-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-metadatos-proyecto-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-metadatos-proyecto-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-duplicar-proyecto-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-duplicar-proyecto-fixture.cjs
+          python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-recursos-diseno-versionado.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-panel-metadatos-fixture.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-metadatos-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-metadatos-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+      - name: Check Workspace shared design, documents and Run routes in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estilo-diseno-host.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_ESTILO_CAPTURA=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estilo-texto-compartido.cjs "$RUNNER_TEMP/apkc-studio" emulator-ui/laboratorio/pruebas-estilo-texto
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-textos-diseno-compartido.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-layout-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-layout-borrador-diseno.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-drawable-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-atajos-ime-copia.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-atajos-ime-copia.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-pestanas-uuid-descarte.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-pestanas-uuid-descarte.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-descarte-estado-copia.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-descarte-estado-copia.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-borradores-uuid.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-borradores-uuid.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-fallida-copia.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-fallida-copia.cjs
+          python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-clasificacion-texto-copia.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-binario-copia.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-binario-copia.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ruta-uuid-copia.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ruta-uuid-copia.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inicio-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inicio-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-creacion-archivo-copia.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-nuevo-archivo-copia.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-nuevo-archivo-copia.cjs
+      - name: Check Workspace project recovery and design adapters in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-recuperacion-seleccion-fixture.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          GOROOT="$(go env GOROOT)" python3 studio/.github/scripts/run-browser-test.py node studio/prueba-shell-coherencia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_ESTILO_CAPTURA=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estructura-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-estructura-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-importar-png-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-importar-png-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-selector-proveedor-proyecto.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-selector-proveedor-proyecto.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+      - name: Check Workspace inspector and editor fixtures in Chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.pins.outputs.playwright }}
+        shell: bash
+        run: |
+          export CHROME
+          CHROME="$(command -v google-chrome)"
+          browser_deps="$RUNNER_TEMP/studio-browser"
+          export NODE_PATH="$browser_deps/node_modules"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-manifiesto-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-reabrir-inspector-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-reabrir-inspector-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-paleta-contenedores-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-paleta-contenedores-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-reordenar-hermanos-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-reordenar-hermanos-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-cursor-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-cursor-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-seleccion-diseno-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-seleccion-diseno-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-texto-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-texto-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-espaciado-browser.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-espaciado-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-relativo-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-relativo-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           git -C studio archive HEAD | tar tf - > "$RUNNER_TEMP/studio-archive-paths.txt"
           if grep -E "(^|/)[^/]+-fixture\.mjs$" "$RUNNER_TEMP/studio-archive-paths.txt"; then echo "Fixture inesperado en el archivo de distribución" >&2; exit 1; fi
       - name: Set up JDK 17 for the synthetic Android fixture
@@ -251,40 +320,40 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
           export CHROME="$(command -v google-chrome)"
-          node studio/prueba-activacion-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-activacion-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-activacion-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-activacion-dependencias-copia.cjs "$RUNNER_TEMP/apkc-studio"
       - name: Verify non-destructive caret in the shared Android engine
         shell: bash
         run: |
           export NODE_PATH="$RUNNER_TEMP/studio-browser/node_modules"
           export CHROME="$(command -v google-chrome)"
           bash emulator-ui/laboratorio/pages/hosted-menu-fixture.sh web "$RUNNER_TEMP/studio-evolution-caret"
-          node studio/prueba-lectura-launcher-compartida.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-launcher-compartida.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
-          node studio/prueba-registro-apk-debug.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-registro-apk-debug.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
-          node emulator-ui/laboratorio/pages/test-permiso-virtual-guardado.mjs
-          node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
-          node studio/.github/scripts/pages-default-edittext.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
-          CHROMIUM="$CHROME" node emulator-ui/laboratorio/pages/test-campo-padding-vertical.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/campo-editable.js"
-          CHROMIUM="$CHROME" node emulator-ui/laboratorio/pages/test-textview-gravity.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/android-diseno/vista-xml.mjs"
-          CHROMIUM="$CHROME" node emulator-ui/laboratorio/pages/test-textview-vertical-gravity.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/android-diseno/vista-xml.mjs"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-launcher-compartida.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-lectura-launcher-compartida.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-registro-apk-debug.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-registro-apk-debug.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
+          python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/pages/test-permiso-virtual-guardado.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-permisos-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/simulated-permission.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/.github/scripts/pages-default-edittext.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          CHROMIUM="$CHROME" python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/pages/test-campo-padding-vertical.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/campo-editable.js"
+          CHROMIUM="$CHROME" python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/pages/test-textview-gravity.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/android-diseno/vista-xml.mjs"
+          CHROMIUM="$CHROME" python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/pages/test-textview-vertical-gravity.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/apkc-studio/android-diseno/vista-xml.mjs"
           hint="$RUNNER_TEMP/studio-hint-package"
           mkdir -p "$hint/vendor" "$hint/android-diseno"
           cp "$RUNNER_TEMP/apkc-studio/vista-previa.js" "$RUNNER_TEMP/apkc-studio/lienzo.js" "$hint/vendor/"
           cp "$RUNNER_TEMP/apkc-studio/android-diseno/vista-xml.mjs" "$hint/android-diseno/"
           cp "$RUNNER_TEMP/apkc-studio/campo-editable.js" "$hint/"
-          CHROMIUM="$CHROME" node emulator-ui/laboratorio/pages/test-diseno-hint-color.cjs "$hint"
-          node emulator-ui/laboratorio/test-shared-emulator.cjs
-          node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
-          node studio/prueba-biblioteca-menu-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/menu.apk" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-menu-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/menu.apk" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
-          node emulator-ui/laboratorio/prueba-marco-guardado.mjs
+          CHROMIUM="$CHROME" python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/pages/test-diseno-hint-color.cjs "$hint"
+          python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/test-shared-emulator.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-apks-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/log.apk" com.hola.contador --log
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-menu-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/menu.apk" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-menu-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/menu.apk" "$RUNNER_TEMP/studio-evolution-caret/plain.apk"
+          python3 studio/.github/scripts/run-browser-test.py node emulator-ui/laboratorio/prueba-marco-guardado.mjs
           export APKC_VERIFICAR_MARCO=1
-          node studio/prueba-biblioteca-edittext-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-edittext-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-edittext-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-edittext-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk"
           SDK_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           if [[ ! -s "$SDK_JAR" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
@@ -295,24 +364,24 @@ jobs:
           trap 'rm -f -- "$fixture"' EXIT
           cp emulator-ui/laboratorio/pages/saved-dialog-fixture.go.txt "$fixture"
           (cd web/apkc; GOWORK=off GOTOOLCHAIN=local APKC_ANDROID_JAR="$SDK_JAR" DIALOG_FIXTURE="$RUNNER_TEMP/studio-evolution-caret/dialog.apk" go test -mod=readonly -count=1 -run '^TestEmitSavedDialogFixture$' .)
-          node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-dialogo-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/dialog.apk"
           rm -f -- "$fixture"
           fixture="web/apkc/pages_scroll_fixture_test.go"
           test ! -e "$fixture"
           cp emulator-ui/laboratorio/pages/saved-scroll-fixture.go.txt "$fixture"
           (cd web/apkc; GOWORK=off GOTOOLCHAIN=local APKC_ANDROID_JAR="$SDK_JAR" SCROLL_FIXTURE="$RUNNER_TEMP/studio-evolution-caret/list.apk" go test -mod=readonly -count=1 -run '^TestEmitSavedScrollFixture$' .)
-          node studio/prueba-biblioteca-scroll-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-scroll-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-scroll-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-scroll-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
           rm -f -- "$fixture"
           fixture="web/apkc/pages_locale_fixture_test.go"
           test ! -e "$fixture"
           cp emulator-ui/laboratorio/pages/saved-locale-fixture.go.txt "$fixture"
           (cd web/apkc; GOWORK=off GOTOOLCHAIN=local APKC_ANDROID_JAR="$SDK_JAR" LOCALE_FIXTURE="$RUNNER_TEMP/studio-evolution-caret/locale.apk" go test -mod=readonly -count=1 -run '^TestEmitSavedLocaleFixture$' .)
-          node studio/prueba-biblioteca-locale-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/locale.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-biblioteca-locale-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/locale.apk"
-          node studio/prueba-recarga-apk-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-recarga-apk-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-locale-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/locale.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-biblioteca-locale-android.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/locale.apk"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-recarga-apk-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-recarga-apk-copia.cjs "$RUNNER_TEMP/apkc-studio" "$RUNNER_TEMP/studio-evolution-caret/plain.apk" "$RUNNER_TEMP/studio-evolution-caret/edittext.apk" "$RUNNER_TEMP/studio-evolution-caret/list.apk"
       - name: Verify isolated guest-profile control from editor and library
         shell: bash
         run: |
@@ -328,8 +397,8 @@ jobs:
           invalida="$RUNNER_TEMP/studio-pantalla-invalida.apk"
           bash emulator-ui/laboratorio/pages/crea-fixture-pantalla-ejecucion.sh "$tools/aapt2" "$sdk" "$tools/d8" "$ejecucion"
           APKC_PREFLIGHT_NEGATIVO=1 bash emulator-ui/laboratorio/pages/crea-fixture-pantalla-ejecucion.sh "$tools/aapt2" "$sdk" "$tools/d8" "$invalida"
-          node studio/prueba-perfil-invitado-studio.cjs "$RUNNER_TEMP/apkc-studio" "$ejecucion" "$invalida"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-perfil-invitado-studio.cjs "$RUNNER_TEMP/apkc-studio" "$ejecucion" "$invalida"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-perfil-invitado-studio.cjs "$RUNNER_TEMP/apkc-studio" "$ejecucion" "$invalida"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-perfil-invitado-studio.cjs "$RUNNER_TEMP/apkc-studio" "$ejecucion" "$invalida"
       - name: Verify isolated debug builds and APKs in Chromium
         shell: bash
         run: |
@@ -347,22 +416,22 @@ jobs:
             https://dl.google.com/android/repository/platform-34-ext7_r03.zip
           unzip -p "$RUNNER_TEMP/studio-google34.zip" "*/android.jar" > "$GOOGLE_JAR_34"
           echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $GOOGLE_JAR_34" | sha256sum -c -
-          node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-fuente-snapshot-build.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-fuente-snapshot-build.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-importar-mapa-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-fuente-snapshot-build.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-fuente-snapshot-build.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-editor-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           export DEXDUMP="$ANDROID_HOME/build-tools/35.0.0/dexdump"
           test -x "$DEXDUMP"
-          node studio/prueba-build-fuentes-nuevas.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-build-fuentes-nuevas.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-ciclo-dependencia-editable.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-build-fuentes-nuevas.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-build-fuentes-nuevas.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ciclo-dependencia-editable.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-firma-release-copia.cjs "$RUNNER_TEMP/apkc-studio"
           # Rebuild the catalog-pinned partial AOSP JAR from the same sources
           # as APKC Web. Keep both JARs in RUNNER_TEMP, never in Pages.
           aosp="$RUNNER_TEMP/studio-aosp34"
@@ -387,6 +456,6 @@ jobs:
             -tag "$tag" -notice "$aosp/in/NOTICE-frameworks-base" -license "$aosp/in/LICENSE"
           export APKC_JAR_34="$aosp/out/android-stub-34.jar"
           echo "930a1615110a8472d092b2a3bc71b0729c31dc47555fde3c9afa0d9f187ec204  $APKC_JAR_34" | sha256sum -c -
-          node studio/prueba-sdk-copia.cjs "$RUNNER_TEMP/apkc-studio"
-          node studio/prueba-sdk-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
-          APKC_PRUEBA_TACTIL=1 node studio/prueba-sdk-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-sdk-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-sdk-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-sdk-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
