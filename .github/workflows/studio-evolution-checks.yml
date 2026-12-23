@@ -248,6 +248,8 @@ jobs:
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-accesible-uuid.cjs
           APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-accesible-uuid.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-latencia-uuid.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-comandos-uuid.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-comandos-uuid.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-fallida-copia.cjs
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-apertura-fallida-copia.cjs
           python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-clasificacion-texto-copia.mjs

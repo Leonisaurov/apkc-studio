@@ -295,3 +295,14 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 .enlace-proyecto-copia { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box;
   min-block-size:44px; min-inline-size:44px; padding:.3rem .6rem; font:inherit; overflow-wrap:anywhere; }
 .enlace-proyecto-copia:focus-visible { outline:2px solid Highlight; outline-offset:2px; }
+
+#dialogo-comandos-copia { box-sizing:border-box; inline-size:min(34rem,calc(100vw - 1.5rem)); max-block-size:86dvh; }
+#dialogo-comandos-copia::backdrop { background:rgb(0 0 0 / .55); }
+#dialogo-comandos-copia input { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; }
+#dialogo-comandos-copia button { min-block-size:44px; font:inherit; }
+#lista-comandos-copia { list-style:none; padding:0; margin:.5rem 0; max-block-size:48dvh; overflow:auto; }
+#lista-comandos-copia button { display:block; inline-size:100%; text-align:start; padding:.45rem .6rem; overflow-wrap:anywhere; }
+#lista-comandos-copia button[aria-selected="true"] { outline:2px solid currentColor; outline-offset:-2px; }
+#lista-comandos-copia button[aria-disabled="true"] { opacity:.65; }
+#lista-comandos-copia small { display:block; font-size:.8em; }
+#estado-comandos-copia:empty { display:none; }

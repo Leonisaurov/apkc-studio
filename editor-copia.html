@@ -24,6 +24,7 @@
       <button id="ejecutar-copia" type="button" aria-describedby="estado-ejecutar-copia" hidden disabled>Ejecutar</button>
       <button id="cancelar-ejecutar-copia" type="button" hidden>Cancelar ejecución</button>
       <button id="nuevo-archivo-copia" type="button" aria-haspopup="dialog" hidden disabled>Nuevo archivo</button>
+      <button id="comandos-copia" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+P Meta+Shift+P">Comandos</button>
       <button id="abrir-archivo-rapido" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" disabled>Abrir archivo rápido</button>
     </p>
     <p id="estado-navegacion-dependencias" role="status" hidden></p>
@@ -37,6 +38,14 @@
       <button id="buscar-texto-copia" type="button" aria-haspopup="dialog" disabled>Buscar texto guardado</button>
       <button id="renombrar-recurso-copia" type="button" aria-haspopup="dialog" disabled>Renombrar recurso XML</button>
     </p>
+    <p id="estado-comandos-copia" role="status"></p>
+    <dialog id="dialogo-comandos-copia" aria-labelledby="titulo-comandos-copia">
+      <h2 id="titulo-comandos-copia">Comandos del proyecto</h2>
+      <label for="buscar-comando-copia">Buscar comando</label>
+      <input id="buscar-comando-copia" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-controls="lista-comandos-copia" aria-autocomplete="list" aria-expanded="false" autofocus>
+      <ul id="lista-comandos-copia" role="listbox" aria-label="Comandos"></ul>
+      <button id="cerrar-comandos-copia" type="button">Cerrar</button>
+    </dialog>
     <dialog id="dialogo-buscar-texto-copia" aria-labelledby="titulo-buscar-texto-copia">
       <h2 id="titulo-buscar-texto-copia">Buscar texto en el proyecto</h2>
       <form id="form-buscar-texto-copia">

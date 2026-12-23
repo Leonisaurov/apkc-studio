@@ -1,3 +1,4 @@
+import { montarComandosCopia } from "./panel-comandos-copia.mjs";
 import { adquirirPresenciaEditor } from "./presencia-editor-renombre.mjs";
 import { montarFormatoCopia,posicionFormateada } from "./panel-formato-copia.mjs";
 import { montarCompletadoCopia } from "./panel-completado-copia.mjs";
@@ -2374,6 +2375,31 @@ try {
     finally { trabajando=false; estadoUI(); }
   }
   guardar.addEventListener("click",()=>{void guardarActual();});
+  // Use the existing concrete action and its live state for every entry. A
+  // modal command can never silently save a different file or bypass Run.
+  let generacionComandos=0,ultimaIdentidadComandos=null;
+  const contextoComandos=()=>{
+    const doc=actual(), identidad=doc?JSON.stringify([ruta,doc.revision,revisionInventario]):null;
+    if(identidad!==ultimaIdentidadComandos){ultimaIdentidadComandos=identidad;++generacionComandos;}
+    return {proyecto:id,documento:doc?{proyecto:id,ruta,generacion:generacionComandos}:null};
+  };
+  const puertaComandos=()=>location.hash.slice(1)===id&&!el("vista").hidden&&!bloqueadoDivision()&&!bloqueadaRecuperacion()&&!proveedorEditor?.fallido;
+  const razonControl=control=>control.disabled||control.closest("[hidden]")||control.getAttribute("aria-disabled")==="true"?"Acción no disponible en el estado actual.":"";
+  const comando=(codigo,etiqueta,control,{documento=false,pista="",razon=()=>"",ejecutarAccion=()=>control.click()}={})=>({id:codigo,etiqueta,pista,documento,
+    razon:()=>!puertaComandos()?"El proyecto está ocupado.":razon()||razonControl(control),
+    ejecutar:({sigueActivo})=>sigueActivo()&&ejecutarAccion()});
+  montarComandosCopia({boton:el("comandos-copia"),dialogo:el("dialogo-comandos-copia"),entrada:el("buscar-comando-copia"),lista:el("lista-comandos-copia"),cerrar:el("cerrar-comandos-copia"),estado:el("estado-comandos-copia"),leerContexto:contextoComandos,puerta:puertaComandos,acciones:[
+    comando("editor.guardar","Guardar archivo",guardar,{documento:true,pista:"Ctrl+S",ejecutarAccion:guardarActual}),
+    comando("editor.abrir","Abrir archivo rápido",rapido,{pista:"Ctrl+P"}),
+    comando("editor.diseno","Diseño de layouts",lanzarDiseno),
+    comando("editor.buscar","Buscar texto guardado",botonBuscarTexto),
+    comando("proyecto.ejecutar","Ejecutar APK",ejecutar,{razon:()=>motivoNavegacionProyecto()}),
+    comando("proyecto.compilar","Compilar APK",compilar),
+    comando("proyecto.exportar","Exportar proyecto guardado",exportar),
+    comando("proyecto.inicio","Inicio del proyecto",el("inicio-en-editor"),{razon:()=>motivoNavegacionProyecto()}),
+    comando("proyecto.dependencias","Dependencias",el("dependencias-en-editor"),{razon:()=>motivoNavegacionProyecto()}),
+  ]});
+
   descartar.addEventListener("click",async()=>{
     if(!ruta || bloqueadaRecuperacion() || trabajando || componiendo || plegado.componiendo || (!sucio() && !conflicto())) return;
     const r=ruta;
