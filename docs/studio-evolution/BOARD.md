@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 06:02 UTC) **3d5365da2ac070ada0cbaffdca36504befe0c5fa**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 06:09 UTC) **2844a5a351c057e089f07de943150c7fe7e224c9**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -228,3 +228,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 06:02 UTC — estilos y Java/terminal validados
 [Checkpoint 06:02](checkpoints/2026-12-23-0602-studio-emulator-ci.md): pin de estilos integrado y nueva CI completa de Emulator verde. Layout raíz, descarte atómico, JComboBox y Web capture en prueba. Sin Pages.
+
+
+### 23 dic. 06:09 UTC — IME y revisión de regresiones
+[Checkpoint 06:09](checkpoints/2026-12-23-0609-studio-ime-layout.md): IME integrado, descarte de borrador candidato; se detiene promoción layout por fallo real de vuelta a Vista previa. Corrección en curso, sin Pages.
