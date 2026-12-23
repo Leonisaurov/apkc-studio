@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 07:26 UTC) **7c82b05cf62119721a3fba4f66e45b33b3ab3a53**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 07:45 UTC) **967a5eefa239f6f806a30ab189d6936bdc1d62e8**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -272,3 +272,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:38 UTC — JList CI y pruebas de SDK
 [Checkpoint 07:38](checkpoints/2026-12-23-0738-apkc-jlist-sdk.md): JList HTML verde, prueba real de jerarquía SDK, cursor de inspector corregido y nuevos gates. Sin Pages.
+
+
+### 23 dic. 07:45 UTC — creación y módulo de inspector integrados
+[Checkpoint 07:45](checkpoints/2026-12-23-0745-studio-create-inspector.md): APK v2, DEX y layout comprobados tras crear fuentes; inspector canónico exacto. Sin Pages.
