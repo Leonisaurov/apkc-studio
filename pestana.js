@@ -614,6 +614,7 @@ const EDITOR = {
 // estado del editor ni del modelo de la vista previa.
 const PREVIA_PANEL = crearPreviaPanel({
   hospedador, proyecto: PROYECTO, estadoPestana, editor: EDITOR, conBloqueo,
+  borradorRecurso:borradorRecursoPrevia,
   esBuildDelProyecto: sesion => artefactoVivo?.sesion === sesion,
   actualizarRecursosDelProyecto,
   // VENTANA sigue siendo la identidad del editor y su undo tree; el registro de apps apunta al
@@ -1006,6 +1007,24 @@ function documentoActivo() {
 
 function documentoDe(ruta) {
   return DOCUMENTOS.lista.find((doc) => doc.ruta === ruta) || null;
+}
+
+// La vista previa de resources usa el mismo búfer de documentos que
+// el editor. Conflicto/traspaso no autoriza leer la versión guardada y
+// una pestaña limpia se vuelve a leer del disco de la captura.
+function borradorRecursoPrevia(ruta) {
+  if(CIERRE_DOCS||reemplazoProyectoActivo)return null;
+  const doc=documentoDe(ruta), estado=docDelStore(ruta);
+  if(doc?.conflicto)return null;
+  if(estado){
+    try{if(DOCS.estadoAutoguardado(ruta)?.estado==="conflicto")return null;}
+    catch(_){return null;}
+  }
+  const activa=DOCUMENTOS.activa===ruta&&estadoPestana.ruta===ruta;
+  if(activa&&(estado?.sucio||doc?.sucio||estadoPestana.sucio))return String(EDITOR.texto());
+  if(estado?.sucio)return typeof estado.texto==="string"?estado.texto:null;
+  if(doc?.sucio)return typeof doc.texto==="string"?doc.texto:null;
+  return undefined;
 }
 
 function hayDocumentosSucios() {

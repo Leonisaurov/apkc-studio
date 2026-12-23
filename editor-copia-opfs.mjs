@@ -20,6 +20,21 @@ function partesDe(rel) {
   return partes;
 }
 
+// Nueva ruta únicamente, con el mismo nombre de recurso reservado en todas
+// las variantes drawable. No confunde create:true de OPFS con reemplazo.
+export function rutaNuevaPng(layout,nombre,rutas) {
+  if(!esLayoutEditable(layout)||!/^[a-z][a-z0-9_]{0,47}$/.test(nombre)||!Array.isArray(rutas))
+    throw Error("Usa de 1 a 48 letras minúsculas, números o guiones bajos; empieza por letra.");
+  const dirBase=(layout.startsWith("src/main/")?"src/main/":"")+"res/";
+  for(const rel of rutas){
+    if(!rel.startsWith(dirBase))continue;
+    const [dir,archivo]=rel.slice(dirBase.length).split("/");
+    if(/^drawable(?:-|$)/.test(dir)&&archivo?.split(".")[0]===nombre)
+      throw Error("Ya existe un drawable con ese nombre. Elige otro.");
+  }
+  return dirBase+"drawable/"+nombre+".png";
+}
+
 export function formatoTexto(texto) {
   const bom = texto.startsWith("\uFEFF") ? "\uFEFF" : "";
   const cuerpo = texto.slice(bom.length);
@@ -214,14 +229,7 @@ export async function abrirArchivosEditables(id, {
         const base=await carpeta();
         let res=base;
         for (const parte of (prefijo+"res").split("/")) res=await res.getDirectoryHandle(parte);
-        const rutas=await listar();
-        const dirBase=prefijo+"res/";
-        for (const rel of rutas) {
-          if (!rel.startsWith(dirBase)) continue;
-          const [dir,archivo]=rel.slice(dirBase.length).split("/");
-          if (/^drawable(?:-|$)/.test(dir) && archivo?.split(".")[0]===nombre)
-            throw new Error("Ya existe un drawable con ese nombre. Elige otro.");
-        }
+        const destino=rutaNuevaPng(layout,nombre,await listar());
         if (!vigente()) return null;
         const dir=await res.getDirectoryHandle("drawable",{create:true});
         const fichero=nombre+".png";
@@ -234,7 +242,7 @@ export async function abrirArchivosEditables(id, {
           try { await dir.removeEntry(fichero); } catch { /* conservar error de escritura */ }
           throw e;
         }
-        return dirBase+"drawable/"+fichero;
+        return destino;
       });
     },
     async leerTextoGuardado(ruta, esperado) {

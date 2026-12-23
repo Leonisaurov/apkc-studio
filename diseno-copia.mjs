@@ -1,6 +1,7 @@
 import { analizarXml, crearDisenoAndroid } from "./android-diseno/index.mjs";
 import * as render from "./vista-previa.js";
 
+import {dimenesDiseno,notaEstilosDiseno} from "./recursos-diseno-copia.mjs";
 import {decodificarPng,medirPng} from "./visor-png-copia.mjs";
 
 const pantalla = { x: 0, y: 0, ancho: 360, alto: 640 };
@@ -54,25 +55,20 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigen
     // El pintor reutilizado recorre el árbol de forma recursiva. Se comprueba
     // el presupuesto de esta superficie antes de convertir el XML a geometría.
     const raiz=analizarXml(xml);
-    const nodos = [[raiz, 1]], nombresFramework=new Set();
+    const nodos = [[raiz, 1]];
     let cantidad = 0;
     while (nodos.length) {
       const [nodo, nivel] = nodos.pop();
       if (++cantidad > 512 || nivel > 64)
         return { mensaje:"Este layout es demasiado complejo para la vista previa.", elementos:[] };
-      for (const valor of Object.values(nodo.atributos ?? {})) {
-        const dim=/^@android:dimen\/([A-Za-z_]\w*)$/.exec(valor.trim());
-        if (dim) nombresFramework.add(dim[1]);
-      }
       for (const hijo of nodo.hijos ?? []) nodos.push([hijo, nivel + 1]);
     }
     // El renderer comparte el mapa de medidas entre ambos namespaces.
     // Nunca presentar una medida local como un recurso del framework.
-    const dimenes=Object.assign(Object.create(null),recursos.dimenes);
-    for (const nombre of nombresFramework) delete dimenes[nombre];
+    const dimenes=dimenesDiseno(raiz,recursos.dimenes,recursos.catalogoEstilos);
     const resultado=diseno.modeloDeLayout(xml, {
       layout: rel, strings:recursos.strings, colores:recursos.colores, dimenes,
-      manifiesto:recursos.manifiesto??null,
+      manifiesto:recursos.manifiesto??null,catalogoEstilos:recursos.catalogoEstilos,
     });
     const dibujar=()=>resultado.ok && render.pintarModelo(canvas,resultado.modelo,pantalla)?.valida;
     if (!dibujar()) {
@@ -84,6 +80,7 @@ export function mostrarLayoutCopia(canvas, xml, rel, recursos={}, {leerPng,vigen
     if (resultado.modelo.soporteRTLDesconocido) notas.push("Dirección RTL sin confirmar: manifiesto no disponible o no resoluble.");
     if (resultado.modelo.sinStrings) notas.push("Textos sin resolver: "+resultado.modelo.sinStrings+".");
     if (recursos.omitidos) notas.push("Archivos de valores omitidos: "+recursos.omitidos+".");
+    const notaEstilos=notaEstilosDiseno(resultado.modelo,recursos.estilosEstado);if(notaEstilos)notas.push(notaEstilos);
     const pendientes=[resultado.modelo.raiz], referencias=[];
     while (leerPng && pendientes.length) {
       const nodo=pendientes.pop();

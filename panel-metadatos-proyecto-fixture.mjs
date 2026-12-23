@@ -28,6 +28,9 @@ export function montarPanelMetadatosFixture(root,{registro}={}){
   const listeners=new AbortController(),{signal}=listeners;
   const canal=typeof BroadcastChannel==="function"?new BroadcastChannel("fixture-v2:metadatos-ui"):null;
   let turno=0,seleccion=null,ocupado=false,obsoleto=false,desmontado=false;
+  // La intención de foco pertenece a la operación confirmada, no al turno
+  // asíncrono de consulta que puede quedar obsoleto por otra notificación.
+  let focoPendiente=null,mensajePendiente="";
   const focoFila=(id,accion)=>[...panel.querySelectorAll("[data-proyecto][data-accion]")].find(e=>e.dataset.proyecto===id&&e.dataset.accion===accion);
   function filas(datos,enPapelera){
     const frag=document.createDocumentFragment();
@@ -49,6 +52,7 @@ export function montarPanelMetadatosFixture(root,{registro}={}){
   }
   async function actualizar(mensaje=""){
     const revision=++turno;
+    if(mensaje)mensajePendiente=mensaje;
     try{
       const [activos,retirados]=await Promise.all([registro.listarMetadatos(),registro.listarMetadatos({papelera:true})]);
       if(desmontado||revision!==turno)return;
@@ -56,14 +60,29 @@ export function montarPanelMetadatosFixture(root,{registro}={}){
       const restaurar=panel.contains(document.activeElement)&&foco?.proyecto?{id:foco.proyecto,accion:foco.accion}:null;
       lista.replaceChildren(filas(activos,false));listaPapelera.replaceChildren(filas(retirados,true));
       resumen.textContent="Papelera ("+retirados.length+")";
-      estado.textContent=mensaje||activos.length+" proyectos activos · "+retirados.length+" en papelera.";
-      if(restaurar&&!dialogo.open)(focoFila(restaurar.id,restaurar.accion)||actualizarBoton).focus({preventScroll:true});
-    }catch(e){if(!desmontado&&revision===turno){lista.replaceChildren();listaPapelera.replaceChildren();estado.textContent="No se pudo consultar el registro de laboratorio. Actualiza para reintentar.";}}
+      estado.textContent=mensajePendiente||activos.length+" proyectos activos · "+retirados.length+" en papelera.";
+      mensajePendiente="";
+      if(!dialogo.open){
+        const destino=focoPendiente??restaurar;
+        focoPendiente=null;
+        if(destino){
+          const objetivo=focoFila(destino.id,destino.accion);
+          // El usuario puede haber cerrado Papelera entretanto. No enfocar
+          // un control oculto ni un UUID que ya no se encuentre.
+          (objetivo?.getClientRects().length?objetivo:objetivo?resumen:actualizarBoton).focus({preventScroll:true});
+        }
+      }
+    }catch(e){if(!desmontado&&revision===turno){
+      lista.replaceChildren();listaPapelera.replaceChildren();estado.textContent="No se pudo consultar el registro de laboratorio. Actualiza para reintentar.";
+      mensajePendiente="";
+      if(focoPendiente&&!dialogo.open){focoPendiente=null;actualizarBoton.focus({preventScroll:true});}
+    }}
   }
   function abrir(p,accion){
     if(ocupado||dialogo.open||desmontado)return;
     // Fotografía de CAS, nunca se actualiza silenciosamente con la fila
     // nueva mientras la persona llena/acepta el diálogo.
+    focoPendiente=null;mensajePendiente="";
     seleccion=Object.freeze({id:p.identidad.id,nombre:p.identidad.nombre,revision:p.revision,accion});
     obsoleto=false;alerta.textContent="";
     const renombrar=accion==="renombrar",mover=accion==="mover";
@@ -96,12 +115,11 @@ export function montarPanelMetadatosFixture(root,{registro}={}){
       else await registro.cambiarPapelera(p.id,{mover:p.accion==="mover",revision:p.revision,nombre:p.nombre});
       if(desmontado)return;
       if(p.accion==="mover")papelera.open=true;
+      const accion=p.accion==="mover"?"restaurar":p.accion==="restaurar"?"abrir":"renombrar";
+      focoPendiente={id:p.id,accion};
       seleccion=null;dialogo.close();
       canal?.postMessage("actualizar");
       await actualizar(p.accion==="renombrar"?"Nombre guardado.":p.accion==="mover"?"Proyecto en papelera. Puedes restaurarlo.":"Proyecto restaurado.");
-      if(desmontado)return;
-      const accion=p.accion==="mover"?"restaurar":p.accion==="restaurar"?"abrir":"renombrar";
-      (focoFila(p.id,accion)||actualizarBoton).focus({preventScroll:true});
     }catch(e){
       if(desmontado)return;
       obsoleto=true;alerta.textContent="No se confirmó el cambio. El proyecto puede haber cambiado en otra pestaña. Cierra el diálogo y vuelve a intentarlo.";

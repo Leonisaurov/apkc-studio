@@ -1438,3 +1438,230 @@ exposición) y `CHROME=… node prueba-panel-metadatos-fixture.cjs <sitio-empaqu
 con `APKC_PRUEBA_TACTIL=1` también. El navegador sigue el enlace real desde
 el panel al editor-copia del fixture, verifica texto guardado, rechazo CAS,
 cancelación, recarga de papelera/restauración, foco y ancho.
+
+### Búsqueda de texto y reemplazo múltiple sobre la captura v2 (laboratorio)
+
+La página de editor real habilita el diálogo de búsqueda existente en el
+proveedor seleccionado exclusivamente por el servidor de pruebas. Reutiliza
+la fuente verificada de BuildService y el lector de snapshot, con bytes
+guardados, lista acotada por UUID, posiciones UTF-16/CRLF/BOM del buscador
+canónico y comprobación final de vigencia. El callback de lectura caduca al
+salir; las consultas canceladas no muestran resultados tardíos. Si la
+captura contiene rutas nuevas todavía no representadas en el explorador,
+se pide reabrir en vez de silenciarlas. Un resultado viejo no autoriza
+navegación sobre una revisión distinta.
+
+El reemplazo múltiple reutiliza la propuesta y la operación de borradores
+del DocumentStore; bajo el orden de candados documentos → catálogo verifica
+la revisión capturada, cada archivo seleccionado y su revisión de blob
+antes de preparar/aplicar. No sobreescribe el disco ni agenda guardado
+automático. El manifiesto sigue siendo de sólo lectura en este proveedor.
+El guardado explícito posterior de cada archivo mantiene su propio CAS;
+no se afirma un commit único de todo el lote ni se habilita renombre
+semántico XML. El proveedor OPFS mantiene su ruta habitual.
+
+Pruebas locales sobre el paquete 86236b8 con módulos del candidato servidos
+por el harness local (sin distribución/Pages):
+
+```sh
+node --test prueba-busqueda-texto-copia.mjs prueba-reemplazo-lote-copia.mjs prueba-lectura-editor-snapshot.mjs prueba-documentos-adaptador.mjs
+CHROME=/ruta/chromium node prueba-busqueda-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-busqueda-proveedor-fixture.cjs /ruta/paquete
+```
+
+33/33 Node y Chromium escritorio/táctil emulado: búsqueda de texto guardado
+offline (no borrador ni otro UUID), rango UTF-16 de emoji, BOM/CRLF intactos,
+vista previa y aplicación a dos borradores sin mutar archivos, deshacer
+múltiple, CAS de bytes idénticos a blob nuevo invalida vista y resultado,
+borrador propio protegido, manifiesto denegado, captura caducada,
+cancelación y ruta ajena. Se comprobó también el diálogo/operación OPFS
+en ambos perfiles. No se probó aquí la revisión de un proyecto de usuario
+ni se promovió el proveedor.
+
+Revalidación de composición sobre 3bc3164 (pin de estilos 3897a919):
+paquete local recién generado versión `3adb7c3c0c07`, Web F30 exacto
+(WASM SHA-256
+`0da1cecb5ed1aadabc1df274ead87c3aa9f4f64443053b8983ffaf94e3810492`).
+El directorio `android-diseno`, WASM y wasm_exec son idénticos byte a byte
+al paquete del pin; sólo cambia el editor del host y las marcas generadas
+de versión del sitio. El conjunto anterior más recursos versionados pasa
+35/35 Node. Ambos perfiles Chromium pasan nuevamente búsqueda/lote
+fixture y OPFS, Diseño real de geometría de estilos, propiedades,
+recursos PNG, borrador/undo/redo/guardar y veto de revisión/identidad
+mientras el diálogo está abierto. Ambas pruebas de metadatos pasan CAS
+multi-ventana, anti-ABA, papelera restaurable, escritor pendiente y
+preservación UUID/archivos. Las pruebas usan el servidor con módulos
+fixture explícitos; el paquete no selecciona el proveedor v2. No es una
+publicación de Pages.
+### Recuperación de una selección de editor obsoleta
+
+El registro fixture anuncia los cambios de metadatos **después** del CAS;
+el anuncio sólo provoca una nueva lectura, nunca autoriza otra selección.
+El editor fixture liga un monitor a su UUID, identidad y revisión de
+metadatos original. El monitor también consulta al enfocar/mostrar la
+página. Si la copia pasa a papelera, cambia de revisión, desaparece o no
+puede verificarse, marca esa selección como irrevocablemente obsoleta:
+el writer de la generación anterior ya falla cerrado, el editor queda
+en lectura y se libera únicamente su lease de página. No se recarga ni se
+eliminan borradores; el texto continúa seleccionable para copiar.
+
+Al restaurar, sólo una nueva selección explícita de esa misma UUID y
+catálogo verificable ofrece abrir otra pestaña. No adopta automáticamente
+la selección, no transfiere borradores, no usa otro proveedor, y no
+ofrece reabrir una fila ausente, parcial, corrupta o incompatible con la
+identidad original. Esto pertenece al proveedor de pruebas, no se agrega
+al editor ni selector de producto.
+
+`prueba-recuperacion-seleccion-fixture.cjs <paquete-studio>` sigue este caso
+en el editor real (también con `APKC_PRUEBA_TACTIL=1`): papelera y restaurar
+desde otra ventana, conservar borrador no guardado en modo lectura, abrir
+explícitamente una nueva pestaña de la misma copia, guardar allí, comprobar
+el borrador previo y negar fila corrupta/ausente. Sólo se alteran filas
+sintéticas aisladas en esta regresión.
+
+### Renombre de recursos XML en borradores del proveedor v2
+
+El diálogo canónico permite los cinco tipos ya implementados de renombre
+sintáctico local: string, color, dimen, array y plurals, incluyendo las
+configuraciones de recursos. No modifica rutas ni resuelve símbolos
+Java/Kotlin, estilos con herencia o dependencias binarias. Además de los
+vetos canónicos, un cambio que afectaría al manifiesto se rechaza antes
+de mostrar la propuesta porque este proveedor todavía no lo puede guardar.
+
+La previsualización conserva el inventario XML/código completo y su revisión
+de snapshot. Para aplicar se vuelve a capturar y comparar todo el inventario
+y la misma revisión; el callback de lectura no crea borradores. Sólo al
+salir del lector se entra al lease documentos → catálogo, ya usado para
+búsqueda/lotes, y se cotejan revisión, blob y texto de los archivos que se
+editarán. Un CAS a otro blob de igual contenido en un archivo no editado
+invalida el plan. Se vuelve a cotejar también el estado de la UI y el
+cancelador dentro del lease. El único efecto es el lote de borradores
+DocumentStore existente, con deshacer conjunto; no se agrega transacción
+de guardado múltiple. Cada guardado explícito posterior usa el CAS común
+del documento. La ruta OPFS conserva el candado compartido de su lectura.
+
+Validación local desde b2730c3, harness de página real con superposición
+de módulos candidatos sobre ese paquete, sin publicación ni nuevo WASM:
+
+```sh
+node --test prueba-renombre-recurso-copia.mjs prueba-reemplazo-lote-copia.mjs prueba-documentos-adaptador.mjs
+CHROME=/ruta/chromium node prueba-renombre-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-renombre-proveedor-fixture.cjs /ruta/paquete
+```
+
+36/36 Node. Chromium de escritorio y móvil emulado comprueba los cinco
+tipos, archivos con BOM y CRLF, variante de idioma, nombres similares,
+propuesta/undo/cancelación sin escritura, colisión, CAS de igual contenido
+en recurso ajeno al lote, cancelación mientras el lease está pendiente,
+manifiesto y mención Java vetados, guardados explícitos por documento
+con bytes exactos, otro UUID intacto y ruta OPFS. La regresión completa
+de renombre OPFS existente pasa en ambos perfiles usando una superposición
+local del editor candidato en el paquete; verifica además conflicto real
+entre ventanas y referencias de estilos. No se afirma atomicidad de
+guardados sucesivos ni se habilita el proveedor de producto.
+
+### A3: estructura del layout y guardado por DocumentStore (laboratorio)
+
+La misma página real de Diseño habilita agregar los componentes que ya
+admite la paleta canónica, quitar un elemento o un subárbol con confirmación,
+reordenar hermanos y cambiar el contenedor raíz en el proveedor v2
+explícito de pruebas. Se reutilizan los mutadores de `android-diseno`, el
+historial/selección de DocumentStore, el inspector y su render; no hay otro
+motor ni escritura nueva. Propiedades y estructura comparten la barrera:
+en v2 se verifica el documento y la captura dentro del lease documentos →
+catálogo, y se revalida la ficha del render, la selección/valor y la fuente
+visible exacta antes del efecto síncrono sobre el borrador. Cerrar Diseño
+mientras se espera el lease cancela el efecto. La ruta OPFS sigue
+ejecutando los mismos mutadores de forma síncrona. La importación PNG
+continúa no disponible en v2.
+
+Prueba local en la página real, módulos superpuestos al paquete d7b3e7f,
+sin distribuirlos:
+
+```sh
+node --test prueba-estilo-diseno-host.mjs prueba-manifiesto-diseno-copia.mjs prueba-recursos-diseno-versionado.mjs prueba-documentos-adaptador.mjs
+CHROME=/ruta/chromium node prueba-estructura-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-estructura-proveedor-fixture.cjs /ruta/paquete
+```
+
+26/26 Node. Chromium escritorio/táctil emulado pasa inserción, orden por
+botones, borrar subárbol/cancelar, cambio raíz, undo/redo y guardado explícito
+con BOM/CRLF y bytes exactos, otro UUID intacto, cancelación de un lease
+pendiente, veto de revisión por un recurso remoto incluso con mismos bytes
+y conflicto real de dos inserciones en la misma frontera XML. En escritorio
+también pasa arrastre entre hermanos y rechazo de drop sin origen local;
+en táctil hay botones. El mismo mutador funciona en la ruta OPFS. No se
+publica ni se habilita el proveedor v2 por defecto.
+
+#### Corrección acotada de fusión remota en Diseño modal v2
+
+Durante la prueba de conflicto se observó una fusión válida de cambios
+disjuntos: una ventana añadía un hijo al borrador y otra cambiaba una
+línea anterior. DocumentStore fusionaba sin conflicto, pero la condición
+existente de refresco (sólo limpio) dejaba el textarea con el texto previo
+mientras el inspector consultaba el documento nuevo. La corrección
+actualiza el código visible y su posición cuando hay fusión remota
+no conflictiva dentro del diálogo modal de Diseño v2 y no hay IME activo.
+No se modifica el algoritmo de fusión ni la ruta legacy. Las superficies
+de código directo y composición quedan fuera de esta corrección acotada.
+
+Prueba adicional de ambos perfiles: en el mismo UUID, escritura remota
+por DocumentStore en una línea disjunta, se conserva en pantalla la
+inserción local y el texto remoto, el siguiente mutador estructural
+conserva ambos y no modifica el archivo guardado. La prueba de conflicto
+usa dos inserciones distintas en la misma frontera, conserva el borrador
+y descarta el lienzo; no confunde una fusión exitosa con un conflicto.
+La regresión previa de propiedades/Diseño/estilos/ciclo de vida también
+sigue pasando en escritorio y táctil emulado.
+
+### A3: importar un PNG nuevo desde Diseño (laboratorio)
+
+El inspector de ImageView habilita el selector de archivo existente para
+el proveedor v2 certificado. La selección de UUID, nodo, XML y revisión se
+captura antes de abrir el selector; el PNG se materializa una sola vez y
+se decodifica por la misma función que usa el visor. Se conservan las cotas
+del decodificador y del catálogo fixture (64 ficheros, 1 MiB agregado),
+además de las del journal/objetos. No se añade almacenamiento binario
+paralelo.
+
+La regla de ruta nueva es compartida con OPFS: nombre Android válido, mismo
+árbol de recursos y no colisión con archivos de ninguna variante drawable
+(incluido el nombre base de .9.png). En v2 se comprueban además las
+declaraciones drawable de values/variantes por el lector XML estricto de la
+captura; la lectura no verificable veta el import. No se reemplaza ni se
+elimina ningún recurso. El efecto es un solo lote con anterior ausente,
+blob inmutable nuevo, revisión CAS y recibo durable, bajo el orden de
+candados documentos → catálogo. El escritor admite una guarda síncrona
+optativa de vigencia en sus comprobaciones antes de confirmar; se verifica
+también al recibir la petición final del journal. Sus llamadas anteriores
+no necesitan cambiar. El cierre de Diseño o un cambio de selección antes
+de confirmación veta el lote; después de un commit confirmado no se
+revierte/elimina automáticamente el archivo.
+
+La vista invalida los recursos y repinta desde la nueva captura. Si la
+ficha sigue siendo la misma, prepara la referencia @drawable en el campo
+del inspector; no modifica el XML. La persona debe pulsar Aplicar y
+guardar explícitamente como antes. El flujo legacy usa la misma función
+de cálculo de ruta y el resto de su comportamiento anterior.
+
+Prueba local desde 1e93ac3, página real con módulos candidatos y artefacto
+del sitio base, sin Go ni distribución:
+
+```sh
+node --test prueba-escritor-snapshot-fixture.mjs prueba-lote-dependencias-puro.mjs prueba-lectura-png-guardado.mjs prueba-recursos-diseno-versionado.mjs
+CHROME=/ruta/chromium node prueba-importar-png-proveedor-fixture.cjs /ruta/paquete
+APKC_PRUEBA_TACTIL=1 CHROME=/ruta/chromium node prueba-importar-png-proveedor-fixture.cjs /ruta/paquete
+```
+
+8/8 Node. Chromium escritorio/táctil emulado comprueba selector real
+cancelado, PNG ilegible/truncado/fuera de cota, colisiones base/variante y
+alias de values, otro UUID denegado, bytes originales intactos, nuevo
+PNG con recibo durable, ninguna edición XML implícita, color anterior hasta
+aplicar y nuevo color tras aplicar, guardado explícito, ZIP con ambos PNG
+y XML exactos y reapertura del mismo UUID. Cerrar Diseño mientras el lease
+espera y una revisión guardada obsoleta vetan la creación. La prueba inyecta
+cancelación en la última devolución del journal después de pedir las
+adiciones IDB y verifica las cuentas de catálogo, objetos y journal
+idénticas, revisión sin cambio, sin ruta ni recibo. Regresiones de lote
+de dependencias y el flujo anterior de PNG OPFS pasan en ambos perfiles.
+No hay migración ni nuevo proveedor de producto.

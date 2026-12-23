@@ -8823,6 +8823,27 @@ public final class R {
       const precacheados = precache
         ? new Set([...precache[1].matchAll(/"\.\/([\w.-]+\.(?:js|mjs))"/g)].map((m) => m[1]))
         : new Set();
+      // El desarrollo y el paquete publicado deben arrancar el mismo grafo
+      // sin red, incluidas las entradas de las copias y el renderer canónico.
+      // Verificar también los módulos fuera del recorrido de main.js.
+      const publico = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8")
+        .match(/const SHELL = \[([\s\S]*?)\];/);
+      const rutasShell = (m) => m ? [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]) : [];
+      const shellDev = rutasShell(precache), shellPub = rutasShell(publico);
+      if (!publico || JSON.stringify(shellDev) !== JSON.stringify(shellPub)) {
+        mal("SHELL de servidor.js y sw.js divergen: ambos deben precachear idéntico");
+      }
+      const carpetas = servidor.match(/const CARPETAS_SERVIBLES = new Set\(\[([\s\S]*?)\]\);/);
+      const carpetasPermitidas = new Set(rutasShell(carpetas));
+      for (const entrada of shellPub) {
+        const nombre = entrada.slice(2);
+        if (!/\.(?:js|mjs)$/.test(nombre) || nombre === "wasm_exec.js") continue;
+        if (nombre.includes("/") ? !carpetasPermitidas.has(nombre.split("/")[0]) :
+            !permitidos.has(nombre) && !permitidos.has(nombre.replace(/\.mjs$/, ".js"))) {
+          mal("módulo de SHELL fuera de la lista blanca de servidor.js: " + nombre);
+        }
+        if (!fs.existsSync(path.join(__dirname, nombre))) mal("módulo de SHELL sin fichero: " + nombre);
+      }
       const visitados = new Set();
       const explorar = (nombre) => {
         if (visitados.has(nombre)) return;

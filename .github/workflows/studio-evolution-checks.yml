@@ -16,7 +16,7 @@ concurrency:
 jobs:
   workspace:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -169,6 +169,25 @@ jobs:
           node --test studio/prueba-panel-metadatos-fixture.mjs
           node studio/prueba-panel-metadatos-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-metadatos-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-estilo-diseno-host.mjs
+          node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_ESTILO_CAPTURA=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          node --test studio/prueba-recuperacion-seleccion-fixture.mjs
+          node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-recuperacion-seleccion-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-renombre-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          GOROOT="$(go env GOROOT)" node studio/prueba-shell-coherencia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_ESTILO_CAPTURA=1 node studio/prueba-estilo-diseno-browser.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_LAYOUTPARAMS_FIXTURE=1 APKC_PRUEBA_TACTIL=1 node studio/prueba-diseno-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-estructura-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-estructura-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-importar-png-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-importar-png-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-selector-proveedor-proyecto.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-selector-proveedor-proyecto.cjs
           node studio/prueba-visor-png-proveedores.cjs "$RUNNER_TEMP/apkc-studio"
