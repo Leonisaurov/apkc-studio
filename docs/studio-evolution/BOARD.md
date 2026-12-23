@@ -1,5 +1,5 @@
 # Tablero vigente — 22 dic. UTC
-Referencia integración comprobada (23 dic. 06:40 UTC) **7e0422f9cf2b6d7081355a698b2d6124a31529e5**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
+Referencia integración comprobada (23 dic. 07:00 UTC) **9c0466d22088bb3201a6204281657a2cff5f1169**; siguiente cadena no desplegada. Evidencia exacta en [checkpoint A5–A7](checkpoints/2026-12-22-A55-A63-A71.md). Estados INTEGRADO/PROBADO no significan publicación en Pages ni dominio de toda la plataforma.
 
 | Frente | Estado | Responsable / alcance pendiente |
 |---|---|---|
@@ -248,3 +248,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 06:52 UTC — nuevas fuentes y tipografía
 [Checkpoint 06:52](checkpoints/2026-12-23-0652-apkc-source-inspector.md): creación real de Java/XML, inspector canónico y CI de Java Unicode. Web exact latest ya dividido en tres grupos. Sin Pages.
+
+
+### 23 dic. 07:00 UTC — raíz de recursos integrada y pin canónico
+[Checkpoint 07:00](checkpoints/2026-12-23-0700-studio-layout-inspector.md): raíz de recursos integrada, inspector canónico CI verde y aterriza en Studio, corrección allowlist desarrollo. Sin Pages.
