@@ -268,3 +268,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:26 UTC — apertura segura y layouts con borrador
 [Checkpoint 07:26](checkpoints/2026-12-23-0726-apkc-open-draft.md): apertura/archivo binario y draft layout integrados, nueva navegación en CI, selección lienzo retenida por regresión antigua. Sin Pages.
+
+
+### 23 dic. 07:38 UTC — JList CI y pruebas de SDK
+[Checkpoint 07:38](checkpoints/2026-12-23-0738-apkc-jlist-sdk.md): JList HTML verde, prueba real de jerarquía SDK, cursor de inspector corregido y nuevos gates. Sin Pages.
