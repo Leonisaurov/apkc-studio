@@ -292,3 +292,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 09:17 UTC — espaciado integrado y SDK corregido
 [Checkpoint 09:17](checkpoints/2026-12-23-0917-apkc-spacing-sdk-capture.md): Studio espaciado integrado, Emulator canónico CI verde, API31 70,438 declaraciones verificadas, cura reentrada en CI. Sin Pages.
+
+
+### 23 dic. 09:26 UTC — recuperación y Run integrados
+[Checkpoint 09:26](checkpoints/2026-12-23-0926-apkc-run-sdk.md): Studio CI completa aprobada y promoción CAS; API34 recupera 31 miembros, SDK27–30 auditoría de excepciones. Sin Pages.
