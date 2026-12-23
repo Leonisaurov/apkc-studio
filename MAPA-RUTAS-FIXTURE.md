@@ -1679,3 +1679,16 @@ modifica el registro, no toca OPFS, no implementa GC ni habilita el proveedor
 en producto. El recorrido real de escritor prueba diferencias de cuota
 tras edición concurrente, otro UUID, ausencia de mutación y rechazo de
 una huella deliberadamente dañada en datos sintéticos.
+
+### A3: duplicación de fuentes guardadas (laboratorio)
+
+El registro v2 vuelve a validar nombre, revisión de metadatos y revisión del
+snapshot dentro del lease de catálogo del origen. Reutiliza el validador ZIP y
+el instalador recuperable del registro; si el inventario exportable difiere de
+la captura, rechaza la solicitud antes de reservar destino. El nuevo UUID tiene
+su propio catálogo y objetos; no copia journal, borradores, APKs ni claves, ni
+cambia la identidad o los bytes del origen. Una reserva pendiente verificada
+puede reanudarse aunque el origen haya cambiado. No está conectado a la interfaz
+de producto ni a OPFS. La prueba en Chromium (escritorio y táctil) cubre la
+concurrencia y los rechazos de selección obsoleta; no afirma durabilidad ante
+una pérdida física de disco.

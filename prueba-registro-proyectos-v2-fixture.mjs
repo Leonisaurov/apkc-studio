@@ -11,6 +11,8 @@ test("explicit version and fixture certificate prevent database selection",async
  await assert.rejects(reg.seleccionar(id,0),/desconocida/);
  await assert.rejects(reg.seleccionar(id,2),/no certificado/);
  await assert.rejects(reg.reanudar(id),/no certificado/);
+ await assert.rejects(reg.duplicar(id,{nombre:"Copia",revision:0,nombreEsperado:"Original",revisionSnapshot:0}),/no certificado/);
+ await assert.rejects(reg.duplicar(id,{nombre:"Copia",revision:0,nombreEsperado:"Original"}),/Selección de duplicación inválida/);
  await assert.rejects(reg.listar(),/no certificado/);
  assert.equal(opens,0);assert.equal(requests,0);
 });

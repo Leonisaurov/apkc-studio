@@ -2,6 +2,7 @@
 // real de Studio nunca importa este archivo. No consulta ni migra OPFS.
 import {crearIdentidadProyecto,validarIdentidadProyecto,actualizarIdentidadProyecto} from "./almacen-proyectos.mjs";
 import {leerProyectoZip} from "./zip-fuentes.mjs";
+import {zipDelArbol} from "./proyecto.js";
 import {abrirEscritorSnapshotFixture,conLeaseCatalogoFixture} from "./escritor-snapshot-fixture.mjs";
 import {entradasZipMapaFixture} from "./mapa-rutas-fixture.mjs";
 import {abrirRegistroProveedor} from "./registro-proveedor-proyecto.mjs";
@@ -141,18 +142,56 @@ export function abrirRegistroNuevosV2Fixture({version,certificarAlcance=()=>fals
       return listo.identidad;
     });
   }
+  // La creación desde ZIP y la duplicación comparten el mismo registro
+  // pendiente, huella e instalador recuperable. No se copian IDs del catálogo.
+  async function prepararCreacion(datos,nombre){
+    const entradas=validarEntradas(datos.entradas).entradas;
+    const identidad=crearIdentidadProyecto({nombre,package:datos.package,build:datos.build});
+    await certificar(identidad.id);
+    const r=normalizar({version:1,proveedor:"v2",origen:"nuevo-zip-fixture",identidad,
+      operacion:crypto.randomUUID(),estado:"pendiente",huella:await huellaEntradas(entradas),entradas,catalogo:null},identidad.id);
+    await persistencia.agregar(r,8);
+    return identidad;
+  }
+  async function completarCreacion(identidad){
+    await alFase("pendiente",identidad);
+    return confirmar(identidad.id);
+  }
   return Object.freeze({
     async crearDesdeZip(zip,{nombre,api}={}){
       // La identidad se genera aquí; ni ZIP ni URL eligen UUID/proveedor.
       const datos=await leerProyectoZip(zip,api);
-      const entradas=validarEntradas(datos.entradas).entradas;
-      const identidad=crearIdentidadProyecto({nombre,package:datos.package,build:datos.build});
-      await certificar(identidad.id);
-      const r=normalizar({version:1,proveedor:"v2",origen:"nuevo-zip-fixture",identidad,
-        operacion:crypto.randomUUID(),estado:"pendiente",huella:await huellaEntradas(entradas),entradas,catalogo:null},identidad.id);
-      await persistencia.agregar(r,8);
-      await alFase("pendiente",identidad);
-      return confirmar(identidad.id);
+      return completarCreacion(await prepararCreacion(datos,nombre));
+    },
+    async duplicar(id,{nombre,revision,nombreEsperado,revisionSnapshot}={}){
+      idValido(id);
+      if(typeof nombre!=="string"||!nombre.trim()||!Number.isSafeInteger(revision)||revision<0||
+        typeof nombreEsperado!=="string"||!Number.isSafeInteger(revisionSnapshot)||revisionSnapshot<0)
+        throw error("Selección de duplicación inválida.");
+      await certificar(id);
+      // Validar selección y fijar bytes comprometidos bajo el mismo lease
+      // que las transiciones de metadatos y el CAS del catálogo. El punto
+      // durable es el registro pendiente, no la instalación del candidato.
+      const identidad=await conLeaseCatalogoFixture(id,async()=>{
+        const r=await leer(id);
+        if(r?.estado!=="listo"||r.papelera||r.revisionMetadatos!==revision||r.identidad.nombre!==nombreEsperado)
+          throw error("El proyecto cambió o ya no está activo.");
+        await verificarCatalogo(r);
+        const foto=await hostDe(id).leer();
+        if(foto.revision!==revisionSnapshot)throw error("La revisión de fuentes cambió.");
+        const entradas=entradasZipMapaFixture(foto);
+        // El validador ZIP existente decide qué es fuente exportable.
+        // Si excluye algo, no ocultar esa diferencia como una copia exacta:
+        // rechazar antes de crear el registro o escribir otro catálogo.
+        const datos=await leerProyectoZip(new Blob([zipDelArbol(entradas)]),r.identidad.build.compileSdk);
+        const validadas=validarEntradas(datos.entradas).entradas;
+        if(entradas.length!==validadas.length||!entradas.every(([ruta,b],i)=>ruta===validadas[i][0]&&iguales(b,validadas[i][1])))
+          throw error("La captura contiene entradas no exportables; no es una copia exacta.");
+        return prepararCreacion(datos,nombre);
+      },locks);
+      // Fuera del lease del origen, usar la recuperación normal por UUID
+      // destino. La captura pendiente ya es independiente del origen.
+      return completarCreacion(identidad);
     },
     reanudar:confirmar,
     async listar(){
