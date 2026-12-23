@@ -1,5 +1,6 @@
 // Sólo se carga por superposición del servidor de pruebas. Nunca queda
 // seleccionado por URL ni se publica como módulo del shell de Studio.
+import {montarCuotaFixture} from "./panel-cuota-fixture.mjs";
 import {montarRecuperacionSeleccionFixture} from "./recuperacion-seleccion-fixture.mjs";
 import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs";
 import {abrirDocumentosSnapshotFixture} from "./documentos-snapshot-fixture.mjs";
@@ -27,7 +28,7 @@ export async function abrirProveedorEditorFixture(id){
   });
   const {identidad,host,revisionMetadatos}=await seleccionar(id);
   const raiz=identidad.root,decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
-  let fallido=false,documentos=null,notificarVista=null,recuperacion=null;
+  let fallido=false,documentos=null,notificarVista=null,recuperacion=null,cuota=null;
   let resolver,rechazar,soltar;
   const obtenida=new Promise((r,j)=>{resolver=r;rechazar=j;});
   const retenida=new Promise(r=>{soltar=r;});
@@ -37,7 +38,7 @@ export async function abrirProveedorEditorFixture(id){
   });
   Promise.resolve(p).catch(rechazar);
   await obtenida;
-  addEventListener("pagehide",()=>{fallido=true;soltar();recuperacion?.dispose();},{once:true});
+  addEventListener("pagehide",()=>{fallido=true;soltar();recuperacion?.dispose();cuota?.dispose();},{once:true});
   try{await host.catalogo();}catch(e){soltar();throw e;}
   const estado=document.getElementById("estado");
   if(estado){
@@ -46,8 +47,9 @@ export async function abrirProveedorEditorFixture(id){
       alInvalidar(){
         // El writer de esta generación ya está sellado por el registro.
         // Conservar DocumentStore/draft y permitir otra selección explícita.
-        fallido=true;soltar();notificarVista?.();
+        fallido=true;soltar();cuota?.dispose();notificarVista?.();
       }});
+    cuota=montarCuotaFixture(montaje,{consultar:async()=>{exigir();const foto=await host.consultarCuota();exigir();await host.catalogo();exigir();return foto;}});
   }
   function rel(r){
     if(typeof r!=="string"||!r.startsWith(raiz+"/"))throw Error("Ruta fuera del fixture.");

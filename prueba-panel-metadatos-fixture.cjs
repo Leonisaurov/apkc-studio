@@ -11,11 +11,18 @@ const {chromium}=require("playwright");
   if(p==="inicio-prueba.mjs")return res.writeHead(200,{"Content-Type":"text/javascript"}).end(`
    import {abrirRegistroNuevosV2Fixture} from "./registro-proyectos-v2-fixture.mjs";
    import {montarPanelMetadatosFixture} from "./panel-metadatos-proyecto-fixture.mjs";
-   window.reg=abrirRegistroNuevosV2Fixture({version:1,certificarAlcance:a=>a.espacio==="apkc-registro-nuevos-v2-fixture-v1"&&a.version===1});
+   window.corte=null;window.captura={armar:false,gates:[]};
+   window.reg=abrirRegistroNuevosV2Fixture({version:1,certificarAlcance:a=>a.espacio==="apkc-registro-nuevos-v2-fixture-v1"&&a.version===1,
+     alFase:(fase,identidad)=>{if(fase===corte){window.corte=null;window.pendiente=identidad.id;throw Error("Corte controlado");}}});
    // Gates are test scheduling only; all metadata reads/writes still use
    // the real registry. Force a newer refresh to supersede the commit read.
    window.carrera={armar:false,activa:false,gates:[]};
    const registro={...reg,
+     async seleccionar(...args){
+       const r=await reg.seleccionar(...args);
+       if(captura.armar){captura.armar=false;await new Promise(r=>captura.gates.push(r));}
+       return r;
+     },
      async cambiarPapelera(...args){
        const r=await reg.cambiarPapelera(...args);
        if(carrera.armar){carrera.armar=false;carrera.activa=true;}
@@ -103,9 +110,67 @@ const {chromium}=require("playwright");
     await editor.waitForFunction(()=>document.querySelector("#texto").value==="fuente intacta");
     await editor.close();
   }
+  // Duplicar exige un nombre explícito y una revisión comprometida,
+  // y el diálogo debe permanecer ligado a ella si otras pestañas editan.
+  const dup=(p,n)=>p.getByRole("button",{name:"Duplicar "+n,exact:true});
+  async function abrirDuplicar(p,n){
+    await press(dup(p,n));await dialog(p).getByRole("heading",{name:"Duplicar proyecto"}).waitFor();
+    await p.waitForFunction(()=>document.querySelector("dialog[open] form")?.getAttribute("aria-busy")==="false");
+    assert.equal(await nom(p).inputValue(),"");
+  }
+  // Cerrar mientras se consulta no permite que una respuesta tardía
+  // habilite el siguiente diálogo antes de su propia captura.
+  await a.evaluate(()=>captura.armar=true);
+  await press(dup(a,"Nuevo"));await a.waitForFunction(()=>captura.gates.length===1);
+  assert(await dialog(a).getByRole("button",{name:"Duplicar",exact:true}).isDisabled());
+  await press(dialog(a).getByRole("button",{name:"Cancelar"}));await dialog(a).waitFor({state:"hidden"});
+  await a.evaluate(()=>captura.armar=true);
+  await press(dup(a,"Nuevo"));await a.waitForFunction(()=>captura.gates.length===2);
+  await a.evaluate(()=>captura.gates[0]());
+  // Permitir que la captura cancelada termine antes de verificar la segunda.
+  await a.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  assert(await dialog(a).getByRole("button",{name:"Duplicar",exact:true}).isDisabled());
+  await a.evaluate(()=>captura.gates[1]());
+  await a.waitForFunction(()=>document.querySelector("dialog[open] form")?.getAttribute("aria-busy")==="false");
+  assert.match(await dialog(a).innerText(),/fuentes guardadas de revisión 0/);
+  await nom(a).fill("Copia obsoleta");
+  await c.evaluate(async id=>{const h=(await reg.seleccionar(id,2)).host;await h.renombrar(0,"res/raw/origen.txt","res/raw/actual.txt");},id);
+  await press(dialog(a).getByRole("button",{name:"Duplicar",exact:true}));
+  await dialog(a).getByRole("alert").filter({hasText:"No se confirmó la creación"}).waitFor();
+  assert(await dialog(a).getByRole("button",{name:"Duplicar",exact:true}).isDisabled());
+  assert.equal((await a.evaluate(()=>reg.listar())).length,1);
+  await press(dialog(a).getByRole("button",{name:"Cancelar"}));await dialog(a).waitFor({state:"hidden"});
+  async function foto(p,id){return p.evaluate(async id=>{const h=(await reg.seleccionar(id,2)).host,r=await h.leer();return {revision:r.revision,filas:r.filas.map(f=>[f.ruta,[...f.datos]])};},id);}
+  const original=await foto(a,id);
+  await abrirDuplicar(a,"Nuevo");assert.match(await dialog(a).innerText(),/fuentes guardadas de revisión 1/);
+  await nom(a).fill("Copia lista");await press(dialog(a).getByRole("button",{name:"Duplicar",exact:true}));
+  const enlace=a.getByRole("link",{name:"Copia lista",exact:true});await enlace.waitFor();
+  await a.waitForFunction(()=>document.activeElement?.textContent==="Copia lista");
+  const copia=(await enlace.getAttribute("href")).split("#")[1];assert.notEqual(copia,id);
+  assert.deepEqual(await foto(a,copia),{revision:0,filas:original.filas});assert.deepEqual(await foto(a,id),original);
+  // La interrupción se inyecta sólo después de persistir el pendiente.
+  // Hay una fila de reanudación explícita, todavía sin enlace para abrir.
+  await abrirDuplicar(a,"Nuevo");await nom(a).fill("Copia pendiente");
+  await a.evaluate(()=>corte="pendiente");await press(dialog(a).getByRole("button",{name:"Duplicar",exact:true}));
+  await dialog(a).getByRole("alert").filter({hasText:"Si quedó una captura registrada, usa Reanudar"}).waitFor();
+  const pendiente=await a.evaluate(()=>window.pendiente);
+  assert.notEqual(pendiente,id);assert.notEqual(pendiente,copia);
+  await press(dialog(a).getByRole("button",{name:"Cancelar"}));await dialog(a).waitFor({state:"hidden"});
+  await a.reload();await a.waitForFunction(()=>!!window.panel);
+  const reanudar=a.getByRole("button",{name:"Reanudar Copia pendiente",exact:true});await reanudar.waitFor();
+  assert.equal(await a.getByRole("link",{name:"Copia pendiente",exact:true}).count(),0);
+  await c.evaluate(async id=>{const h=(await reg.seleccionar(id,2)).host;await h.renombrar(1,"res/raw/actual.txt","res/raw/posterior.txt");},id);
+  const despues=await foto(c,id);
+  await press(reanudar);assert.match(await dialog(a).innerText(),/No se crearán nuevas copias/);
+  await press(dialog(a).getByRole("button",{name:"Reanudar",exact:true}));
+  const recuperada=a.getByRole("link",{name:"Copia pendiente",exact:true});await recuperada.waitFor();
+  assert.equal((await recuperada.getAttribute("href")).split("#")[1],pendiente);
+  await a.waitForFunction(()=>document.activeElement?.textContent==="Copia pendiente");
+  assert.deepEqual(await foto(a,pendiente),{revision:0,filas:original.filas});assert.deepEqual(await foto(a,id),despues);
+  assert.equal(await reanudar.count(),0);assert.equal((await a.evaluate(()=>reg.listar())).length,3);
   const overflow=await a.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);assert(overflow<=1,"Overflow "+overflow);
   await a.evaluate(()=>panel.dispose());assert.equal(await a.locator(".metadatos-fixture").count(),0);
   assert.deepEqual(externas,[]);assert.deepEqual(errores,[]);
-  console.log("PASS fixture panel: CAS stale, rename, trash cancel/confirm, restore after reload, focus and width; touch="+touch);
+  console.log("PASS fixture panel: CAS stale, rename, trash/restoration, duplicate exact snapshot, stale capture and pending recovery, focus and width; touch="+touch);
  }finally{await b?.close();await new Promise(r=>s.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

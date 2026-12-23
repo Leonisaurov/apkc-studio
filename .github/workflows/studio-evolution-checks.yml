@@ -155,6 +155,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-lectura-editor-snapshot.cjs
           node studio/prueba-escritor-snapshot-fixture.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-escritor-snapshot-fixture.cjs
+          node studio/prueba-panel-cuota-fixture.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-panel-cuota-fixture.cjs
           node studio/prueba-documentos-snapshot-fixture.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-documentos-snapshot-fixture.cjs
           node studio/prueba-seleccion-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"

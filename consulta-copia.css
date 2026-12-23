@@ -263,3 +263,11 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
   min-block-size:44px;
   white-space:normal;
 }
+
+/* Sólo el proveedor de laboratorio monta este inventario informativo. */
+.cuota-fixture { margin-block:.8rem; padding:.55rem .7rem; border:1px solid ButtonBorder; border-radius:.3rem; overflow-wrap:anywhere; }
+.cuota-fixture summary { cursor:pointer; min-block-size:44px; font-weight:600; align-content:center; }
+.cuota-fixture p { font-size:.9rem; margin-block:.5rem; }
+.cuota-fixture dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.35rem .6rem; }
+.cuota-fixture dd { margin:0; text-align:end; }
+.cuota-fixture button { min-block-size:44px; font:inherit; }

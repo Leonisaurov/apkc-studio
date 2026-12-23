@@ -1692,3 +1692,15 @@ puede reanudarse aunque el origen haya cambiado. No está conectado a la interfa
 de producto ni a OPFS. La prueba en Chromium (escritorio y táctil) cubre la
 concurrencia y los rechazos de selección obsoleta; no afirma durabilidad ante
 una pérdida física de disco.
+
+#### Inventario visible del fixture
+
+El proveedor de laboratorio monta un panel informativo plegado, sólo para
+la selección certificada. No consulta hasta abrirlo, no muestra cifras
+obsoletas durante una nueva lectura ni conserva datos tras invalidarse la
+selección. No ofrece eliminar datos; distingue fuentes activas, objetos
+retenidos por historial y objetos sin referencia actual, además de límites
+compartidos de laboratorio. La prueba abre el proveedor fixture real en
+Chromium con IndexedDB, verifica la revisión tras una edición confirmada,
+que consultar no modifica los datos, y que cerrar el panel o invalidar la
+selección descarta una respuesta tardía. Escritorio y táctil emulado pasan.
