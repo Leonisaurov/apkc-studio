@@ -1,3 +1,4 @@
+import {presenciaEditorVigente} from "./presencia-editor-renombre.mjs";
 // Adaptador del DocumentStore: archivos existentes (y creación explícita separada) de una raíz editable registrada.
 // No usa el trabajador ni las rutas de guardado del proyecto legacy.
 import { prepararFuenteNueva, publicarFuenteNueva } from "./creacion-archivo-copia.mjs";
@@ -156,14 +157,19 @@ export function conLecturaTextoBusqueda({locks,candado,raiz,validarRaiz,abrirRai
 }
 
 export async function abrirArchivosEditables(id, {
-  storage=globalThis.navigator?.storage, locks=globalThis.navigator?.locks,
+  storage=globalThis.navigator?.storage, locks=globalThis.navigator?.locks,presencia,
 }={}) {
   if (!locks?.request) throw new Error("Este navegador no puede coordinar guardados entre pestañas.");
+  const exigirPresencia=()=>{if(presencia!==undefined&&!presenciaEditorVigente(id,presencia))
+    throw Error("Presencia del proveedor vencida.");};
+  exigirPresencia();
+  let escriturasConCandado=0;
   const contexto = await leerContextoProyectoEditable(id, {storage,errorSiPapelera:true});
   if (!contexto) throw new Error("No hay un proyecto editable listo con ese identificador.");
   const raiz = contexto.rutas.raiz;
   const prefijo = raiz + "/";
   async function carpeta() {
+    exigirPresencia();
     let dir = await storage.getDirectory();
     for (const p of raiz.slice(1).split("/")) dir = await dir.getDirectoryHandle(p);
     return dir;
@@ -197,6 +203,11 @@ export async function abrirArchivosEditables(id, {
       return {tipo:"contenido",bytes:(await bytesTexto(h)).bytes};
     },
     async escribir(ruta, bytes) {
+      exigirPresencia();
+      // El proveedor de producto no entrega una vía de escritura fuera del
+      // candado ordinario. El adaptador básico sin lease sólo es la primitiva
+      // de pruebas explícitamente no cooperativas, no un permiso de renombre.
+      if(presencia!==undefined && !escriturasConCandado)throw Error("Escritura fuera del candado del proveedor.");
       const h=await archivo(ruta);
       if (!h) throw new Error("El archivo ya no existe; no se recreó.");
       const antes=await bytesTexto(h);
@@ -294,7 +305,11 @@ export async function abrirArchivosEditables(id, {
     }}),
     ruta(rel) { partesDe(rel); return prefijo+rel; },
     bloqueos:Object.freeze({pedir(nombre,tarea) {
-      return locks.request(contexto.candado,()=>locks.request(nombre,tarea));
+      exigirPresencia();
+      return locks.request(contexto.candado,()=>{exigirPresencia();return locks.request(nombre,async()=>{
+        exigirPresencia();escriturasConCandado++;
+        try{return await tarea();}finally{escriturasConCandado--;}
+      });});
     }}),
     revisiones:Object.freeze({
       leer(ruta) { return localStorage.getItem(contexto.generacion+"/revision/"+encodeURIComponent(relativa(ruta))); },

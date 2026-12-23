@@ -13,6 +13,7 @@ import {RUTA_LOCK_DEPS,planificarEscrituraLock} from "./inventario-dependencias-
 import {revalidarActivacionDependencias} from "./plan-activacion-dependencias.mjs";
 import {nombreCanalProyecto} from "./documentos-proyecto.mjs";
 import {sha256Hex} from "./planes-dependencias.js";
+import {conPresenciaOperacion} from "./presencia-editor-renombre.mjs";
 
 const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
 export const CANAL_PROYECTOS_EDITABLES = "apkc-studio:proyectos-editables-v1";
@@ -470,7 +471,7 @@ export async function conCapturaGuardada(id,signal,usar) {
   const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
   if(!inicial) throw ausente();
-  return locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
+  return conPresenciaOperacion(id,()=>locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
     signal?.throwIfAborted();
     const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
     if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
@@ -503,7 +504,7 @@ export async function conCapturaGuardada(id,signal,usar) {
     signal?.throwIfAborted();
     archivos.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
     return usar({identidad:actual.identidad,entradas:archivos},dir,actual);
-  });
+  }),{locks,signal});
 }
 
 export function capturarFuentesGuardadas(id,signal) {

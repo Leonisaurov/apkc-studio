@@ -184,6 +184,8 @@ jobs:
           APKC_JOURNAL_EXACTO=1 APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-journal-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRESENCIA_EXACTA=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRESENCIA_EXACTA=1 APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-presencia-renombre-opfs.cjs "$RUNNER_TEMP/apkc-studio"
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-presencia-proveedor-uuid.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-presencia-proveedor-uuid.cjs "$RUNNER_TEMP/apkc-studio"
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-capacidad-move-opfs.cjs
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-capacidad-move-opfs.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-mapa-rutas-fixture.cjs

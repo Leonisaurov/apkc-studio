@@ -244,3 +244,24 @@ o un ámbito realmente cerrado y verificable para todos los escritores,
 además de recuperación del estado y prueba de identidad/propiedad.
 El gate sigue cerrado aunque la API `move` esté presente o un movimiento
 sin colisión funcione.
+
+### Presencia en proveedor UUID y operaciones de fuentes
+
+El consumidor canónico del proveedor adquiere una presencia compartida por
+UUID durante la vida del documento, incluso al abrirlo sin la pantalla del
+editor. La pantalla existente pasa su lease real y no duplica candados. Una
+referencia fabricada, ajena o caducada no autoriza abrir un DocumentStore.
+El acceso de escritura del proveedor exige además la operación bajo su
+candado de documento/proyecto; una llamada directa sin ese candado falla.
+Las capturas de fuentes guardadas, incluida la creación, actualización y
+activación de dependencias, adquieren primero presencia compartida y después
+el candado ordinario UUID. No se considera que esto certifique el alcance
+de herramientas, fechas anteriores, consumidores directos de primitivas
+OPFS o páginas del mismo origen desconocidas. Se mantiene el gate de
+renombre real cerrado.
+
+`prueba-presencia-proveedor-uuid.cjs` verifica proveedores y escritores de
+producto en dos ventanas, con OPFS y locks reales. Un vecino sigue siendo
+independiente; ningún escritor adquiere el candado de proyecto antes de la
+presencia bajo exclusión experimental. La prueba de capacidad nativa sigue
+siendo decisiva: `move(nombre)` no dispone de no-reemplazar atómico.

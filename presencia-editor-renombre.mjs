@@ -3,6 +3,7 @@
 // y lo conservan mientras el documento viva. La preparación del journal
 // necesita un lock exclusivo y una atestación explícita de alcance conocido.
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const leases=new WeakSet();
 export const PROTOCOLO_PRESENCIA_EDITOR="apkc-studio-presencia-editor-v1";
 export function nombrePresenciaEditor(proyecto){
   if(typeof proyecto!=="string"||!UUID.test(proyecto))throw Error("Proyecto UUID inválido para presencia.");
@@ -26,6 +27,7 @@ export async function adquirirPresenciaEditor(proyecto,{locks=globalThis.navigat
     // abrió. La página UUID normal conserva la presencia hasta destruirse.
     liberar(){activa=false;soltar();},
   });
+  leases.add(lease);
   try {
     const opciones=signal?{mode:"shared",signal}:{mode:"shared"};
     const solicitud=locks.request(nombre,opciones,lock=>{
@@ -39,6 +41,25 @@ export async function adquirirPresenciaEditor(proyecto,{locks=globalThis.navigat
       e=>{activa=false;if(!entregada)rechazar(e);});
   }catch(e){rechazar(e);}
   return adquirida;
+}
+
+// La referencia debe proceder del adquiridor real de este módulo, para el
+// UUID esperado y aún activa. No aceptar un objeto con un método fingido.
+export function presenciaEditorVigente(proyecto,lease){
+  return !!lease&&leases.has(lease)&&lease.proyecto===proyecto&&lease.vigente();
+}
+
+// Entrada de operaciones de proyecto que no tienen DocumentStore vivo
+// (capturas de fuentes y activación/escritura de dependencias). El orden
+// presencia compartida -> candado ordinario es el mismo que el del editor.
+export async function conPresenciaOperacion(proyecto,usar,{locks=globalThis.navigator?.locks,signal}={}){
+  const nombre=nombrePresenciaEditor(proyecto);
+  if(!locks?.request||typeof usar!=="function")throw Error("Presencia de operación no disponible.");
+  signal?.throwIfAborted();
+  return locks.request(nombre,{mode:"shared",...(signal?{signal}:{})},async lock=>{
+    if(!lock||lock.name!==nombre||lock.mode!=="shared")throw Error("Presencia de operación no confirmada.");
+    signal?.throwIfAborted();return usar();
+  });
 }
 
 /**

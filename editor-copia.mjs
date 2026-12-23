@@ -2062,7 +2062,7 @@ try {
   // Presencia cooperativa antes de leer/abrir el DocumentStore. No se
   // libera al cambiar de archivo, ni al ocultar/suspender esta ventana.
   presenciaEditor=await adquirirPresenciaEditor(id);
-  proveedorEditor=await abrirProveedorEditorCopia(id);
+  proveedorEditor=await abrirProveedorEditorCopia(id,{presencia:presenciaEditor});
   const archivos=archivosCopia=proveedorEditor.archivos;
   botonNuevoArchivo.hidden=typeof archivos.crearFuenteNueva!=="function";
   inventario=crearInventarioCopia(archivos.ruta);
