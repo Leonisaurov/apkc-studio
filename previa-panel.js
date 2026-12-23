@@ -4569,16 +4569,44 @@ export function crearPreviaPanel({
     return arbol;
   }
 
-  async function leerLayout(ruta) {
-    // el documento abierto manda: lo que se dibuja es lo que se está escribiendo, aunque no se guarde
-    if (estadoPestana && estadoPestana.ruta === ruta && editor && typeof editor.texto === "function") {
-      return String(editor.texto());
+  function estadoLayout(ruta) {
+    // El mismo contrato de documento que values: un borrador sigue siendo
+    // autoritativo aunque se cambie de pestaña. El conflicto no autoriza
+    // volver a disco ni mostrar otro layout como sustituto.
+    if (typeof borradorRecurso === "function") {
+      let borrador;
+      try { borrador = borradorRecurso(ruta); }
+      catch (_) { return {origen:"conflicto"}; }
+      if (typeof borrador === "string") return {origen:"borrador",texto:borrador};
+      if (borrador !== undefined) return {origen:"conflicto"};
     }
+    if (estadoPestana && estadoPestana.ruta === ruta && editor && typeof editor.texto === "function") {
+      const conflicto=el("conflicto-aviso");
+      if(conflicto&&!conflicto.hidden)return {origen:"conflicto"};
+      return {origen:"editor",texto:String(editor.texto())};
+    }
+    return {origen:"disco"};
+  }
+
+  async function leerLayout(ruta) {
+    const estado=estadoLayout(ruta);
+    if(estado.origen!=="disco")return estado;
     // `hospedador.texto` devuelve "" tanto para un fichero vacío como para uno que ya no está, y
     // aquí los dos casos no son lo mismo: un layout borrado no es un layout en blanco
     const bytes = await hospedador.bytes(ruta);
     if (!bytes) throw new Error("no existe " + ruta);
-    return new TextDecoder().decode(bytes);
+    return {...estado,texto:new TextDecoder().decode(bytes)};
+  }
+
+  function limpiarPorConflictoLayout() {
+    rutaViva = null;
+    cerrarImagenesModelo(modeloVivo);
+    modeloVivo = null;
+    for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasVivo));
+    ponerEstadoVivo("Resuelve el conflicto del XML o vuelve a abrir el documento para ver el layout.", true);
+    actualizarPaleta();
+    actualizarEstadoEdicion();
+    actualizarPropiedades();
   }
 
   function recursoVivo(ruta) {
@@ -4653,6 +4681,7 @@ export function crearPreviaPanel({
     const base = { abierta: estadoPestana ? estadoPestana.ruta : null, layout: layoutDelModelo(), proyecto: carpeta };
     let ruta = null;
     let texto = null;
+    let lecturaLayout = null;
     let error = "";
     const intentar = async (rutas) => {
       for (const candidata of rutas) {
@@ -4660,7 +4689,8 @@ export function crearPreviaPanel({
           const leido = await leerLayout(candidata);
           if (turno !== turnoVivo) return true;
           ruta = candidata;
-          texto = leido;
+          lecturaLayout = leido;
+          texto = leido.texto;
           return true;
         } catch (e) {
           if (!error) error = String(e && e.message ? e.message : e);
@@ -4673,6 +4703,7 @@ export function crearPreviaPanel({
       const nodos = await nodosDelProyecto(true);
       if (turno !== turnoVivo) return;
       if (!(await intentar(candidatosDeLayout({ ...base, nodos })))) {
+        if(turno!==turnoVivo)return;
         rutaViva = null;
         cerrarImagenesModelo(modeloVivo);
         modeloVivo = null;
@@ -4686,9 +4717,25 @@ export function crearPreviaPanel({
         return;
       }
     }
-    if (turno !== turnoVivo) return;
+    // Una lectura de valores o imágenes puede terminar después de que
+    // cambie el borrador del layout. Revalidar el estado capturado, no
+    // publicar XML anterior ni sustituir el conflicto por disco.
+    const sigueLayout=()=>{
+      if (turno !== turnoVivo) return false;
+      if(estadoPestana?.ruta!==base.abierta && esDelProyecto(estadoPestana?.ruta,carpeta)){
+        programarVivo(0);return false;
+      }
+      const actual=estadoLayout(ruta);
+      if(actual.origen==="conflicto"){limpiarPorConflictoLayout();return false;}
+      if(actual.origen!==lecturaLayout?.origen ||
+          (actual.origen!=="disco" && actual.texto!==lecturaLayout.texto)){
+        programarVivo(0);return false;
+      }
+      return true;
+    };
+    if(!sigueLayout())return;
     const recursos=await valoresParaLayout(ruta);
-    if (turno !== turnoVivo) return;
+    if(!sigueLayout())return;
     if(recursos.obsoleta){programarVivo(0);return;}
     let dimenes=Object.create(null);
     try{dimenes=dimenesDiseno(analizarXml(texto),recursos.dimenes,recursos.catalogoEstilos);}
@@ -4714,7 +4761,7 @@ export function crearPreviaPanel({
     // tardío de otra raíz no debe reemplazar ni cerrar el cuadro activo.
     const nuevo = resultado.modelo;
     await cargarImagenes(nuevo);
-    if (turno !== turnoVivo) {
+    if (!sigueLayout()) {
       cerrarImagenesModelo(nuevo);
       return;
     }

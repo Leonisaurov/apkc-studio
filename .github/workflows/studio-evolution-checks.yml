@@ -180,6 +180,7 @@ jobs:
           node studio/prueba-estilo-texto-compartido.cjs "$RUNNER_TEMP/apkc-studio" emulator-ui/laboratorio/pruebas-estilo-texto
           node studio/prueba-textos-diseno-compartido.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-layout-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
+          node studio/prueba-layout-borrador-diseno.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-drawable-raiz-diseno.cjs "$RUNNER_TEMP/apkc-studio"
           node studio/prueba-atajos-ime-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-atajos-ime-copia.cjs
