@@ -1216,6 +1216,15 @@ const { chromium } = require("playwright");
     arbolA.once("dialog",d=>d.accept());
     await arbolA.reload();
     await campo(arbolA).waitFor({state:"visible"});
+    // La recarga ahora protege el borrador privado, en lugar de perderlo.
+    // Conserva el objetivo original de esta prueba (árbol guardado e
+    // integridad de las fuentes) tras una decisión de descarte explícita.
+    const descartarArbol=arbolA.getByRole("button",{name:"Descartar copia privada: "+homonimo,exact:true});
+    await descartarArbol.waitFor({state:"visible"});
+    assert.equal(await arbolA.locator("#vista").evaluate(v=>v.inert),true);
+    assert.equal(await texto(a,ruta(idA)+"/"+homonimo),"guía de fuentes\n");
+    await tapTab(descartarArbol);
+    await arbolA.waitForFunction(()=>!document.querySelector("#vista").inert);
     assert.equal(await selector(arbolA).inputValue(),homonimo2);
     assert.equal(await fichero(arbolA,homonimo2).isVisible(),false);
     assert.equal(await fichero(arbolA,homonimo).isVisible(),true);
@@ -2492,6 +2501,13 @@ const { chromium } = require("playwright");
     assert.equal(await campo(imagenA2).inputValue(),borradorImagen);
     await imagenA2.reload();
     await campo(imagenA2).waitFor({state:"visible"});
+    const recuperarImagen=imagenA2.getByRole("button",{name:"Recuperar borrador: "+relImagen,exact:true});
+    await recuperarImagen.waitFor({state:"visible"});
+    assert.equal(await imagenA2.locator("#vista").evaluate(v=>v.inert),true);
+    await tapTab(recuperarImagen);
+    await imagenA2.waitForFunction(()=>!document.querySelector("#vista").inert);
+    assert.equal(await campo(imagenA2).inputValue(),borradorImagen);
+    assert.equal(await texto(a,ruta(idA)+"/"+relImagen),layoutImagen);
     await opcionImportada(imagenA2).waitFor({state:"attached"});
     assert.equal(await opcionImportada(imagenA2).count(),1);
     assert.equal(await selector(imagenA2).locator('option[value="res/drawable/solo_a_nuevo.png"]').count(),1);
