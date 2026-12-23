@@ -172,9 +172,9 @@ const ESPERA_PREVIA = 120;
 const ESPERA_ESCRITURA = 220;
 const MENSAJE_SIN_EJECUCION = "El modelo no trae ejecución: el apk se leyó con --sin-ejecutar o no " +
   "tiene classes.dex. Sin capturas ni avisos.";
-const MENSAJE_SIN_LAYOUT = "El proyecto no tiene ningún res/layout/*.xml. Crea un layout en el " +
+const MENSAJE_SIN_LAYOUT = "El proyecto no tiene ningún layout en res/ ni src/main/res/. Crea un layout en el " +
   "explorador o abre uno para verlo aquí.";
-const MENSAJE_SIN_ABRIR = "Abre un res/layout/*.xml en el editor para ver aquí el layout dibujado, " +
+const MENSAJE_SIN_ABRIR = "Abre un XML de layout del proyecto en el editor para ver aquí el layout dibujado, " +
   "sin compilar.";
 const MENSAJE_SIN_PULSOS = "Compila el proyecto (Editor → Compilar → Compilar debug) para ver las " +
   "vistas que responden a un clic.";
@@ -192,10 +192,14 @@ export function esRutaDeLayout(ruta) {
   return typeof ruta === "string" && /\/res\/layout[^/]*\/[^/]+\.xml$/i.test(ruta);
 }
 
-// El layout del proyecto es `res/layout*` en su raíz. `build/res/layout/...` es la copia que deja
-// una compilación: mostrarla sería enseñar un fichero generado como si fuera el que se edita.
+// Aceptar las dos raíces de layout editables que Diseño de copia ya
+// reconoce. `build/res/layout/...` sigue siendo una salida de compilación,
+// nunca un candidato para el editor.
 function esDelProyecto(ruta, base) {
-  return esRutaDeLayout(ruta) && ruta.startsWith(base + "/res/layout");
+  if (!esRutaDeLayout(ruta) || !ruta.startsWith(base + "/")) return false;
+  const rel = ruta.slice(base.length + 1);
+  return /^res\/layout[^/]*\/[^/]+\.xml$/i.test(rel) ||
+    /^src\/main\/res\/layout(?:-[A-Za-z0-9]+)*\/[a-z][a-z0-9_]*\.xml$/.test(rel);
 }
 
 // Las rutas candidatas, en el orden en que se intentan: primero lo que se está editando, después lo
@@ -208,9 +212,10 @@ export function candidatosDeLayout({ abierta, layout, nodos, proyecto } = {}) {
     if (typeof ruta !== "string") return;
     let r = ruta.trim().replace(/^\/+/, "");
     if (!r) return;
-    if (!/^res\//.test(r)) r = "res/layout/" + r;
+    if (!/^(?:src\/main\/)?res\//.test(r)) r = "res/layout/" + r;
     if (!/\.xml$/i.test(r)) r += ".xml";
     const completa = base + "/" + r;
+    if (!esDelProyecto(completa, base)) return;
     if (!lista.includes(completa)) lista.push(completa);
   };
   if (esDelProyecto(abierta, base)) lista.push(abierta);
@@ -218,9 +223,13 @@ export function candidatosDeLayout({ abierta, layout, nodos, proyecto } = {}) {
   const conocidos = Array.isArray(nodos) ? nodos.filter((ruta) => esDelProyecto(ruta, base)) : [];
   if (!conocidos.length) return lista;
   const orden = [...conocidos].sort((a, b) => {
+    // Sin un layout abierto o indicado explícitamente, conservar la
+    // selección histórica de la raíz; src/main es una fuente adicional.
+    const raizA = a.startsWith(base + "/res/layout") ? 0 : 1;
+    const raizB = b.startsWith(base + "/res/layout") ? 0 : 1;
     const mainA = /\/layout\/main\.xml$/i.test(a) ? 0 : 1;
     const mainB = /\/layout\/main\.xml$/i.test(b) ? 0 : 1;
-    return mainA - mainB || a.localeCompare(b);
+    return raizA - raizB || mainA - mainB || a.localeCompare(b);
   });
   for (const ruta of orden) if (!lista.includes(ruta)) lista.push(ruta);
   // con el árbol delante, un candidato que no existe no se intenta
