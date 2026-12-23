@@ -260,3 +260,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 07:12 UTC — drawable integrado
 [Checkpoint 07:12](checkpoints/2026-12-23-0712-studio-drawable.md): dieciséis estados exactos, sin lecturas durante conflicto. Sin Pages.
+
+
+### 23 dic. 07:21 UTC — selección de lienzo y fuente genérica
+[Checkpoint 07:21](checkpoints/2026-12-23-0721-apkc-canvas-generics.md): candidato A4.1 comprobado, Web primera parte de declaraciones y primer shard completo. Sin Pages.
