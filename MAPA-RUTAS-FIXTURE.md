@@ -1665,3 +1665,17 @@ adiciones IDB y verifica las cuentas de catálogo, objetos y journal
 idénticas, revisión sin cambio, sin ruta ni recibo. Regresiones de lote
 de dependencias y el flujo anterior de PNG OPFS pasan en ambos perfiles.
 No hay migración ni nuevo proveedor de producto.
+
+### A3: inventario informativo de cuota inmutable (laboratorio)
+
+El escritor fixture permite consultar una imagen coherente de catálogo, objetos
+y journal mediante una única transacción IndexedDB de sólo lectura. Comprueba
+las huellas de todos los objetos propios y las referencias de catálogo y
+recibos. Informa bytes/objetos activos, retenidos exclusivamente en journal y
+sin referencia actual; este último grupo no se declara eliminable, porque
+pueden existir lectores de snapshots anteriores. Devuelve límites globales
+del laboratorio como agregados, sin rutas ni objetos de otros UUID. No
+modifica el registro, no toca OPFS, no implementa GC ni habilita el proveedor
+en producto. El recorrido real de escritor prueba diferencias de cuota
+tras edición concurrente, otro UUID, ausencia de mutación y rechazo de
+una huella deliberadamente dañada en datos sintéticos.

@@ -53,6 +53,9 @@ function hash(name,datos){return sha(["f\tAndroidManifest.xml\t"+manifest.length
    const initial=await a.evaluate(async files=>host.instalar(files.map(([r,v])=>[r,new Uint8Array(v)])),[["AndroidManifest.xml",[...manifest]],["res/raw/a.txt",[...old]]]);
    const original=initial.filas.find(f=>f.ruta==="res/raw/a.txt");
    assert.equal(initial.revision,0);
+   const cuotaInicial=await a.evaluate(()=>host.consultarCuota());
+   assert.equal(cuotaInicial.revision,0);assert.deepEqual(cuotaInicial.proyecto.activos,{objetos:2,bytes:manifest.length+old.length});
+   assert.deepEqual(cuotaInicial.proyecto.journal,{objetos:0,bytes:0});assert.equal(cuotaInicial.permiteEliminar,false);
    await a.evaluate(async h=>{window.first=await capture(h);},hash("a.txt",old));
    await b.evaluate(()=>host.renombrar(0,"res/raw/a.txt","res/raw/c.txt"));
    assert.equal(await a.evaluate(()=>first.lector.sigueVigente()),false);
@@ -98,6 +101,31 @@ function hash(name,datos){return sha(["f\tAndroidManifest.xml\t"+manifest.length
    assert.equal(objects.find(o=>o.id===newRef.blob).documento,ref.documento);
    assert.deepEqual(Object.values(objects.find(o=>o.id===newRef.blob).datos),[...winnerData]);
    assert.deepEqual((await d.evaluate(()=>filas("journal"))).map(x=>x.estado).sort(),["confirmado","preparado"]);
+   const cuota=await d.evaluate(()=>host.consultarCuota());
+   assert.equal(cuota.revision,2);assert.deepEqual(cuota.proyecto.activos,{objetos:2,bytes:manifest.length+winnerData.length});
+   assert.deepEqual(cuota.proyecto.journal,{objetos:2,bytes:old.length+(winner===op?other:edit).length});
+   assert.deepEqual(cuota.proyecto.sinReferenciaActual,{objetos:0,bytes:0});
+   assert.equal(cuota.proyecto.total.objetos,4);assert.equal(cuota.proyecto.journals,2);assert.equal(cuota.permiteEliminar,false);
+   const segundo=await d.evaluate(async bytes=>{
+     const id=crypto.randomUUID(),otro=w.abrirEscritorSnapshotFixture(id,{version:2,certificarAlcance:a=>a.proyecto===id});
+     await otro.instalar([["AndroidManifest.xml",new Uint8Array(bytes)],["res/raw/ajeno.txt",new Uint8Array([9,8,7])]]);
+     const antes=await Promise.all([filas("catalogos"),filas("objetos"),filas("journal")]);
+     const propia=await host.consultarCuota(),ajena=await otro.consultarCuota();
+     const despues=await Promise.all([filas("catalogos"),filas("objetos"),filas("journal")]);
+     return {propia,ajena,antes,despues};
+   },[...manifest]);
+   assert.deepEqual(segundo.antes,segundo.despues);assert.deepEqual(segundo.propia.proyecto,cuota.proyecto);
+   assert.equal(segundo.propia.global.objetos,6);assert.equal(segundo.propia.global.bytes,cuota.global.bytes+manifest.length+3);
+   assert.deepEqual(segundo.ajena.proyecto.activos,{objetos:2,bytes:manifest.length+3});assert.equal(segundo.ajena.permiteEliminar,false);
+   // Corrupt only the synthetic fixture after all normal checks; audit
+   // must never treat bytes with a bad digest as an admissible inventory.
+   await d.evaluate(async ref=>{
+     const db=await new Promise((res,rej)=>{const q=indexedDB.open("apkc-escritor-snapshot-fixture-v2",1);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});
+     try{await new Promise((res,rej)=>{const t=db.transaction("objetos","readwrite"),o=t.objectStore("objetos"),q=o.get([ref.proyecto,ref.blob]);
+       q.onsuccess=()=>{const x=q.result;x.datos[0]^=1;o.put(x);};t.oncomplete=()=>res();t.onabort=()=>rej(t.error);});}finally{db.close();}
+   },{proyecto:pid,blob:newRef.blob});
+   await assert.rejects(d.evaluate(()=>host.consultarCuota()),/Objeto de inventario no verificable/);
+   console.log(JSON.stringify({touch,result:"PASS readonly fixture quota: catalog/journal counts, global cap, UUID isolation and no mutations"}));
    assert.deepEqual(await d.evaluate(async()=>{const out=[];for await(const n of (await navigator.storage.getDirectory()).keys())out.push(n);return out;}),[]);
    assert.deepEqual(externas,[]);assert.deepEqual(errores,[]);
    console.log(JSON.stringify({touch,uuid:pid,oldRevision:previous.build,newRevision:updated.build,revision:current.revision,objects:objects.length,result:"PASS stable doc ID, real new immutable bytes, CAS, discover before commit, recover after close, no OPFS"}));

@@ -135,6 +135,47 @@ export function abrirEscritorSnapshotFixture(proyecto,{version,certificarAlcance
       return validarEstadoMapaFixture({proyecto,revision:c.revision,anterior:null,filas});
     },
     async catalogo(){return (await foto()).c;},
+    // Inventario informativo, no es una autorización de GC. La foto IDB
+    // es indivisible respecto al catálogo, objetos y journal. No devuelve
+    // bytes, rutas ni identificadores de otros proyectos.
+    async consultarCuota(){
+      const fotoCuota=await tx("readonly",({c,o,j,next,ret})=>next(c.get(proyecto),actual=>{
+        const cat=catalogo(actual,proyecto);
+        next(o.getAll(),objetos=>next(j.getAll(),journals=>{
+          if(objetos.length>MAX_OBJETOS||journals.length>MAX_JOURNALS||objetos.some(x=>!(x?.datos instanceof Uint8Array)))
+            throw error("Inventario fixture fuera de cota.");
+          const total=objetos.reduce((n,x)=>n+x.datos.length,0);
+          if(total>MAX_TOTAL)throw error("Inventario fixture fuera de cota.");
+          const propios=objetos.filter(x=>x.proyecto===proyecto), diarios=journals.filter(x=>x.proyecto===proyecto);
+          return ret({cat,propios,diarios,global:{objetos:objetos.length,bytes:total,journals:journals.length}});
+        }));
+      }));
+      const {cat,propios,diarios,global}=fotoCuota,porId=new Map,actuales=new Set,retenidos=new Set;
+      for(const x of propios){
+        if(!valido(x.id)||!valido(x.documento)||!SHA.test(x.sha256??"")||porId.has(x.id)||x.datos.length>MAX_BYTES||await sha(x.datos)!==x.sha256)
+          throw error("Objeto de inventario no verificable.");
+        porId.set(x.id,x);
+      }
+      const verificarRef=(ref,grupo)=>{objeto(porId.get(ref.blob),proyecto,ref);grupo.add(ref.blob);};
+      for(const f of cat.filas)verificarRef(f,actuales);
+      for(const r of diarios){
+        if(r.tipo==="lote"){
+          const d=reciboLote(r,proyecto,r.operacion);
+          for(const x of d.cambios){if(x.anterior!==null)verificarRef(x.anterior,retenidos);verificarRef(x.nueva,retenidos);}
+        }else{
+          const d=diario(r,proyecto,r.operacion);
+          verificarRef(d.anterior,retenidos);verificarRef(d.nueva,retenidos);
+        }
+      }
+      const contar=grupo=>Object.freeze({objetos:grupo.length,bytes:grupo.reduce((n,x)=>n+x.datos.length,0)});
+      return Object.freeze({revision:cat.revision,
+        proyecto:Object.freeze({activos:contar(propios.filter(x=>actuales.has(x.id))),
+          journal:contar(propios.filter(x=>!actuales.has(x.id)&&retenidos.has(x.id))),
+          sinReferenciaActual:contar(propios.filter(x=>!actuales.has(x.id)&&!retenidos.has(x.id))),
+          total:contar(propios),journals:diarios.length}),
+        global:Object.freeze({...global,limiteObjetos:MAX_OBJETOS,limiteBytes:MAX_TOTAL,limiteJournals:MAX_JOURNALS}),
+        permiteEliminar:false});
+    },
     async consultarInstalacion(){
       const c=await tx("readonly",({c,next,ret})=>next(c.get(proyecto),r=>ret(r===undefined?null:catalogo(r,proyecto))));
       if(c===null)return null;
