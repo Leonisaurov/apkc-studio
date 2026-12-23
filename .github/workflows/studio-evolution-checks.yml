@@ -195,6 +195,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-binario-copia.cjs
           node studio/prueba-ruta-uuid-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-ruta-uuid-copia.cjs
+          node studio/prueba-inicio-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-inicio-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
           node --test studio/prueba-creacion-archivo-copia.mjs
           node studio/prueba-nuevo-archivo-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-nuevo-archivo-copia.cjs

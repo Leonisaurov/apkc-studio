@@ -97,6 +97,8 @@ function consolaHtml(texto) {
 // cuenta la profundidad. Solo la operación más externa programa el temporizador y conserva su
 // texto, de modo que un hijo no cambia el aviso ni esconde el velo antes de tiempo.
 let profundidadCarga = 0;
+// Estado real de la operación, también durante los primeros 120 ms sin velo.
+function hayCargaActiva() { return profundidadCarga > 0; }
 let textoCarga = "";
 let temporizadorCarga = null;
 function mostrarCarga(texto) {
@@ -164,4 +166,4 @@ function pintarConsola() {
 }
 
 export { textoHtml, consolaHtml, enlazarSalidas, mostrarCarga, ocultarCarga, conCarga,
-  CONSOLA, pintarConsola };
+  CONSOLA, pintarConsola, hayCargaActiva };

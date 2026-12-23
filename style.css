@@ -4470,3 +4470,10 @@ html.modo-telefono #previa-flotante { display: none !important; }
 @media(pointer:coarse){.apkc-controles-marco select{min-height:44px}}
 .apkc-superficie-guardada> :not(.apkc-marco-visual){align-self:start}
 .apkc-superficie-guardada>.apkc-marco-visual{align-self:center}
+
+/* El proyecto es la acción principal; ↗ conserva una apertura independiente. */
+#selector-proyectos-lista li { display:grid; grid-template-columns:minmax(0,1fr) max-content; }
+:is(#selector-proyectos-lista,#proyectos-activos) a[data-abrir-proyecto="externo"] {
+  min-inline-size:44px; min-block-size:44px; justify-content:center; align-items:center;
+  padding:.35rem; box-sizing:border-box; }
+#selector-proyectos-lista a[data-abrir-proyecto="local"] { min-inline-size:0; overflow-wrap:anywhere; }

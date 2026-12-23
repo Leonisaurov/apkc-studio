@@ -57,7 +57,12 @@ desplegar. No confundas su resultado con la actualización de la página públic
    y selección guardadas. Si hay borradores, conflictos o una operación en
    curso, primero resuélvelos o usa la opción explícita **↗** para abrir otra
    pestaña sin abandonar la actual. No se guarda ni descarta contenido por
-   navegar. Inicio conserva por ahora la apertura de proyectos en otra pestaña.
+   navegar. **Inicio** abre el editor UUID en la misma pestaña y permite volver
+   al listado, con el mismo UUID, pestañas y selección al regresar. **↗**
+   conserva la opción de otra pestaña, sin abandonar el documento actual. Las
+   composiciones de teclado, cambios pendientes y operaciones en curso bloquean
+   la salida local. Volver a Inicio no activa automáticamente el editor clásico.
+   Este recorrido todavía no unifica la ejecución ni la firma reales por UUID.
 4. El editor UUID guarda mediante **Guardar** (Ctrl+S/Cmd+S), no automáticamente.
    **Deshacer**, **Rehacer**, **Ir a línea**, **Completar**, **Estructura** y
    **Plegar bloque** trabajan con el documento activo. El diagnóstico Java/XML y las

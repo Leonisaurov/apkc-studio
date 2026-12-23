@@ -722,6 +722,7 @@ function estadoUI() {
 // enlace explícito de nueva pestaña sigue disponible y conserva el editor
 // actual para la persona que no desea resolver sus borradores todavía.
 const navegacionProyectoCopia=[
+  {local:el("inicio-en-editor"),externa:el("inicio-en-otra-pestana"),estado:el("estado-navegacion-inicio-copia"),inicio:true},
   {local:el("dependencias-en-editor"),externa:el("dependencias-proyecto-copia"),estado:el("estado-navegacion-dependencias"),pagina:"dependencias-copia.html"},
   {local:el("firma-en-editor"),externa:el("firma-release-enlace"),estado:el("estado-navegacion-firma"),pagina:"firma-release-copia.html"},
 ];
@@ -732,15 +733,17 @@ function motivoNavegacionProyecto(hayPendientes=documentosPendientes().length>0)
     ? "Guarda o descarta los borradores y resuelve los conflictos antes de salir. También puedes abrir en otra pestaña."
     : "";
 }
-for(const {local,estado} of navegacionProyectoCopia)local.addEventListener("click",e=>{
+for(const {local,estado,inicio} of navegacionProyectoCopia)local.addEventListener("click",e=>{
   if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
-  const motivo=motivoNavegacionProyecto();
+  // Un proyecto inválido o inexistente también puede regresar a Inicio.
+  const motivo=inicio&&!documentos?"":motivoNavegacionProyecto();
   if(motivo){e.preventDefault();estado.textContent=motivo;estado.hidden=false;return;}
   estado.hidden=true;estado.textContent="";
   persistirVista();arbolArchivos?.persistir();
 });
 function inicializarNavegacionProyecto(){
-  for(const {local,externa,estado,pagina} of navegacionProyectoCopia){
+  for(const {local,externa,estado,pagina,inicio} of navegacionProyectoCopia){
+    if(inicio)continue;
     if(esProveedorFixture()){local.remove();externa.remove();estado.remove();continue;}
     local.href=externa.href="./"+pagina+"#"+id;
   }
@@ -1382,11 +1385,11 @@ function ajustarSeleccion(original, nuevo, posicion) {
 function posicionVisibleDe(doc) {
   const visible=i=>formatoTexto(doc.texto.slice(0,i)).visible.length;
   return {inicio:visible(doc.seleccion[0]),fin:visible(doc.seleccion[1]),
-    direccion:"none",izquierda:doc.scroll[0],arriba:doc.scroll[1]};
+    direccion:doc.direccion??"none",izquierda:doc.scroll[0],arriba:doc.scroll[1]};
 }
 function posicionExactaCon(fuente, campo, p) {
   const exacta=i=>fuente.textoExacto(campo.slice(0,i)).length;
-  return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba]};
+  return {seleccion:[exacta(p.inicio),exacta(p.fin)],scroll:[p.izquierda,p.arriba],direccion:p.direccion??"none"};
 }
 propiedadLayout.addEventListener("change",()=>{ultimoAvisoPropiedad=null;pngPorPreparar=null;cargarCampoPropiedad();sincronizarAncho();});
 recursoPropiedad.addEventListener("change",()=>{

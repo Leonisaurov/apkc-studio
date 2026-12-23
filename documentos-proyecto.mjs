@@ -102,6 +102,12 @@ function ajustarSeleccion(seleccion, texto) {
   return Object.freeze([inicio, fin]);
 }
 
+function normalizarDireccion(valor, seleccion) {
+  if (!["none","forward","backward"].includes(valor))
+    throw new TypeError("direccion debe ser none, forward o backward.");
+  return seleccion[0] === seleccion[1] ? "none" : valor;
+}
+
 function congelarEstado(doc) {
   const nodo=doc.historial.nodos[doc.historial.actual];
   return Object.freeze({
@@ -114,6 +120,7 @@ function congelarEstado(doc) {
     puedeDeshacer: !!nodo?.p,
     puedeRehacer: !!nodo?.h.length,
     seleccion: Object.freeze([...doc.seleccion]),
+    direccion: doc.direccion,
     scroll: Object.freeze([...doc.scroll]),
   });
 }
@@ -265,6 +272,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
       guardado: t,
       revision: rev,
       seleccion: Object.freeze([0, 0]),
+      direccion: "none",
       scroll: Object.freeze([0, 0]),
       historial: Historial.crear(r, t),
       guardando: null,
@@ -346,12 +354,12 @@ export function crearAlmacenDocumentos(entrada = {}) {
     return activa;
   }
 
-  function moverCursor(ruta, { seleccion, scroll } = {}) {
+  function moverCursor(ruta, { seleccion, scroll, direccion } = {}) {
     const doc = exigirDoc(ruta);
-    if (seleccion !== undefined) {
-      doc.seleccion = normalizarSeleccion(seleccion, doc.texto);
-    }
-    if (scroll !== undefined) doc.scroll = normalizarPar(scroll, "scroll");
+    const par = seleccion === undefined ? doc.seleccion : normalizarSeleccion(seleccion, doc.texto);
+    const vista = scroll === undefined ? doc.scroll : normalizarPar(scroll, "scroll");
+    const sentido = normalizarDireccion(direccion ?? (seleccion === undefined ? doc.direccion : "none"), par);
+    doc.seleccion = par; doc.scroll = vista; doc.direccion = sentido;
     return congelarEstado(doc);
   }
 
@@ -363,22 +371,23 @@ export function crearAlmacenDocumentos(entrada = {}) {
       : normalizarSeleccion(opciones.seleccion, nuevo);
     const scroll = opciones.scroll === undefined
       ? doc.scroll : normalizarPar(opciones.scroll, "scroll");
+    const direccion = normalizarDireccion(opciones.direccion ?? (opciones.seleccion === undefined ? doc.direccion : "none"), seleccion);
     if (nuevo === doc.texto) {
       doc.seleccion = seleccion;
+      doc.direccion = direccion;
       doc.scroll = scroll;
       return congelarEstado(doc);
     }
     const autor=opciones.autor === undefined ? ventanaId : validarVentanaId(opciones.autor);
-    if (opciones.antes !== undefined) {
-      const previo=normalizarSeleccion(opciones.antes.seleccion, doc.texto);
-      const vista=normalizarPar(opciones.antes.scroll, "scroll");
-      const nodo=doc.historial.nodos[doc.historial.actual];
-      nodo.a=[...previo];
-      nodo.s=[...vista];
-    }
-    Historial.agregar(doc.historial, nuevo, { autor, seleccion: [...seleccion], scroll: [...scroll] });
+    const previo=opciones.antes !== undefined ? normalizarSeleccion(opciones.antes.seleccion, doc.texto) : doc.seleccion;
+    const vista=opciones.antes !== undefined ? normalizarPar(opciones.antes.scroll, "scroll") : doc.scroll;
+    const sentidoPrevio=normalizarDireccion(opciones.antes !== undefined ? (opciones.antes.direccion ?? "none") : doc.direccion, previo);
+    const nodo=doc.historial.nodos[doc.historial.actual];
+    nodo.a=[...previo]; nodo.s=[...vista]; nodo.dir=sentidoPrevio;
+    Historial.agregar(doc.historial, nuevo, { autor, seleccion: [...seleccion], scroll: [...scroll], direccion });
     doc.texto = nuevo;
     doc.seleccion = seleccion;
+    doc.direccion = direccion;
     doc.scroll = scroll;
     sincronizarTrasEdicion(doc);
     return congelarEstado(doc);
@@ -403,11 +412,12 @@ export function crearAlmacenDocumentos(entrada = {}) {
       const inicial = historial.actual, seleccion = ajustarSeleccion(doc?.seleccion ?? [0,0], despues);
       const scroll = doc?.scroll ?? Object.freeze([0,0]);
       const anterior = doc?.seleccion ?? Object.freeze([0,0]);
+      const direccionAnterior=doc?.direccion ?? "none", direccion=normalizarDireccion(direccionAnterior,seleccion);
       historial.nodos[inicial].a=[...anterior];
-      historial.nodos[inicial].s=[...scroll];
-      const final = Historial.agregar(historial, despues, {autor:ventanaId, seleccion:[...seleccion], scroll:[...scroll]});
+      historial.nodos[inicial].s=[...scroll]; historial.nodos[inicial].dir=direccionAnterior;
+      const final = Historial.agregar(historial, despues, {autor:ventanaId, seleccion:[...seleccion], scroll:[...scroll],direccion});
       if (!final) return null;
-      preparados.push({r,rev,antes,despues,doc,historial,inicial,final,seleccion,anterior,scroll});
+      preparados.push({r,rev,antes,despues,doc,historial,inicial,final,seleccion,anterior,scroll,direccion,direccionAnterior});
     }
     const ticket = Object.freeze({archivos:preparados.length});
     for (const p of preparados) {
@@ -416,7 +426,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
         p.doc=docs.get(p.r);
       }
       p.doc.historial=p.historial; p.doc.texto=p.despues;
-      p.doc.seleccion=p.seleccion; p.doc.scroll=p.scroll;
+      p.doc.seleccion=p.seleccion; p.doc.scroll=p.scroll; p.doc.direccion=p.direccion;
     }
     lotes.set(ticket, preparados);
     return ticket;
@@ -436,7 +446,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
     for (const p of preparados) {
       // El padre es conocido y sigue vigente para todos los miembros del lote.
       Historial.deshacer(p.doc.historial);
-      p.doc.texto=p.antes; p.doc.seleccion=p.anterior; p.doc.scroll=p.scroll;
+      p.doc.texto=p.antes; p.doc.seleccion=p.anterior; p.doc.scroll=p.scroll; p.doc.direccion=p.direccionAnterior;
     }
     lotes.delete(ticket);
     return true;
@@ -449,6 +459,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
     } else {
       doc.seleccion = ajustarSeleccion(doc.seleccion, doc.texto);
     }
+    doc.direccion=normalizarDireccion(["none","forward","backward"].includes(nodo?.dir) ? nodo.dir : "none",doc.seleccion);
     if (Array.isArray(nodo?.s)) doc.scroll = normalizarPar(nodo.s, "scroll");
     sincronizarTrasEdicion(doc);
     return Object.freeze({ cambiado: true, ruta: doc.ruta, texto: doc.texto });
@@ -580,10 +591,10 @@ export function crearAlmacenDocumentos(entrada = {}) {
         }
         if (doc.texto === textoAlIniciar && candidato !== doc.texto) {
           Historial.agregar(doc.historial, candidato, {
-            autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+            autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll], direccion:doc.direccion,
           });
           doc.texto = candidato;
-          doc.seleccion = ajustarSeleccion(doc.seleccion, candidato);
+          doc.seleccion = ajustarSeleccion(doc.seleccion, candidato); doc.direccion=normalizarDireccion(doc.direccion,doc.seleccion);
         }
         doc.guardado = candidato;
         doc.revision = nuevaRevision;
@@ -690,13 +701,13 @@ export function crearAlmacenDocumentos(entrada = {}) {
     if (doc.texto === doc.guardado) {
       if (texto !== doc.texto) {
         Historial.agregar(doc.historial, texto, {
-          autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+          autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll], direccion:doc.direccion,
         });
       }
       doc.texto = texto;
       doc.guardado = texto;
       doc.revision = revision;
-      doc.seleccion = ajustarSeleccion(doc.seleccion, texto);
+      doc.seleccion = ajustarSeleccion(doc.seleccion, texto); doc.direccion=normalizarDireccion(doc.direccion,doc.seleccion);
       cancelarTemporizador(r);
       ponerEstado("inactivo", null);
       return Object.freeze({
@@ -719,10 +730,10 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const fusionado = fusion.texto;
     if (fusionado !== doc.texto) {
       Historial.agregar(doc.historial, fusionado, {
-        autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+        autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll], direccion:doc.direccion,
       });
       doc.texto = fusionado;
-      doc.seleccion = ajustarSeleccion(doc.seleccion, fusionado);
+      doc.seleccion = ajustarSeleccion(doc.seleccion, fusionado); doc.direccion=normalizarDireccion(doc.direccion,doc.seleccion);
     }
     doc.guardado = texto;
     doc.revision = revision;
@@ -758,7 +769,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
       // Como el antiguo cierre explícito, reinicia el historial del
       // borrador descartado. No cambia las demás pestañas ni su historial.
       doc.texto=nuevo;doc.guardado=nuevo;doc.revision=rev;doc.conflicto=null;
-      doc.historial=nuevoHistorial;doc.seleccion=ajustarSeleccion(doc.seleccion,nuevo);
+      doc.historial=nuevoHistorial;doc.seleccion=ajustarSeleccion(doc.seleccion,nuevo); doc.direccion=normalizarDireccion(doc.direccion,doc.seleccion);
       if(estadoAuto.ruta===r)ponerEstado("inactivo",null);
       return Object.freeze({ok:true,estado:"descartado",ruta:r,revision:rev,texto:nuevo});
     };
@@ -782,14 +793,14 @@ export function crearAlmacenDocumentos(entrada = {}) {
     const texto = normalizarTexto(remoto.texto);
     if (texto !== doc.texto) {
       Historial.agregar(doc.historial, texto, {
-        autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+        autor: "remoto", seleccion: [...doc.seleccion], scroll: [...doc.scroll], direccion:doc.direccion,
       });
     }
     doc.texto = texto;
     doc.guardado = texto;
     doc.revision = revision;
     doc.conflicto = null;
-    doc.seleccion = ajustarSeleccion(doc.seleccion, texto);
+    doc.seleccion = ajustarSeleccion(doc.seleccion, texto); doc.direccion=normalizarDireccion(doc.direccion,doc.seleccion);
     cancelarTemporizador(doc.ruta);
     if (estadoAuto.ruta === doc.ruta) ponerEstado("inactivo", null);
     return Object.freeze({
@@ -818,11 +829,11 @@ export function crearAlmacenDocumentos(entrada = {}) {
     doc.revision = revision;
     if (texto !== doc.texto) {
       Historial.agregar(doc.historial, texto, {
-        autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll],
+        autor: ventanaId, seleccion: [...doc.seleccion], scroll: [...doc.scroll], direccion:doc.direccion,
       });
       doc.texto = texto;
     }
-    doc.seleccion = ajustarSeleccion(doc.seleccion, texto);
+    doc.seleccion = ajustarSeleccion(doc.seleccion, texto); doc.direccion=normalizarDireccion(doc.direccion,doc.seleccion);
     doc.conflicto = null;
     if (doc.texto === doc.guardado) {
       cancelarTemporizador(doc.ruta);
@@ -939,6 +950,7 @@ export function crearAlmacenDocumentos(entrada = {}) {
         return Object.freeze({
           ruta: r, revision: doc.revision, texto: doc.texto, tipo: doc.tipo,
           seleccion: Object.freeze([...doc.seleccion]),
+          direccion: doc.direccion,
           scroll: Object.freeze([...doc.scroll]),
         });
       })),

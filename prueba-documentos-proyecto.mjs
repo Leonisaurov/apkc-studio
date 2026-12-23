@@ -1168,3 +1168,32 @@ test("lote de borradores: no publica cambios parciales ni agenda guardados",asyn
   assert.equal(docs.estado(b.ruta).texto,"edición siguiente");
   assert.deepEqual(remoto.escrituras,[]);
 });
+
+test("historial de documento conserva dirección de selección, scroll y selección previa explícita", () => {
+  const {store}=crearEntorno();
+  const ruta="/proyecto/Seleccion.java";
+  store.abrir({ruta,texto:"abcdef\n",revision:"r1"});
+  store.moverCursor(ruta,{seleccion:[1,4],direccion:"backward",scroll:[2,3]});
+  assert.equal(store.estado(ruta).direccion,"backward");
+  store.cambiarTexto(ruta,"aXYZef\n",{
+    seleccion:[2,5],direccion:"forward",scroll:[4,5],
+    antes:{seleccion:[1,4],direccion:"backward",scroll:[2,3]}
+  });
+  assert.equal(store.estado(ruta).direccion,"forward");
+  assert.equal(store.deshacer(ruta).cambiado,true);
+  assert.deepEqual(store.estado(ruta).seleccion,[1,4]);
+  assert.equal(store.estado(ruta).direccion,"backward");
+  assert.deepEqual(store.estado(ruta).scroll,[2,3]);
+  assert.equal(store.rehacer(ruta).cambiado,true);
+  assert.deepEqual(store.estado(ruta).seleccion,[2,5]);
+  assert.equal(store.estado(ruta).direccion,"forward");
+  assert.deepEqual(store.estado(ruta).scroll,[4,5]);
+  const previo=store.estado(ruta);
+  assert.throws(()=>store.moverCursor(ruta,{seleccion:[0,1],direccion:"invalid"}),TypeError);
+  assert.deepEqual(store.estado(ruta),previo);
+  assert.throws(()=>store.cambiarTexto(ruta,"other",{direccion:"invalid"}),TypeError);
+  assert.deepEqual(store.estado(ruta),previo);
+  store.cambiarTexto(ruta,"",{seleccion:[0,0],direccion:"backward"});
+  assert.equal(store.estado(ruta).direccion,"none");
+  store.deshacer(ruta);assert.equal(store.estado(ruta).direccion,"forward");
+});

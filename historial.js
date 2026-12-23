@@ -80,6 +80,7 @@ export const Historial = (() => {
       au: (opciones && opciones.autor) || "local",
       a: (opciones && opciones.seleccion) || [0, 0],
       s: (opciones && opciones.scroll) || [0, 0],
+      ...(["none","forward","backward"].includes(opciones?.direccion) ? {dir:opciones.direccion} : {}),
     };
     if (checkpoint) nodo.c = nuevoTexto;
     else nodo.d = d;

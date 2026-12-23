@@ -54,12 +54,10 @@ const mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript"
   assert.equal(await campo.inputValue(),visible(nuevo));assert.deepEqual(await foto(),{revision:0,texto:base});
   if(touch)await press(dlg.getByRole("button",{name:"Volver al código"}));else await press(e.getByRole("button",{name:"Código",exact:true}));
   assert.deepEqual(await pos(),original,"inspector edits keep source cursor/scroll");
-  // History stores offsets and scroll but currently not selection direction.
-  // The original gate above must still preserve the exact backward range.
-  const sinDireccion=p=>[p[0],p[1],p[3],p[4]];
-  await press(e.getByRole("button",{name:"Deshacer",exact:true}));assert.equal(await campo.inputValue(),visible(base));assert.deepEqual(sinDireccion(await pos()),sinDireccion(original));
+  // Undo/redo must preserve the direction as well as offsets and scroll.
+  await press(e.getByRole("button",{name:"Deshacer",exact:true}));assert.equal(await campo.inputValue(),visible(base));assert.deepEqual(await pos(),original);
   assert.equal(await e.locator("#deshacer").isDisabled(),true);
-  await press(e.getByRole("button",{name:"Rehacer",exact:true}));assert.equal(await campo.inputValue(),visible(nuevo));assert.deepEqual(sinDireccion(await pos()),sinDireccion(original));
+  await press(e.getByRole("button",{name:"Rehacer",exact:true}));assert.equal(await campo.inputValue(),visible(nuevo));assert.deepEqual(await pos(),original);
   await press(e.locator("#guardar"));await e.waitForFunction(()=>document.querySelector("#estado").textContent.includes("Guardado"));
   assert.deepEqual(await foto(),{revision:1,texto:nuevo});assert.deepEqual(externas,[]);assert.deepEqual(errores,[]);
   console.log(JSON.stringify({touch,original,result:"PASS inspector width edit + validation + undo/redo + preserve backward selection + exact BOM/CRLF save"}));

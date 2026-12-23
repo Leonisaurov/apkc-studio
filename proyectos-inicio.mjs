@@ -3,24 +3,53 @@ import { crearLecturaProyectosPorTurno, renombrarProyectoEditable, importarProye
   crearProyectoEditablePlantilla, duplicarProyectoEditable, cambiarPapeleraProyectoEditable, PLANTILLAS_EDITABLES, CANAL_PROYECTOS_EDITABLES } from "./proyecto-editable-opfs.mjs";
 import { CATALOGO_SDK, PLATAFORMAS_SDK } from "./catalogo-sdk.mjs";
 import { EVENTO_VISTA } from "./vistas.js";
+import { motivoSalidaProyectoClasico, guardarPersistencia, volcarHistorial } from "./pestana.js";
 import { textoIdioma } from "./idioma.js";
 
 const leerProyectos=crearLecturaProyectosPorTurno();
 
-// Inicio y el selector usan la misma lista validada y el mismo enlace, sin
-// activar un proyecto ni interceptar la navegación nativa del navegador.
-function enlaceEditable({id,nombre}) {
-  const a=document.createElement("a");
-  a.href="./editor-copia.html#"+id; a.target="_blank"; a.rel="noopener";
-  a.textContent=nombre;
-  return a;
+// El enlace principal conserva la pestaña de trabajo; la flecha es un
+// segundo enlace nativo y no altera el editor que la persona está usando.
+function clicOrdinario(e) {
+  return !e.defaultPrevented&&e.button===0&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey;
+}
+function pintarAlternativa(enlace) {
+  const etiqueta=textoIdioma("selector.otraPestana")+": "+enlace.dataset.nombreProyecto;
+  if(enlace.getAttribute("aria-label")!==etiqueta)enlace.setAttribute("aria-label",etiqueta);
+  if(enlace.title!==etiqueta)enlace.title=etiqueta;
+}
+function pintarBloqueo(estado,motivo) {
+  estado.dataset.motivo=motivo;
+  estado.textContent=motivo?textoIdioma("selector.salida."+motivo):"";
+}
+function enlaceEditable({id,nombre},estado,permitir=()=>{}) {
+  const local=document.createElement("a"),externa=document.createElement("a");
+  local.href=externa.href="./editor-copia.html#"+id;
+  local.dataset.abrirProyecto="local";externa.dataset.abrirProyecto="externo";
+  local.textContent=nombre;
+  externa.target="_blank";externa.rel="noopener";externa.textContent="↗";
+  externa.dataset.nombreProyecto=nombre;pintarAlternativa(externa);
+  local.addEventListener("click",e=>{
+    if(!clicOrdinario(e))return;
+    const motivo=motivoSalidaProyectoClasico();
+    if(motivo){e.preventDefault();pintarBloqueo(estado,motivo);return;}
+    pintarBloqueo(estado,"");
+    volcarHistorial();guardarPersistencia();
+    if(document.body.dataset.vista==="crear")try{
+      const volver=new URL(location.href);volver.searchParams.set("inicio","proyectos");
+      volver.hash="#crear";history.replaceState(history.state,"",volver);
+    }catch{/* La navegación mantiene su destino aunque no se pueda marcar Back. */}
+    permitir();
+  });
+  externa.addEventListener("click",e=>{if(clicOrdinario(e)){pintarBloqueo(estado,"");permitir();}});
+  return {local,externa};
 }
 function montarSelectorProyectos() {
   const dialogo=document.getElementById("selector-proyectos");
   const filtro=document.getElementById("selector-proyectos-filtrar");
   const lista=document.getElementById("selector-proyectos-lista");
   const cerrar=document.getElementById("selector-proyectos-cerrar");
-  const estado=dialogo.querySelector('[role="status"]');
+  const estado=dialogo.querySelector('[role="status"]'),estadoNavegacion=document.getElementById("estado-navegacion-selector");
   const texto=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLocaleLowerCase();
   let revisar=0, datos=[], firma=null, mensaje="", focoAnterior;
   function pintar() {
@@ -29,20 +58,18 @@ function montarSelectorProyectos() {
     estado.textContent=mensaje ? textoIdioma(mensaje) : visibles.length ? "" :
       textoIdioma(datos.length ? "selector.sinResultados" : "inicio.proyectosVacio");
     const siguiente=JSON.stringify(visibles);
+    for(const a of lista.querySelectorAll('a[data-abrir-proyecto="externo"]'))pintarAlternativa(a);
+    if(estadoNavegacion.dataset.motivo)pintarBloqueo(estadoNavegacion,motivoSalidaProyectoClasico());
     if(siguiente===firma)return;
-    const foco=lista.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+    const foco=lista.contains(document.activeElement) ? {href:document.activeElement.getAttribute("href"),tipo:document.activeElement.dataset.abrirProyecto} : null;
     const lote=document.createDocumentFragment();
     for(const proyecto of visibles) {
-      const nodo=document.createElement("li"), enlace=enlaceEditable(proyecto), paquete=document.createElement("small");
-      paquete.textContent=proyecto.paquete;
-      enlace.append(paquete);
-      enlace.addEventListener("click",e=>{
-        if(!e.defaultPrevented && e.button===0 && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey)dialogo.close();
-      });
-      nodo.append(enlace);lote.append(nodo);
+      const nodo=document.createElement("li"),{local,externa}=enlaceEditable(proyecto,estadoNavegacion,()=>dialogo.close()),paquete=document.createElement("small");
+      paquete.textContent=proyecto.paquete;local.append(paquete);
+      nodo.append(local,externa);lote.append(nodo);
     }
     lista.replaceChildren(lote);firma=siguiente;
-    if(foco) ([...lista.querySelectorAll("a")].find(a=>a.getAttribute("href")===foco) ?? filtro).focus({preventScroll:true});
+    if(foco) ([...lista.querySelectorAll("a")].find(a=>a.getAttribute("href")===foco.href&&a.dataset.abrirProyecto===foco.tipo) ?? filtro).focus({preventScroll:true});
   }
   async function actualizar() {
     if(!dialogo.open)return;
@@ -60,7 +87,7 @@ function montarSelectorProyectos() {
   for(const b of document.querySelectorAll("[data-abrir-proyectos]")) b.addEventListener("click",()=>{
     if(dialogo.open || document.querySelector("dialog[open]"))return;
     focoAnterior=document.activeElement;
-    filtro.value="";datos=[];mensaje="inicio.proyectosBuscando";
+    filtro.value="";datos=[];mensaje="inicio.proyectosBuscando";pintarBloqueo(estadoNavegacion,"");
     pintar();dialogo.showModal();
     void actualizar();
   });
@@ -90,6 +117,7 @@ const seccion=document.getElementById("proyectos-editables-inicio");
 if(seccion) {
   montarCuotaAlmacenamiento(seccion);
   const lista=document.getElementById("proyectos-activos"), estado=seccion.querySelector('[role="status"]');
+  const estadoNavegacion=document.getElementById("estado-navegacion-inicio");
   const dialogo=document.getElementById("renombrar-proyecto-editable"), form=dialogo.querySelector("form");
   const entrada=form.elements.nombre, cancelar=form.querySelector("[data-cancelar]");
   const guardar=form.querySelector('[type="submit"]'), alerta=form.querySelector('[role="alert"]');
@@ -223,7 +251,7 @@ if(seccion) {
       await actualizar();
       if(mensaje!=="inicio.proyectosError") mensaje="inicio.duplicado";
       pintarEstado();
-      lista.querySelector('a[href="./editor-copia.html#'+identidad.id+'"]')?.focus();
+      lista.querySelector('a[data-abrir-proyecto="local"][href="./editor-copia.html#'+identidad.id+'"]')?.focus();
     } catch(e) {
       if(e.name==="AbortError") dialogoCopia.close();
       else alertaCopia.textContent=textoIdioma("inicio.duplicarError");
@@ -235,7 +263,9 @@ if(seccion) {
   function pintarEstado() {
     estado.textContent=mensaje ? textoIdioma(mensaje) : "";
     alerta.textContent=errorClave ? textoIdioma(errorClave) : "";
-    for(const [editar,nombre,copiar,,moverFila] of botones.values()) {
+    if(estadoNavegacion.dataset.motivo)pintarBloqueo(estadoNavegacion,motivoSalidaProyectoClasico());
+    for(const [editar,nombre,copiar,,moverFila,externa] of botones.values()) {
+      pintarAlternativa(externa);
       for(const [boton,clave] of [[editar,"inicio.renombrarProyecto"],[copiar,"inicio.duplicarProyecto"],[moverFila,"papelera.mover"]]) {
         boton.textContent=textoIdioma(clave);
         boton.setAttribute("aria-label",boton.textContent+": "+nombre);
@@ -255,12 +285,12 @@ if(seccion) {
         const lote=document.createDocumentFragment(), controles=new Map();
         const foco=document.activeElement;
         const focoAnterior=[...botones].find(([,grupo])=>
-          foco===grupo[0] || foco===grupo[2] || foco===grupo[3] || foco===grupo[4]);
+          foco===grupo[0] || foco===grupo[2] || foco===grupo[3] || foco===grupo[4] || foco===grupo[5]);
         const indiceFoco=focoAnterior?.[1].indexOf(foco);
         for(const proyecto of proyectos) {
           const {id,nombre,paquete}=proyecto;
           const li=document.createElement("li");
-          const a=enlaceEditable(proyecto);
+          const {local:a,externa}=enlaceEditable(proyecto,estadoNavegacion);
           const app=document.createElement("small");
           app.textContent=paquete;
           const editar=document.createElement("button");
@@ -283,8 +313,8 @@ if(seccion) {
           moverFila.type="button";
           moverFila.addEventListener("click",()=>abrirMover(proyecto));
           acciones.append(editar,copiar,moverFila);
-          controles.set(id,[editar,nombre,copiar,a,moverFila]);
-          li.append(a,app,acciones); lote.append(li);
+          controles.set(id,[editar,nombre,copiar,a,moverFila,externa]);
+          li.append(a,externa,app,acciones); lote.append(li);
         }
         botones=controles;
         lista.replaceChildren(lote);

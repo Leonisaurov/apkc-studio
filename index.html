@@ -350,7 +350,8 @@
             <p role="status" data-i18n="inicio.proyectosBuscando">Buscando proyectos guardados…</p>
             <button id="crear-plantilla-editable" type="button" data-i18n="inicio.crearPlantilla">Crear desde plantilla</button>
             <button id="importar-zip-editable" type="button" data-i18n="inicio.importarZip">Importar ZIP como proyecto nuevo</button>
-            <ul id="proyectos-activos" data-i18n-aria="inicio.proyectosLista" aria-label="Abrir proyecto en otra pestaña"></ul>
+            <p id="estado-navegacion-inicio" role="status"></p>
+            <ul id="proyectos-activos" data-i18n-aria="inicio.proyectosLista" aria-label="Abrir proyecto"></ul>
             <details id="papelera-proyectos">
               <summary data-i18n="papelera.titulo">Papelera</summary>
               <p class="proyectos-orden" data-i18n="papelera.nota">No se borran archivos. Restaura un proyecto para volver a abrirlo.</p>
@@ -1773,10 +1774,11 @@
     <h2 id="selector-proyectos-titulo" data-i18n="selector.titulo">Abrir proyecto</h2>
     <button id="selector-proyectos-cerrar" type="button" data-i18n="selector.cerrar">Cerrar</button>
   </div>
-  <p id="selector-proyectos-nota" data-i18n="selector.nota">Se abre en otra pestaña y no cambia el proyecto actual.</p>
+  <p id="selector-proyectos-nota" data-i18n="selector.nota">Abre en esta pestaña o usa ↗ para abrir en otra.</p>
   <label for="selector-proyectos-filtrar" data-i18n="selector.buscar">Buscar por nombre o paquete</label>
   <input id="selector-proyectos-filtrar" type="search" autocomplete="off" aria-controls="selector-proyectos-lista" autofocus>
   <p role="status"></p>
+  <p id="estado-navegacion-selector" role="status"></p>
   <ul id="selector-proyectos-lista" aria-label="Proyectos editables" data-i18n-aria="inicio.proyectos"></ul>
 </dialog>
 

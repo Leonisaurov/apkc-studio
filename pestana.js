@@ -9,7 +9,7 @@ import { htmlConfiable, urlConfiable, enlaceConfiable } from "./tt.js";
 import { crearBusqueda } from "./busqueda.js";
 import { crearAjustes } from "./ajustes.js";
 import { CONSOLA, pintarConsola, consolaHtml, textoHtml, enlazarSalidas,
-  mostrarCarga, ocultarCarga, conCarga } from "./consola.js";
+  mostrarCarga, ocultarCarga, conCarga, hayCargaActiva } from "./consola.js";
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip,
   ajustesDelManifiesto, conAjustes, inflarConTope } from "./proyecto.js";
 import { modeloDeSalida, pintarVistaPrevia, mensajeVistaPrevia, modeloActual } from "./vista-previa.js";
@@ -329,6 +329,7 @@ export function avanzarTurno() { return ++activacion; }
 // textarea sigue con el buffer del documento anterior. Mientras este contador esté alto,
 // `guardar` no escribe: la ruta activa ya es la nueva pero el contenido todavía no es suyo.
 let cargandoDocumento = 0;
+let componiendoEditorClasico = false;
 
 // F5: en esa misma ventana el documento nuevo todavía tiene `texto = null` y el textarea es del
 // anterior. Aceptar una tecla ahí marcaba sucio el documento nuevo y la lectura posterior
@@ -398,6 +399,8 @@ const EDITOR = {
       reflejarEdicionEnStore(documentoActivo());
       programarHistorial();
     });
+    area.addEventListener("compositionstart", () => { componiendoEditorClasico = true; });
+    area.addEventListener("compositionend", () => { componiendoEditorClasico = false; });
     area.addEventListener("scroll", EDITOR.sincronizar);
     area.addEventListener("blur", volcarHistorial);
     area.addEventListener("keydown", (e) => {
@@ -1030,6 +1033,16 @@ function borradorRecursoPrevia(ruta) {
 function hayDocumentosSucios() {
   return DOCUMENTOS.lista.some((doc) => doc.sucio) ||
     (!!estadoPestana.sucio && !documentoActivo());
+}
+
+// Salir hacia un proyecto UUID no es guardar ni descartar el clásico.
+// La lista completa importa: un conflicto puede vivir en una pestaña inactiva.
+function motivoSalidaProyectoClasico() {
+  if (cargandoDocumento || componiendoEditorClasico || hayCargaActiva() || CIERRE_DOCS)
+    return "ocupado";
+  if (hayDocumentosSucios() || DOCUMENTOS.lista.some(doc => !!doc.conflicto) ||
+      documentosStorePendientesBajo(PROYECTO).length) return "pendientes";
+  return "";
 }
 
 function leerPersistencia() {
@@ -6486,6 +6499,12 @@ async function importarDesdeGestorSdk(archivo) {
   }
 }
 
+// Sólo una preferencia de superficie del shell al regresar de un UUID.
+// No interpreta el parámetro como ID, proveedor ni permiso de almacenamiento.
+function inicioProyectosSolicitado() {
+  return typeof location!=="undefined" && location.hash==="#crear" &&
+    new URL(location.href).searchParams.get("inicio")==="proyectos";
+}
 async function iniciarPestana() {
   try {
     montarModulosBasicos();
@@ -6515,13 +6534,13 @@ async function iniciarPestana() {
     if (activa) {
       await activarDocumento(activa);
       const editor = document.querySelector('[data-vista="pestana"]');
-      if (editor) editor.click();
+      if (editor && !inicioProyectosSolicitado()) editor.click();
     } else if (manifest) {
       await abrir(PROYECTO + "/AndroidManifest.xml");
       // si ya había proyecto en OPFS, se entra directamente al editor en vez de dejar a la
       // persona en Inicio mirando una pantalla que ya no le toca
       const editor = document.querySelector('[data-vista="pestana"]');
-      if (editor) editor.click();
+      if (editor && !inicioProyectosSolicitado()) editor.click();
     } else {
       limpiarSinDocumento();
       const codigo = document.getElementById("codigo");
@@ -6949,7 +6968,7 @@ export {
   compilarDelTodo, compilarDebug,
   mostrarPanel, alternarPanel, marcarSucio, deshacer, rehacer,
   rechazoTecleo, aceptarEntrada, puedeMarcarSucio, bloquearTecleo,
-  refrescarArbol, estaSucio, hayDocumentosSucios, confirmarDescartes,
+  refrescarArbol, estaSucio, hayDocumentosSucios, confirmarDescartes, motivoSalidaProyectoClasico,
   limpiarEstadoEditor, ponerJarDeUrl, usarJarElegido, cerrarMenuArchivo,
   pedirSubida, subirSeleccion, renderHistorial, restaurarNodoHistorial,
   limpiarHistorial, activarDocumento, cargarDocumentoEnEditor,

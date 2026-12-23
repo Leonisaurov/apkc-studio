@@ -51,7 +51,7 @@ const {chromium}=require("playwright");
    const abrir=async id=>{
       let p;
       if(home){
-        const link=home.locator("#proyectos-activos").locator('a[href="./editor-copia.html#'+id+'"]');
+        const link=home.locator("#proyectos-activos").locator('a[data-abrir-proyecto="externo"][href="./editor-copia.html#'+id+'"]');
         await link.waitFor({state:"visible"});
         [p]=await Promise.all([ctx.waitForEvent("page"),link.click()]);
         p.on("pageerror",e=>errores.push(e.message));
