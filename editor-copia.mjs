@@ -742,7 +742,12 @@ function actualizarContenido() {
 }
 
 async function abrir(rutaNueva, origen) {
-  if (trabajando || componiendo || plegado.componiendo || componiendoAncho) return;
+  if (trabajando || componiendo || plegado.componiendo || componiendoAncho) {
+    // Una selección tardía no puede desincronizar el selector de la vista.
+    if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
+    else selector.selectedIndex=-1;
+    return false;
+  }
   const nueva=opcionesArchivo.get(rutaNueva);
   if(esPng(rutaNueva)) {
     if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
@@ -751,11 +756,13 @@ async function abrir(rutaNueva, origen) {
     return false;
   }
   persistirVista();
-  if (!vistaEnLinea.hidden) limpiarDiseno();
+  // Conservar la vista, selección y borrador hasta que el lector haya
+  // validado el nuevo documento. Durante la lectura el editor es de sólo lectura.
+  const focoSelector=document.activeElement===selector;
+  if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
+  else selector.selectedIndex=-1;
   aviso("");
   trabajando=true;
-  ruta=null; formato=null; antesEdicion=null; componiendo=false;
-  texto.hidden=true; texto.value="";
   mensaje="Abriendo el archivo…";
   estadoUI();
   try {
@@ -764,7 +771,9 @@ async function abrir(rutaNueva, origen) {
     if(!division)division=crearDivisionEditorCopia({proyectoId:archivosCopia.contexto.documento,documentos,inicial:rutaNueva});
     else if(!division.seleccionar(division.foto().activo,rutaNueva).ok)
       throw new Error("No se pudo seleccionar el documento.");
+    if (!vistaEnLinea.hidden) limpiarDiseno();
     ruta=rutaNueva;
+    antesEdicion=null; componiendo=false;
     selector.value=opcionesArchivo.get(ruta).rel;
     panelArchivo.hidden=false;
     actualizarContenido();
@@ -773,8 +782,20 @@ async function abrir(rutaNueva, origen) {
     persistirVista();
     mensaje=formato.editable ? "" : "Este archivo mezcla finales de línea y se muestra en solo lectura.";
     return true;
-  } catch(e) { mensaje=e?.message || "No se pudo abrir el archivo."; }
-  finally { trabajando=false; estadoUI(); }
+  } catch(e) {
+    mensaje="No se pudo abrir el archivo."+(e?.message ? " "+e.message : "");
+    if(ruta)selector.value=opcionesArchivo.get(ruta).rel;
+    else selector.selectedIndex=-1;
+    // El estado de conflicto tiene precedencia en la barra general.
+    if(conflicto())aviso(mensaje);
+  }
+  finally {
+    trabajando=false; estadoUI();
+    // Deshabilitar temporalmente un select puede desenfocarlo en Chromium.
+    // No recuperar el foco si el usuario ya lo movió a otro control.
+    if(focoSelector&&document.activeElement===document.body&&!selector.disabled)
+      selector.focus({preventScroll:true});
+  }
 }
 
 const botonBuscarTexto=el("buscar-texto-copia"), dialogoBuscarTexto=el("dialogo-buscar-texto-copia");

@@ -187,6 +187,8 @@ jobs:
           APKC_PRUEBA_TACTIL=1 node studio/prueba-pestanas-uuid-descarte.cjs
           node studio/prueba-descarte-estado-copia.cjs
           APKC_PRUEBA_TACTIL=1 node studio/prueba-descarte-estado-copia.cjs
+          node studio/prueba-apertura-fallida-copia.cjs
+          APKC_PRUEBA_TACTIL=1 node studio/prueba-apertura-fallida-copia.cjs
           node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 node studio/prueba-busqueda-proveedor-fixture.cjs "$RUNNER_TEMP/apkc-studio"
           node --test studio/prueba-recuperacion-seleccion-fixture.mjs
