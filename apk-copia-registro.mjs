@@ -50,11 +50,13 @@ function validar(contexto, fila) {
       fila.ruta!==contexto.ultimaApk || !UUID.test(fila.publicacion) ||
       !/^b1-[0-9a-f]{16}$/.test(fila.solicitud) || !SHA.test(fila.sha256) ||
       !SHA.test(fila.revisionProyecto) || typeof fila.sdk!=="string" || !/^[a-z0-9._-]{1,128}$/i.test(fila.sdk) ||
+      (fila.revisionSdk!==undefined && (!Number.isSafeInteger(fila.revisionSdk)||fila.revisionSdk<0)) ||
       !Number.isSafeInteger(fila.bytes) || fila.bytes<1 || fila.bytes>MAX_APK ||
       !(fila.blob instanceof Blob) || fila.blob.type!==TIPO || fila.blob.size!==fila.bytes)
     throw new Error("No se puede verificar el APK guardado de esta copia.");
   const {ruta,solicitud,sha256,bytes,publicacion,revisionProyecto,sdk}=fila;
-  return Object.freeze({proyecto:id,ruta,solicitud,sha256,bytes,publicacion,revisionProyecto,sdk});
+  return Object.freeze({proyecto:id,ruta,solicitud,sha256,bytes,publicacion,revisionProyecto,sdk,
+    ...(fila.revisionSdk!==undefined&&{revisionSdk:fila.revisionSdk})});
 }
 
 async function verificarBytes(fila) {
@@ -71,9 +73,10 @@ export async function publicarApkVerificado(contexto,solicitud,artefacto,datos) 
 // confirmador de vigencia de la identidad/snapshot y la firma retenida. Se
 // invoca bajo el lease de escritura del proveedor, mantenido hasta el commit
 // de IndexedDB; el callback no es un candado entre proveedores.
-export function crearRegistroApkDebug(identidad,{confirmar}={}) {
+export function crearRegistroApkDebug(identidad,{confirmar,revisionSdk}={}) {
   const contexto=contextoRegistroApk(identidad);
   if(typeof confirmar!=="function")throw new TypeError("Falta confirmar la publicación Debug.");
+  if(revisionSdk!==undefined&&(!Number.isSafeInteger(revisionSdk)||revisionSdk<0))throw TypeError("Revisión SDK inválida.");
   return Object.freeze({
     ruta:contexto.ultimaApk,
     existe:()=>existeApkPublicado(contexto),
@@ -81,12 +84,12 @@ export function crearRegistroApkDebug(identidad,{confirmar}={}) {
     publicar({solicitud,artefacto,datos,revisionProyecto}) {
       if(!SHA.test(revisionProyecto??"")||revisionProyecto!==solicitud?.revisionProyecto)
         throw Error("La revisión capturada no corresponde a la solicitud Debug.");
-      return publicar(contexto,solicitud,artefacto,datos,confirmar);
+      return publicar(contexto,solicitud,artefacto,datos,confirmar,revisionSdk);
     },
   });
 }
 
-async function publicar(contexto,solicitud,artefacto,datos,confirmar) {
+async function publicar(contexto,solicitud,artefacto,datos,confirmar,revisionSdk) {
   // Solo se invoca después del veredicto de APKC y de haber guardado su clave de debug.
   const canon=contextoRegistroApk(contexto.identidad);
   if(canon.ultimaApk!==contexto.ultimaApk||canon.rutas.raiz!==contexto.rutas.raiz||
@@ -99,6 +102,7 @@ async function publicar(contexto,solicitud,artefacto,datos,confirmar) {
     bytes:artefacto.bytes,publicacion:crypto.randomUUID(),
     revisionProyecto:solicitud.revisionProyecto,sdk:solicitud.sdk.seleccionSdk.descriptorId,
     blob:new Blob([datos],{type:TIPO}),
+    ...(revisionSdk!==undefined&&{revisionSdk}),
   };
   const referencia=validar(contexto,fila);
   if(solicitud.proyecto!==contexto.rutas.raiz ||

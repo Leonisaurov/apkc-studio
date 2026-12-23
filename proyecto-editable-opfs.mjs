@@ -7,6 +7,8 @@ import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
 
 import { buildProject } from "./app.js";
 import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
+import { crearLectorSdkProyecto } from "./gestor-sdk.mjs";
+import { nivelesSdkManifiesto, validarCompileSdkManifiesto, mismoAjusteCompileSdk } from "./compile-sdk-proyecto.mjs";
 import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
 
 import {RUTA_LOCK_DEPS,planificarEscrituraLock} from "./inventario-dependencias-copia.mjs";
@@ -27,10 +29,12 @@ function valida(registro) {
       identidad.root !== RAIZ_PROYECTOS + "/" + identidad.id ||
       typeof registro.huella !== "string" || !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado) ||
       (registro.revisionPapelera!==undefined &&
-        (!Number.isSafeInteger(registro.revisionPapelera) || registro.revisionPapelera<0))) {
+        (!Number.isSafeInteger(registro.revisionPapelera) || registro.revisionPapelera<0)) ||
+      (registro.revisionSdk!==undefined &&
+        (!Number.isSafeInteger(registro.revisionSdk) || registro.revisionSdk<0))) {
     throw error("EDITABLE_INVALIDO", "Registro de proyecto editable inválido.");
   }
-  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, revisionPapelera:registro.revisionPapelera??0, ordenApertura:ordenValido(registro.ordenApertura), identidad});
+  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, revisionPapelera:registro.revisionPapelera??0, revisionSdk:registro.revisionSdk??0, ordenApertura:ordenValido(registro.ordenApertura), identidad});
 }
 
 async function abrirRegistro(idb) {
@@ -70,11 +74,11 @@ function peticion(db, modo, ejecutar, signal) {
   });
 }
 
-function contexto(identidad) {
+function contexto(identidad,revisionSdk=0) {
   const rutas = rutasProyecto(identidad);
   const id = identidad.id, raiz = rutas.raiz, estado = "/estado-proyectos/" + id;
   return Object.freeze({
-    identidad, rutas,
+    identidad, rutas, revisionSdk,
     candado: "apkc-studio:" + raiz,
     generacion: "apkc-studio:generacion-proyecto-v1:" + id,
     documento: raiz,
@@ -170,7 +174,7 @@ export async function prepararProyectoEditable(idCopia, {
       if (fila?.estado === "listo") {
         // Un proyecto listo puede haber sido editado; nunca se compara ni se reescribe.
         await subdirectorio(proyectos,fila.identidad.id);
-        return contexto(fila.identidad);
+        return contexto(fila.identidad,fila.revisionSdk);
       }
       const origen = await subdirectorio(proyectos,idCopia);
       const entradas = (await leerCopiaVerificada({
@@ -201,7 +205,7 @@ export async function prepararProyectoEditable(idCopia, {
           const destino = await subdirectorio(proyectos,id,{create:true});
           await materializar(destino,fila.identidad.root,entradas);
           await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
-          return contexto(fila.identidad);
+          return contexto(fila.identidad,fila.revisionSdk);
         } catch (causa) {
           // La UI futura puede pedir otra confirmación contra este UUID exacto. No se
           // debe adivinar a qué reserva se refiere un botón de reintento.
@@ -248,7 +252,7 @@ export async function leerContextoProyectoEditable(id,{
       const proyectos = await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1));
       await subdirectorio(proyectos,id);
     } catch (e) { if (e.name==="NotFoundError") return null; throw e; }
-    return contexto(r.identidad);
+    return contexto(r.identidad,r.revisionSdk);
   } finally { db.close(); }
 }
 
@@ -415,6 +419,145 @@ export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
       });
     } finally { db.close(); }
   });
+}
+
+// Ajuste independiente de compileSdk. Se comparte el candado de fuentes/build,
+// y se compara la revision SDK (incluido ABA), la época de papelera y los bytes
+// del manifiesto guardado. No se toca el árbol OPFS salvo para inspeccionarlo.
+async function estadoCompileSdk(id,db) {
+  const bruto=await peticion(db,"readonly",t=>t.index("proyecto").get(id));
+  const r=bruto&&valida(bruto);
+  if(!r||r.estado!=="listo"||r.identidad.id!==id)throw error("EDITABLE_AUSENTE","Proyecto editable no disponible.");
+  if(r.revisionPapelera%2)throw errorPapelera();
+  const raiz=await subdirectorio(await navigator.storage.getDirectory(),RAIZ_PROYECTOS.slice(1));
+  const dir=await subdirectorio(raiz,id);
+  const f=await (await dir.getFileHandle("AndroidManifest.xml")).getFile();
+  if(f.size>MAX_BYTES)throw Error("El manifiesto supera el límite de fuentes.");
+  const bytes=await f.arrayBuffer(), manifiestoSha256=await sha256Hex(bytes);
+  const niveles=nivelesSdkManifiesto(new TextDecoder("utf-8",{fatal:true}).decode(bytes),r.identidad.package);
+  return {r,estado:Object.freeze({id,revisionSdk:r.revisionSdk,revisionPapelera:r.revisionPapelera,
+    compileSdk:r.identidad.build.compileSdk,manifiestoSha256,...niveles})};
+}
+
+export async function leerAjustesCompileSdkProyecto(id,{signal}={}) {
+  signal?.throwIfAborted();
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+  if(!inicial||!navigator.locks?.request)throw error("EDITABLE_AUSENTE","Proyecto editable no disponible.");
+  return navigator.locks.request(inicial.candado,{mode:"shared",...(signal&&{signal})},async()=>{
+    const db=await abrirRegistro(indexedDB);
+    try {const {estado}=await estadoCompileSdk(id,db);signal?.throwIfAborted();return estado;}
+    finally{db.close();}
+  });
+}
+
+// Inventario para un diálogo de compileSdk: sólo descriptores del catálogo y
+// bytes canónicos verificables. No migra alias ni instala/descarga nada.
+export async function listarOpcionesCompileSdkProyecto(id,{signal}={}) {
+  signal?.throwIfAborted();
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+  if(!inicial||!navigator.locks?.request)throw error("EDITABLE_AUSENTE","Proyecto editable no disponible.");
+  return navigator.locks.request(inicial.candado,{mode:"shared",...(signal&&{signal})},async()=>{
+    const db=await abrirRegistro(indexedDB);
+    try{
+      const {estado:ajuste}=await estadoCompileSdk(id,db),opfs=await navigator.storage.getDirectory();
+      const opciones=[];
+      for(const ficha of CATALOGO_SDK.descriptores()){
+        signal?.throwIfAborted();
+        const base={descriptorId:ficha.id,api:ficha.api,proveedor:ficha.proveedor,revision:ficha.revision,
+          cobertura:ficha.cobertura};
+        const incluir=(estado,motivo)=>opciones.push(Object.freeze({...base,estado,motivo,seleccionable:estado==="verificado"}));
+        try{validarCompileSdkManifiesto(ajuste,ficha.api);}
+        catch(e){incluir("incompatible",e.message);continue;}
+        let f;
+        try{
+          const p=CATALOGO_SDK.rutaCanonica(ficha).slice(1).split("/");
+          let d=opfs;
+          for(const nombre of p.slice(0,-1))d=await d.getDirectoryHandle(nombre);
+          f=await (await d.getFileHandle(p.at(-1))).getFile();
+          if(f.size!==ficha.bytes){incluir("invalido","El tamaño del JAR canónico no coincide.");continue;}
+          const bytes=await f.arrayBuffer();
+          const sha=await sha256Hex(bytes);
+          signal?.throwIfAborted();
+          if(bytes.byteLength!==ficha.bytes||sha!==ficha.sha256){
+            incluir("invalido","La huella del JAR canónico no coincide.");continue;
+          }
+        }catch(e){
+          signal?.throwIfAborted();
+          if(e.name==="NotFoundError")incluir("faltante","SDK no instalado en su ruta canónica.");
+          else if(e.name==="TypeMismatchError")incluir("invalido","La ruta canónica no contiene un archivo SDK válido.");
+          else incluir("error","No se pudo consultar el JAR canónico.");
+          continue;
+        }
+        incluir("verificado","SDK instalado y verificado por SHA-256.");
+      }
+      signal?.throwIfAborted();
+      const actual=await estadoCompileSdk(id,db);
+      if(!mismoAjusteCompileSdk(actual.estado,ajuste))throw error("EDITABLE_SDK_CAMBIO","El SDK, proyecto o manifiesto ya cambió; vuelve a consultarlo.");
+      signal?.throwIfAborted();
+      return Object.freeze({ajuste,opciones:Object.freeze(opciones)});
+    }finally{db.close();}
+  });
+}
+
+export async function cambiarCompileSdkProyecto(id,{esperado,descriptorId,signal}={}) {
+  signal?.throwIfAborted();
+  // Copia sin aceptar referencias mutables de quien llama mientras espera el lock.
+  const token=Object.freeze({...esperado});
+  if(token.id!==id)throw error("EDITABLE_SDK_CAMBIO","El ajuste no corresponde a este UUID.");
+  const inicial=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+  if(!inicial||!navigator.locks?.request)throw error("EDITABLE_AUSENTE","Proyecto editable no disponible.");
+  const ficha=CATALOGO_SDK.porId(descriptorId);
+  if(!ficha||!PLATAFORMAS_SDK[ficha.api])throw error("EDITABLE_API","Selecciona un SDK del catálogo.");
+  const resultado=await navigator.locks.request(inicial.candado,signal?{signal}:{},async()=>{
+    const db=await abrirRegistro(indexedDB);
+    const obsoleto=()=>error("EDITABLE_SDK_CAMBIO","El SDK, proyecto o manifiesto ya cambió; vuelve a consultarlo.");
+    try {
+      const {r,estado}=await estadoCompileSdk(id,db);
+      if(!mismoAjusteCompileSdk(estado,token))throw obsoleto();
+      validarCompileSdkManifiesto(estado,ficha.api);
+      const build={compileSdk:ficha.api,minSdk:estado.minSdk,targetSdk:estado.targetSdk};
+      const identidad=actualizarIdentidadProyecto(r.identidad,{build});
+      // El SDK instalado se comprueba de nuevo por tamaño + SHA canónicos; ni
+      // se descarga, ni se consiente, ni se utiliza un alias legacy.
+      const lector=crearLectorSdkProyecto({identidad});
+      await lector.leer(id,descriptorId);
+      signal?.throwIfAborted();
+      // Una comprobación final antes de IDB evita aceptar un manifiesto
+      // sustituido por un escritor no cooperativo durante la lectura del JAR.
+      const verificado=await estadoCompileSdk(id,db);
+      if(!mismoAjusteCompileSdk(verificado.estado,estado))throw obsoleto();
+      signal?.throwIfAborted();
+      return await new Promise((ok,no)=>{
+        const tx=db.transaction(TABLA,"readwrite",{durability:"strict"});
+        const tabla=tx.objectStore(TABLA), leer=tabla.index("proyecto").get(id);
+        let respuesta,fallo;
+        const abortar=()=>{try{tx.abort();}catch{/* confirmado */}};
+        signal?.addEventListener("abort",abortar,{once:true});
+        const soltar=()=>signal?.removeEventListener("abort",abortar);
+        tx.oncomplete=()=>{soltar();ok(respuesta);};
+        tx.onabort=()=>{soltar();no(fallo||signal?.reason||tx.error||error("EDITABLE_ABORTADO","No se guardó el SDK."));};
+        leer.onsuccess=()=>{
+          try {
+            signal?.throwIfAborted();
+            const actual=leer.result&&valida(leer.result);
+            if(!actual||actual.estado!=="listo"||actual.identidad.id!==id||
+              actual.identidad.root!==r.identidad.root||actual.identidad.package!==r.identidad.package||
+              actual.revisionPapelera!==estado.revisionPapelera||actual.revisionSdk!==estado.revisionSdk||
+              actual.identidad.build.compileSdk!==estado.compileSdk)throw obsoleto();
+            const cambio=Object.keys(build).some(k=>actual.identidad.build[k]!==build[k]);
+            if(cambio&&actual.revisionSdk>=Number.MAX_SAFE_INTEGER)throw Error("Se agotó la revisión del SDK.");
+            const revisionSdk=actual.revisionSdk+(cambio?1:0);
+            const siguiente=cambio?actualizarIdentidadProyecto(actual.identidad,{build}):actual.identidad;
+            if(cambio)tabla.put({...leer.result,identidad:siguiente,revisionSdk});
+            respuesta=Object.freeze({cambio,identidad:siguiente,ajuste:Object.freeze({...estado,
+              revisionSdk,compileSdk:ficha.api})});
+          }catch(e){fallo=e;tx.abort();}
+        };
+      });
+    }finally{db.close();}
+  });
+  if(resultado.cambio)notificarProyectosEditables();
+  return resultado;
 }
 
 // Cada importación reserva dos UUID independientes: la procedencia de esta

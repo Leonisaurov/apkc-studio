@@ -99,6 +99,8 @@ export async function conApkActualParaRun(id,recibo,{signal,usar}={}) {
     const {referencia,blob}=await recuperarApkVerificado(contexto,recibo);
     const origen=await carpeta(await navigator.storage.getDirectory(),contexto.rutas.raiz);
     if(referencia.sdk!==recibo.sdk||referencia.revisionProyecto!==recibo.revisionProyecto||
+      CATALOGO_SDK.porId(referencia.sdk)?.api!==contexto.identidad.build.compileSdk||
+      referencia.revisionSdk!==contexto.revisionSdk||recibo.revisionSdk!==referencia.revisionSdk||
       await procesarFuentes(origen)!==referencia.revisionProyecto)
       throw Error("Las fuentes o el SDK cambiaron. Ejecuta una compilación nueva.");
     signal?.throwIfAborted();
@@ -107,18 +109,21 @@ export async function conApkActualParaRun(id,recibo,{signal,usar}={}) {
     const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
     if(!actual||actual.candado!==contexto.candado||actual.identidad.package!==contexto.identidad.package||
       actual.identidad.build.compileSdk!==contexto.identidad.build.compileSdk||
+      actual.revisionSdk!==contexto.revisionSdk||
       await procesarFuentes(origen)!==referencia.revisionProyecto)
       throw Error("Las fuentes cambiaron durante el arranque. No se conservó esta sesión.");
     signal?.throwIfAborted();return resultado;
   });
 }
 
-export async function compilarCopiaDebug(id, descriptorId,{revisionEsperada,signal}={}) {
+export async function compilarCopiaDebug(id, descriptorId,{revisionEsperada,revisionSdkEsperada,signal}={}) {
   if (!globalThis.crossOriginIsolated || !navigator.locks)
     throw new Error("Esta página no puede iniciar una compilación aislada.");
   const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto) throw new Error("El proyecto editable no está listo.");
-  const {identidad,rutas}=contexto;
+  const {identidad,rutas,revisionSdk}=contexto;
+  if(revisionSdkEsperada!==undefined&&revisionSdkEsperada!==revisionSdk)
+    throw Error("La selección SDK ya está obsoleta. Vuelve a confirmarla.");
   const ficha=CATALOGO_SDK.porId(descriptorId);
   if (!ficha || ficha.api!==identidad.build.compileSdk)
     throw new Error("Selecciona un SDK del catálogo para la API de este proyecto.");
@@ -128,11 +133,14 @@ export async function compilarCopiaDebug(id, descriptorId,{revisionEsperada,sign
   signal?.throwIfAborted();
   return navigator.locks.request(contexto.candado,signal?{signal}:{},async()=>{
     signal?.throwIfAborted();
-    if (!await leerContextoProyectoEditable(id,{errorSiPapelera:true}))
-      throw new Error("El proyecto editable no está listo.");
+    const vigente=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
+    if (!vigente)throw new Error("El proyecto editable no está listo.");
+    if(vigente.revisionSdk!==revisionSdk||vigente.identidad.build.compileSdk!==ficha.api)
+      throw Error("La selección SDK ya está obsoleta. Vuelve a confirmarla.");
     const opfs=await navigator.storage.getDirectory();
     const lectorSdk=crearLectorSdkProyecto({identidad,abrirJar:ruta=>fichero(opfs,ruta),
-      confirmar:async x=>(await leerContextoProyectoEditable(x.id,{errorSiPapelera:true}))?.identidad.build.compileSdk===x.build.compileSdk});
+      confirmar:async x=>{const y=await leerContextoProyectoEditable(x.id,{errorSiPapelera:true});
+        return y?.revisionSdk===revisionSdk&&y.identidad.build.compileSdk===x.build.compileSdk;}});
     const {datos:bytesJar}=await lectorSdk.leer(id,descriptorId);
 
     const temporales=await opfs.getDirectoryHandle("compilaciones-temporales",{create:true});
@@ -219,13 +227,14 @@ export async function compilarCopiaDebug(id, descriptorId,{revisionEsperada,sign
       const artefacto=await crearArtefactoBuild(solicitud,{ruta:contexto.ultimaApk,bytes:datos});
       if (!existente) await escribir(llaves,JKS,await fichero(llavesTemporales,"/"+JKS));
       const firmaCompilada=await sha256(await (await fichero(llavesTemporales,"/"+JKS)).arrayBuffer());
-      const registro=crearRegistroApkDebug(identidad,{confirmar:async({referencia})=>{
+      const registro=crearRegistroApkDebug(identidad,{revisionSdk,confirmar:async({referencia})=>{
         // Este callback corre bajo el mismo candado de copia que protege todo
         // el build. Verifica fuente actual y que la firma usada se conserve.
         signal?.throwIfAborted();
         const actual=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
         if(!actual||actual.identidad.id!==identidad.id||actual.identidad.package!==identidad.package||
           actual.identidad.root!==identidad.root||actual.identidad.build.compileSdk!==ficha.api||
+          actual.revisionSdk!==revisionSdk||referencia.revisionSdk!==revisionSdk||
           referencia.revisionProyecto!==revisionProyecto||
           await procesarFuentes(origen)!==revisionProyecto)return false;
         return await sha256(await (await fichero(llaves,"/"+JKS)).arrayBuffer())===firmaCompilada;
@@ -247,7 +256,8 @@ export async function sdkInstaladosParaCopia(id,{verificarId=null}={}) {
   const contexto=await leerContextoProyectoEditable(id,{errorSiPapelera:true});
   if (!contexto) return [];
   return crearLectorSdkProyecto({identidad:contexto.identidad,
-    confirmar:async x=>(await leerContextoProyectoEditable(x.id,{errorSiPapelera:true}))?.identidad.build.compileSdk===x.build.compileSdk,
+    confirmar:async x=>{const actual=await leerContextoProyectoEditable(x.id,{errorSiPapelera:true});
+      return actual?.revisionSdk===contexto.revisionSdk&&actual.identidad.build.compileSdk===x.build.compileSdk;},
   }).listar(id);
 }
 

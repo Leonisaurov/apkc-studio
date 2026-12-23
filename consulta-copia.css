@@ -309,3 +309,7 @@ pre { background: Field; border: 1px solid ButtonBorder; padding: 1rem;
 
 #declaraciones-copia {max-block-size:48dvh; overflow:auto; padding-inline-start:1rem;}
 #declaraciones-copia button {text-align:start; overflow-wrap:anywhere;}
+
+#dialogo-ajustes-sdk-copia { box-sizing:border-box; inline-size:min(34rem,calc(100vw - 1rem)); max-block-size:86dvh; }
+#dialogo-ajustes-sdk-copia::backdrop { background:rgb(0 0 0 / .55); }
+#dialogo-ajustes-sdk-copia select { box-sizing:border-box; inline-size:100%; min-block-size:44px; font:inherit; }

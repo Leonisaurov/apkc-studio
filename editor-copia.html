@@ -200,6 +200,15 @@
       </details>
       <label for="sdk-copia">SDK de compilación</label>
       <select id="sdk-copia"></select>
+      <p class="acciones-copia"><button id="ajustes-sdk-copia" type="button" aria-haspopup="dialog" hidden>Cambiar API de compilación</button></p>
+      <dialog id="dialogo-ajustes-sdk-copia" aria-labelledby="titulo-ajustes-sdk-copia">
+        <h2 id="titulo-ajustes-sdk-copia">API de compilación del proyecto</h2>
+        <p id="api-ajustes-sdk-copia" role="status"></p>
+        <label for="opciones-ajustes-sdk-copia">SDK instalado</label>
+        <select id="opciones-ajustes-sdk-copia" disabled></select>
+        <p id="estado-ajustes-sdk-copia" role="status"></p>
+        <p class="acciones-copia"><button id="confirmar-ajustes-sdk-copia" type="button" disabled>Aplicar API</button><button id="cancelar-ajustes-sdk-copia" type="button">Cancelar</button></p>
+      </dialog>
       <p class="acciones-copia">
         <a id="firma-en-editor" class="enlace-proyecto-copia" aria-describedby="estado-navegacion-firma">Publicar · Firma release</a>
         <a id="firma-release-enlace" class="enlace-proyecto-copia" target="_blank" rel="noopener" title="Firma release en otra pestaña" aria-label="Firmar release en nueva pestaña">↗</a>

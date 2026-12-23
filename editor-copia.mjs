@@ -1,3 +1,4 @@
+import { montarAjustesSdkCopia } from "./panel-ajustes-sdk-copia.mjs";
 import { montarComandosCopia } from "./panel-comandos-copia.mjs";
 import { adquirirPresenciaEditor } from "./presencia-editor-renombre.mjs";
 import { montarFormatoCopia,posicionFormateada } from "./panel-formato-copia.mjs";
@@ -811,6 +812,7 @@ function estadoUI() {
   propiedadSiCambia(ejecutar,"disabled",!!(bloqueadaRecuperacion()||proveedorEditor?.fallido||motivoNavegacionProyecto(hayPendientes)));
   propiedadSiCambia(cancelarRun,"hidden",!abortoRun);
   propiedadSiCambia(sdk,"disabled",!!(trabajando || estadoSdk!=="listo" || sdk.options.length<=1));
+  propiedadSiCambia(el("ajustes-sdk-copia"),"disabled",!!(esProveedorFixture()||motivoNavegacionProyecto(hayPendientes)||bloqueadaRecuperacion()||proveedorEditor?.fallido));
   propiedadSiCambia(descarga,"disabled",!!(trabajando || esProveedorFixture() && hayPendientes));
   propiedadSiCambia(compararFuentes,"disabled",!!(trabajando || !!comparando || !apk));
   propiedadSiCambia(exportar,"disabled",!!(bloqueadaRecuperacion() || esProveedorFixture() && proveedorEditor.capacidades?.exportar!==true || trabajando || componiendo || plegado.componiendo || hayPendientes));
@@ -2530,6 +2532,23 @@ try {
   el("compilacion").hidden=esProveedorFixture() && proveedorEditor.capacidades?.build!==true;
   const build=el("compilacion").querySelector("details");
   const claveSdk=archivos.contexto.ajustesSdk;
+  let ajusteSdkActual=null;
+  const botonAjustesSdk=el("ajustes-sdk-copia");
+  botonAjustesSdk.hidden=esProveedorFixture();
+  const puertaAjustesSdk=()=>!esProveedorFixture()&&!motivoNavegacionProyecto()&&!bloqueadaRecuperacion()&&!proveedorEditor?.fallido&&location.hash.slice(1)===id;
+  montarAjustesSdkCopia({boton:botonAjustesSdk,dialogo:el("dialogo-ajustes-sdk-copia"),actual:el("api-ajustes-sdk-copia"),selector:el("opciones-ajustes-sdk-copia"),confirmar:el("confirmar-ajustes-sdk-copia"),cancelar:el("cancelar-ajustes-sdk-copia"),estado:el("estado-ajustes-sdk-copia"),puerta:puertaAjustesSdk,
+    listar:async opciones=>(await import("./proyecto-editable-opfs.mjs")).listarOpcionesCompileSdkProyecto(id,opciones),
+    cambiar:async opciones=>(await import("./proyecto-editable-opfs.mjs")).cambiarCompileSdkProyecto(id,opciones),
+    alCambiar:(resultado,descriptor)=>{
+      // CAS has committed. Close the confirmation immediately instead of
+      // holding it open while separately re-reading the available JARs.
+      // The build controls stay disabled until that verification finishes.
+      ajusteSdkActual=resultado.ajuste;apkAnterior=!!apk;guardarPreferenciaSdk(descriptor);
+      consultaPanel=null;estadoSdk="pendiente";sdk.replaceChildren();
+      estadoBuild.textContent="API guardada. Actualizando SDK instalados…";estadoUI();
+      void consultarPanel();
+    }});
+
   let sdkEnEstaPestana;
   let soloEnEstaPestana=false;
   function leerPreferenciaSdk() {
@@ -2579,7 +2598,7 @@ try {
       }
       estadoUI();
     })();
-    const api=archivos.contexto.identidad.build.compileSdk;
+    let api=archivos.contexto.identidad.build.compileSdk;
     if(!crossOriginIsolated) {
       estadoBuild.textContent="Abre APKC Studio desde el enlace de arriba y vuelve a abrir esta copia para poder compilar.";
       return;
@@ -2588,6 +2607,12 @@ try {
     estadoBuild.textContent="Consultando SDK instalados…";
     try {
       const m=await cargarModuloBuild();
+      if(!esProveedorFixture()){
+        const ajuste=await (await import("./proyecto-editable-opfs.mjs")).leerAjustesCompileSdkProyecto(id,{});
+        if(version!==versionSdk)return;
+        if(ajusteSdkActual&&ajusteSdkActual.revisionSdk!==ajuste.revisionSdk)apkAnterior=!!apk;
+        ajusteSdkActual=ajuste;api=ajuste.compileSdk;
+      }
       const preferido=leerPreferenciaSdk();
       const fichas=await m.sdkInstaladosParaCopia(id,{verificarId:preferido});
       if(version!==versionSdk)return;
@@ -2628,7 +2653,7 @@ try {
     trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
     try {
       const m=await cargarModuloBuild();
-      asignarApk(await m.compilarCopiaDebug(id,elegido));
+      asignarApk(await m.compilarCopiaDebug(id,elegido,ajusteSdkActual?{revisionSdkEsperada:ajusteSdkActual.revisionSdk}:{}));
       apkAnterior=revisionInventario!==revision; estadoApk.hidden=true;
       estadoBuild.textContent=esProveedorFixture() ? "APK de prueba verificado y guardado en el laboratorio local." : "APK de prueba verificado.";
     } catch(e) {
@@ -2734,7 +2759,7 @@ try {
       estadoBuild.textContent="Compilando y verificando…";informarRun("Compilando las fuentes guardadas…");
       const m=await cargarModuloBuild();vigente();
       const revisionEsperada=await m.revisionGuardadaParaRun(id,{signal:aborto.signal});vigente();
-      recibo=await m.compilarCopiaDebug(id,elegido,{revisionEsperada,signal:aborto.signal});vigente();
+      recibo=await m.compilarCopiaDebug(id,elegido,{revisionEsperada,signal:aborto.signal,...(ajusteSdkActual?{revisionSdkEsperada:ajusteSdkActual.revisionSdk}:{})});vigente();
       if(recibo.proyecto!==id||recibo.sdk!==elegido||recibo.revisionProyecto!==revisionEsperada||!/^[0-9a-f]{64}$/.test(recibo.sha256))
         throw Error("El recibo no corresponde a esta ejecución.");
       asignarApk(recibo);apkAnterior=false;estadoApk.hidden=true;
