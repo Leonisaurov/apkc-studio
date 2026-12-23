@@ -288,3 +288,7 @@ CI51097391421/test51097391406 verdes, job157783083620 PASS CAS y papelera deskto
 
 ### 23 dic. 08:58 UTC — G01 y diseñador integrados
 [Checkpoint 08:58](checkpoints/2026-12-23-0858-studio-g01-integrated.md): candidata acumulada Home/Dependencias/Publicar/historial/selección aprobada e integrada. Sin Pages.
+
+
+### 23 dic. 09:17 UTC — espaciado integrado y SDK corregido
+[Checkpoint 09:17](checkpoints/2026-12-23-0917-apkc-spacing-sdk-capture.md): Studio espaciado integrado, Emulator canónico CI verde, API31 70,438 declaraciones verificadas, cura reentrada en CI. Sin Pages.
