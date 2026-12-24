@@ -1,0 +1,1010 @@
+diff --git a/.github/workflows/studio-evolution-checks.yml b/.github/workflows/studio-evolution-checks.yml
+index 3386970..2b2a8fc 100644
+--- a/.github/workflows/studio-evolution-checks.yml
++++ b/.github/workflows/studio-evolution-checks.yml
+@@ -79,7 +79,7 @@ jobs:
+       - name: Check the DocumentStore editor bridge
+         run: node --test studio/prueba-documentos-pestana.mjs
+       - name: Check bounded source search
+-        run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-declaracion-recurso-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-formato-copia.mjs studio/prueba-renombre-recurso-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
++        run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-declaracion-recurso-copia.mjs studio/prueba-declaracion-java-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-captura-sdk-completado.mjs studio/prueba-panel-completado-sdk.mjs studio/prueba-formato-copia.mjs studio/prueba-renombre-recurso-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
+       - name: Check project compile SDK identity and manifest
+         run: node --test studio/prueba-compile-sdk-proyecto.mjs
+       - name: Check consistent source search adapter
+@@ -251,6 +251,8 @@ jobs:
+           APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-accesible-uuid.cjs
+           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-recurso-browser.cjs
+           APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-recurso-browser.cjs
++          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-java-browser.cjs
++          APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-java-browser.cjs
+           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-latencia-uuid.cjs
+           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-comandos-uuid.cjs
+           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-comandos-uuid.cjs
+@@ -446,6 +448,9 @@ jobs:
+           TOUCH=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-opciones-compile-sdk.cjs
+           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-compile-sdk.cjs
+           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-compile-sdk.cjs
++          APKC_JAR_COMPLETADO="$GOOGLE_JAR_34" python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-autocompletado-copia.mjs
++          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-completado-sdk.cjs
++          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-completado-sdk.cjs
+           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
+           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
+diff --git a/captura-sdk-completado.mjs b/captura-sdk-completado.mjs
+new file mode 100644
+index 0000000..b567c34
+--- /dev/null
++++ b/captura-sdk-completado.mjs
+@@ -0,0 +1,26 @@
++// Read-only completion snapshot. The current durable project settings, not
++// the provider's opening identity, define the selected SDK's applicability.
++import {CATALOGO_SDK,crearSeleccionSdk,capturarSdkParaBuild} from "./catalogo-sdk.mjs";
++import {validarCompileSdkManifiesto} from "./compile-sdk-proyecto.mjs";
++export function capturarSdkCompletado({proyectoId,descriptorId,ajuste,fixture=false,catalogo=CATALOGO_SDK}) {
++  if(!ajuste||ajuste.id!==proyectoId||!Number.isSafeInteger(ajuste.revisionSdk)||ajuste.revisionSdk<0||
++      (!fixture&&(!Number.isSafeInteger(ajuste.revisionPapelera)||ajuste.revisionPapelera<0||ajuste.revisionPapelera%2!==0||
++        !/^[a-f0-9]{64}$/.test(ajuste.manifiestoSha256??""))))
++    throw TypeError("La revisión del proyecto no está disponible.");
++  let seleccion=null;
++  if(descriptorId){
++    try{
++      if(!fixture)validarCompileSdkManifiesto(ajuste,ajuste.compileSdk);
++      seleccion=capturarSdkParaBuild(crearSeleccionSdk({proyectoId,descriptorId,
++        compileSdk:ajuste.compileSdk,minSdk:ajuste.minSdk,targetSdk:ajuste.targetSdk,catalogo}),{catalogo});
++    }catch{/* incompatible or unknown, never substitute a descriptor */}
++  }
++  return Object.freeze({proyectoId,descriptorId:descriptorId||null,revisionSdk:ajuste.revisionSdk,
++    revisionPapelera:ajuste.revisionPapelera??null,manifiestoSha256:ajuste.manifiestoSha256??null,
++    compileSdk:ajuste.compileSdk,minSdk:ajuste.minSdk,targetSdk:ajuste.targetSdk,seleccion});
++}
++export function mismaCapturaSdkCompletado(a,b){
++  return !!a&&!!b&&["proyectoId","descriptorId","revisionSdk","revisionPapelera","manifiestoSha256","compileSdk","minSdk","targetSdk"]
++    .every(k=>a[k]===b[k])&&
++    ["descriptorId","proveedor","revision","sha256","bytes","rutaCanonica"].every(k=>a.seleccion?.[k]===b.seleccion?.[k]);
++}
+diff --git a/declaracion-java-copia.mjs b/declaracion-java-copia.mjs
+new file mode 100644
+index 0000000..2212862
+--- /dev/null
++++ b/declaracion-java-copia.mjs
+@@ -0,0 +1,182 @@
++// Read-only, syntactic lookup of known local Java top-level type declarations.
++// Not a Java name resolver: no overloads, locals, static imports, nested
++// types, unqualified names or SDK/dependency lookup. Source text is authority;
++// a matching file name alone is never a declaration.
++import {tokensJavaDeclaracion} from "./esquema-codigo-copia.mjs";
++const raizValida=/^\/proyectos\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
++const src=/^src\/(?:main\/java\/)?[^/]+(?:\/[^/]+)*\.java$/;
++const enc=new TextEncoder();
++const MAX_ARCHIVOS=128,MAX_BYTES=4*1024*1024,MAX_FUENTE=512*1024;
++const id=/^[A-Za-z_$][A-Za-z0-9_$]*$/;
++const reservadas=new Set("abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null _ record sealed permits var yield".split(" "));
++const declaradores=new Set(["class","interface","enum","record"]);
++const modificadores=new Set(["public","abstract","final","strictfp","sealed"]);
++const esRuta=rel=>typeof rel==="string"&&rel.length<=768&&!rel.split("/").some(x=>!x||x==="."||x===".."||/[\\\x00-\x1f\x7f]/.test(x));
++export const esFuenteDeclaracionJava=rel=>esRuta(rel)&&src.test(rel)&&!/^src\/(?:main\/java\/)?__deps\//.test(rel);
++const esId=t=>!!t?.id&&id.test(t.v)&&!reservadas.has(t.v);
++const nombreValido=n=>typeof n==="string"&&n.split(".").length>=1&&n.split(".").every(x=>id.test(x)&&!reservadas.has(x));
++
++function analizar(texto) {
++  if(typeof texto!=="string"||texto.length>MAX_FUENTE||enc.encode(texto).length>MAX_FUENTE)throw Error("Java fuera de cota (512 KiB).");
++  const {tokens:ts,parejas}=tokensJavaDeclaracion(texto);
++  const v=i=>ts[i]?.v;
++  function nombre(i) {
++    if(!esId(ts[i]))return null;
++    const primero=i,partes=[v(i++)];
++    while(v(i)==="."&&esId(ts[i+1])){partes.push(v(i+1));i+=2;}
++    return {nombre:partes.join("."),partes,primero,ultimo:i-1,siguiente:i};
++  }
++  let paquete="",tienePaquete=false,puedePaquete=true;
++  const imports=[],declaraciones=[],referencias=[],nombresImportados=new Map();
++  function ref(n,contexto) {
++    if(!n||n.partes.length<2)return;
++    referencias.push({literal:n.nombre,contexto,inicio:ts[n.primero].inicio,fin:ts[n.ultimo].fin,primero:n.primero,ultimo:n.ultimo});
++  }
++  function anotacion(i) {
++    const n=nombre(i+1);if(!n)throw Error("Anotación Java no medida.");
++    const j=n.siguiente;
++    return v(j)==="("?parejas.get(j)+1:j;
++  }
++  for(let i=0;i<ts.length;) {
++    if(v(i)===";"){i++;puedePaquete=false;continue;}
++    // package annotations are accepted only before a syntactically valid package.
++    let j=i;
++    while(v(j)==="@"&&v(j+1)!=="interface")j=anotacion(j);
++    if(v(j)==="package"){
++      if(!puedePaquete||tienePaquete)throw Error("Declaración package duplicada o fuera de lugar.");
++      const n=nombre(j+1);if(!n||v(n.siguiente)!==";")throw Error("Package Java no literal.");
++      paquete=n.nombre;tienePaquete=true;puedePaquete=false;i=n.siguiente+1;continue;
++    }
++    puedePaquete=false;
++    if(v(i)==="import") {
++      if(declaraciones.length)throw Error("Import después de una declaración Java.");
++      const estatico=v(i+1)==="static",n=nombre(i+(estatico?2:1));
++      if(!n)throw Error("Import Java no literal.");
++      let k=n.siguiente,estrella=v(k)==="."&&v(k+1)==="*";
++      if(estrella)k+=2;
++      if(v(k)!==";")throw Error("Import Java incompleto.");
++      if(!estatico&&!estrella){
++        if(n.partes.length<2)throw Error("Import Java sin paquete.");
++        const simple=n.partes.at(-1),anterior=nombresImportados.get(simple);
++        if(anterior&&anterior!==n.nombre)throw Error("Imports con nombre simple ambiguo.");
++        nombresImportados.set(simple,n.nombre);imports.push(n.nombre);ref(n,"import");
++      }
++      i=k+1;continue;
++    }
++    // A complete, top-level named declaration. Skip bodies using the lexical
++    // pair map; classes in methods/anonymous bodies can never be indexed.
++    j=i;
++    for(;;){
++      if(v(j)==="@"&&v(j+1)!=="interface"){j=anotacion(j);continue;}
++      if(modificadores.has(v(j))){j++;continue;}
++      if(v(j)==="non"&&v(j+1)==="-"&&v(j+2)==="sealed"){j+=3;continue;}
++      break;
++    }
++    let tipo=v(j);
++    if(tipo==="@"&&v(j+1)==="interface"){tipo="@interface";j++;}
++    else if(!declaradores.has(tipo))throw Error("Declaración Java de nivel superior fuera del subconjunto.");
++    const n=ts[j+1];
++    if(!esId(n))throw Error("Nombre de declaración Java no literal.");
++    const nombreCompleto=paquete?paquete+"."+n.v:n.v;
++    let cuerpo=j+2;
++    for(;cuerpo<ts.length&&cuerpo<=j+512;cuerpo++){
++      const t=v(cuerpo);
++      if(t==="{")break;
++      if([";","}","="].includes(t))throw Error("Cabecera Java incompleta.");
++      if(t==="("||t==="["){cuerpo=parejas.get(cuerpo);continue;}
++      if(t==="extends"||t==="implements"){
++        const q=nombre(cuerpo+1);
++        // Exact qualified name, no attempt to resolve the following generic arguments.
++        if(q&&q.partes.length>=2&&["<","{",",",">","implements","permits"].includes(v(q.siguiente)))ref(q,t);
++      }
++    }
++    if(v(cuerpo)!=="{"||!parejas.has(cuerpo))throw Error("Cuerpo Java incompleto o cabecera fuera de cota.");
++    declaraciones.push({tipo,nombre:n.v,nombreCompleto,inicio:n.inicio,fin:n.fin});
++    i=parejas.get(cuerpo)+1;
++  }
++  // The body scan does not index declarations: it only offers literal
++  // qualified creation/type references. No attempt at lexical shadowing or
++  // package-vs-class resolution, hence the UI must call these syntactic.
++  for(let i=0;i<ts.length;i++)if(v(i)==="new"&&v(i-1)!=="."){
++    const q=nombre(i+1);
++    if(q&&q.partes.length>=2&&["(","<","["].includes(v(q.siguiente)))ref(q,"new");
++  }
++  return {paquete,imports,declaraciones,referencias,tokens:ts};
++}
++
++export function referenciaJavaEn({rel,texto,inicio,fin=inicio}={}) {
++  if(!esFuenteDeclaracionJava(rel)||!Number.isSafeInteger(inicio)||!Number.isSafeInteger(fin)||
++     inicio<0||inicio>fin||fin>texto?.length)return null;
++  const a=analizar(texto);
++  for(const r of a.referencias){
++    if(inicio<r.inicio||fin>r.fin)continue;
++    const t=a.tokens.slice(r.primero,r.ultimo+1);
++    // A caret in whitespace/comments is not a known type token.
++    if(!t.some(x=>x.inicio<=inicio&&inicio<x.fin)||
++       fin!==inicio&&!t.some(x=>x.inicio<fin&&fin<=x.fin))continue;
++    return Object.freeze({literal:r.literal,nombreCompleto:r.literal,contexto:r.contexto,inicio:r.inicio,fin:r.fin});
++  }
++  return null;
++}
++
++export function rutasDeclaracionJava(lista) {
++  if(!Array.isArray(lista)||lista.some(x=>!esRuta(x))||new Set(lista).size!==lista.length)
++    throw Error("Inventario Java inválido o duplicado.");
++  const rutas=lista.filter(esFuenteDeclaracionJava).sort();
++  const raices=new Set(rutas.map(x=>x.startsWith("src/main/java/")?"src/main/java/":"src/"));
++  if(raices.size>1)throw Error("Dos árboles locales Java: alcance ambiguo.");
++  if(rutas.length>MAX_ARCHIVOS)throw Error("Inventario Java fuera de cota (128 archivos).");
++  return rutas;
++}
++
++export function buscarDeclaracionesJava({raiz,ref,documentos}={}) {
++  if(!raizValida.test(raiz)||!nombreValido(ref?.nombreCompleto)||ref.literal!==ref.nombreCompleto||
++     !ref.nombreCompleto.includes(".")||!Array.isArray(documentos))throw Error("Referencia Java inválida.");
++  const rutas=rutasDeclaracionJava(documentos.map(d=>d?.rel));
++  if(rutas.length!==documentos.length)throw Error("Documentos Java fuera del inventario.");
++  let total=0;
++  const coincidencias=[];
++  for(const d of documentos){
++    if(typeof d.texto!=="string"||d.texto.length>MAX_FUENTE||(total+=enc.encode(d.texto).length)>MAX_BYTES)
++      throw Error("Inventario Java ilegible o fuera de cota (4 MiB).");
++    const a=analizar(d.texto);
++    for(const s of a.declaraciones)if(s.nombreCompleto===ref.nombreCompleto)
++      coincidencias.push(Object.freeze({...s,rel:d.rel,texto:d.texto}));
++  }
++  if(coincidencias.length>1)throw Error("Declaración Java duplicada: "+ref.nombreCompleto+".");
++  return Object.freeze(coincidencias);
++}
++
++// Snapshot contract: the provider resolves relative paths and performs its
++// existing single locked, read-only inventory. Do not read outside that scope.
++export async function capturarDeclaracionJava({origen,lista,leer,signal,vigente}={}) {
++  if(!raizValida.test(origen?.raiz)||typeof origen.revision!=="string"||!origen.revision.trim()||origen.revision.length>256||/[\x00-\x1f\x7f]/.test(origen.revision)||
++     typeof leer!=="function"||typeof vigente!=="function"||!vigente(origen))
++    throw Error("El documento Java original cambió.");
++  const ref=referenciaJavaEn(origen);
++  if(!ref)throw Error("Sitúa el cursor en un import concreto o nombre de tipo Java cualificado. Navegación sintáctica.");
++  const rutas=rutasDeclaracionJava(lista);
++  if(!rutas.includes(origen.rel))throw Error("El documento Java original ya no existe.");
++  const documentosGuardados=[],decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
++  let total=0;
++  for(const rel of rutas){
++    signal?.throwIfAborted();
++    const leido=await leer(rel,signal);
++    if(!(leido?.bytes instanceof Uint8Array)||(total+=leido.bytes.byteLength)>MAX_BYTES||
++       leido.bytes.byteLength>MAX_FUENTE)throw Error("Inventario Java ilegible o fuera de cota.");
++    const texto=decoder.decode(leido.bytes);
++    documentosGuardados.push(Object.freeze({rel,texto}));
++  }
++  signal?.throwIfAborted();
++  if(!vigente(origen)||documentosGuardados.find(x=>x.rel===origen.rel)?.texto!==origen.texto)
++    throw Error("El documento Java original cambió.");
++  return Object.freeze({raiz:origen.raiz,rel:origen.rel,revision:origen.revision,ref,
++    documentosGuardados:Object.freeze(documentosGuardados),
++    coincidencias:buscarDeclaracionesJava({raiz:origen.raiz,ref,documentos:documentosGuardados})});
++}
++export function mismaCapturaDeclaracionJava(a,b){
++  return !!a&&!!b&&a.raiz===b.raiz&&a.rel===b.rel&&a.revision===b.revision&&
++    a.ref?.literal===b.ref?.literal&&a.ref?.inicio===b.ref?.inicio&&a.ref?.fin===b.ref?.fin&&
++    a.documentosGuardados?.length===b.documentosGuardados?.length&&
++    a.documentosGuardados?.every((d,i)=>d.rel===b.documentosGuardados[i].rel&&d.texto===b.documentosGuardados[i].texto);
++}
+diff --git a/diagnostico-copia.mjs b/diagnostico-copia.mjs
+index 685aea1..23aedb9 100644
+--- a/diagnostico-copia.mjs
++++ b/diagnostico-copia.mjs
+@@ -95,7 +95,7 @@ export function diagnosticarCopia(entrada, inventario) {
+       const rango=c.rango(d.inicio,d.fin);
+       return rango?[{...c.posicion(d.inicio),...rango,mensaje:d.mensaje,nivel:"aviso",categoria:"delimitadores-y-literales",origen:l}]:[];
+     });
+-    return resultado(s,l,a.limitado?"limitado":"listo",avisos,"Comprobación léxica aproximada; no comprueba tipos, APIs, referencias ni compilación.");
++    return resultado(s,l,a.limitado?"limitado":"listo",avisos,"Comprobación léxica aproximada; no comprueba tipos, APIs, referencias ni compilación. No consulta android.jar.");
+   }
+   const recursos=recursosAcotados(s,inventario);
+   const encontrados=diagnosticarXml(c.visible,{archivo:s.ruta,recursos:recursos.mapa,maximo:lim+1});
+diff --git a/editor-copia.mjs b/editor-copia.mjs
+index 52b69ee..6c469ef 100644
+--- a/editor-copia.mjs
++++ b/editor-copia.mjs
+@@ -3,13 +3,15 @@ import { montarComandosCopia } from "./panel-comandos-copia.mjs";
+ import { adquirirPresenciaEditor } from "./presencia-editor-renombre.mjs";
+ import { montarFormatoCopia,posicionFormateada } from "./panel-formato-copia.mjs";
+ import { montarCompletadoCopia } from "./panel-completado-copia.mjs";
+-import { CATALOGO_SDK,crearSeleccionSdk } from "./catalogo-sdk.mjs";
++import { CATALOGO_SDK } from "./catalogo-sdk.mjs";
++import { capturarSdkCompletado } from "./captura-sdk-completado.mjs";
+ import { recursosDeRutas } from "./autocompletado-datos.js";
+ import { montarFallosBuildCopia } from "./panel-diagnostico-build-copia.mjs";
+ import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
+ import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
+ import { montarDeclaracionRecurso } from "./panel-declaracion-recurso-copia.mjs";
+ import { esFuenteDeclaracionXml,referenciaXmlEn,rutasDeclaracionXml,buscarDeclaracionesXml } from "./declaracion-recurso-copia.mjs";
++import { esFuenteDeclaracionJava,capturarDeclaracionJava,mismaCapturaDeclaracionJava } from "./declaracion-java-copia.mjs";
+ import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
+ import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
+ import { rutasParaRenombreXml,previsualizarRenombreXml,verificarRenombreXml } from "./renombre-recurso-copia.mjs";
+@@ -100,13 +102,13 @@ const esquema=montarEsquemaCopia({
+     ? {ruta,texto:texto.value,cursor:texto.selectionStart} : null,
+   ir:llevarEditorA,
+ });
+-// Read-only cross-file resource declaration navigation. Re-read the exact
+-// saved UUID snapshot before jumping; a chooser is not an Android resolver.
++// Read-only local declaration navigation for XML and bounded Java syntax.
++// Re-read the exact saved UUID snapshot before jumping; not a semantic resolver.
+ function origenDeclaracion(){
+   if(!textoVisible()||!archivosCopia||esProveedorFixture()||!formato?.editable||
+      plegado.componiendo||bloqueadaRecuperacion()||documentosPendientes().length)return null;
+   const doc=actual(),rel=opcionesArchivo.get(ruta)?.rel;
+-  if(!doc||!esFuenteDeclaracionXml(rel))return null;
++  if(!doc||(!esFuenteDeclaracionXml(rel)&&!esFuenteDeclaracionJava(rel)))return null;
+   return {raiz:archivosCopia.contexto.rutas.raiz,rel,ruta,texto:doc.texto,revision:doc.revision,
+     inicio:formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length,
+     fin:formato.textoExacto(texto.value.slice(0,texto.selectionEnd)).length};
+@@ -117,6 +119,10 @@ function vigenteOrigenDeclaracion(o){
+ }
+ async function capturaDeclaracion(o,signal){
+   if(!vigenteOrigenDeclaracion(o))throw Error("El documento original cambió. Repite la búsqueda.");
++  if(esFuenteDeclaracionJava(o.rel))
++    return archivosCopia.conLecturaBusqueda((lista,leer)=>capturarDeclaracionJava({
++      origen:o,lista,leer:(rel,s)=>leer(archivosCopia.ruta(rel),s),signal,vigente:vigenteOrigenDeclaracion,
++    }),signal);
+   const ref=referenciaXmlEn(o);
+   if(!ref)throw Error("Sitúa el cursor en una referencia XML literal local (@string, @color, @dimen, @array o @plurals).");
+   return archivosCopia.conLecturaBusqueda(async(lista,leer)=>{
+@@ -142,7 +148,9 @@ const declaracion=montarDeclaracionRecurso({
+   obtener:origenDeclaracion,capturar:capturaDeclaracion,
+   navegar:async(o,plan,d,signal,vigente)=>{
+     const nueva=await capturaDeclaracion(o,signal);
+-    if(!vigente()||JSON.stringify(nueva.documentosGuardados)!==JSON.stringify(plan.documentosGuardados))
++    const coincide=esFuenteDeclaracionJava(o.rel)?mismaCapturaDeclaracionJava(plan,nueva):
++      JSON.stringify(nueva.documentosGuardados)===JSON.stringify(plan.documentosGuardados);
++    if(!vigente()||!coincide)
+       throw Error("Las declaraciones cambiaron. Cierra y repite la búsqueda.");
+     const destino=archivosCopia.ruta(d.rel);
+     if(!opcionesArchivo.has(destino)||!vigenteOrigenDeclaracion(o))throw Error("El destino ya no está disponible.");
+@@ -219,13 +227,15 @@ const completadoCopia=montarCompletadoCopia({
+     if(estadoSdk==="pendiente") {
+       try {preferido=localStorage.getItem(archivosCopia.contexto.ajustesSdk)??"";} catch {/* selección no disponible */}
+     }
+-    let seleccion=null;
+-    try {
+-      if(preferido)seleccion=crearSeleccionSdk({proyectoId:id,descriptorId:preferido,
+-        ...archivosCopia.contexto.identidad.build});
+-    } catch {/* incompatible: no sugerir otro SDK */}
+     return {proyectoId:id,ruta,texto:texto.value,cursor:pos.inicio,fin:pos.fin,
+-      revision:doc.revision,contexto:revisionInventario,seleccion};
++      revision:doc.revision,contexto:revisionInventario,descriptorId:preferido||null};
++  },
++  capturarSdk:async foto=>{
++    const fixture=esProveedorFixture();
++    const ajuste=fixture?{id,revisionSdk:archivosCopia.contexto.revisionSdk??0,
++      ...archivosCopia.contexto.identidad.build}:
++      await (await import("./proyecto-editable-opfs.mjs")).leerAjustesCompileSdkProyecto(id,{});
++    return capturarSdkCompletado({proyectoId:foto.proyectoId,descriptorId:foto.descriptorId,ajuste,fixture});
+   },
+   leerJar:async seleccion=>{
+     const ficha=CATALOGO_SDK.porId(seleccion.descriptorId);
+@@ -2277,6 +2287,23 @@ try {
+   addEventListener("pagehide",detenerBusquedaTexto);
+   addEventListener("pagehide",diagnosticoCopia.pausar);
+   addEventListener("pageshow",diagnosticoCopia.actualizar);
++  // The actual SDK CAS already broadcasts after committing. Re-read the
++  // durable adjustment rather than treating a notification as authority.
++  let canalSdkCompletado=null;
++  const iniciarVigilanciaSdk=()=>{
++    if(esProveedorFixture()||typeof BroadcastChannel!=="function"||canalSdkCompletado)return;
++    try{
++      canalSdkCompletado=new BroadcastChannel("apkc-studio:proyectos-editables-v1");
++      canalSdkCompletado.addEventListener("message",()=>void completadoCopia.revisarSdk());
++    }catch{/* render/apply still revalidate */}
++  };
++  iniciarVigilanciaSdk();
++  addEventListener("pagehide",()=>{canalSdkCompletado?.close();canalSdkCompletado=null;});
++  addEventListener("pageshow",()=>{iniciarVigilanciaSdk();void completadoCopia.revisarSdk();});
++  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void completadoCopia.revisarSdk();});
++  addEventListener("storage",e=>{
++    if(e.key===archivos.contexto.ajustesSdk||e.key===null)completadoCopia.actualizar();
++  });
+   addEventListener("pageshow",()=>{vigilanciaInventario.iniciar();vigilanciaInventario.releer();});
+   document.addEventListener("visibilitychange",()=>{if(!document.hidden)vigilanciaInventario.releer();});
+   persistirVista();
+diff --git a/esquema-codigo-copia.mjs b/esquema-codigo-copia.mjs
+index 77ef225..c1d28fa 100644
+--- a/esquema-codigo-copia.mjs
++++ b/esquema-codigo-copia.mjs
+@@ -217,3 +217,16 @@ export function diagnosticarDelimitadoresJava(s,maximo=80) {
+   problemas.sort((a,b)=>a.inicio-b.inicio);
+   return {problemas:problemas.slice(0,limite),limitado};
+ }
++
++// The declaration navigator needs a stricter contract than the tolerant
++// outline: reject unsupported Java unicode escapes and incomplete lexemes.
++export function tokensJavaDeclaracion(texto) {
++  if(typeof texto!=="string"||texto.length>MAX_TEXTO||/\\u+[0-9a-fA-F]{4}/.test(texto)||/\r(?!\n)/.test(texto))
++    throw Error("Fuente Java fuera del subconjunto léxico de navegación.");
++  const r=lexerJava(texto);
++  if(r.truncado||r.problemas.length)throw Error("Fuente Java incompleta o fuera de cota.");
++  const {mapa,truncado}=paresJava(r.tokens);
++  if(truncado||r.tokens.some((t,i)=>(Object.hasOwn(pares,t.v)||cierres.has(t.v))&&!mapa.has(i)))
++    throw Error("Delimitadores Java incompletos; no se elige una declaración.");
++  return {tokens:r.tokens,parejas:mapa};
++}
+diff --git a/panel-completado-copia.mjs b/panel-completado-copia.mjs
+index 8e0756c..212a6f2 100644
+--- a/panel-completado-copia.mjs
++++ b/panel-completado-copia.mjs
+@@ -1,27 +1,45 @@
+ import {crearAutocompletadoCopia} from "./autocompletado-copia.mjs";
++import {mismaCapturaSdkCompletado} from "./captura-sdk-completado.mjs";
+ 
+ const coincide=(a,b)=>!!a&&!!b&&a.ruta===b.ruta&&a.texto===b.texto&&a.revision===b.revision&&
+-  a.cursor===b.cursor&&a.fin===b.fin&&a.seleccion?.descriptorId===b.seleccion?.descriptorId&&a.contexto===b.contexto;
++  a.cursor===b.cursor&&a.fin===b.fin&&a.proyectoId===b.proyectoId&&a.descriptorId===b.descriptorId&&a.contexto===b.contexto;
+ const huella=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+ 
+-export function montarCompletadoCopia({boton,dialogo,estado,lista,cerrar,obtener,leerJar,recursos,insertar,enfocar}) {
+-  let lectura=null, token=0, foto=null, propuestas=null, sdkHuella=null, aplicado=false;
++export function montarCompletadoCopia({boton,dialogo,estado,lista,cerrar,obtener,capturarSdk,leerJar,recursos,insertar,enfocar,catalogo}) {
++  let lectura=null, token=0, foto=null, propuestas=null, capturaActiva=null, aplicado=false;
+   const servicio=crearAutocompletadoCopia({
+-    leerJar:(ruta)=>lectura?.ruta===ruta?lectura.bytes:null,
++    leerJar:(ruta)=>lectura?.ruta===ruta?lectura.bytes:null,catalogo,
+   });
+   function limpiar() {
+-    propuestas=null;lista.replaceChildren();estado.textContent="";
++    propuestas=null;capturaActiva=null;lista.replaceChildren();estado.textContent="";
+   }
+   function vigente(n=token) {return dialogo.open && n===token && coincide(foto,obtener());}
+-  async function cargar(s) {
+-    if(!s.seleccion)return {seleccion:null,epoca:"sin-sdk",ruta:null,bytes:null};
+-    const r=await leerJar(s.seleccion);
+-    if(!r)return {seleccion:s.seleccion,epoca:"ausente-"+s.seleccion.descriptorId,ruta:null,bytes:null};
++  async function cargar(captura) {
++    const seleccion=captura.seleccion;
++    if(!seleccion)return {seleccion:null,epoca:"sin-sdk",ruta:null,bytes:null};
++    const r=await leerJar(seleccion);
++    if(!r)return {seleccion,epoca:"ausente-"+seleccion.descriptorId,ruta:null,bytes:null};
+     const digest=await huella(r.bytes);
+-    return {seleccion:s.seleccion,epoca:digest,ruta:r.ruta,bytes:r.bytes};
++    return {seleccion,epoca:digest,ruta:r.ruta,bytes:r.bytes};
+   }
+-  function mostrar(resultados,n) {
+-    propuestas=resultados;
++  function obsoleta(n) {
++    if(!dialogo.open||n!==token)return;
++    ++token;lectura=null;servicio.invalidar();limpiar();
++    estado.textContent="El SDK, la posición o la fuente cambió. Cierra y vuelve a pedir sugerencias.";
++  }
++  async function verificar(captura,n,comprobarJar=false) {
++    // Read fresh adjustment *after* any potentially slow JAR digest, too.
++    // Never render or insert a result from a previous durable SDK revision.
++    if(!vigente(n))return false;
++    if(comprobarJar&&captura.seleccion) {
++      const jar=await cargar(captura);
++      if(!vigente(n)||jar.epoca!==captura.seleccion.sha256)return false;
++    }
++    const nueva=await capturarSdk(foto);
++    return vigente(n)&&mismaCapturaSdkCompletado(captura,nueva);
++  }
++  function mostrar(resultados,n,captura) {
++    propuestas=resultados;capturaActiva=captura;
+     const sdk=resultados.sdk;
+     estado.textContent=(sdk?sdk.proveedor+" · API "+sdk.api+" · "+sdk.revision+". ":"")+
+       resultados.nota+(resultados.alternativas.length?" Alternativas: "+resultados.alternativas.join(", "):"");
+@@ -32,19 +50,14 @@ export function montarCompletadoCopia({boton,dialogo,estado,lista,cerrar,obtener
+         if(!vigente(n)||propuestas!==resultados)return;
+         b.disabled=true;
+         try {
+-          if(sdk) {
+-            const actual=await cargar(foto);
+-            if(!vigente(n)||actual.epoca!==sdkHuella||actual.epoca!==sdk.sha256) {
+-              limpiar();estado.textContent="El SDK o el texto cambió. Cierra y vuelve a pedir sugerencias.";return;
+-            }
+-          }
++          if(captura && !await verificar(captura,n,!!sdk)) {obsoleta(n);return;}
+           if(!vigente(n))return;
+           const {desde,hasta}=resultados;
+           if(!Number.isSafeInteger(desde)||!Number.isSafeInteger(hasta)||desde<0||hasta<desde||hasta>foto.texto.length)return;
+           aplicado=true;
+           dialogo.close();
+           insertar(foto,desde,hasta,x.insertar);
+-        } catch {if(vigente(n))estado.textContent="No se pudo verificar el SDK actual.";}
++        } catch {obsoleta(n);}
+         finally{b.disabled=false;}
+       });
+     }
+@@ -55,28 +68,42 @@ export function montarCompletadoCopia({boton,dialogo,estado,lista,cerrar,obtener
+     const n=++token;aplicado=false;limpiar();
+     dialogo.showModal();estado.textContent="Consultando datos locales…";
+     try {
+-      const java=/\.java$/i.test(foto.ruta),f=java?await cargar(foto):{seleccion:null,epoca:"xml"};
++      const java=/\.java$/i.test(foto.ruta),captura=java?await capturarSdk(foto):null;
++      if(!vigente(n))return;
++      const f=java?await cargar(captura):{seleccion:null,epoca:"xml"};
+       if(!vigente(n))return;
+-      lectura=f; sdkHuella=java?f.epoca:null;
++      lectura=f;
+       const inventario=java?undefined:await recursos?.(foto);
+       if(!vigente(n))return;
+-      const r=await servicio.consultar({...foto,seleccion:f.seleccion,epoca:f.epoca,inventario});
+-      if(vigente(n)&&r&&r.estado!=="obsoleto")mostrar(r,n);
++      const epoca=java?JSON.stringify([captura.revisionSdk,captura.revisionPapelera,
++        captura.manifiestoSha256,f.epoca]):f.epoca;
++      const r=await servicio.consultar({...foto,seleccion:f.seleccion,epoca,inventario});
++      if(!vigente(n)||!r||r.estado==="obsoleto")return;
++      if(java&&!await verificar(captura,n,!!r.sdk&&r.lista.length>0)){obsoleta(n);return;}
++      if(vigente(n))mostrar(r,n,captura);
+     } catch {if(vigente(n))estado.textContent="No se pudo completar la comprobación local de este archivo.";}
+     finally {if(n===token)lectura=null;}
+   }
+   boton.addEventListener("click",()=>void abrir());
+   cerrar.addEventListener("click",()=>dialogo.close());
+   dialogo.addEventListener("close",()=>{
+-    token++;foto=null;lectura=null;limpiar();
++    token++;foto=null;lectura=null;
++    // A settled result may retain the verified index by exact digest and
++    // revision. Abandon unfinished reads before opening another request.
++    if(!propuestas)servicio.invalidar();
++    limpiar();
+     if(!aplicado)enfocar();
+   });
+   return Object.freeze({abrir,actualizar(){
+     const s=obtener();
+     boton.disabled=!s||!/\.(?:java|xml)$/i.test(s.ruta);
+     if(dialogo.open&&!coincide(foto,s)) {
+-      ++token;lectura=null;limpiar();
+-      estado.textContent="La posición, fuente o SDK cambió. Cierra y vuelve a abrir.";
++      obsoleta(token);
+     }
++  }, async revisarSdk(){
++    if(!capturaActiva||!dialogo.open)return;
++    const n=token,captura=capturaActiva;
++    try {if(!await verificar(captura,n,!!propuestas?.lista.length&&!!propuestas.sdk))obsoleta(n);}
++    catch {obsoleta(n);}
+   }});
+ }
+diff --git a/panel-declaracion-recurso-copia.mjs b/panel-declaracion-recurso-copia.mjs
+index f0c91f3..7e5c06e 100644
+--- a/panel-declaracion-recurso-copia.mjs
++++ b/panel-declaracion-recurso-copia.mjs
+@@ -10,8 +10,9 @@ export function montarDeclaracionRecurso({boton,dialogo,lista,estado,cerrar,obte
+     try{
+       const plan=await capturar(origen,c.signal);
+       if(!vigente(c))return;
+-      if(!plan.coincidencias.length){estado.textContent="No hay una declaración local de "+plan.ref.literal+".";return;}
+-      estado.textContent=plan.ref.literal+" · Elige una declaración; no se resuelve la variante automáticamente.";
++      const java=typeof plan.ref.contexto==="string";
++      if(!plan.coincidencias.length){estado.textContent="No hay una declaración local de "+plan.ref.literal+(java?". Búsqueda sintáctica, no semántica.":".");return;}
++      estado.textContent=plan.ref.literal+(java?" · Coincidencia local por nombre cualificado (aproximación sintáctica).":" · Elige una declaración; no se resuelve la variante automáticamente.");
+       for(const d of plan.coincidencias){
+         const li=document.createElement("li"),b=document.createElement("button");
+         b.type="button";b.textContent=d.rel;
+diff --git a/prueba-captura-sdk-completado.mjs b/prueba-captura-sdk-completado.mjs
+new file mode 100644
+index 0000000..56db05e
+--- /dev/null
++++ b/prueba-captura-sdk-completado.mjs
+@@ -0,0 +1,29 @@
++import {test} from "node:test";
++import assert from "node:assert/strict";
++import {crearSeleccionSdk} from "./catalogo-sdk.mjs";
++import {capturarSdkCompletado,mismaCapturaSdkCompletado} from "./captura-sdk-completado.mjs";
++const A="abcdefde-abcd-4abc-8abc-000000000000",B="abcdefde-abcd-4abc-8abc-000000000001";
++const ajuste=(id,api,revisionSdk)=>({id,compileSdk:api,minSdk:21,targetSdk:33,compileDeclarado:null,revisionSdk,revisionPapelera:0,manifiestoSha256:"a".repeat(64)});
++const foto=(id,api,rev,descriptorId="google-"+api)=>capturarSdkCompletado({proyectoId:id,descriptorId,ajuste:ajuste(id,api,rev)});
++test("current durable API supersedes opening identity, descriptor and digest are exact",()=>{
++  const antigua=foto(A,33,0),nueva=foto(A,34,1);
++  // The previous editor reused the opening identity's build and swallowed
++  // this exact catalog rejection, so the API34 completion had no SDK.
++  assert.throws(()=>crearSeleccionSdk({proyectoId:A,descriptorId:"google-34",...ajuste(A,33,0)}),/compileSdk/);
++  assert.equal(nueva.seleccion.compileSdk,34);
++  assert.notEqual(nueva.seleccion.sha256,antigua.seleccion.sha256);
++  assert.equal(mismaCapturaSdkCompletado(antigua,nueva),false);
++  assert.equal(mismaCapturaSdkCompletado(antigua,foto(A,33,2)),false); // ABA
++  assert.equal(mismaCapturaSdkCompletado(antigua,foto(B,33,0)),false);
++  assert.equal(mismaCapturaSdkCompletado(antigua,foto(A,33,0)),true);
++  assert.equal(mismaCapturaSdkCompletado(antigua,{...antigua,seleccion:{...antigua.seleccion,sha256:"b".repeat(64)}}),false);
++  assert.equal(mismaCapturaSdkCompletado(antigua,{...antigua,seleccion:{...antigua.seleccion,revision:"other"}}),false);
++  assert.equal(mismaCapturaSdkCompletado(antigua,{...antigua,manifiestoSha256:"b".repeat(64)}),false);
++});
++test("no fallback on incompatible or absent descriptor, wrong UUID, trash, invalid manifest",()=>{
++  assert.equal(foto(A,34,1,"google-33").seleccion,null);
++  assert.equal(foto(A,34,1,null).seleccion,null);
++  assert.throws(()=>capturarSdkCompletado({proyectoId:B,descriptorId:"google-34",ajuste:ajuste(A,34,1)}),TypeError);
++  assert.throws(()=>capturarSdkCompletado({proyectoId:A,descriptorId:"google-34",ajuste:{...ajuste(A,34,1),revisionPapelera:1}}),TypeError);
++  assert.equal(capturarSdkCompletado({proyectoId:A,descriptorId:"google-34",ajuste:{...ajuste(A,34,1),compileDeclarado:33}}).seleccion,null);
++});
+diff --git a/prueba-declaracion-java-browser.cjs b/prueba-declaracion-java-browser.cjs
+new file mode 100644
+index 0000000..f527f58
+--- /dev/null
++++ b/prueba-declaracion-java-browser.cjs
+@@ -0,0 +1,95 @@
++// Real UUID Studio editor in Chromium: known Java syntax navigation only.
++const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile}=require("node:fs/promises"),{resolve,sep,extname}=require("node:path"),{chromium}=require("playwright");
++const root=resolve(process.argv[2]||__dirname),mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".json":"application/json"};
++(async()=>{
++ const server=createServer(async(req,res)=>{
++   const rel=new URL(req.url,"http://localhost").pathname.slice(1),headers={"Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp"};
++   if(rel==="control.html")return res.writeHead(200,{...headers,"Content-Type":"text/html"}).end("<!doctype html><title>Control Java declarations</title>");
++   const f=resolve(root,rel);if(!f.startsWith(root+sep)||!mime[extname(f)])return res.writeHead(404).end();
++   try{const bytes=await readFile(f);res.writeHead(200,{...headers,"Content-Type":mime[extname(f)]}).end(bytes);}catch{res.writeHead(404).end();}
++ });
++ await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
++ try{
++  browser=await chromium.launch({executablePath:process.env.CHROME,args:["--disable-background-networking"]});
++  const touch=process.env.APKC_PRUEBA_DESKTOP!=="1";
++  const ctx=await browser.newContext({viewport:touch?{width:360,height:640}:{width:1366,height:900},isMobile:touch,hasTouch:touch}),errores=[],externas=[];
++  const press=q=>touch?q.tap():q.click(),url="http://127.0.0.1:"+server.address().port+"/";
++  await ctx.route("**/*",r=>r.request().url().startsWith(url)?r.continue():(externas.push(r.request().url()),r.abort()));
++  const p=await ctx.newPage();p.on("pageerror",e=>errores.push(e.message));await p.goto(url+"control.html");
++  const ns="http://schemas.android.com/apk/res/android",rel="src/app/Main.java",destino="src/lib/types/Real.java",otro="src/other/Real.java";
++  const manifest='<manifest xmlns:android="'+ns+'" package="org.apkc.declaracion"><uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/><application/></manifest>';
++  const origen="\uFEFFpackage app;\r\nimport lib.types.Real;\r\nclass Main {\r\n// 😀 import lib.types.Falsa;\r\nObject f(){return new lib.types.Real();}\r\n}";
++  const real="\uFEFFpackage lib.types;\r\n// 😀\r\npublic class Real { }\r\n", ajeno="package other; class Real {}";
++  const id=await p.evaluate(async({manifest,rel,origen,destino,real,otro,ajeno})=>{
++    const {zipDelArbol}=await import("./proyecto.js"),{importarProyectoEditableZip}=await import("./proyecto-editable-opfs.mjs");
++    const enc=s=>new TextEncoder().encode(s);
++    await importarProyectoEditableZip(new Blob([zipDelArbol([["AndroidManifest.xml",enc(manifest)],[destino,enc(real)]])]),{nombre:"Otro UUID",api:34});
++    return(await importarProyectoEditableZip(new Blob([zipDelArbol([["AndroidManifest.xml",enc(manifest)],[rel,enc(origen)],[destino,enc(real)],[otro,enc(ajeno)]])]),{nombre:"Declaraciones Java",api:34})).identidad.id;
++  },{manifest,rel,origen,destino,real,otro,ajeno});
++  const e=await ctx.newPage();e.on("pageerror",x=>errores.push(x.message));await e.goto(url+"editor-copia.html#"+id);
++  const campo=e.locator("#texto"),boton=e.getByRole("button",{name:"Ir a declaración",exact:true}),dlg=e.getByRole("dialog",{name:"Declaraciones locales"}),status=dlg.getByRole("status"),lista=dlg.getByRole("list",{name:"Declaraciones",exact:true});
++  await e.waitForFunction(()=>!document.querySelector("#archivos").disabled);
++  async function fuente(needle,ultimo=false){
++    await e.locator("#archivos").selectOption(rel);
++    await e.waitForFunction(x=>document.querySelector("#texto").value===x,origen.slice(1).replace(/\r\n/g,"\n"));
++    await campo.evaluate((x,{needle,ultimo})=>{x.focus();const i=(ultimo?x.value.lastIndexOf(needle):x.value.indexOf(needle))+4;x.setSelectionRange(i,i);},{needle,ultimo});
++  }
++  async function ir(ultimo){
++    await fuente("lib.types.Real",ultimo);
++    await press(boton);await dlg.waitFor();
++    const dest=lista.getByRole("button",{name:destino,exact:true});await dest.waitFor();
++    assert.match(await status.textContent(),/aproximación sintáctica/);
++    assert.equal(await lista.getByRole("button").count(),1);
++    await dest.scrollIntoViewIfNeeded();assert.ok(await dest.evaluate(x=>x.getBoundingClientRect().height>=44));
++    await press(dest);await dlg.waitFor({state:"hidden"});
++    await e.waitForFunction(()=>document.querySelector("#texto")===document.activeElement);
++    assert.equal(await campo.evaluate(x=>x.value.slice(x.selectionStart,x.selectionEnd)),"Real");
++    assert.equal(await campo.inputValue(),real.slice(1).replace(/\r\n/g,"\n"));
++    assert.equal(await e.locator("#guardar").isDisabled(),true);
++    assert.equal(await e.locator("#deshacer").isDisabled(),true);
++  }
++  await ir(false);await ir(true);
++  await fuente("lib.types.Falsa");await press(boton);await dlg.waitFor();
++  await e.waitForFunction(()=>document.querySelector("#estado-declaracion-copia").textContent.includes("cursor"));
++  assert.equal(await lista.getByRole("button").count(),0);
++  await e.keyboard.press("Escape");await dlg.waitFor({state:"hidden"});
++  assert.equal(await boton.evaluate(x=>x===document.activeElement),true);
++
++  const guardados=await p.evaluate(async({id,rel,destino,otro})=>{
++    const {abrirProveedorEditorCopia}=await import("./proveedor-editor-copia.mjs");
++    const a=(await abrirProveedorEditorCopia(id)).archivos;
++    return await Promise.all([rel,destino,otro].map(async r=>new TextDecoder("utf-8",{ignoreBOM:true}).decode((await a.fs.leer(a.ruta(r))).bytes)));
++  },{id,rel,destino,otro});
++  assert.deepEqual(guardados,[origen,real,ajeno]);
++
++  async function modificar(r,texto){
++    await p.evaluate(async({id,r,texto})=>{
++      const {abrirProveedorEditorCopia}=await import("./proveedor-editor-copia.mjs");
++      const a=(await abrirProveedorEditorCopia(id)).archivos;
++      await navigator.locks.request(a.contexto.candado,{mode:"exclusive"},async()=>{
++        let dir=await navigator.storage.getDirectory();dir=await(await dir.getDirectoryHandle("proyectos")).getDirectoryHandle(id);
++        const partes=r.split("/"),nombre=partes.pop();
++        for(const parte of partes)dir=await dir.getDirectoryHandle(parte);
++        const h=await dir.getFileHandle(nombre),w=await h.createWritable();await w.write(texto);await w.close();
++      });
++    },{id,r,texto});
++  }
++  await fuente("lib.types.Real");await press(boton);await dlg.waitFor();
++  const dest=lista.getByRole("button",{name:destino,exact:true});await dest.waitFor();
++  await modificar(destino,real.replace("public class Real { }","public class Real { int revision; }"));
++  await press(dest);
++  await e.waitForFunction(()=>document.querySelector("#estado-declaracion-copia").textContent.includes("cambiaron"));
++  assert.equal(await e.locator("#archivos").inputValue(),rel);assert.equal(await dlg.isVisible(),true);
++  await e.keyboard.press("Escape");await dlg.waitFor({state:"hidden"});
++
++  await modificar(otro,"package lib.types; class Real {}");
++  await fuente("lib.types.Real");await press(boton);await dlg.waitFor();
++  await e.waitForFunction(()=>document.querySelector("#estado-declaracion-copia").textContent.includes("duplicada"));
++  assert.equal(await lista.getByRole("button").count(),0);
++  assert.equal(await e.locator("#archivos").inputValue(),rel);
++  await e.keyboard.press("Escape");await dlg.waitFor({state:"hidden"});
++  assert.equal(await e.locator("#guardar").isDisabled(),true);
++  assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
++  console.log("DECLARACIONES_JAVA_UID_UTF16_REVALIDACION_DUPLICADOS_OK",touch?"touch":"desktop");
++ }finally{await browser?.close();await new Promise(r=>server.close(r));}
++})().catch(e=>{console.error(e);process.exitCode=1;});
+diff --git a/prueba-declaracion-java-copia.mjs b/prueba-declaracion-java-copia.mjs
+new file mode 100644
+index 0000000..d2adea7
+--- /dev/null
++++ b/prueba-declaracion-java-copia.mjs
+@@ -0,0 +1,103 @@
++import {test} from "node:test";
++import assert from "node:assert/strict";
++import {referenciaJavaEn,rutasDeclaracionJava,buscarDeclaracionesJava,capturarDeclaracionJava,mismaCapturaDeclaracionJava} from "./declaracion-java-copia.mjs";
++const raiz="/proyectos/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",rel="src/app/Main.java";
++const enc=new TextEncoder();
++function en(texto,buscar,pos=2){return referenciaJavaEn({rel,texto,inicio:texto.indexOf(buscar)+pos});}
++const texto="\uFEFFpackage app;\r\nimport lib.types.Real;\r\nclass Main {\r\n// 😀 import lib.types.Comentario;\r\nString falsa=\"new lib.types.Falsa()\";\r\nString t=\"\"\"\nnew lib.types.Otra();\n\"\"\";\r\nObject f(){return new lib.types.Real();}\r\n}";
++const origen={raiz,rel,texto,revision:"rev-1",inicio:texto.indexOf("lib.types.Real")+4};
++const ref=referenciaJavaEn(origen);
++const destino="src/lib/types/Real.java";
++const docs=[{rel,texto},{rel:destino,texto:"package lib.types;\n// 😀 class Falsa {}\npublic final class Real { class Interna {} }"},
++ {rel:"src/other/Real.java",texto:"package other; class Real {}"}];
++test("import y new cualificados, comentarios/textos y posiciones UTF-16",()=>{
++ assert.equal(ref.literal,"lib.types.Real");
++ assert.equal(ref.contexto,"import");
++ assert.equal(texto.slice(ref.inicio,ref.fin),"lib.types.Real");
++ const p=texto.lastIndexOf("lib.types.Real")+4;
++ assert.deepEqual(referenciaJavaEn({...origen,inicio:p}),{literal:"lib.types.Real",nombreCompleto:"lib.types.Real",contexto:"new",inicio:p-4,fin:p-4+"lib.types.Real".length});
++ assert.equal(en(texto,"lib.types.Comentario"),null);
++ assert.equal(en(texto,"lib.types.Falsa"),null);
++ assert.equal(en(texto,"lib.types.Otra"),null);
++ const pref="package app; import lib /* no referencia aquí */ .types.Real; class Main{}";
++ assert.equal(en(pref,"no referencia"),null);
++ assert.equal(en(pref,"types.Real").literal,"lib.types.Real");
++ const seleccion=texto.indexOf("lib.types.Real");
++ assert.equal(referenciaJavaEn({...origen,inicio:seleccion,fin:seleccion+"lib.types.Real".length}).literal,"lib.types.Real");
++ assert.equal(referenciaJavaEn({...origen,inicio:seleccion,fin:seleccion+"lib.types.Real;".length}),null);
++});
++test("no adivina imports estáticos/wildcard, expresiones ni nombres simples",()=>{
++ for(const [s,p] of [
++  ["package app; import static lib.types.Real.metodo; class Main{}","lib.types.Real"],
++  ["package app; import lib.types.*; class Main{}","lib.types"],
++  ["package app; class Main {void f(){lib.types.Real.metodo();}}","lib.types.Real"],
++  ["package app; import lib.types.Real; class Main {Object f(){return new Real();}}","Real()"],
++  ["package app; class Main {void f(){String s=\"lib.types.Real\";}}","lib.types.Real"],
++ ])assert.equal(en(s,p),null,s);
++ assert.equal(en("package app; class Main extends p.Base {}","p.Base").contexto,"extends");
++ assert.equal(en("package app; class Main implements p.Contract {}","p.Contract").contexto,"implements");
++ assert.throws(()=>en("package app; import one.Real; import two.Real; class Main{}","one.Real"),/ambiguo/);
++});
++test("declaración top-level exacta por package, no por nombre de archivo ni tipos anidados",()=>{
++ const r=buscarDeclaracionesJava({raiz,ref,documentos:docs});
++ assert.equal(r.length,1);
++ assert.equal(r[0].rel,destino);
++ assert.equal(r[0].texto.slice(r[0].inicio,r[0].fin),"Real");
++ const d=[{rel:"src/x/Incorrecto.java",texto:"package lib.types; @Deprecated interface Real {}"}];
++ assert.equal(buscarDeclaracionesJava({raiz,ref,documentos:d})[0].tipo,"interface");
++ const anidada=[{rel:destino,texto:"package lib.types; class Outer { class Real {} void f(){class Real2{}} }"}];
++ assert.deepEqual(buscarDeclaracionesJava({raiz,ref,documentos:anidada}),[]);
++ const falsa=[{rel:destino,texto:"package lib.types; class Other { String s=\"class Real {}\"; } /* class Real{} */"}];
++ assert.deepEqual(buscarDeclaracionesJava({raiz,ref,documentos:falsa}),[]);
++ for(const tipo of ["enum","record","@interface"]){
++  const cabecera=tipo==="record"?"Real(int x)":"Real";
++  const testDocs=[{rel:destino,texto:"package lib.types; "+tipo+" "+cabecera+" {}"}];
++  assert.equal(buscarDeclaracionesJava({raiz,ref,documentos:testDocs})[0].tipo,tipo);
++ }
++});
++test("duplicate qualified names, duplicate paths and source roots never choose arbitrary destination",()=>{
++ assert.throws(()=>buscarDeclaracionesJava({raiz,ref,documentos:[...docs,{rel:"src/lib/types/Duplicate.java",texto:"package lib.types; class Real {}"}]}),/duplicada/);
++ assert.throws(()=>buscarDeclaracionesJava({raiz,ref,documentos:[...docs,docs[1]]}),/duplicado/);
++ assert.throws(()=>rutasDeclaracionJava([rel,"src/main/java/lib/types/Real.java"]),/ambiguo/);
++ assert.deepEqual(rutasDeclaracionJava([rel,"build/Real.java","jar/Real.java","res/raw/Real.java","src/__deps/Real.java",destino]),[rel,destino].sort());
++ assert.deepEqual(rutasDeclaracionJava(["src/main/java/a/A.java","src/main/java/b/B.java"]),["src/main/java/a/A.java","src/main/java/b/B.java"]);
++ assert.throws(()=>rutasDeclaracionJava([rel,"src/../Other.java"]),/inválido/);
++ assert.throws(()=>rutasDeclaracionJava(Array.from({length:129},(_,i)=>"src/C"+i+".java")),/cota/);
++});
++test("unsupported lexical inputs and incomplete declarations fail closed",()=>{
++ for(const bad of [
++  "package lib.types; class Real {",
++  "package lib.types; class Real {} /*",
++  "package lib.types; class Real {String s=\"bad\n}",
++  "package lib.types; class Real { void f(){ (] } }",
++  "package lib.types; cl\\u0061ss Real {}",
++  "package lib.types; // bad\rclass Real {}",
++  "package lib.types; something class Real {}",
++  "class A {} package lib.types; class Real {}",
++ ]){
++  assert.throws(()=>buscarDeclaracionesJava({raiz,ref,documentos:[{rel:destino,texto:bad}]}),Error,bad);
++ }
++ assert.throws(()=>buscarDeclaracionesJava({raiz,ref,documentos:[{rel:destino,texto:"package lib.types; class Real {}"+" ".repeat(512*1024)}]}),/cota/);
++});
++test("read-only capture verifies origin revision/text, UUID, all saved candidates, and signal",async()=>{
++ const map=new Map(docs.map(d=>[d.rel,d.texto]));let revision="rev-1";
++ const leer=async rel=>({bytes:enc.encode(map.get(rel))});
++ const captura=()=>capturarDeclaracionJava({origen,lista:[...map.keys()],leer,vigente:o=>o.revision===revision});
++ const a=await captura(), b=await captura();
++ assert(mismaCapturaDeclaracionJava(a,b));assert.equal(a.coincidencias.length,1);
++ assert.equal(a.revision,"rev-1");
++ map.set(destino,"package lib.types; class Real {}");
++ const c=await captura();assert(!mismaCapturaDeclaracionJava(a,c));
++ map.set("src/other/Real.java","package other; class Real { int x; }");
++ assert(!mismaCapturaDeclaracionJava(c,await captura()));
++ assert(!mismaCapturaDeclaracionJava(a,{...a,raiz:"/proyectos/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}));
++ assert(!mismaCapturaDeclaracionJava(a,{...a,revision:"rev-2"}));
++ revision="rev-2";await assert.rejects(captura(),/cambió/);
++ revision="rev-1";map.set(rel,texto+" ");await assert.rejects(captura(),/cambió/);
++ map.set(rel,texto);
++ const ac=new AbortController();ac.abort();
++ await assert.rejects(capturarDeclaracionJava({origen,lista:[...map.keys()],leer,vigente:()=>true,signal:ac.signal}),/abort/i);
++ let llamadas=0;
++ await assert.rejects(capturarDeclaracionJava({origen,lista:[...map.keys()],leer:async r=>{llamadas++;if(llamadas===1)revision="rev-2";return leer(r);},vigente:o=>o.revision===revision}),/cambió/);
++ assert(llamadas>0);
++});
+diff --git a/prueba-diagnostico-copia.mjs b/prueba-diagnostico-copia.mjs
+index 0818eba..7929fbb 100644
+--- a/prueba-diagnostico-copia.mjs
++++ b/prueba-diagnostico-copia.mjs
+@@ -11,7 +11,7 @@ test("Java reutiliza léxico del esquema, ignora comentarios/literales y conserv
+   assert.equal(r.alcance,"lexico-aproximado");
+   assert.equal(r.estado,"listo");
+   assert.deepEqual(r.avisos,[]);
+-  assert.match(r.nota,/no comprueba tipos/);
++  assert.match(r.nota,/no comprueba tipos/);assert.match(r.nota,/No consulta android\.jar/);
+   const s='\uFEFFclass A {\r\n String s="😀"; int[] x = ];\r\n}';
+   const x=analizar("src/A.java",s);
+   const d=x.avisos.find(a=>a.mensaje.includes("distinto"));
+diff --git a/prueba-panel-completado-sdk.cjs b/prueba-panel-completado-sdk.cjs
+new file mode 100644
+index 0000000..409e2b6
+--- /dev/null
++++ b/prueba-panel-completado-sdk.cjs
+@@ -0,0 +1,106 @@
++// Real editor, canonical local JARs only. Does not run the compiler or download.
++const assert=require('node:assert/strict'),{createServer}=require('node:http'),{readFile}=require('node:fs/promises'),{resolve,sep,extname}=require('node:path'),{createHash}=require('node:crypto'),{chromium}=require('playwright');
++const root=resolve(process.env.STUDIO_COMPLETADO_ROOT||__dirname),mime={'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json'};
++(async()=>{
++ const sdk33=process.env.SDK33_ID||"apkc-33";assert.ok(["apkc-33","google-33"].includes(sdk33));
++ const jars={apkc33:await readFile(process.env.SDK_JAR_33||process.env.APKC_JAR_33),google34:await readFile(process.env.GOOGLE_JAR_34)};
++ const digest=x=>createHash('sha256').update(x).digest('hex');
++ assert.equal(digest(jars.apkc33),sdk33==="apkc-33"?"4ec4068e5018acc9dd56530c34054422f2da68f70bdd9f594028f0946a83c5f0":"fd628aa21321859a9035c6aae4b084b7d3fdb3f230be5cd5ec76541e32f7c963");
++ assert.equal(digest(jars.google34),'6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad');
++ const server=createServer(async(req,res)=>{
++   const rel=new URL(req.url,'http://localhost').pathname.slice(1),headers={'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'};
++   if(rel==='control.html')return res.writeHead(200,{...headers,'Content-Type':'text/html'}).end('<!doctype html><title>Control SDK</title>');
++   if(rel==='apkc33.jar'||rel==='google34.jar')return res.writeHead(200,headers).end(jars[rel.slice(0,-4)]);
++   const f=resolve(root,rel);if(!f.startsWith(root+sep)||!mime[extname(f)])return res.writeHead(404).end();
++   try{res.writeHead(200,{...headers,'Content-Type':mime[extname(f)]}).end(await readFile(f));}catch{res.writeHead(404).end();}
++ });await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
++ try{
++  browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
++  const url='http://127.0.0.1:'+server.address().port+'/',touch=process.env.APKC_PRUEBA_TACTIL==='1';
++  const ctx=await browser.newContext({viewport:touch?{width:360,height:640}:{width:1366,height:900},isMobile:touch,hasTouch:touch}),errors=[],external=[];
++  await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():(external.push(r.request().url()),r.abort()));
++  const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(url+'control.html');
++  const [A,B]=await p.evaluate(async sdk33=>{
++    const {crearProyectoEditablePlantilla}=await import('./proyecto-editable-opfs.mjs'),{CATALOGO_SDK:c}=await import('./catalogo-sdk.mjs');
++    const out=[];for(const [n,api] of [['Alpha',33],['Beta',34]])out.push((await crearProyectoEditablePlantilla({nombre:n,paquete:'com.example.'+n.toLowerCase(),plantilla:'hola',api})).identidad.id);
++    for(const [id,uri] of [[sdk33,'apkc33.jar'],['google-34','google34.jar']]){
++      const bytes=await (await fetch(uri)).arrayBuffer(),partes=c.rutaCanonica(c.porId(id)).slice(1).split('/');let d=await navigator.storage.getDirectory();
++      for(const k of partes.slice(0,-1))d=await d.getDirectoryHandle(k,{create:true});const w=await (await d.getFileHandle(partes.at(-1),{create:true})).createWritable();await w.write(bytes);await w.close();
++    }
++    localStorage.setItem("apkc-studio:sdk:"+out[0],sdk33);
++    localStorage.setItem("apkc-studio:sdk:"+out[1],"google-34");
++    return out;
++  },sdk33);
++  const leer=id=>p.evaluate(async id=>(await import('./proyecto-editable-opfs.mjs')).leerAjustesCompileSdkProyecto(id),id);
++  const cambiar=(id,descriptorId)=>p.evaluate(async ({id,descriptorId})=>{
++    const m=await import("./proyecto-editable-opfs.mjs");
++    const esperado=await m.leerAjustesCompileSdkProyecto(id);
++    const r=await m.cambiarCompileSdkProyecto(id,{esperado,descriptorId});
++    localStorage.setItem("apkc-studio:sdk:"+id,descriptorId);
++    return r.ajuste;
++  },{id,descriptorId});
++  const press=q=>touch?q.tap():q.click();
++  const abrir=async id=>{
++    const e=await ctx.newPage();e.on("pageerror",x=>errors.push(x.message));
++    // Cold mobile navigation can exceed 30 s while loading the shell.
++    // Readiness and all interactive assertions retain their existing bounds.
++    await e.goto(url+"editor-copia.html#"+id,{waitUntil:"domcontentloaded",timeout:90000});
++    await e.waitForFunction(()=>!document.querySelector("#archivos").disabled&&!document.querySelector("#vista").inert);
++    const java=await e.locator("#archivos option").evaluateAll(os=>os.find(o=>o.value.endsWith(".java"))?.value);
++    assert.ok(java);await e.locator("#archivos").selectOption(java);
++    await e.locator("#texto").waitFor({state:"visible"});
++    await e.locator("#texto").fill("View");
++    await e.locator("#texto").evaluate(t=>{t.focus();t.setSelectionRange(4,4);t.dispatchEvent(new Event("select"));});
++    await e.waitForFunction(()=>!document.querySelector("#completar-copia").disabled);
++    return e;
++  };
++  console.log("Two UUIDs and both canonical SDKs installed");
++  const e=await abrir(A),b=await abrir(B);console.log("Both actual editors ready");const status=x=>x.locator("#estado-completar-copia"),list=x=>x.locator("#lista-completar-copia button"),query=async x=>{await x.bringToFront();await press(x.locator("#completar-copia"));await x.locator("#dialogo-completar-copia").waitFor();};
++  const cerrar=x=>press(x.locator("#cerrar-completar-copia"));
++  const esperar=async x=>x.waitForFunction(()=>!document.querySelector("#estado-completar-copia").textContent.startsWith("Consultando"));
++  await query(e);await esperar(e);assert.match(await status(e).textContent(),/API 33/);assert.ok(await list(e).count());await cerrar(e);console.log("Verified original API33 completion");
++  const antesB=await leer(B),nueva=await cambiar(A,"google-34");assert.equal(nueva.compileSdk,34);
++  await query(e);await esperar(e);assert.match(await status(e).textContent(),/API 34/);assert.ok(await list(e).count());await cerrar(e);console.log("New durable API34 completion in same editor without reload");
++  // Pause a real JAR byte read on the editor page; change the durable
++  // adjustment away and back in the control page while that read is pending.
++  await e.evaluate(async()=>{
++    const {CATALOGO_SDK:c}=await import("./catalogo-sdk.mjs"),size=c.porId("google-34").bytes;
++    const orig=File.prototype.arrayBuffer;window.__inicioJar=false;
++    window.__gateJar=new Promise(r=>window.__soltarJar=r);
++    File.prototype.arrayBuffer=async function(...args){
++      if(this.size===size){window.__inicioJar=true;await window.__gateJar;}
++      return orig.apply(this,args);
++    };
++    window.__restaurarJar=()=>{File.prototype.arrayBuffer=orig;window.__soltarJar();};
++  });
++  await query(e);await e.waitForFunction(()=>window.__inicioJar===true);
++  await cambiar(A,sdk33);const vuelta=await cambiar(A,"google-34");
++  assert.equal(vuelta.revisionSdk,nueva.revisionSdk+2);
++  await e.evaluate(()=>window.__restaurarJar());
++  await esperar(e);assert.match(await status(e).textContent(),/cambió/);assert.equal(await list(e).count(),0);assert.equal(await e.locator("#texto").inputValue(),"View");await cerrar(e);console.log("ABA while JAR read pending cannot publish suggestions");
++  await query(e);await esperar(e);assert.ok(await list(e).count());
++  await cambiar(A,sdk33);
++  await e.waitForFunction(()=>document.querySelector("#estado-completar-copia").textContent.includes("cambió"));
++  assert.equal(await list(e).count(),0);assert.equal(await e.locator("#texto").inputValue(),"View");await cerrar(e);
++  await cambiar(A,"google-34");
++  const mutar=modo=>p.evaluate(async modo=>{
++    const {CATALOGO_SDK:c}=await import("./catalogo-sdk.mjs"),partes=c.rutaCanonica(c.porId("google-34")).slice(1).split("/");
++    let d=await navigator.storage.getDirectory();for(const k of partes.slice(0,-1))d=await d.getDirectoryHandle(k);
++    const name=partes.at(-1);
++    if(modo==="ausente"){await d.removeEntry(name);return;}
++    const bytes=new Uint8Array(await (await fetch("google34.jar")).arrayBuffer());
++    if(modo==="corrupto")bytes[0]^=1;
++    const w=await (await d.getFileHandle(name,{create:true})).createWritable();await w.write(bytes);await w.close();
++  },modo);
++  await query(e);await esperar(e);assert.ok(await list(e).count());
++  await mutar("corrupto");await press(list(e).first());
++  await e.waitForFunction(()=>document.querySelector("#estado-completar-copia").textContent.includes("cambió"));
++  assert.equal(await list(e).count(),0);assert.equal(await e.locator("#texto").inputValue(),"View");await cerrar(e);
++  console.log("Changed JAR bytes after render refused at apply");
++  await query(e);await esperar(e);assert.equal(await list(e).count(),0);assert.match(await status(e).textContent(),/No se dispone/);await cerrar(e);
++  await mutar("ausente");await query(e);await esperar(e);assert.equal(await list(e).count(),0);assert.match(await status(e).textContent(),/No se dispone/);await cerrar(e);
++  await mutar("restaurar");await query(b);await esperar(b);assert.match(await status(b).textContent(),/API 34/);assert.ok(await list(b).count());await cerrar(b);
++  assert.deepEqual(await leer(B),antesB);assert.equal(await e.locator("#texto").inputValue(),"View");assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
++  console.log("PASS missing/corrupt selected JAR no fallback, two UUIDs separate, no stale insertion; touch="+touch);
++ }finally{await browser?.close();await new Promise(r=>server.close(r));}
++})().catch(e=>{console.error(e);process.exitCode=1;});
+diff --git a/prueba-panel-completado-sdk.mjs b/prueba-panel-completado-sdk.mjs
+new file mode 100644
+index 0000000..75eabea
+--- /dev/null
++++ b/prueba-panel-completado-sdk.mjs
+@@ -0,0 +1,57 @@
++import {test} from "node:test";
++import assert from "node:assert/strict";
++import {zipDelArbol} from "./proyecto.js";
++import {CATALOGO_SDK,crearCatalogoSdk} from "./catalogo-sdk.mjs";
++import {capturarSdkCompletado} from "./captura-sdk-completado.mjs";
++import {montarCompletadoCopia} from "./panel-completado-copia.mjs";
++const A="abcdefde-abcd-4abc-8abc-000000000000",B="abcdefde-abcd-4abc-8abc-000000000001";
++const enc=new TextEncoder(),dos=n=>[n>>8&255,n&255];
++function clase(nombre){
++  const b=enc.encode(nombre);
++  return Uint8Array.from([0xca,0xfe,0xba,0xbe,0,0,0,52,0,3,1,...dos(b.length),...b,7,0,1,0,1,0,2,0,0,0,0,0,0,0,0,0,0]);
++}
++function nodo(){
++  return {open:false,disabled:false,textContent:"",hijos:[],events:{},
++    addEventListener(n,f){this.events[n]=f;},append(...h){this.hijos.push(...h);},
++    replaceChildren(...h){this.hijos=h;},showModal(){this.open=true;},
++    close(){this.open=false;queueMicrotask(()=>this.events.close?.());}};
++}
++test("panel: current SDK switch, ABA render/apply, corrupt/missing, two UUIDs, verified insertion",async()=>{
++  const a=new Uint8Array(zipDelArbol([["a/ViewAlpha.class",clase("a/ViewAlpha")]]));
++  const b=new Uint8Array(zipDelArbol([["b/ViewBeta.class",clase("b/ViewBeta")]]));
++  const sha=async x=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",x)),n=>n.toString(16).padStart(2,"0")).join("");
++  const d=CATALOGO_SDK.porId("google-34");
++  const catalogo=crearCatalogoSdk({descriptores:await Promise.all([a,b].map(async(bytes,i)=>({...d,id:"test-"+i,api:33+i,revision:"test-"+i,bytes:bytes.length,sha256:await sha(bytes)})))});
++  let id=A,rev=0,n=0,modo="normal",gate=null,empezo=null,aplicado=[],text="View";
++  const boton=nodo(),dialogo=nodo(),estado=nodo(),lista=nodo(),cerrar=nodo();
++  const original=global.document;
++  global.document={querySelector:()=>dialogo.open?dialogo:null,createElement:nodo};
++  const obtener=()=>({proyectoId:id,ruta:"/proyectos/"+id+"/src/Main.java",texto:text,cursor:text.length,fin:text.length,revision:3,contexto:2,descriptorId:"test-"+n});
++  const foto=s=>capturarSdkCompletado({proyectoId:s.proyectoId,descriptorId:s.descriptorId,
++      ajuste:{id:s.proyectoId,revisionSdk:rev,revisionPapelera:0,manifiestoSha256:"c".repeat(64),compileSdk:33+n,minSdk:21,targetSdk:33,compileDeclarado:null},catalogo});
++  const panel=montarCompletadoCopia({boton,dialogo,estado,lista,cerrar,obtener,capturarSdk:async s=>foto(s),catalogo,
++    leerJar:async s=>{
++      if(gate){empezo();const espera=gate;gate=null;await espera;}
++      if(modo==="ausente")return null;
++      const bytes=(s.descriptorId==="test-0"?a:b).slice();if(modo==="corrupto")bytes[0]^=1;
++      return {ruta:s.rutaCanonica,bytes};
++    },insertar:(s,desde,hasta,valor)=>aplicado.push({s,desde,hasta,valor}),enfocar(){}});
++  const items=()=>lista.hijos.map(li=>li.hijos[0]);
++  const abrir=async()=>{panel.actualizar();await panel.abrir();};
++  const salir=async()=>{dialogo.close();await Promise.resolve();};
++  try{
++    await abrir();assert.deepEqual(items().map(x=>x.textContent),["ViewAlpha"]);await salir();
++    n=1;rev++;await abrir();assert.deepEqual(items().map(x=>x.textContent),["ViewBeta"]);await salir();
++    let soltar;gate=new Promise(r=>soltar=r);const inicio=new Promise(r=>empezo=r);
++    const carga=abrir();await inicio;n=0;rev++;n=1;rev++;soltar();await carga;
++    assert.equal(items().length,0);assert.match(estado.textContent,/cambió/);await salir();
++    await abrir();const viejo=items()[0];assert.ok(viejo);rev+=2;
++    await viejo.events.click();assert.equal(items().length,0);assert.deepEqual(aplicado,[]);await salir();
++    await abrir();const corrupta=items()[0];modo="corrupto";
++    await corrupta.events.click();assert.deepEqual(aplicado,[]);assert.equal(items().length,0);await salir();
++    await abrir();assert.equal(items().length,0);await salir();modo="ausente";
++    await abrir();assert.equal(items().length,0);await salir();modo="normal";
++    id=B;await abrir();assert.deepEqual(items().map(x=>x.textContent),["ViewBeta"]);
++    await items()[0].events.click();assert.equal(aplicado.length,1);assert.equal(aplicado[0].s.proyectoId,B);assert.equal(aplicado[0].valor,"b.ViewBeta");
++  }finally{global.document=original;}
++});
+diff --git a/servidor.js b/servidor.js
+index 08f4de3..029c07d 100644
+--- a/servidor.js
++++ b/servidor.js
+@@ -143,7 +143,7 @@ const MIME = {
+ // importa y sus datos. El wasm, `wasm_exec.js` y el jar tienen rutas propias más abajo y no pasan
+ // por esta lista.
+ const FICHEROS_SERVIBLES = new Set([
+-  "index.html", "consulta-copia.html", "consulta-copia.mjs", "consulta-copia.css", "lectura-proyecto-opfs.mjs", "proyecto-editable-opfs.mjs", "dependencias-copia.css", "biblioteca-apks-copia.html", "biblioteca-apks-copia.css", "biblioteca-apks-copia.mjs", "biblioteca-apks-registro.mjs", "inventario-apks-copia.mjs", "panel-inventario-apks-copia.mjs", "firma-release-copia.html", "firma-release-copia.css", "firma-release-copia.mjs", "firma-release-opfs.mjs", "archivo-release-copia.mjs", "panel-firma-release-copia.mjs", "dependencias-copia.html", "dependencias-copia.mjs", "proveedor-dependencias-copia.mjs", "catalogo-dependencias-copia.mjs", "inventario-dependencias-copia.mjs", "plan-activacion-dependencias.mjs", "editor-copia.html", "editor-copia.mjs", "panel-comandos-copia.mjs", "panel-ajustes-sdk-copia.mjs", "compile-sdk-proyecto.mjs", "borradores-uuid.mjs", "panel-borradores-uuid.mjs", "proveedor-editor-copia.mjs", "presencia-editor-renombre.mjs", "visor-png-copia.mjs", "ruta-archivo-copia.mjs", "diseno-copia.mjs", "recursos-diseno-copia.mjs", "arbol-archivos-copia.mjs", "inventario-copia.mjs", "buscador-archivos-copia.mjs", "busqueda-texto-copia.mjs", "indice-texto-copia.mjs", "reemplazo-lote-copia.mjs", "renombre-recurso-copia.mjs", "declaracion-recurso-copia.mjs", "panel-declaracion-recurso-copia.mjs", "panel-esquema-copia.mjs", "esquema-codigo-copia.mjs", "plegado-codigo-copia.mjs", "panel-plegado-copia.mjs", "diagnostico-copia.mjs", "panel-diagnostico-copia.mjs", "diagnostico-build-copia.mjs", "panel-diagnostico-build-copia.mjs", "autocompletado-copia.mjs", "panel-completado-copia.mjs", "formato-copia.mjs", "formato-java-copia.mjs", "division-editor-copia.mjs", "panel-formato-copia.mjs", "sesion-vista-editor.mjs", "editor-copia-opfs.mjs", "creacion-archivo-copia.mjs", "exportar-copia-opfs.mjs","zip-fuentes.mjs", "build-copia-opfs.mjs", "apk-copia-registro.mjs", "hospedador-copia.mjs", "emulador-copia.mjs", "actualizacion-apk-copia.mjs", "style.css", "manifest.webmanifest", "main.js", "proyectos-inicio.mjs", "cuota-almacenamiento.mjs", "temas.js", "offline.js",
++  "index.html", "consulta-copia.html", "consulta-copia.mjs", "consulta-copia.css", "lectura-proyecto-opfs.mjs", "proyecto-editable-opfs.mjs", "dependencias-copia.css", "biblioteca-apks-copia.html", "biblioteca-apks-copia.css", "biblioteca-apks-copia.mjs", "biblioteca-apks-registro.mjs", "inventario-apks-copia.mjs", "panel-inventario-apks-copia.mjs", "firma-release-copia.html", "firma-release-copia.css", "firma-release-copia.mjs", "firma-release-opfs.mjs", "archivo-release-copia.mjs", "panel-firma-release-copia.mjs", "dependencias-copia.html", "dependencias-copia.mjs", "proveedor-dependencias-copia.mjs", "catalogo-dependencias-copia.mjs", "inventario-dependencias-copia.mjs", "plan-activacion-dependencias.mjs", "editor-copia.html", "editor-copia.mjs", "panel-comandos-copia.mjs", "panel-ajustes-sdk-copia.mjs", "compile-sdk-proyecto.mjs", "borradores-uuid.mjs", "panel-borradores-uuid.mjs", "proveedor-editor-copia.mjs", "presencia-editor-renombre.mjs", "visor-png-copia.mjs", "ruta-archivo-copia.mjs", "diseno-copia.mjs", "recursos-diseno-copia.mjs", "arbol-archivos-copia.mjs", "inventario-copia.mjs", "buscador-archivos-copia.mjs", "busqueda-texto-copia.mjs", "indice-texto-copia.mjs", "reemplazo-lote-copia.mjs", "renombre-recurso-copia.mjs", "declaracion-recurso-copia.mjs", "declaracion-java-copia.mjs", "panel-declaracion-recurso-copia.mjs", "panel-esquema-copia.mjs", "esquema-codigo-copia.mjs", "plegado-codigo-copia.mjs", "panel-plegado-copia.mjs", "diagnostico-copia.mjs", "panel-diagnostico-copia.mjs", "diagnostico-build-copia.mjs", "panel-diagnostico-build-copia.mjs", "autocompletado-copia.mjs", "captura-sdk-completado.mjs", "panel-completado-copia.mjs", "formato-copia.mjs", "formato-java-copia.mjs", "division-editor-copia.mjs", "panel-formato-copia.mjs", "sesion-vista-editor.mjs", "editor-copia-opfs.mjs", "creacion-archivo-copia.mjs", "exportar-copia-opfs.mjs","zip-fuentes.mjs", "build-copia-opfs.mjs", "apk-copia-registro.mjs", "hospedador-copia.mjs", "emulador-copia.mjs", "actualizacion-apk-copia.mjs", "style.css", "manifest.webmanifest", "main.js", "proyectos-inicio.mjs", "cuota-almacenamiento.mjs", "temas.js", "offline.js",
+   "app.js", "pestana.js", "vistas.js", "workspace-comandos.mjs", "servicio-build.mjs", "guardado-compilacion.mjs", "catalogo-sdk.mjs", "gestor-sdk.mjs",
+   "documentos-proyecto.mjs", "documentos-adaptador.mjs", "documentos-editor.mjs", "documentos-pestana.mjs",
+   "almacen-proyectos.mjs", "migracion-proyectos.mjs", "copia-proyecto-legacy.mjs", "panel-copias-proyecto.mjs",
+@@ -193,7 +193,7 @@ const SHELL = [
+   "./", "./index.html", "./style.css", "./manifest.webmanifest",
+   "./main.js", "./proyectos-inicio.mjs", "./cuota-almacenamiento.mjs", "./temas.js", "./offline.js",
+   "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
+-  "./dependencias-copia.css", "./biblioteca-apks-copia.html", "./biblioteca-apks-copia.css", "./biblioteca-apks-copia.mjs", "./biblioteca-apks-registro.mjs", "./inventario-apks-copia.mjs", "./panel-inventario-apks-copia.mjs", "./firma-release-copia.html", "./firma-release-copia.css", "./firma-release-copia.mjs", "./firma-release-opfs.mjs", "./archivo-release-copia.mjs", "./panel-firma-release-copia.mjs", "./dependencias-copia.html", "./dependencias-copia.mjs", "./proveedor-dependencias-copia.mjs", "./catalogo-dependencias-copia.mjs", "./inventario-dependencias-copia.mjs", "./plan-activacion-dependencias.mjs", "./editor-copia.html", "./editor-copia.mjs", "./panel-comandos-copia.mjs", "./panel-ajustes-sdk-copia.mjs", "./compile-sdk-proyecto.mjs", "./borradores-uuid.mjs", "./panel-borradores-uuid.mjs", "./proveedor-editor-copia.mjs", "./presencia-editor-renombre.mjs", "./visor-png-copia.mjs", "./ruta-archivo-copia.mjs", "./diseno-copia.mjs", "./recursos-diseno-copia.mjs", "./arbol-archivos-copia.mjs", "./inventario-copia.mjs", "./buscador-archivos-copia.mjs", "./busqueda-texto-copia.mjs", "./indice-texto-copia.mjs", "./reemplazo-lote-copia.mjs", "./renombre-recurso-copia.mjs", "./declaracion-recurso-copia.mjs", "./panel-declaracion-recurso-copia.mjs", "./panel-esquema-copia.mjs", "./esquema-codigo-copia.mjs", "./plegado-codigo-copia.mjs", "./panel-plegado-copia.mjs", "./diagnostico-copia.mjs", "./panel-diagnostico-copia.mjs", "./diagnostico-build-copia.mjs", "./panel-diagnostico-build-copia.mjs", "./autocompletado-copia.mjs", "./panel-completado-copia.mjs", "./formato-copia.mjs", "./formato-java-copia.mjs", "./division-editor-copia.mjs", "./panel-formato-copia.mjs", "./sesion-vista-editor.mjs", "./editor-copia-opfs.mjs", "./creacion-archivo-copia.mjs", "./exportar-copia-opfs.mjs", "./zip-fuentes.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs", "./actualizacion-apk-copia.mjs",
++  "./dependencias-copia.css", "./biblioteca-apks-copia.html", "./biblioteca-apks-copia.css", "./biblioteca-apks-copia.mjs", "./biblioteca-apks-registro.mjs", "./inventario-apks-copia.mjs", "./panel-inventario-apks-copia.mjs", "./firma-release-copia.html", "./firma-release-copia.css", "./firma-release-copia.mjs", "./firma-release-opfs.mjs", "./archivo-release-copia.mjs", "./panel-firma-release-copia.mjs", "./dependencias-copia.html", "./dependencias-copia.mjs", "./proveedor-dependencias-copia.mjs", "./catalogo-dependencias-copia.mjs", "./inventario-dependencias-copia.mjs", "./plan-activacion-dependencias.mjs", "./editor-copia.html", "./editor-copia.mjs", "./panel-comandos-copia.mjs", "./panel-ajustes-sdk-copia.mjs", "./compile-sdk-proyecto.mjs", "./borradores-uuid.mjs", "./panel-borradores-uuid.mjs", "./proveedor-editor-copia.mjs", "./presencia-editor-renombre.mjs", "./visor-png-copia.mjs", "./ruta-archivo-copia.mjs", "./diseno-copia.mjs", "./recursos-diseno-copia.mjs", "./arbol-archivos-copia.mjs", "./inventario-copia.mjs", "./buscador-archivos-copia.mjs", "./busqueda-texto-copia.mjs", "./indice-texto-copia.mjs", "./reemplazo-lote-copia.mjs", "./renombre-recurso-copia.mjs", "./declaracion-recurso-copia.mjs", "./declaracion-java-copia.mjs", "./panel-declaracion-recurso-copia.mjs", "./panel-esquema-copia.mjs", "./esquema-codigo-copia.mjs", "./plegado-codigo-copia.mjs", "./panel-plegado-copia.mjs", "./diagnostico-copia.mjs", "./panel-diagnostico-copia.mjs", "./diagnostico-build-copia.mjs", "./panel-diagnostico-build-copia.mjs", "./autocompletado-copia.mjs", "./captura-sdk-completado.mjs", "./panel-completado-copia.mjs", "./formato-copia.mjs", "./formato-java-copia.mjs", "./division-editor-copia.mjs", "./panel-formato-copia.mjs", "./sesion-vista-editor.mjs", "./editor-copia-opfs.mjs", "./creacion-archivo-copia.mjs", "./exportar-copia-opfs.mjs", "./zip-fuentes.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs", "./actualizacion-apk-copia.mjs",
+   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
+   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js", "./planes-dependencias.js", "./indice-dependencias.js",
+   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
+diff --git a/sw.js b/sw.js
+index bb5153d..95a982b 100644
+--- a/sw.js
++++ b/sw.js
+@@ -120,7 +120,7 @@ const SHELL = [
+   "./", "./index.html", "./style.css", "./manifest.webmanifest",
+   "./main.js", "./proyectos-inicio.mjs", "./cuota-almacenamiento.mjs", "./temas.js", "./offline.js",
+   "./consulta-copia.html", "./consulta-copia.mjs", "./consulta-copia.css", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
+-  "./dependencias-copia.css", "./biblioteca-apks-copia.html", "./biblioteca-apks-copia.css", "./biblioteca-apks-copia.mjs", "./biblioteca-apks-registro.mjs", "./inventario-apks-copia.mjs", "./panel-inventario-apks-copia.mjs", "./firma-release-copia.html", "./firma-release-copia.css", "./firma-release-copia.mjs", "./firma-release-opfs.mjs", "./archivo-release-copia.mjs", "./panel-firma-release-copia.mjs", "./dependencias-copia.html", "./dependencias-copia.mjs", "./proveedor-dependencias-copia.mjs", "./catalogo-dependencias-copia.mjs", "./inventario-dependencias-copia.mjs", "./plan-activacion-dependencias.mjs", "./editor-copia.html", "./editor-copia.mjs", "./panel-comandos-copia.mjs", "./panel-ajustes-sdk-copia.mjs", "./compile-sdk-proyecto.mjs", "./borradores-uuid.mjs", "./panel-borradores-uuid.mjs", "./proveedor-editor-copia.mjs", "./presencia-editor-renombre.mjs", "./visor-png-copia.mjs", "./ruta-archivo-copia.mjs", "./diseno-copia.mjs", "./recursos-diseno-copia.mjs", "./arbol-archivos-copia.mjs", "./inventario-copia.mjs", "./buscador-archivos-copia.mjs", "./busqueda-texto-copia.mjs", "./indice-texto-copia.mjs", "./reemplazo-lote-copia.mjs", "./renombre-recurso-copia.mjs", "./declaracion-recurso-copia.mjs", "./panel-declaracion-recurso-copia.mjs", "./panel-esquema-copia.mjs", "./esquema-codigo-copia.mjs", "./plegado-codigo-copia.mjs", "./panel-plegado-copia.mjs", "./diagnostico-copia.mjs", "./panel-diagnostico-copia.mjs", "./diagnostico-build-copia.mjs", "./panel-diagnostico-build-copia.mjs", "./autocompletado-copia.mjs", "./panel-completado-copia.mjs", "./formato-copia.mjs", "./formato-java-copia.mjs", "./division-editor-copia.mjs", "./panel-formato-copia.mjs", "./sesion-vista-editor.mjs", "./editor-copia-opfs.mjs", "./creacion-archivo-copia.mjs", "./exportar-copia-opfs.mjs", "./zip-fuentes.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs", "./actualizacion-apk-copia.mjs",
++  "./dependencias-copia.css", "./biblioteca-apks-copia.html", "./biblioteca-apks-copia.css", "./biblioteca-apks-copia.mjs", "./biblioteca-apks-registro.mjs", "./inventario-apks-copia.mjs", "./panel-inventario-apks-copia.mjs", "./firma-release-copia.html", "./firma-release-copia.css", "./firma-release-copia.mjs", "./firma-release-opfs.mjs", "./archivo-release-copia.mjs", "./panel-firma-release-copia.mjs", "./dependencias-copia.html", "./dependencias-copia.mjs", "./proveedor-dependencias-copia.mjs", "./catalogo-dependencias-copia.mjs", "./inventario-dependencias-copia.mjs", "./plan-activacion-dependencias.mjs", "./editor-copia.html", "./editor-copia.mjs", "./panel-comandos-copia.mjs", "./panel-ajustes-sdk-copia.mjs", "./compile-sdk-proyecto.mjs", "./borradores-uuid.mjs", "./panel-borradores-uuid.mjs", "./proveedor-editor-copia.mjs", "./presencia-editor-renombre.mjs", "./visor-png-copia.mjs", "./ruta-archivo-copia.mjs", "./diseno-copia.mjs", "./recursos-diseno-copia.mjs", "./arbol-archivos-copia.mjs", "./inventario-copia.mjs", "./buscador-archivos-copia.mjs", "./busqueda-texto-copia.mjs", "./indice-texto-copia.mjs", "./reemplazo-lote-copia.mjs", "./renombre-recurso-copia.mjs", "./declaracion-recurso-copia.mjs", "./declaracion-java-copia.mjs", "./panel-declaracion-recurso-copia.mjs", "./panel-esquema-copia.mjs", "./esquema-codigo-copia.mjs", "./plegado-codigo-copia.mjs", "./panel-plegado-copia.mjs", "./diagnostico-copia.mjs", "./panel-diagnostico-copia.mjs", "./diagnostico-build-copia.mjs", "./panel-diagnostico-build-copia.mjs", "./autocompletado-copia.mjs", "./captura-sdk-completado.mjs", "./panel-completado-copia.mjs", "./formato-copia.mjs", "./formato-java-copia.mjs", "./division-editor-copia.mjs", "./panel-formato-copia.mjs", "./sesion-vista-editor.mjs", "./editor-copia-opfs.mjs", "./creacion-archivo-copia.mjs", "./exportar-copia-opfs.mjs", "./zip-fuentes.mjs", "./build-copia-opfs.mjs", "./apk-copia-registro.mjs", "./hospedador-copia.mjs", "./emulador-copia.mjs", "./actualizacion-apk-copia.mjs",
+   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
+   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js", "./planes-dependencias.js", "./indice-dependencias.js",
+   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
