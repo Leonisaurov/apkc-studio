@@ -3,13 +3,15 @@ import { montarComandosCopia } from "./panel-comandos-copia.mjs";
 import { adquirirPresenciaEditor } from "./presencia-editor-renombre.mjs";
 import { montarFormatoCopia,posicionFormateada } from "./panel-formato-copia.mjs";
 import { montarCompletadoCopia } from "./panel-completado-copia.mjs";
-import { CATALOGO_SDK,crearSeleccionSdk } from "./catalogo-sdk.mjs";
+import { CATALOGO_SDK } from "./catalogo-sdk.mjs";
+import { capturarSdkCompletado } from "./captura-sdk-completado.mjs";
 import { recursosDeRutas } from "./autocompletado-datos.js";
 import { montarFallosBuildCopia } from "./panel-diagnostico-build-copia.mjs";
 import { montarDiagnosticoCopia } from "./panel-diagnostico-copia.mjs";
 import { montarPlegadoCopia } from "./panel-plegado-copia.mjs";
 import { montarDeclaracionRecurso } from "./panel-declaracion-recurso-copia.mjs";
 import { esFuenteDeclaracionXml,referenciaXmlEn,rutasDeclaracionXml,buscarDeclaracionesXml } from "./declaracion-recurso-copia.mjs";
+import { esFuenteDeclaracionJava,capturarDeclaracionJava,mismaCapturaDeclaracionJava } from "./declaracion-java-copia.mjs";
 import { montarEsquemaCopia } from "./panel-esquema-copia.mjs";
 import { previsualizarReemplazoGuardado, verificarPrevisualizacionReemplazo } from "./reemplazo-lote-copia.mjs";
 import { rutasParaRenombreXml,previsualizarRenombreXml,verificarRenombreXml } from "./renombre-recurso-copia.mjs";
@@ -100,13 +102,13 @@ const esquema=montarEsquemaCopia({
     ? {ruta,texto:texto.value,cursor:texto.selectionStart} : null,
   ir:llevarEditorA,
 });
-// Read-only cross-file resource declaration navigation. Re-read the exact
-// saved UUID snapshot before jumping; a chooser is not an Android resolver.
+// Read-only local declaration navigation for XML and bounded Java syntax.
+// Re-read the exact saved UUID snapshot before jumping; not a semantic resolver.
 function origenDeclaracion(){
   if(!textoVisible()||!archivosCopia||esProveedorFixture()||!formato?.editable||
      plegado.componiendo||bloqueadaRecuperacion()||documentosPendientes().length)return null;
   const doc=actual(),rel=opcionesArchivo.get(ruta)?.rel;
-  if(!doc||!esFuenteDeclaracionXml(rel))return null;
+  if(!doc||(!esFuenteDeclaracionXml(rel)&&!esFuenteDeclaracionJava(rel)))return null;
   return {raiz:archivosCopia.contexto.rutas.raiz,rel,ruta,texto:doc.texto,revision:doc.revision,
     inicio:formato.textoExacto(texto.value.slice(0,texto.selectionStart)).length,
     fin:formato.textoExacto(texto.value.slice(0,texto.selectionEnd)).length};
@@ -117,6 +119,10 @@ function vigenteOrigenDeclaracion(o){
 }
 async function capturaDeclaracion(o,signal){
   if(!vigenteOrigenDeclaracion(o))throw Error("El documento original cambió. Repite la búsqueda.");
+  if(esFuenteDeclaracionJava(o.rel))
+    return archivosCopia.conLecturaBusqueda((lista,leer)=>capturarDeclaracionJava({
+      origen:o,lista,leer:(rel,s)=>leer(archivosCopia.ruta(rel),s),signal,vigente:vigenteOrigenDeclaracion,
+    }),signal);
   const ref=referenciaXmlEn(o);
   if(!ref)throw Error("Sitúa el cursor en una referencia XML literal local (@string, @color, @dimen, @array o @plurals).");
   return archivosCopia.conLecturaBusqueda(async(lista,leer)=>{
@@ -142,7 +148,9 @@ const declaracion=montarDeclaracionRecurso({
   obtener:origenDeclaracion,capturar:capturaDeclaracion,
   navegar:async(o,plan,d,signal,vigente)=>{
     const nueva=await capturaDeclaracion(o,signal);
-    if(!vigente()||JSON.stringify(nueva.documentosGuardados)!==JSON.stringify(plan.documentosGuardados))
+    const coincide=esFuenteDeclaracionJava(o.rel)?mismaCapturaDeclaracionJava(plan,nueva):
+      JSON.stringify(nueva.documentosGuardados)===JSON.stringify(plan.documentosGuardados);
+    if(!vigente()||!coincide)
       throw Error("Las declaraciones cambiaron. Cierra y repite la búsqueda.");
     const destino=archivosCopia.ruta(d.rel);
     if(!opcionesArchivo.has(destino)||!vigenteOrigenDeclaracion(o))throw Error("El destino ya no está disponible.");
@@ -219,13 +227,15 @@ const completadoCopia=montarCompletadoCopia({
     if(estadoSdk==="pendiente") {
       try {preferido=localStorage.getItem(archivosCopia.contexto.ajustesSdk)??"";} catch {/* selección no disponible */}
     }
-    let seleccion=null;
-    try {
-      if(preferido)seleccion=crearSeleccionSdk({proyectoId:id,descriptorId:preferido,
-        ...archivosCopia.contexto.identidad.build});
-    } catch {/* incompatible: no sugerir otro SDK */}
     return {proyectoId:id,ruta,texto:texto.value,cursor:pos.inicio,fin:pos.fin,
-      revision:doc.revision,contexto:revisionInventario,seleccion};
+      revision:doc.revision,contexto:revisionInventario,descriptorId:preferido||null};
+  },
+  capturarSdk:async foto=>{
+    const fixture=esProveedorFixture();
+    const ajuste=fixture?{id,revisionSdk:archivosCopia.contexto.revisionSdk??0,
+      ...archivosCopia.contexto.identidad.build}:
+      await (await import("./proyecto-editable-opfs.mjs")).leerAjustesCompileSdkProyecto(id,{});
+    return capturarSdkCompletado({proyectoId:foto.proyectoId,descriptorId:foto.descriptorId,ajuste,fixture});
   },
   leerJar:async seleccion=>{
     const ficha=CATALOGO_SDK.porId(seleccion.descriptorId);
@@ -2277,6 +2287,23 @@ try {
   addEventListener("pagehide",detenerBusquedaTexto);
   addEventListener("pagehide",diagnosticoCopia.pausar);
   addEventListener("pageshow",diagnosticoCopia.actualizar);
+  // The actual SDK CAS already broadcasts after committing. Re-read the
+  // durable adjustment rather than treating a notification as authority.
+  let canalSdkCompletado=null;
+  const iniciarVigilanciaSdk=()=>{
+    if(esProveedorFixture()||typeof BroadcastChannel!=="function"||canalSdkCompletado)return;
+    try{
+      canalSdkCompletado=new BroadcastChannel("apkc-studio:proyectos-editables-v1");
+      canalSdkCompletado.addEventListener("message",()=>void completadoCopia.revisarSdk());
+    }catch{/* render/apply still revalidate */}
+  };
+  iniciarVigilanciaSdk();
+  addEventListener("pagehide",()=>{canalSdkCompletado?.close();canalSdkCompletado=null;});
+  addEventListener("pageshow",()=>{iniciarVigilanciaSdk();void completadoCopia.revisarSdk();});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void completadoCopia.revisarSdk();});
+  addEventListener("storage",e=>{
+    if(e.key===archivos.contexto.ajustesSdk||e.key===null)completadoCopia.actualizar();
+  });
   addEventListener("pageshow",()=>{vigilanciaInventario.iniciar();vigilanciaInventario.releer();});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)vigilanciaInventario.releer();});
   persistirVista();

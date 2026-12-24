@@ -11,7 +11,7 @@ test("Java reutiliza léxico del esquema, ignora comentarios/literales y conserv
   assert.equal(r.alcance,"lexico-aproximado");
   assert.equal(r.estado,"listo");
   assert.deepEqual(r.avisos,[]);
-  assert.match(r.nota,/no comprueba tipos/);
+  assert.match(r.nota,/no comprueba tipos/);assert.match(r.nota,/No consulta android\.jar/);
   const s='\uFEFFclass A {\r\n String s="😀"; int[] x = ];\r\n}';
   const x=analizar("src/A.java",s);
   const d=x.avisos.find(a=>a.mensaje.includes("distinto"));

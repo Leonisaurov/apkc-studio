@@ -10,8 +10,9 @@ export function montarDeclaracionRecurso({boton,dialogo,lista,estado,cerrar,obte
     try{
       const plan=await capturar(origen,c.signal);
       if(!vigente(c))return;
-      if(!plan.coincidencias.length){estado.textContent="No hay una declaración local de "+plan.ref.literal+".";return;}
-      estado.textContent=plan.ref.literal+" · Elige una declaración; no se resuelve la variante automáticamente.";
+      const java=typeof plan.ref.contexto==="string";
+      if(!plan.coincidencias.length){estado.textContent="No hay una declaración local de "+plan.ref.literal+(java?". Búsqueda sintáctica, no semántica.":".");return;}
+      estado.textContent=plan.ref.literal+(java?" · Coincidencia local por nombre cualificado (aproximación sintáctica).":" · Elige una declaración; no se resuelve la variante automáticamente.");
       for(const d of plan.coincidencias){
         const li=document.createElement("li"),b=document.createElement("button");
         b.type="button";b.textContent=d.rel;

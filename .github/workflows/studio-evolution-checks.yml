@@ -79,7 +79,7 @@ jobs:
       - name: Check the DocumentStore editor bridge
         run: node --test studio/prueba-documentos-pestana.mjs
       - name: Check bounded source search
-        run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-declaracion-recurso-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-formato-copia.mjs studio/prueba-renombre-recurso-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
+        run: node --test studio/prueba-busqueda-texto-copia.mjs studio/prueba-reemplazo-lote-copia.mjs studio/prueba-esquema-codigo-copia.mjs studio/prueba-declaracion-recurso-copia.mjs studio/prueba-declaracion-java-copia.mjs studio/prueba-plegado-codigo-copia.mjs studio/prueba-diagnostico-copia.mjs studio/prueba-diagnostico-build-copia.mjs studio/prueba-autocompletado-copia.mjs studio/prueba-captura-sdk-completado.mjs studio/prueba-panel-completado-sdk.mjs studio/prueba-formato-copia.mjs studio/prueba-renombre-recurso-copia.mjs studio/prueba-formato-java-copia.mjs studio/prueba-division-editor-copia.mjs
       - name: Check project compile SDK identity and manifest
         run: node --test studio/prueba-compile-sdk-proyecto.mjs
       - name: Check consistent source search adapter
@@ -251,6 +251,8 @@ jobs:
           APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-inspector-accesible-uuid.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-recurso-browser.cjs
           APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-recurso-browser.cjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-java-browser.cjs
+          APKC_PRUEBA_DESKTOP=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-declaracion-java-browser.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-latencia-uuid.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-comandos-uuid.cjs
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-comandos-uuid.cjs
@@ -446,6 +448,9 @@ jobs:
           TOUCH=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-opciones-compile-sdk.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-compile-sdk.cjs
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-compile-sdk.cjs
+          APKC_JAR_COMPLETADO="$GOOGLE_JAR_34" python3 studio/.github/scripts/run-browser-test.py node --test studio/prueba-autocompletado-copia.mjs
+          python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-completado-sdk.cjs
+          APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-panel-completado-sdk.cjs
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-build-copia.cjs "$RUNNER_TEMP/apkc-studio"
           python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"
           APKC_PRUEBA_TACTIL=1 python3 studio/.github/scripts/run-browser-test.py node studio/prueba-ejecutar-uuid-copia.cjs "$RUNNER_TEMP/apkc-studio"

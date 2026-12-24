@@ -95,7 +95,7 @@ export function diagnosticarCopia(entrada, inventario) {
       const rango=c.rango(d.inicio,d.fin);
       return rango?[{...c.posicion(d.inicio),...rango,mensaje:d.mensaje,nivel:"aviso",categoria:"delimitadores-y-literales",origen:l}]:[];
     });
-    return resultado(s,l,a.limitado?"limitado":"listo",avisos,"Comprobación léxica aproximada; no comprueba tipos, APIs, referencias ni compilación.");
+    return resultado(s,l,a.limitado?"limitado":"listo",avisos,"Comprobación léxica aproximada; no comprueba tipos, APIs, referencias ni compilación. No consulta android.jar.");
   }
   const recursos=recursosAcotados(s,inventario);
   const encontrados=diagnosticarXml(c.visible,{archivo:s.ruta,recursos:recursos.mapa,maximo:lim+1});
