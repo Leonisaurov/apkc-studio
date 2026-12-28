@@ -228,7 +228,9 @@ async function conductor() {
     promesa,
     esperar(ms).then(() => { throw new Error("plazo de " + ms + " ms agotado en: " + de); }),
   ]);
-  const evaluar = (expression) => conPlazo(evaluarSinPlazo(expression), 150000, expression.slice(0, 70).replace(/\s+/g, " "));
+  const evaluar = (expression) => conPlazo(evaluarSinPlazo(expression),
+    process.env.APKC_I4_PERF === "1" ? 600000 : 150000,
+    expression.slice(0, 70).replace(/\s+/g, " "));
   const peticiones = [];
   // Un `wss://` no aparece en `requestWillBeSent`: solo lo ve `webSocketCreated`. El gate por
   // defecto cuenta los dos, porque un relay abierto en la pestaña es tráfico ajeno aunque no sea
@@ -341,15 +343,17 @@ async function conductor() {
   fs.mkdirSync(descargas, { recursive: true });
   await exec("Page.setDownloadBehavior", { behavior: "allow", downloadPath: descargas });
 
-  // Gate focal I4: no ejecuta las otras 257 aserciones. El árbol sintético es determinista y
-  // grande a propósito (100 clases alcanzables desde MainActivity) para medir el dexado por clase.
+  // Gate focal I4: no ejecuta las otras 257 aserciones. El árbol sintético determinista es
+  // configurable hasta 244 clases alcanzables desde MainActivity para medir el dexado por clase.
   if (process.env.APKC_I4_PERF === "1") {
-    const clases = Array.from({ length: 100 }, (_, i) => {
+    const classCount = Number(process.env.APKC_I4_CLASSES || 100);
+    if (!Number.isInteger(classCount) || classCount < 2 || classCount > 244) throw new Error("APKC_I4_CLASSES debe estar entre 2 y 244");
+    const clases = Array.from({ length: classCount }, (_, i) => {
       const id = String(i).padStart(3, "0");
       return [`/proyecto/src/com/myapp/C${id}.java`,
         `package com.myapp; public class C${id} { public int value() { return ${i + 1}; } }\n`];
     });
-    const referencias = Array.from({ length: 100 }, (_, i) =>
+    const referencias = Array.from({ length: classCount }, (_, i) =>
       `n += new C${String(i).padStart(3, "0")}().value();`).join("\n");
     const fuentes = [
       ["/proyecto/AndroidManifest.xml", '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.myapp"><uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/><application android:label="I4"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>'],
@@ -377,29 +381,42 @@ async function conductor() {
         const log = String(r.consola || "");
         const m = log.match(/(\\d+) de (\\d+) code_item reutilizados/);
         const stage = log.match(/\\[timing\\][^\\n]*?dex go\\s+([0-9.]+)(ms|s)/);
+        const detail = {};
+        for (const [, name, value, unit] of log.matchAll(/\\[timing\\] (dex (?:class read|cache load|assembly|cache save)) ([0-9.]+)(ms|s)/g)) {
+          detail[name] = Number(value) * (unit === "s" ? 1000 : 1);
+        }
         const entries = await leerZip(bytes);
         const entryHashes = [];
         for (const e of entries) if (!e.dir) entryHashes.push([e.ruta,
           Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", e.datos)), x => x.toString(16).padStart(2,"0")).join("")]);
         return { wallMs: wall, dexStageMs: stage ? Number(stage[1]) * (stage[2] === "s" ? 1000 : 1) : null,
           reused: m ? Number(m[1]) : null, total: m ? Number(m[2]) : null,
-          entryHashes, fallbackWarning: /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(log.replace(/\\u001b\\[[0-9;]*m/g, "")) };
+          entryHashes, detail, fallbackWarning: /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(log.replace(/\\u001b\\[[0-9;]*m/g, "")) };
       };
-      const path = "/proyecto/src/com/myapp/C050.java";
+      const path = "/proyecto/src/com/myapp/C${String(Math.floor(classCount / 2)).padStart(3, "0")}.java";
       const original = await hospedador.texto(path);
-      const edited = original.replace("return 51;", "return 52;");
+      const edited = original.replace(/return (\\d+);/, (_, n) => "return " + (Number(n) + 1) + ";");
       if (edited === original) throw new Error("la edición determinista no cambió C050");
       const runs = [];
       for (let i = 0; i < 3; i++) {
+        let seed = null, edit, clean;
+        const cleanFirst = i === 1;
+        if (cleanFirst) {
+          await hospedador.escribir(path, new TextEncoder().encode(edited));
+          await correr(["clean"]);
+          clean = await build(false);
+        }
         await hospedador.escribir(path, new TextEncoder().encode(original));
         await correr(["clean"]);
-        const seed = await build(true);
+        seed = await build(true);
         await hospedador.escribir(path, new TextEncoder().encode(edited));
-        const edit = await build(true);
-        await correr(["clean"]);
-        const clean = await build(false);
+        edit = await build(true);
+        if (!cleanFirst) {
+          await correr(["clean"]);
+          clean = await build(false);
+        }
         const byteEquivalent = JSON.stringify(edit.entryHashes) === JSON.stringify(clean.entryHashes);
-        runs.push({ seed, edit, clean, byteEquivalent });
+        runs.push({ order: cleanFirst ? "clean-first" : "edit-first", seed, edit, clean, byteEquivalent });
       }
       await hospedador.escribir(path, new TextEncoder().encode(original));
       await correr(["clean"]);
@@ -413,7 +430,7 @@ async function conductor() {
       await correr(["clean"]);
       const fallbackClean = await build(false);
       fallback.fallbackBytesEqual = JSON.stringify(fallback.entryHashes) === JSON.stringify(fallbackClean.entryHashes);
-      return { classes: 100, runs, fallback, medianEditWallMs: runs.map(x => x.edit.wallMs).sort((a,b)=>a-b)[1],
+      return { classes: ${classCount}, runs, fallback, medianEditWallMs: runs.map(x => x.edit.wallMs).sort((a,b)=>a-b)[1],
         medianCleanWallMs: runs.map(x => x.clean.wallMs).sort((a,b)=>a-b)[1],
         medianEditDexStageMs: runs.map(x => x.edit.dexStageMs).sort((a,b)=>a-b)[1],
         medianCleanDexStageMs: runs.map(x => x.clean.dexStageMs).sort((a,b)=>a-b)[1] };
