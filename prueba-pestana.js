@@ -6248,8 +6248,10 @@ async function conductor() {
 
     const conInc = incremento.ordenes.filter((o) => o.includes("--inc")).length;
     const sinInc = incremento.ordenes.filter((o) => !o.includes("--inc")).length;
+    // Las cuatro órdenes incrementales y dos completas adicionales son las tres referencias
+    // I4 (edición, build limpio y fallback por caché corrupta). Se conserva el conteo estricto.
     comprueba("la pestaña compila con --inc y la prueba sigue pudiendo pedir el build completo",
-      conInc >= 5 && sinInc >= 3 && incremento.codigos.every((c) => c === 0),
+      conInc === 9 && sinInc === 5 && incremento.codigos.every((c) => c === 0),
       JSON.stringify({ ordenes: incremento.ordenes, codigos: incremento.codigos }).slice(0, 320));
     comprueba("destildar #inc-compilar quita --inc al siguiente build y la apk sigue siendo válida",
       incremento.codigoSinCasilla === 0 && incremento.entradasSinCasilla > 5 &&
