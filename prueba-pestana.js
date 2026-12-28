@@ -382,16 +382,22 @@ async function conductor() {
         const m = log.match(/(\\d+) de (\\d+) code_item reutilizados/);
         const stage = log.match(/\\[timing\\][^\\n]*?dex go\\s+([0-9.]+)(ms|s)/);
         const detail = {};
-        for (const [, name, value, unit] of log.matchAll(/\\[timing\\] (dex (?:class read|cache load|assembly|cache save)) ([0-9.]+)(ms|s)/g)) {
+        for (const [, name, value, unit] of log.matchAll(/\\[timing\\] (dex (?:class enumerate|class bytes read|class decode hash|cache load|assembly|cache save)) ([0-9.]+)(ms|s)/g)) {
           detail[name] = Number(value) * (unit === "s" ? 1000 : 1);
         }
+        const otherStages = {};
+        for (const [, name, value, unit] of log.matchAll(/\\[timing\\] ([^\\n]+?) ([0-9.]+)(ms|s)(?:\\s|$)/g)) {
+          otherStages[name] = Number(value) * (unit === "s" ? 1000 : 1);
+        }
+        const input = log.match(/\\[timing\\] dex class bytes read [0-9.]+(?:ms|s) (\\d+) (\\d+)/);
         const entries = await leerZip(bytes);
         const entryHashes = [];
         for (const e of entries) if (!e.dir) entryHashes.push([e.ruta,
           Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", e.datos)), x => x.toString(16).padStart(2,"0")).join("")]);
         return { wallMs: wall, dexStageMs: stage ? Number(stage[1]) * (stage[2] === "s" ? 1000 : 1) : null,
           reused: m ? Number(m[1]) : null, total: m ? Number(m[2]) : null,
-          entryHashes, detail, fallbackWarning: /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(log.replace(/\\u001b\\[[0-9;]*m/g, "")) };
+          entryHashes, detail, otherStages, classInput: input ? { files: Number(input[1]), bytes: Number(input[2]) } : null,
+          fallbackWarning: /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(log.replace(/\\u001b\\[[0-9;]*m/g, "")) };
       };
       const path = "/proyecto/src/com/myapp/C${String(Math.floor(classCount / 2)).padStart(3, "0")}.java";
       const original = await hospedador.texto(path);
