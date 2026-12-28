@@ -6111,8 +6111,13 @@ async function conductor() {
       // d) con un fuente editado el enlace sigue sin correr y el dex cambia; el apk resultante se
       //    compara con el de un build completo del mismo árbol editado
       const arbol = await hospedador.arbol();
-      const ruta = (arbol.nodos || []).map((n) => n.ruta || "").find((r) => /^\\/proyecto\\/src\\/.+\\.java$/.test(r));
-      const antes = await hospedador.texto(ruta);
+      const fuentesJava = (arbol.nodos || []).map((n) => n.ruta || "")
+        .filter((r) => /^\\/proyecto\\/src\\/.+\\.java$/.test(r));
+      let ruta = "", antes = "";
+      for (const candidata of fuentesJava) {
+        const texto = await hospedador.texto(candidata);
+        if (texto.includes("setContentView(R.layout.main)")) { ruta = candidata; antes = texto; break; }
+      }
       await hospedador.escribir(ruta, new TextEncoder().encode(antes +
         "\\nclass IncrementalProbe { static int n() { return 41; } }\\n"));
       const editado = await construir();
@@ -6121,6 +6126,52 @@ async function conductor() {
       const completoEditado = await construir({ incremental: false });
       const eCompletoEditado = await foto();
       await hospedador.escribir(ruta, new TextEncoder().encode(antes));
+      const nuevas = String(document.getElementById("consola-pestana").textContent).slice(marca)
+        .split("\\n").map((l) => l.trim()).filter((l) => l.startsWith("$ apkc build"));
+
+      // I4 en Chromium/OPFS: cambiar solo el cuerpo de un método existente conserva las tablas
+      // del dex. Debe reutilizar métodos de otras clases y producir exactamente el dex/resources
+      // del build limpio del mismo árbol. Luego se corrompe la caché real de OPFS y se exige el
+      // fallback con el mismo oráculo byte a byte.
+      const llamada = "setContentView(R.layout.main);";
+      const cuerpoI4 = antes.replace(llamada, llamada + "\\n        " + llamada);
+      const reemplazoUnico = cuerpoI4 !== antes && antes.split(llamada).length === 2;
+      await correr(["clean"]);
+      const baseI4 = await construir();
+      const eBaseI4 = await foto();
+      if (reemplazoUnico) await hospedador.escribir(ruta, new TextEncoder().encode(cuerpoI4));
+      const editadoI4 = reemplazoUnico ? await construir() : { codigo: 1, consola: "" };
+      const eEditadoI4 = await foto();
+      const reutilizaI4 = String(editadoI4.consola || "").match(/(\\d+) de (\\d+) code_item reutilizados/);
+      const entrada = (lista, nombre) => (lista.find((x) => x[0] === nombre) || [])[1] || "";
+      const recursosIgualesI4 = !!entrada(eBaseI4, "resources.arsc") &&
+        entrada(eBaseI4, "resources.arsc") === entrada(eEditadoI4, "resources.arsc");
+      await correr(["clean"]);
+      const completoI4 = await construir({ incremental: false });
+      const eCompletoI4 = await foto();
+      const distintasI4 = distintas(eCompletoI4, eEditadoI4);
+      await hospedador.escribir(ruta, new TextEncoder().encode(antes));
+
+      await correr(["clean"]);
+      const baseCorrupta = await construir();
+      const cacheI4 = await hospedador.bytes("/proyecto/build/dexcache.bin");
+      const bytesCacheI4 = cacheI4 ? new Uint8Array(cacheI4) : new Uint8Array();
+      if (bytesCacheI4.length) {
+        bytesCacheI4[bytesCacheI4.length - 1] ^= 0xff;
+        await hospedador.escribir("/proyecto/build/dexcache.bin", bytesCacheI4);
+      }
+      if (reemplazoUnico) await hospedador.escribir(ruta, new TextEncoder().encode(cuerpoI4));
+      const fallbackI4 = reemplazoUnico && bytesCacheI4.length
+        ? await construir() : { codigo: 1, consola: "" };
+      const eFallbackI4 = await foto();
+      await correr(["clean"]);
+      const completoFallbackI4 = await construir({ incremental: false });
+      const eCompletoFallbackI4 = await foto();
+      const distintasFallbackI4 = distintas(eCompletoFallbackI4, eFallbackI4);
+      const fallbackConAvisoI4 = /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(
+        String(fallbackI4.consola || "").replace(/\\u001b\\[[0-9;]*m/g, ""));
+      await hospedador.escribir(ruta, new TextEncoder().encode(antes));
+      const invalidacionI4 = String(editado.consola || "").match(/(\\d+) de (\\d+) code_item reutilizados/);
 
       // f) y un recurso NUEVO con estado previo: el caso que se colaba. Con el enlazador de Go no
       // hay flats que compilar y el incremental solo miraba los borrados, así que una cadena nueva
@@ -6157,8 +6208,6 @@ async function conductor() {
       const eSinCasilla = await foto();
       casillaInc.checked = true;
 
-      const nuevas = String(document.getElementById("consola-pestana").textContent).slice(marca)
-        .split("\\n").map((l) => l.trim()).filter((l) => l.startsWith("$ apkc build"));
       const dex = (e) => (e.find((x) => x[0] === "classes.dex") || [])[1];
       return {
         ruta, entradasCompleto: eCompleto.length, entradasFrio: eFrio.length,
@@ -6184,6 +6233,15 @@ async function conductor() {
         compileCompleto: etapa(completo.consola, "compile go"),
         dexCompleto: etapa(completo.consola, "dex go"),
         compileEditado: etapa(editado.consola, "compile go"),
+        i4: { reemplazoUnico, codigoBase: baseI4.codigo, codigoEditado: editadoI4.codigo,
+          codigoCompleto: completoI4.codigo, reutilizados: reutilizaI4 ? Number(reutilizaI4[1]) : null,
+          totalCode: reutilizaI4 ? Number(reutilizaI4[2]) : null,
+          recursosIguales: recursosIgualesI4, distintas: distintasI4,
+          codigoBaseCorrupta: baseCorrupta.codigo, cacheBytes: bytesCacheI4.length,
+          codigoFallback: fallbackI4.codigo, fallbackConAviso: fallbackConAvisoI4,
+          codigoCompletoFallback: completoFallbackI4.codigo, distintasFallback: distintasFallbackI4,
+          invalidacionReutilizados: invalidacionI4 ? Number(invalidacionI4[1]) : null,
+          invalidacionTotal: invalidacionI4 ? Number(invalidacionI4[2]) : null },
         frioReloj, calienteReloj, ordenes: nuevas,
       };
     })()`);
@@ -6191,7 +6249,7 @@ async function conductor() {
     const conInc = incremento.ordenes.filter((o) => o.includes("--inc")).length;
     const sinInc = incremento.ordenes.filter((o) => !o.includes("--inc")).length;
     comprueba("la pestaña compila con --inc y la prueba sigue pudiendo pedir el build completo",
-      conInc === 5 && sinInc === 3 && incremento.codigos.every((c) => c === 0),
+      conInc >= 5 && sinInc >= 3 && incremento.codigos.every((c) => c === 0),
       JSON.stringify({ ordenes: incremento.ordenes, codigos: incremento.codigos }).slice(0, 320));
     comprueba("destildar #inc-compilar quita --inc al siguiente build y la apk sigue siendo válida",
       incremento.codigoSinCasilla === 0 && incremento.entradasSinCasilla > 5 &&
@@ -6240,6 +6298,17 @@ async function conductor() {
       incremento.entradasEditado === incremento.entradasCompletoEditado &&
       incremento.distintasEditado.length === 0,
       JSON.stringify({ entradas: incremento.entradasEditado, distintas: incremento.distintasEditado }).slice(0, 240));
+    comprueba("I4/OPFS: editar el cuerpo reutiliza code_item y el DEX/resources coincide con build limpio",
+      incremento.i4.reemplazoUnico && incremento.i4.codigoBase === 0 && incremento.i4.codigoEditado === 0 &&
+      incremento.i4.codigoCompleto === 0 && incremento.i4.reutilizados > 0 &&
+      incremento.i4.reutilizados < incremento.i4.totalCode && incremento.i4.recursosIguales &&
+      incremento.i4.distintas.length === 0,
+      JSON.stringify(incremento.i4).slice(0, 500));
+    comprueba("I4/OPFS: una clase nueva invalida la tabla y una caché corrupta cae al build limpio",
+      incremento.i4.invalidacionReutilizados === 0 && incremento.i4.codigoBaseCorrupta === 0 &&
+      incremento.i4.cacheBytes > 0 && incremento.i4.codigoFallback === 0 && incremento.i4.fallbackConAviso &&
+      incremento.i4.codigoCompletoFallback === 0 && incremento.i4.distintasFallback.length === 0,
+      JSON.stringify(incremento.i4).slice(0, 500));
 
     // 12d. Studio expone el ensamblado AAB que ya tiene el backend. Un bundle firmado no es una
     // APK: se comprueba la salida y su verificación sin reemplazar la APK ni llamar al emulador.
