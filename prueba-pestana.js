@@ -341,6 +341,92 @@ async function conductor() {
   fs.mkdirSync(descargas, { recursive: true });
   await exec("Page.setDownloadBehavior", { behavior: "allow", downloadPath: descargas });
 
+  // Gate focal I4: no ejecuta las otras 257 aserciones. El árbol sintético es determinista y
+  // grande a propósito (100 clases alcanzables desde MainActivity) para medir el dexado por clase.
+  if (process.env.APKC_I4_PERF === "1") {
+    const clases = Array.from({ length: 100 }, (_, i) => {
+      const id = String(i).padStart(3, "0");
+      return [`/proyecto/src/com/myapp/C${id}.java`,
+        `package com.myapp; public class C${id} { public int value() { return ${i + 1}; } }\n`];
+    });
+    const referencias = Array.from({ length: 100 }, (_, i) =>
+      `n += new C${String(i).padStart(3, "0")}().value();`).join("\n");
+    const fuentes = [
+      ["/proyecto/AndroidManifest.xml", '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.myapp"><uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/><application android:label="I4"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>'],
+      ["/proyecto/res/layout/main.xml", '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"><TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="I4"/></LinearLayout>'],
+      ["/proyecto/res/values/strings.xml", '<resources><string name="app_name">I4</string></resources>'],
+      ["/proyecto/src/com/myapp/MainActivity.java", `package com.myapp; import android.app.Activity; import android.os.Bundle; import android.widget.TextView; public class MainActivity extends Activity { protected void onCreate(Bundle b) { super.onCreate(b); int n = 0; ${referencias} setContentView(new TextView(this)); } }`],
+      ...clases,
+    ];
+    const datos = await evaluar(`(async () => {
+      const files = ${JSON.stringify(fuentes)};
+      await hospedador.limpiar("/proyecto");
+      await hospedador.escribir("/proyecto/.gitignore", new TextEncoder().encode("build/\\n"));
+      for (const [p, s] of files) await hospedador.escribir(p, new TextEncoder().encode(s));
+      const jar = await fetch("/android-jar").then(r => { if (!r.ok) throw new Error("android-jar HTTP " + r.status); return r.arrayBuffer(); });
+      await hospedador.escribir("/sdk/android.jar", new Uint8Array(jar));
+      const key = await asegurarDebugKeystore();
+      await hospedador.cwd("/proyecto");
+      const hash = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), x => x.toString(16).padStart(2,"0")).join("");
+      const build = async (inc) => {
+        const t0 = performance.now();
+        const r = await compilarCon(key, "debug", { incremental: inc });
+        const wall = performance.now() - t0;
+        if (!r || r.codigo !== 0) throw new Error("build I4 falló " + (r && r.codigo) + ": " + String(r && r.consola).slice(-500));
+        const bytes = await hospedador.bytes("/proyecto/build/app.apk");
+        const log = String(r.consola || "");
+        const m = log.match(/(\\d+) de (\\d+) code_item reutilizados/);
+        const stage = log.match(/\\[timing\\][^\\n]*?dex go\\s+([0-9.]+)(ms|s)/);
+        const entries = await leerZip(bytes);
+        const entryHashes = [];
+        for (const e of entries) if (!e.dir) entryHashes.push([e.ruta,
+          Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", e.datos)), x => x.toString(16).padStart(2,"0")).join("")]);
+        return { wallMs: wall, dexStageMs: stage ? Number(stage[1]) * (stage[2] === "s" ? 1000 : 1) : null,
+          reused: m ? Number(m[1]) : null, total: m ? Number(m[2]) : null,
+          entryHashes, fallbackWarning: /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(log.replace(/\\u001b\\[[0-9;]*m/g, "")) };
+      };
+      const path = "/proyecto/src/com/myapp/C050.java";
+      const original = await hospedador.texto(path);
+      const edited = original.replace("return 51;", "return 52;");
+      if (edited === original) throw new Error("la edición determinista no cambió C050");
+      const runs = [];
+      for (let i = 0; i < 3; i++) {
+        await hospedador.escribir(path, new TextEncoder().encode(original));
+        await correr(["clean"]);
+        const seed = await build(true);
+        await hospedador.escribir(path, new TextEncoder().encode(edited));
+        const edit = await build(true);
+        await correr(["clean"]);
+        const clean = await build(false);
+        const byteEquivalent = JSON.stringify(edit.entryHashes) === JSON.stringify(clean.entryHashes);
+        runs.push({ seed, edit, clean, byteEquivalent });
+      }
+      await hospedador.escribir(path, new TextEncoder().encode(original));
+      await correr(["clean"]);
+      await build(true);
+      const cache = new Uint8Array(await hospedador.bytes("/proyecto/build/dexcache.bin"));
+      if (!cache.length) throw new Error("no se produjo dexcache.bin");
+      cache[cache.length - 1] ^= 255;
+      await hospedador.escribir("/proyecto/build/dexcache.bin", cache);
+      await hospedador.escribir(path, new TextEncoder().encode(edited));
+      const fallback = await build(true);
+      await correr(["clean"]);
+      const fallbackClean = await build(false);
+      fallback.fallbackBytesEqual = JSON.stringify(fallback.entryHashes) === JSON.stringify(fallbackClean.entryHashes);
+      return { classes: 100, runs, fallback, medianEditWallMs: runs.map(x => x.edit.wallMs).sort((a,b)=>a-b)[1],
+        medianCleanWallMs: runs.map(x => x.clean.wallMs).sort((a,b)=>a-b)[1],
+        medianEditDexStageMs: runs.map(x => x.edit.dexStageMs).sort((a,b)=>a-b)[1],
+        medianCleanDexStageMs: runs.map(x => x.clean.dexStageMs).sort((a,b)=>a-b)[1] };
+    })()`);
+    console.log("I4_OPFS_PERFORMANCE " + JSON.stringify(datos));
+    if (datos.runs.some(x => !x.byteEquivalent || !x.edit.reused || x.edit.reused >= x.edit.total) ||
+        !datos.fallback.fallbackWarning || !datos.fallback.fallbackBytesEqual ||
+        datos.runs.some(x => x.edit.dexStageMs == null || x.clean.dexStageMs == null)) {
+      throw new Error("I4 performance gate: invariantes I4 o timing dex-stage fallaron");
+    }
+    process.exit(0);
+  }
+
   // el jar del SDK entra por el propio origen; si el servidor no lo encuentra, la pestaña no puede
   // compilar nada y conviene saberlo antes de la primera sección que lo necesita
   const jarInfo = await evaluar(`fetch("/android-jar-info").then((r) => r.json()).catch((e) => ({ error: String(e) }))`);
@@ -6252,7 +6338,7 @@ async function conductor() {
     // I4 (edición, build limpio y fallback por caché corrupta). Se conserva el conteo estricto.
     comprueba("la pestaña compila con --inc y la prueba sigue pudiendo pedir el build completo",
       conInc === 9 && sinInc === 5 && incremento.codigos.every((c) => c === 0),
-      JSON.stringify({ ordenes: incremento.ordenes, codigos: incremento.codigos }).slice(0, 320));
+      JSON.stringify({ conInc, sinInc, ordenes: incremento.ordenes, codigos: incremento.codigos }));
     comprueba("destildar #inc-compilar quita --inc al siguiente build y la apk sigue siendo válida",
       incremento.codigoSinCasilla === 0 && incremento.entradasSinCasilla > 5 &&
       incremento.entradasSinCasilla === incremento.entradasCompleto &&
