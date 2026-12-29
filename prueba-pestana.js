@@ -6953,12 +6953,17 @@ async function conductor() {
       try { return !rutasDelMotor.includes(new URL(u).pathname); } catch (e) { return true; }
     });
     const rutasResolver = unicasResolver.map((u) => { try { return new URL(u).pathname; } catch (e) { return u; } });
+    const detalleResolver = detallesPeticiones.slice(antesResolverDetalle).filter(({ url }) => {
+      try { return !rutasDelMotor.includes(new URL(url).pathname); } catch (e) { return true; }
+    }).map(({ url, method, sessionId, tipoTarget, initiatorType, initiatorUrl, documentURL, status, failed }) =>
+      ({ url, method, sessionId, tipoTarget, initiatorType, initiatorUrl, documentURL, status, failed }));
     comprueba("Resolver lee solo el índice y su fichero, los dos del mismo origen",
       unicasResolver.length === 2 &&
       rutasResolver[0] === "/deps-index.json" &&
       rutasResolver[1] === "/deps/com.example/prueba/1.0/prueba-1.0.jar" &&
-      unicasResolver.every((u) => u.startsWith("http://127.0.0.1:" + PUERTO)),
-      rutasResolver.join(", ") || "sin peticiones");
+      unicasResolver.every((u) => u.startsWith("http://127.0.0.1:" + PUERTO)) &&
+      detalleResolver.length === 2 && detalleResolver.every((d) => d.status === 200 && !d.failed && d.tipoTarget === "page"),
+      JSON.stringify({ rutas: rutasResolver, solicitudes: detalleResolver }).slice(0, 1600) || "sin peticiones");
     comprueba("el artefacto importado muestra nombre, tamaño, hash, licencia y fecha del índice",
       resuelto && resuelto.visible === true && resuelto.nombre === "prueba-1.0.jar" &&
       /2052 bytes/.test(String(resuelto.bytes)) && resuelto.hash === hashDepFalso &&
@@ -8199,7 +8204,8 @@ async function conductor() {
   process.exit(fallos ? 1 : 0);
 })().catch((e) => {
   console.error("FALLO la prueba de pestaña:", e && e.message || e);
-  console.error(salidaNavegador.slice(-600));
+  console.error("Servidor Studio (stdout/stderr capturados):\n" + salidaServidor.slice(-1600));
+  console.error("Chromium (stderr capturado):\n" + salidaNavegador.slice(-1200));
   apagar();
   process.exit(1);
 });
