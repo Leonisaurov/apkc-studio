@@ -28,6 +28,9 @@ const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
 fs.mkdirSync(TMP, { recursive: true });
 const WASM = process.env.APKC_WASM || "";
 const APK = process.env.APK_EJEMPLO || "";
+// APK Compose de navegación, first-party y fijada por SHA; cuando se define se prueba por la ruta
+// real de apertura en la pestaña y no se sustituye por una fixture simulada.
+const APK_FIXTURE_COMPOSE = process.env.APKC_COMPOSE_REPRO_APK || "";
 // fixture del bloque de idioma: la plantilla «traducido» trae id/saludo y values-es, que la APK
 // general no tiene. Viaja aparte para no cambiar la APK que usan el resto de comprobaciones.
 const APK_FIXTURE_I18N = process.env.APK_FIXTURE_I18N || "";
@@ -75,6 +78,13 @@ function falta(que) {
 }
 if (!WASM || !fs.existsSync(WASM)) falta("APKC_WASM apuntando al binario wasm");
 if (!APK || !fs.existsSync(APK)) falta("APK_EJEMPLO apuntando a una apk construida por apkc");
+if (APK_FIXTURE_COMPOSE) {
+  if (!fs.existsSync(APK_FIXTURE_COMPOSE)) falta("APKC_COMPOSE_REPRO_APK no existe");
+  const hashCompose = createHash("sha256").update(fs.readFileSync(APK_FIXTURE_COMPOSE)).digest("hex");
+  if (hashCompose !== "bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2") {
+    falta("APKC_COMPOSE_REPRO_APK no coincide con la fixture first-party fijada");
+  }
+}
 if (!KS || !fs.existsSync(KS)) falta("KS_EJEMPLO apuntando a un keystore");
 if (APK_FIXTURE_NATIVE && !fs.existsSync(APK_FIXTURE_NATIVE)) falta("APK_FIXTURE_NATIVE no existe");
 if (APK_FIXTURE_SYSTEM_PROFILE && !fs.existsSync(APK_FIXTURE_SYSTEM_PROFILE)) falta("APK_FIXTURE_SYSTEM_PROFILE no existe");
@@ -6187,10 +6197,16 @@ async function conductor() {
       };
       const k = await asegurarDebugKeystore();
       await hospedador.cwd("/proyecto");
-      const marca = String(document.getElementById("consola-pestana").textContent).length;
+      // CONSOLA es un buffer de 300 KB y algunas órdenes no escriben una línea visible. Captura
+      // cada build solicitado por este bloque junto al mismo cálculo de --inc que usa compilarCon.
+      const ordenesCapturadas = [];
       // Un build que no acaba con código 0 no deja apk: se para aquí con el motivo, en vez de
       // dejar que la primera foto tropiece con un null y acabe en un TypeError sin contexto.
-      const construir = async (opciones) => {
+      const construir = async (opciones = {}) => {
+        const casilla = document.getElementById("inc-compilar");
+        const incremental = opciones.incremental === undefined
+          ? !!(casilla && casilla.checked) : opciones.incremental !== false;
+        ordenesCapturadas.push("build" + (incremental ? " --inc" : ""));
         const r = await compilarCon(k, "debug", opciones);
         if (!r || r.codigo !== 0) {
           throw new Error("falló la compilación antes de la foto: código " + (r && r.codigo) +
@@ -6235,8 +6251,6 @@ async function conductor() {
       const completoEditado = await construir({ incremental: false });
       const eCompletoEditado = await foto();
       await hospedador.escribir(ruta, new TextEncoder().encode(antes));
-      const nuevas = String(document.getElementById("consola-pestana").textContent).slice(marca)
-        .split("\\n").map((l) => l.trim()).filter((l) => l.startsWith("$ apkc build"));
 
       // I4 en Chromium/OPFS: cambiar solo el cuerpo de un método existente conserva las tablas
       // del dex. Debe reutilizar métodos de otras clases y producir exactamente el dex/resources
@@ -6316,6 +6330,7 @@ async function conductor() {
       const sinCasilla = await construir();
       const eSinCasilla = await foto();
       casillaInc.checked = true;
+      const nuevas = ordenesCapturadas.slice();
 
       const dex = (e) => (e.find((x) => x[0] === "classes.dex") || [])[1];
       return {
@@ -7406,6 +7421,90 @@ async function conductor() {
       retiradas + " retiradas de " + vistas.length + " vistas (instrumentadas, no tráfico de la página)");
   }
 
+  // Compose Back, Chromium real: los bytes se leen del endpoint servido por APK_EJEMPLO y se abren
+  // con la misma entrada que usa la persona al soltar una APK. Los tres clics posteriores van por
+  // PREVIA_PANEL.pulsar, que entrega un paso con --sesion al intérprete vivo; no se inyecta un modelo.
+  if (APK_FIXTURE_COMPOSE) {
+    const compose = await evaluar(`(async () => {
+      const bytes = new Uint8Array(await (await fetch("/apk-ejemplo")).arrayBuffer());
+      const sha = async (b) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)),
+        x => x.toString(16).padStart(2, "0")).join("");
+      const digest = await sha(bytes);
+      const expected = "bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2";
+      if (digest !== expected || bytes.length !== 11140981) {
+        return { ok: false, hash: digest, bytes: bytes.length, motivo: "APK servida distinta" };
+      }
+      const textoNodos = (modelo) => {
+        const textos = [], pendientes = modelo && modelo.raiz ? [modelo.raiz] : [];
+        while (pendientes.length) {
+          const n = pendientes.pop();
+          if (n.texto) textos.push(String(n.texto));
+          if (n.textoDinamico) textos.push(String(n.textoDinamico));
+          if (Array.isArray(n.hijos)) pendientes.push(...n.hijos);
+        }
+        return textos;
+      };
+      const pixels = () => {
+        const c = document.getElementById("previa-lateral-canvas");
+        if (!c || !c.width || !c.height) return { ancho: c && c.width || 0, alto: c && c.height || 0, colores: 0, tinta: 0 };
+        const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        const colores = new Set(); let tinta = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          colores.add(d[i] + "," + d[i + 1] + "," + d[i + 2] + "," + d[i + 3]);
+          if (d[i + 3] > 0 && !(d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 0)) tinta++;
+        }
+        return { ancho: c.width, alto: c.height, colores: colores.size, tinta };
+      };
+      const abierto = await PREVIA_PANEL.abrirApkSoltada(new File([bytes], "compose-navigation-repro.apk",
+        { type: "application/vnd.android.package-archive" }));
+      PREVIA_PANEL.aplicarVisible(true, false);
+      PREVIA_PANEL.aplicarModo("render", false);
+      PREVIA_PANEL.repintar();
+      const esperarPintado = () => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+      await esperarPintado();
+      const paso = async (id) => {
+        const r = await PREVIA_PANEL.pulsar(id);
+        await esperarPintado();
+        const modelo = PREVIA_PANEL.modeloCrudo();
+        return { r: !!r, textos: textoNodos(modelo), error: modelo && modelo.error || "",
+          sesion: PREVIA_PANEL.estado().sesion, guion: PREVIA_PANEL.estado().guion.slice(), pixels: pixels() };
+      };
+      const inicial = { textos: textoNodos(PREVIA_PANEL.modeloCrudo()),
+        sesion: PREVIA_PANEL.estado().sesion, ruta: PREVIA_PANEL.apkDePrevia(), pixels: pixels() };
+      const incremento = await paso("0xfd000001");
+      const detalle = await paso("0xfd000002");
+      const vuelta = await paso("0xfd000001");
+      return { hash: digest, bytes: bytes.length, abrio: !!abierto, inicial, incremento, detalle, vuelta };
+    })()`);
+    const cuentaEn = (x, texto) => Array.isArray(x && x.textos) && x.textos.includes(texto);
+    const mismaSesion = compose.inicial && compose.incremento && compose.detalle && compose.vuelta &&
+      compose.inicial.sesion === compose.incremento.sesion &&
+      compose.inicial.sesion === compose.detalle.sesion && compose.inicial.sesion === compose.vuelta.sesion;
+    const canvasReal = (p) => p && p.ancho > 0 && p.alto > 0 && p.colores > 3 && p.tinta > 20;
+    comprueba("Compose real: la APK fijada se abre en el panel Chromium desde sus bytes exactos",
+      compose.hash === "bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2" &&
+      compose.bytes === 11140981 && compose.abrio === true && compose.inicial.ruta === "/previa-soltada/apk-soltado.apk" &&
+      cuentaEn(compose.inicial, "Pulsos: 0") && cuentaEn(compose.inicial, "Abrir detalle") && canvasReal(compose.inicial.pixels),
+      JSON.stringify({ hash: compose.hash, bytes: compose.bytes, ruta: compose.inicial.ruta,
+        textos: compose.inicial.textos, pixels: compose.inicial.pixels }).slice(0, 520));
+    comprueba("Compose real: el primer clic cambia a Pulsos: 1 y conserva su sesión y render",
+      compose.incremento.r && cuentaEn(compose.incremento, "Pulsos: 1") && mismaSesion &&
+      canvasReal(compose.incremento.pixels) && compose.incremento.guion.length === 1,
+      JSON.stringify({ textos: compose.incremento.textos, sesion: compose.incremento.sesion,
+        guion: compose.incremento.guion, pixels: compose.incremento.pixels }).slice(0, 400));
+    comprueba("Compose real: Abrir detalle muestra Detalle 7 y Volver en la misma sesión",
+      compose.detalle.r && cuentaEn(compose.detalle, "Detalle 7") && cuentaEn(compose.detalle, "Volver") &&
+      mismaSesion && canvasReal(compose.detalle.pixels) && compose.detalle.guion.length === 2,
+      JSON.stringify({ textos: compose.detalle.textos, sesion: compose.detalle.sesion,
+        guion: compose.detalle.guion, pixels: compose.detalle.pixels }).slice(0, 400));
+    comprueba("Compose real: Volver retorna a home con Pulsos: 1 sin texto de detalle",
+      compose.vuelta.r && cuentaEn(compose.vuelta, "Pulsos: 1") &&
+      !cuentaEn(compose.vuelta, "Detalle 7") && !cuentaEn(compose.vuelta, "Volver") &&
+      mismaSesion && canvasReal(compose.vuelta.pixels) && compose.vuelta.guion.length === 3,
+      JSON.stringify({ textos: compose.vuelta.textos, sesion: compose.vuelta.sesion,
+        guion: compose.vuelta.guion, pixels: compose.vuelta.pixels }).slice(0, 400));
+  }
+
   // 34. selector de idioma de la APP (§326): la misma apk de OPFS se relanza con --locale en el
   // arranque de `apkc preview`, sin recompilar ni reempaquetar. Es la punta CDP del flag que la
   // sesión wasm hereda después, cuando la orden viva ya no lleva esa bandera. Aquí se sembra la
@@ -7416,6 +7515,11 @@ async function conductor() {
     const bytes = new Uint8Array(${JSON.stringify(bytesI18n)});
     await hospedador.escribir("/proyecto/build/app.apk", bytes);
     await hospedador.escribir("/sdk/ultimo.apk", bytes);
+    // Compose may have been the last dropped APK in the same tab. The locale selector reruns
+    // apkActual, so replacing the OPFS file alone does not change its input. Open these exact
+    // translated-fixture bytes through the same drop path before exercising --locale.
+    const abierto = await PREVIA_PANEL.abrirApkSoltada(new File([bytes], "traducido.apk",
+      { type: "application/vnd.android.package-archive" }));
     if (document.getElementById("previa-energia").getAttribute("aria-pressed") === "false") {
       document.getElementById("previa-energia").click();
     }
@@ -7476,7 +7580,7 @@ async function conductor() {
     const langInterfaz = document.documentElement.lang;
     ui.value = "es";
     ui.dispatchEvent(new Event("change", { bubbles: true }));
-    return { fotos, antesClic, trasClic, argvOrden, trasUi,
+    return { abierto: !!abierto, fotos, antesClic, trasClic, argvOrden, trasUi,
       langInterfaz, bytes: bytes.length };
   })()`);
   const fotosIdioma = (idiomaApp && idiomaApp.fotos) || [];
