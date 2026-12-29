@@ -17,6 +17,8 @@ node prueba-navegador.js                # npm run test:navegador
 sh -c 'cd ../apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$PREFIX/tmp/apkc-wasm.wasm" .'
 APKC_WASM="$PREFIX/tmp/apkc-wasm.wasm" node prueba-crear.js
 APKC_WASM=… APK_EJEMPLO=… KS_EJEMPLO=… node prueba-pestana.js
+# GitHub Pages bajo /apkc-web/: requiere el paquete estático ya construido y la fixture Compose fijada
+APKC_PAGES_SITE=../sitio APKC_COMPOSE_REPRO_APK=… node prueba-pages-subruta.mjs
 
 # el sitio empaquetado, sin cabeceras ni endpoints: en local o en el host real
 SITIO_DIR=../sitio ANDROID_JAR=… APKSIGNER=… node prueba-sitio.js
