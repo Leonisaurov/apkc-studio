@@ -58,7 +58,7 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
       return;
     }
     navigator.serviceWorker.register(politica.createScriptURL("./sw.js?v=__APKC_VERSION__"),
-      { updateViaCache: "none" }).catch((e) => {
+      { scope: new URL("./", import.meta.url).pathname, updateViaCache: "none" }).catch((e) => {
         // no es un fallo de la app: si el host no sirve sw.js, la página sigue en línea
         console.warn("sin service worker:", e && e.message ? e.message : e);
       });

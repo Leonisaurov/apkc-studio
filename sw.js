@@ -3,8 +3,10 @@
 // mismo origen, incluidas las que salen de la caché y la navegación inicial. Sin esas dos
 // cabeceras no hay crossOriginIsolated, no hay createSyncAccessHandle y el fs que exige Go no
 // arranca. index.html registra este worker y se recarga una vez cuando la página no está aislada.
-const VERSION = "apkc-studio-__APKC_VERSION__";
-const CACHE = VERSION;
+const VERSION = "__APKC_VERSION__";
+const SCOPE_PATH = new URL(self.registration.scope).pathname;
+const CACHE_PREFIX = "apkc-studio-scope-" + encodeURIComponent(SCOPE_PATH) + "-";
+const CACHE = CACHE_PREFIX + VERSION;
 
 const CABECERAS = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -129,7 +131,7 @@ const SHELL = [
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
   "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
-  "./apkc.wasm.gz", "./wasm-manifest.json",
+  "./apkc.wasm.gz", "./wasm-manifest.json", "./rutas.js",
   "./icons/icon-192.png", "./icons/icon-512.png",
 ];
 
@@ -163,14 +165,13 @@ self.addEventListener("install", (evento) => {
 self.addEventListener("activate", (evento) => {
   evento.waitUntil(
     caches.keys().then((claves) => {
-      // `caches.match` busca en TODAS las cachés, así que conservar la versión anterior da un
-      // respaldo real si la instalación nueva se queda a medias o no hay red. Solo se guardan dos.
+      // Solo se consulta esta aplicación y su ámbito: nunca se borra ni se reutiliza una caché ajena.
       const versiones = claves
-        .filter((k) => k.indexOf("apkc-studio-") === 0)
+        .filter((k) => k.indexOf(CACHE_PREFIX) === 0)
         .sort(compararVersiones);
       const conservar = new Set([CACHE]);
       if (versiones.length > 1) conservar.add(versiones[versiones.length - 2]);
-      return Promise.all(claves.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
+      return Promise.all(versiones.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
     // `claim()` va dentro de waitUntil: hasta que resuelve, la página puede seguir sin
     // controlador aunque `navigator.serviceWorker.ready` ya haya resuelto. index.html espera el
     // `controllerchange` resultante antes de recargar; no recargar antes es lo que fija el aislamiento.
@@ -183,7 +184,8 @@ self.addEventListener("fetch", (evento) => {
   if (peticion.method !== "GET") return;
   const url = new URL(peticion.url);
   if (url.origin !== self.location.origin) return;
-  if (SOLO_RED.some((patron) => patron.test(url.pathname))) return;
+  const rutaRelativa = "/" + url.pathname.slice(SCOPE_PATH.length).replace(/^\/+/, "");
+  if (SOLO_RED.some((patron) => patron.test(rutaRelativa))) return;
   // `?directo=` pide explícitamente la red: la copia cacheada puede estar truncada y un
   // `caches.match(..., { ignoreSearch: true })` la devolvería aunque la URL lleve otra query.
   if (url.searchParams.has("directo")) {
@@ -197,34 +199,33 @@ self.addEventListener("fetch", (evento) => {
   const redPrimero = peticion.mode === "navigate" || /\.(?:html|js|css|json)$/.test(url.pathname);
   if (redPrimero) {
     evento.respondWith(
-      fetch(peticion)
+      caches.open(CACHE).then((cache) => fetch(peticion)
         .then((respuesta) => {
           if (respuesta && respuesta.ok) {
             const copia = respuesta.clone();
-            const clave = peticion.mode === "navigate" ? "./index.html" : peticion;
-            caches.open(CACHE).then((cache) => cache.put(clave, copia))
-              .catch((e) => falloSilencioso("guardar en caché " + clave, e));
+            const clave = peticion.mode === "navigate"
+              ? new URL("./index.html", self.registration.scope).href : peticion;
+            cache.put(clave, copia).catch((e) => falloSilencioso("guardar en caché " + clave, e));
           }
           return conCabeceras(respuesta);
         })
-        .catch(() => caches.match(peticion, { ignoreSearch: true })
-          .then((cacheada) => cacheada || caches.match("./index.html"))
-          .then((respuesta) => conCabeceras(respuesta)))
+        .catch(() => cache.match(peticion, { ignoreSearch: true })
+          .then((cacheada) => cacheada || cache.match(new URL("./index.html", self.registration.scope).href))
+          .then((respuesta) => conCabeceras(respuesta))))
     );
     return;
   }
 
   evento.respondWith(
-    caches.match(peticion, { ignoreSearch: true }).then((cacheada) => {
+    caches.open(CACHE).then((cache) => cache.match(peticion, { ignoreSearch: true }).then((cacheada) => {
       if (cacheada) return conCabeceras(cacheada);
       return fetch(peticion).then(async (respuesta) => {
         if (respuesta && respuesta.ok && await cacheable(respuesta, url.pathname)) {
           const copia = respuesta.clone();
-          caches.open(CACHE).then((cache) => cache.put(peticion, copia))
-            .catch((e) => falloSilencioso("guardar en caché una respuesta de la red", e));
+          cache.put(peticion, copia).catch((e) => falloSilencioso("guardar en caché una respuesta de la red", e));
         }
         return conCabeceras(respuesta);
       });
-    })
+    }))
   );
 });

@@ -242,6 +242,8 @@ async function conductor() {
     process.env.APKC_I4_PERF === "1" ? 600000 : 150000,
     expression.slice(0, 70).replace(/\s+/g, " "));
   const peticiones = [];
+  const detallesPeticiones = [];
+  const peticionesPorId = new Map();
   // Un `wss://` no aparece en `requestWillBeSent`: solo lo ve `webSocketCreated`. El gate por
   // defecto cuenta los dos, porque un relay abierto en la pestaña es tráfico ajeno aunque no sea
   // una petición HTTP.
@@ -313,6 +315,21 @@ async function conductor() {
       if (sessionId) sesiones.delete(sessionId);
       return;
     }
+    if (m.method === "Network.requestWillBeSent") {
+      const p = m.params || {};
+      const d = { url: p.request && p.request.url || "", method: p.request && p.request.method || "",
+        requestId: p.requestId || "", sessionId: m.sessionId || "", tipoTarget: (sesiones.get(m.sessionId || "") || {}).tipo || "page",
+        initiatorType: p.initiator && p.initiator.type || "", initiatorUrl: p.initiator && p.initiator.url || "",
+        documentURL: p.documentURL || "", status: null, failed: "" };
+      detallesPeticiones.push(d);
+      if (d.requestId) peticionesPorId.set((m.sessionId || "") + "|" + d.requestId, d);
+    } else if (m.method === "Network.responseReceived") {
+      const p = m.params || {}, d = peticionesPorId.get((m.sessionId || "") + "|" + (p.requestId || ""));
+      if (d && p.response) d.status = p.response.status;
+    } else if (m.method === "Network.loadingFailed") {
+      const p = m.params || {}, d = peticionesPorId.get((m.sessionId || "") + "|" + (p.requestId || ""));
+      if (d) d.failed = p.errorText || "failed";
+    }
     gates.acumularRed({ peticiones, webSockets }, m);
   });
   // El auto-attach va **antes** de navegar y en plano, y con `waitForDebuggerOnStart`: cada worker
@@ -340,12 +357,12 @@ async function conductor() {
     try { if (await evaluar(listo)) break; } catch (e) { /* */ }
     await esperar(300);
   }
-  return { exec, evaluar, ws, peticiones, webSockets, cobertura };
+  return { exec, evaluar, ws, peticiones, detallesPeticiones, webSockets, cobertura };
 }
 
 // --- la prueba ----------------------------------------------------------------------------
 (async () => {
-  const { evaluar, exec, ws, peticiones, webSockets, cobertura } = await conductor();
+  const { evaluar, exec, ws, peticiones, detallesPeticiones, webSockets, cobertura } = await conductor();
   const fuera = path.join(TMP, "pestana-apk");
   fs.mkdirSync(fuera, { recursive: true });
   const descargas = path.join(TMP, "pestana-descargas");
@@ -6874,6 +6891,7 @@ async function conductor() {
       JSON.stringify(sinOptIn).slice(0, 260));
 
     const antesResolver = peticiones.length;
+    const antesResolverDetalle = detallesPeticiones.length;
     await evaluar(`(() => {
       document.getElementById("deps-coordenada").value = ${JSON.stringify(coordFalsa)};
       document.getElementById("deps-resolver").click();
@@ -6891,7 +6909,11 @@ async function conductor() {
     comprueba("Resolver con el módulo apagado abre el aviso sin hacer ni una petición",
       aviso && aviso.abierto === true && peticiones.length === antesResolver,
       JSON.stringify({ abierto: aviso && aviso.abierto,
-        peticiones: peticiones.length - antesResolver }).slice(0, 260));
+        peticiones: peticiones.length - antesResolver,
+        solicitudes: detallesPeticiones.slice(antesResolverDetalle).map(({ url, method, sessionId, tipoTarget,
+          initiatorType, initiatorUrl, documentURL, status, failed }) =>
+          ({ url, method, sessionId, tipoTarget, initiatorType, initiatorUrl, documentURL, status, failed }))
+          .slice(0, 8) }).slice(0, 1400));
     // el aviso vivo habla de CAs propias y de la huella fijada del bundle, no de «archivos extra»
     // ni de MITM: se comprueban las ideas que sí dice, sin debilitar las que importan.
     comprueba("el aviso dice CORS, CAs propias, contenido en claro y relays de terceros no auditados",
@@ -7426,12 +7448,12 @@ async function conductor() {
       retiradas + " retiradas de " + vistas.length + " vistas (instrumentadas, no tráfico de la página)");
   }
 
-  // Compose Back, Chromium real: los bytes se leen del endpoint servido por APK_EJEMPLO y se abren
+  // Compose Back, Chromium real: los bytes se leen del endpoint explícito de la fixture fijada y se abren
   // con la misma entrada que usa la persona al soltar una APK. Los tres clics posteriores van por
   // PREVIA_PANEL.pulsar, que entrega un paso con --sesion al intérprete vivo; no se inyecta un modelo.
   if (APK_FIXTURE_COMPOSE) {
     const compose = await evaluar(`(async () => {
-      const bytes = new Uint8Array(await (await fetch("/apk-ejemplo")).arrayBuffer());
+      const bytes = new Uint8Array(await (await fetch("/compose-repro-ejemplo")).arrayBuffer());
       const sha = async (b) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)),
         x => x.toString(16).padStart(2, "0")).join("");
       const digest = await sha(bytes);

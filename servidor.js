@@ -153,7 +153,7 @@ const FICHEROS_SERVIBLES = new Set([
   "instaladas.js", "instaladas-sesion.js", "launcher.js", "cas-wisp.js", "wisp.js",
   "wisp-gates.js", "wisp-gate-propia.js", "wisp-puente.js", "visor-recurso.js",
   "wisp-relays.json", "muestras.json", "wasm-manifest.json", "apkc.wasm.gz",
-  "deps-index.json",
+  "deps-index.json", "rutas.js",
 ]);
 // Los módulos de la página pueden llevar .js o .mjs con el mismo contrato ESM; se admiten las dos
 // variantes de los nombres ya listados para que `nosniff` no tumbe un import por la extensión. Ningún
@@ -198,7 +198,7 @@ const SHELL = [
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",
   "./wisp-puente.js", "./wisp.js", "./xml-editor.js",
   "./wisp-relays.json", "./muestras.json", "./apkc.wasm", "./wasm_exec.js",
-  "./apkc.wasm.gz", "./wasm-manifest.json",
+  "./apkc.wasm.gz", "./wasm-manifest.json", "./rutas.js",
   "./icons/icon-192.png", "./icons/icon-512.png",
 ];
 
@@ -229,7 +229,9 @@ function serviceWorkerDeDesarrollo() {
   const version = `apkc-studio-dev-${est.size}-${Math.floor(est.mtimeMs)}`;
   return String.raw`// service worker de desarrollo de apkc studio: generado por servidor.js, no se versiona.
 const VERSION = "${version}";
-const CACHE = VERSION;
+const SCOPE_PATH = new URL(self.registration.scope).pathname;
+const CACHE_PREFIX = "apkc-studio-scope-" + encodeURIComponent(SCOPE_PATH) + "-";
+const CACHE = CACHE_PREFIX + VERSION;
 
 const CABECERAS = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -260,7 +262,7 @@ function conCabeceras(respuesta) {
 const SHELL = ${JSON.stringify(SHELL, null, 2)};
 
 const SOLO_RED = [
-  /^\/android-jar/, /^\/android-stub/, /^\/keystore/, /^\/apk-ejemplo$/, /^\/aab-ejemplo$/,
+  /^\/android-jar/, /^\/android-stub/, /^\/keystore/, /^\/apk-ejemplo$/, /^\/compose-repro-ejemplo$/, /^\/aab-ejemplo$/,
   /^\/aab-preview-ejemplo$/,
   /^\/apkc-test\.wasm$/, /^\/deps-index\.json$/, /^\/deps\//,
 ];
@@ -303,10 +305,10 @@ self.addEventListener("activate", (evento) => {
     // Se conserva la caché actual y la anterior, ordenadas por versión con el mismo comparador
     // que sw.js (no léxicamente): así la vieja es un respaldo real si la instalación nueva se
     // queda a medias o no hay red, también cuando el tamaño del wasm cambia de dígitos.
-    const versiones = claves.filter((k) => k.indexOf("apkc-studio-") === 0).sort(compararVersiones);
+    const versiones = claves.filter((k) => k.indexOf(CACHE_PREFIX) === 0).sort(compararVersiones);
     const conservar = new Set([CACHE]);
     if (versiones.length > 1) conservar.add(versiones[versiones.length - 2]);
-    return Promise.all(claves.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
+    return Promise.all(versiones.filter((k) => !conservar.has(k)).map((k) => caches.delete(k)));
   }).then(() => self.clients.claim()));
 });
 
@@ -315,7 +317,8 @@ self.addEventListener("fetch", (evento) => {
   if (peticion.method !== "GET") return;
   const url = new URL(peticion.url);
   if (url.origin !== self.location.origin) return;
-  if (SOLO_RED.some((patron) => patron.test(url.pathname))) return;
+  const rutaRelativa = "/" + url.pathname.slice(SCOPE_PATH.length).replace(/^\/+/, "");
+  if (SOLO_RED.some((patron) => patron.test(rutaRelativa))) return;
   // ?directo pide la red explícitamente, igual que en el worker real.
   if (url.searchParams.has("directo")) {
     evento.respondWith(fetch(peticion).then(conCabeceras));
@@ -325,16 +328,16 @@ self.addEventListener("fetch", (evento) => {
   // Red primero para todo, wasm incluido: la pestaña tiene que ver lo que acaba de construir.
   // Si la red falla, la copia cacheada (instalada o guardada en una carga anterior) responde.
   evento.respondWith(
-    fetch(peticion).then((respuesta) => {
+    caches.open(CACHE).then((cache) => fetch(peticion).then((respuesta) => {
       if (respuesta && respuesta.ok) {
         const copia = respuesta.clone();
-        const clave = peticion.mode === "navigate" ? "./index.html" : peticion;
-        caches.open(CACHE).then((cache) => cache.put(clave, copia)).catch(() => {});
+        const clave = peticion.mode === "navigate" ? new URL("./index.html", self.registration.scope).href : peticion;
+        cache.put(clave, copia).catch(() => {});
       }
       return conCabeceras(respuesta);
-    }).catch(() => caches.match(peticion, { ignoreSearch: true })
-      .then((cacheada) => cacheada || caches.match("./index.html"))
-      .then((respuesta) => conCabeceras(respuesta)))
+    }).catch(() => cache.match(peticion, { ignoreSearch: true })
+      .then((cacheada) => cacheada || cache.match(new URL("./index.html", self.registration.scope).href))
+      .then((respuesta) => conCabeceras(respuesta))))
   );
 });
 `;
@@ -394,6 +397,16 @@ const servidor = http.createServer((req, res) => {
     fichero = process.env.APKC_TEST_WASM;                  // la suite, conducida desde la pestaña
   } else if (ruta === "/apk-ejemplo" && process.env.APK_EJEMPLO && fs.existsSync(process.env.APK_EJEMPLO)) {
     fichero = process.env.APK_EJEMPLO;                     // solo para la prueba de la pestaña
+  } else if (ruta === "/compose-repro-ejemplo" && process.env.APKC_COMPOSE_REPRO_APK &&
+      fs.existsSync(process.env.APKC_COMPOSE_REPRO_APK)) {
+    const archivo = process.env.APKC_COMPOSE_REPRO_APK;
+    const bytes = fs.readFileSync(archivo);
+    const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+    if (bytes.length !== 11140981 || sha256 !== "bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2") {
+      res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+      return void res.end("fixture Compose no coincide: " + bytes.length + " bytes, sha256=" + sha256 + "\n");
+    }
+    fichero = archivo;                                    // ruta de prueba fijada por tamaño y SHA-256
   } else if (ruta === "/aab-ejemplo" && process.env.AAB_EJEMPLO && fs.existsSync(process.env.AAB_EJEMPLO)) {
     fichero = process.env.AAB_EJEMPLO;                     // idem: el .aab de la prueba
   } else if (ruta === "/aab-preview-ejemplo" && process.env.AAB_PREVIEW_EJEMPLO &&

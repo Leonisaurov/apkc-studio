@@ -19,6 +19,7 @@ import { instalarPuenteWisp } from "./wisp-puente.js";
 import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
   clavesDePanel, preferenciaDeEstado, estadoDePreferencia } from "./paneles.js";
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
+import { rutaSitio } from "./rutas.js";
 
 // La pestaña que hace: editor de fuente + un arbol en OPFS + los comandos de apkc.wasm.
 //
@@ -3261,7 +3262,7 @@ function sincronizarApi(guardar) {
 // oficial de Google, el .zip o el .jar. `url` y `sha256` solo se llenan en la ruta nueva del stub.
 const JAR_SDK = {
   disponible: false, consultado: false, version: null, bytes: 0,
-  sha256: "", url: "/android-jar", origen: "SDK", tag: "",
+  sha256: "", url: rutaSitio("android-jar"), origen: "SDK", tag: "",
 };
 
 // Un keystore por flujo: el del build queda en OPFS (`/sdk/release.keystore`) y el de `sign` en
@@ -3659,7 +3660,7 @@ async function consultarJarDelSdk() {
     // publica (404 en desarrollo), se cae al /android-jar-info de siempre, sin hash.
     let conStub = false;
     try {
-      const respuesta = await fetch("/android-stub.json");
+      const respuesta = await fetch(rutaSitio("android-stub.json"));
       if (respuesta.ok) {
         const info = await respuesta.json();
         JAR_SDK.disponible = true;
@@ -3668,7 +3669,7 @@ async function consultarJarDelSdk() {
         JAR_SDK.sha256 = info.sha256 || "";
         JAR_SDK.tag = info.tag || "";
         JAR_SDK.origen = info.origen || "AOSP";
-        JAR_SDK.url = "/android-stub-34.jar";
+        JAR_SDK.url = rutaSitio("android-stub-34.jar");
         aviso.textContent = "el servidor sirve el android.jar " + JAR_SDK.origen + " (" +
           JAR_SDK.tag + "): API " + JAR_SDK.version + ", " + JAR_SDK.bytes + " bytes";
         conStub = true;
@@ -3676,10 +3677,10 @@ async function consultarJarDelSdk() {
     } catch (e) { /* sin stub publicado: se mira el SDK local como antes */ }
     if (!conStub) {
       JAR_SDK.sha256 = "";
-      JAR_SDK.url = "/android-jar";
+      JAR_SDK.url = rutaSitio("android-jar");
       JAR_SDK.origen = "SDK";
       JAR_SDK.tag = "";
-      const respuesta = await fetch("/android-jar-info");
+      const respuesta = await fetch(rutaSitio("android-jar-info"));
       if (!respuesta.ok) throw new Error("HTTP " + respuesta.status);
       const info = await respuesta.json();
       JAR_SDK.disponible = !!info.disponible;
@@ -3692,7 +3693,7 @@ async function consultarJarDelSdk() {
   } catch (e) {
     JAR_SDK.disponible = false;
     JAR_SDK.sha256 = "";
-    JAR_SDK.url = "/android-jar";
+    JAR_SDK.url = rutaSitio("android-jar");
     aviso.textContent = sinSdk;
   } finally {
     JAR_SDK.consultado = true;

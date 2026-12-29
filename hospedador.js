@@ -124,7 +124,7 @@ async function hacerIniciar() {
 async function cargarWasmExec() {
   if (typeof globalThis.Go === "function") return;
   try {
-    await import("/wasm_exec.js");
+    await import(new URL("./wasm_exec.js", import.meta.url).href);
   } catch (e) {
     errorWasmExec = "el import de /wasm_exec.js falló: " + String((e && e.message) || e);
     throw e;
@@ -303,7 +303,7 @@ async function ejecutar(argv, env, idSesion) {
     // se reconstruye el fichero con peticiones Range de 256 KB, medida que sí llega entera.
     let manifest = null;
     try {
-      const r = await fetch("/wasm-manifest.json");
+      const r = await fetch(new URL("./wasm-manifest.json", import.meta.url).href);
       if (r.ok) manifest = await r.json();
     } catch (e) { /* sin manifiesto: solo se comprueba la cabecera wasm */ }
     const huella = async (bytes) => {
@@ -359,7 +359,8 @@ async function ejecutar(argv, env, idSesion) {
       try {
         // `?directo=` obliga al SW a ir a la red: la copia cacheada puede estar truncada y un
         // `caches.match(..., { ignoreSearch: true })` la devolvería aunque la URL lleve otra query.
-        const url = directo ? ruta + "?directo=" + Date.now() : ruta;
+        const base = new URL(ruta.replace(/^\/+/, ""), import.meta.url).href;
+        const url = directo ? base + "?directo=" + Date.now() : base;
         const r = await fetch(url);
         if (!r.ok) return false;
         const b = new Uint8Array(await r.arrayBuffer());
@@ -382,8 +383,9 @@ async function ejecutar(argv, env, idSesion) {
       for (let ini = 0; ini < total; ini += TROZO) {
         const fin = Math.min(ini + TROZO, total) - 1;
         try {
-          const r = await fetch(ruta + (ruta.indexOf("?") < 0 ? "?" : "&") +
-            "directo=" + Date.now() + "-" + ini, { headers: { Range: "bytes=" + ini + "-" + fin } });
+          const base = new URL(ruta.replace(/^\/+/, ""), import.meta.url).href;
+          const r = await fetch(base + "?directo=" + Date.now() + "-" + ini,
+            { headers: { Range: "bytes=" + ini + "-" + fin } });
           if (r.status !== 206 && !r.ok) return false;
           const b = new Uint8Array(await r.arrayBuffer());
           if (b.length !== fin - ini + 1) return false;
