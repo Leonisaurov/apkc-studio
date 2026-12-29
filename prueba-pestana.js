@@ -6197,16 +6197,19 @@ async function conductor() {
       };
       const k = await asegurarDebugKeystore();
       await hospedador.cwd("/proyecto");
-      // CONSOLA es un buffer de 300 KB y algunas órdenes no escriben una línea visible. Captura
-      // cada build solicitado por este bloque junto al mismo cálculo de --inc que usa compilarCon.
+      // CONSOLA es un buffer de 300 KB. Captura los argv al llegar al límite real del worker, no
+      // desde el checkbox ni desde las opciones que pidió el helper.
       const ordenesCapturadas = [];
+      const ejecutarOriginal = hospedador.ejecutar;
+      hospedador.ejecutar = function (argv, ...resto) {
+        if (Array.isArray(argv) && argv[0] === "build") {
+          ordenesCapturadas.push("build" + (argv.includes("--inc") ? " --inc" : ""));
+        }
+        return ejecutarOriginal.call(this, argv, ...resto);
+      };
       // Un build que no acaba con código 0 no deja apk: se para aquí con el motivo, en vez de
       // dejar que la primera foto tropiece con un null y acabe en un TypeError sin contexto.
       const construir = async (opciones = {}) => {
-        const casilla = document.getElementById("inc-compilar");
-        const incremental = opciones.incremental === undefined
-          ? !!(casilla && casilla.checked) : opciones.incremental !== false;
-        ordenesCapturadas.push("build" + (incremental ? " --inc" : ""));
         const r = await compilarCon(k, "debug", opciones);
         if (!r || r.codigo !== 0) {
           throw new Error("falló la compilación antes de la foto: código " + (r && r.codigo) +
@@ -6331,6 +6334,7 @@ async function conductor() {
       const eSinCasilla = await foto();
       casillaInc.checked = true;
       const nuevas = ordenesCapturadas.slice();
+      hospedador.ejecutar = ejecutarOriginal;
 
       const dex = (e) => (e.find((x) => x[0] === "classes.dex") || [])[1];
       return {
@@ -6375,7 +6379,8 @@ async function conductor() {
     // Las cuatro órdenes incrementales y dos completas adicionales son las tres referencias
     // I4 (edición, build limpio y fallback por caché corrupta). Se conserva el conteo estricto.
     comprueba("la pestaña compila con --inc y la prueba sigue pudiendo pedir el build completo",
-      conInc === 9 && sinInc === 5 && incremento.codigos.every((c) => c === 0),
+      conInc === 9 && sinInc === 5 && incremento.ordenes.at(-1) === "build" &&
+      incremento.codigos.every((c) => c === 0),
       JSON.stringify({ conInc, sinInc, ordenes: incremento.ordenes, codigos: incremento.codigos }));
     comprueba("destildar #inc-compilar quita --inc al siguiente build y la apk sigue siendo válida",
       incremento.codigoSinCasilla === 0 && incremento.entradasSinCasilla > 5 &&
