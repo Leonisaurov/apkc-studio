@@ -685,6 +685,50 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     JSON.stringify({ fallo: falloArtefactoRoto, escriturasArtefactoRoto, liberadoArtefacto }));
 }
 
+// --- persistencia 8c: un descriptor fallido no convierte una escritura parcial en éxito --------
+{
+  const bytes = new TextEncoder().encode("JAR nuevo con digest verificado");
+  const indice = { version: 1, generado: "fixture", artefactos: [{
+    coordenada: "com.example:prueba:1.0", grupo: "com.example", artefacto: "prueba", version: "1.0",
+    extension: "jar", fichero: "deps/com.example/prueba/1.0/prueba-1.0.jar",
+    bytes: bytes.length, sha256: await sha256Hex(bytes),
+  }] };
+  const fetchImpl = async (url) => url === "./deps-index.json"
+    ? { ok: true, status: 200, headers: { get: () => "application/json" },
+      text: async () => JSON.stringify(indice) }
+    : { ok: true, status: 200, headers: { get: () => "application/java-archive" },
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+
+  for (const [caso, falloDescriptor] of [
+    ["resultado tipo error", async () => ({ tipo: "error", error: "fixture OPFS quota" })],
+    ["promesa rechazada", async () => { throw new Error("fixture OPFS descriptor rechazado"); }],
+  ]) {
+    const descriptorAnterior = new TextEncoder().encode("descriptor previo conservado");
+    let llamadas = 0, bytesArtefacto = null, descriptorPersistido = descriptorAnterior;
+    let fallo = "", devuelto = null;
+    try {
+      devuelto = await resolverDependencia({ coord: "com.example:prueba:1.0", fetchImpl,
+        hospedador: { escribir: async (ruta, contenido) => {
+          llamadas++;
+          if (ruta.endsWith("deps.json")) return falloDescriptor();
+          bytesArtefacto = contenido.slice();
+          return { tipo: "escrito" };
+        } },
+      });
+    } catch (e) { fallo = String(e && e.message || e); }
+    const digestDeBytesEscritos = bytesArtefacto && await sha256Hex(bytesArtefacto);
+    comprueba("deps.json " + caso + ": no indica listo, identifica estado parcial y conserva el descriptor anterior",
+      devuelto === null && llamadas === 2 && bytesArtefacto !== null &&
+      digestDeBytesEscritos === indice.artefactos[0].sha256 &&
+      fallo.includes("deps.json") && fallo.includes("artefacto se guardó") &&
+      (caso === "resultado tipo error" ? fallo.includes("fixture OPFS quota")
+        : fallo.includes("fixture OPFS descriptor rechazado")) &&
+      new TextDecoder().decode(descriptorPersistido) === "descriptor previo conservado",
+      JSON.stringify({ caso, fallo, llamadas, digestDeBytesEscritos,
+        descriptorAnteriorConservado: new TextDecoder().decode(descriptorPersistido) }));
+  }
+}
+
 // --- falsificación 9: la ruta se normaliza antes de comparar el prefijo -------------------------
 // Cuatro rutas con el mismo sha256 válido: las tres primeras se rechazan y solo `sub/x.jar`,
 // que sí está bajo el destino pedido, se devuelve.

@@ -207,8 +207,22 @@ export async function resolverDependencia({ coord, hospedador, fetchImpl, rutaIn
   const escrito = await bloquear(async () => {
     const r = await hospedador.escribir(ruta, bytes);
     if (!r || r.tipo === "error") return r;
-    await hospedador.escribir("/deps/" + entrada.grupo + "/" + entrada.artefacto + "/" +
-      entrada.version + "/deps.json", new TextEncoder().encode(JSON.stringify(descriptor, null, 2)));
+    // El descriptor es la confirmación persistente de que el artefacto quedó verificado. Si
+    // falla, el archivo puede haber quedado escrito pero no está listo para usar: propagar el
+    // fallo evita una falsa indicación de éxito. No borrar aquí el artefacto ni un descriptor
+    // previo; el lector de disco volverá a comprobar su SHA contra los bytes persistidos.
+    let descriptorEscrito;
+    try {
+      descriptorEscrito = await hospedador.escribir("/deps/" + entrada.grupo + "/" + entrada.artefacto + "/" +
+        entrada.version + "/deps.json", new TextEncoder().encode(JSON.stringify(descriptor, null, 2)));
+    } catch (e) {
+      throw new Error("el artefacto se guardó, pero no se pudo guardar deps.json: " +
+        ((e && e.message) || String(e || "sin detalle")));
+    }
+    if (!descriptorEscrito || descriptorEscrito.tipo === "error") {
+      throw new Error("el artefacto se guardó, pero no se pudo guardar deps.json: " +
+        ((descriptorEscrito && descriptorEscrito.error) || "sin detalle"));
+    }
     return r;
   });
   if (!escrito || escrito.tipo === "error") {
