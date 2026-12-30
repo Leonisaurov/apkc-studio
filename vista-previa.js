@@ -1793,9 +1793,9 @@ function textoVisibleDe(nodo) {
   return textoDeNodo(nodo) || (typeof nodo?.pista === "string" ? nodo.pista : "");
 }
 
-// Las zonas de lista que el modelo dejó vacías. Un ListView/RecyclerView/FragmentContainerView
-// con menos de dos filas con texto no representa aún lo que la app pintó: se extiende hasta el
-// fondo de la pantalla y se compone con filas del tema. El texto de una fila se busca en todo el
+// Las zonas de lista para las que el modelo no publicó ningún hijo con texto. Un
+// ListView/RecyclerView/FragmentContainerView todavía vacío se puede completar con barras del
+// tema, pero una sola fila real ya es contenido y no se extiende ni se repite. El texto se busca en todo el
 // subárbol de cada hijo directo, porque el adaptador suele poner un TextView dentro de un
 // LinearLayout sin texto propio. Dos contenedores con el mismo rect son el mismo hueco repetido
 // por el inflater, así que se cuentan una sola vez. Devuelve coordenadas del modelo, en dp.
@@ -1832,9 +1832,11 @@ export function regionesDeLista(modelo) {
       }
       if (textoFila) filas.push({ texto: textoFila, abajo });
     }
-    // Con dos filas reales el modelo ya pinta lo que la app dibujó: sintetizar aquí solo
-    // añadiría texto inventado encima de las filas verdaderas.
-    if (filas.length >= 2) continue;
+    // Si el intérprete ya entregó una fila real, la jerarquía pinta esa fila exactamente una
+    // vez. Extenderla hasta el fondo y repetir su primer texto convertía una app instalada en
+    // varias filas ficticias (por ejemplo, cinco copias de "Cargando paquetes..."). La
+    // composición de barras solo completa listas que aún no publicaron ningún hijo medido.
+    if (filas.length > 0) continue;
     // La primera fila sintética empieza por debajo del último texto real, contando los rect de
     // los descendientes para no tapar una fila que el modelo sí supo medir.
     let arriba = y;
@@ -1842,9 +1844,9 @@ export function regionesDeLista(modelo) {
       if (fila.abajo !== null && fila.abajo > arriba) arriba = fila.abajo;
     }
     // Nunca se toma una cadena de fuera de la lista: antes el respaldo cogía la pista del
-    // primer EditText del modelo y la repetía en cada fila. Si la lista no trae texto, la fila
-    // se pinta solo con barras.
-    let texto = filas.length ? filas[0].texto : "";
+    // primer EditText del modelo y la repetía en cada fila. Una lista sin hijos se pinta solo
+    // con barras hasta que el adaptador publique contenido real.
+    const texto = "";
     if (fondo - arriba < ALTO_FILA_DP) continue;
     const clave = [Math.round(x), Math.round(arriba), Math.round(ancho)].join(",");
     if (vistos.has(clave)) continue;

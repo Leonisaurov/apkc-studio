@@ -2,7 +2,8 @@
 // que el worker expone a la página (leer/escribir/limpiar, respuestas con `tipo`). No levanta
 // servidor, no usa red, no escribe en disco y no necesita navegador ni wasm.
 //   node prueba-instaladas.js
-import { hashSha256 } from "./ultima-apk.js";
+import { hashSha256, guardarUltimaApkBytes, leerUltimaApk,
+  RUTA_ULTIMA_APK, RUTA_ULTIMA_META } from "./ultima-apk.js";
 import { registrar, listar, borrarFicha, borrarTodas, borrarVerificado, EVENTO_INSTALADAS,
   rutaDentroDe, rutaApk, rutaManifiesto, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
 
@@ -17,6 +18,9 @@ function hospedadorMemoria() {
     async leer(ruta) {
       if (!ficheros.has(ruta)) return { tipo: "contenido", ruta, bytes: null };
       return { tipo: "contenido", ruta, bytes: ficheros.get(ruta).slice() };
+    },
+    async bytes(ruta) {
+      return ficheros.has(ruta) ? ficheros.get(ruta).slice() : null;
     },
     async escribir(ruta, datos) {
       if (typeof ruta !== "string" || !ruta.startsWith("/")) {
@@ -104,14 +108,49 @@ function textoDe(ficheros, ruta) {
     "la apk sustituida sigue en OPFS: se estarían versionando apps");
   comprueba(h.ficheros.has(reemplazo.ficha.ruta), "la apk nueva no se escribió en OPFS");
 
-  // 4. sin modelo: el nombre de fichero se rotula como tal y no se inventa una actividad.
+  // 4. Sin metadata no se registra el nombre de fichero; un paquete medido puede no declarar
+  // una actividad launcher y aun así debe figurar en PackageManager.
   const sumaSinModelo = await hashSha256(apk(4, 5, 6));
-  const sinModelo = await registrar({ hospedador: h, sesion: "sin-modelo", bytes: apk(4, 5, 6),
-    sha256: sumaSinModelo, archivo: "Carpeta/Contador.apk" });
-  comprueba(sinModelo.ficha.origen === "nombre-de-fichero",
-    "sin modelo de preview el origen debe decir nombre-de-fichero");
-  comprueba(sinModelo.ficha.paquete === "Contador" && sinModelo.ficha.actividad === "",
-    "sin modelo no se puede inventar la actividad");
+  let rechazoSinModelo = false;
+  try {
+    await registrar({ hospedador: h, sesion: "sin-modelo", bytes: apk(4, 5, 6),
+      sha256: sumaSinModelo, archivo: "Carpeta/Contador.apk" });
+  } catch (e) { rechazoSinModelo = /metadata de paquete/.test(String(e && e.message)); }
+  comprueba(rechazoSinModelo, "sin modelo medido no se debe registrar por nombre de fichero");
+  const sinLauncher = await registrar({ hospedador: h, sesion: "sin-launcher", bytes: apk(4, 5, 6),
+    sha256: sumaSinModelo, archivo: "sin-launcher.apk",
+    modelo: { paquete: "com.sin.launcher", nombre: "Sin launcher", actividad: "" } });
+  comprueba(sinLauncher.ficha.paquete === "com.sin.launcher" && !sinLauncher.ficha.actividad,
+    "un paquete medido sin actividad launcher sigue siendo una fila real");
+
+  // 4b. La APK importada también es la copia estable para encender/reiniciar, y un fallo de
+  // escritura de metadata no puede dejar bytes nuevos con una ficha vieja.
+  const ultimaAntes = await guardarUltimaApkBytes(h, bytesA, { paquete: modelo.paquete,
+    tipo: "APK importada" });
+  const ultimaLeida = await leerUltimaApk(h);
+  comprueba(ultimaLeida.hay && ultimaLeida.meta.sha256 === sumaA &&
+    JSON.stringify(h.ficheros.get(RUTA_ULTIMA_APK)) === JSON.stringify(bytesA),
+  "la última APK importada debe persistir los mismos bytes medidos");
+  const apkPrevia = h.ficheros.get(RUTA_ULTIMA_APK).slice();
+  const metaPrevia = h.ficheros.get(RUTA_ULTIMA_META).slice();
+  const escribirOriginal = h.escribir;
+  let falloMeta = true;
+  h.escribir = async (ruta, datos) => {
+    if (ruta === RUTA_ULTIMA_META && falloMeta) {
+      falloMeta = false;
+      return { tipo: "error", error: "fixture: fallo de metadata" };
+    }
+    return escribirOriginal.call(h, ruta, datos);
+  };
+  let fallido = false;
+  try { await guardarUltimaApkBytes(h, bytesB, { paquete: modelo.paquete, tipo: "reemplazo" }); }
+  catch (e) { fallido = /se restauró la anterior/.test(String(e && e.message)); }
+  h.escribir = escribirOriginal;
+  comprueba(fallido && JSON.stringify(h.ficheros.get(RUTA_ULTIMA_APK)) === JSON.stringify(apkPrevia) &&
+    JSON.stringify(h.ficheros.get(RUTA_ULTIMA_META)) === JSON.stringify(metaPrevia),
+  "el fallo de metadata debe restaurar el par de última APK anterior");
+  comprueba(ultimaAntes.sha256 === sumaA && (await leerUltimaApk(h)).hay,
+    "la última APK anterior debe seguir usable después del rollback");
 
   // 5. huérfana: una ficha sin apk o con otra apk se marca «no disponible» y no se lista.
   const bytesHuerfana = apk(7, 7, 7, 7);

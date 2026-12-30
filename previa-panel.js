@@ -47,7 +47,7 @@ import {
   iconosSistema, tamanoDeTipo,
 } from "./layout-editor.js";
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
-  hashSha256 } from "./ultima-apk.js";
+  hashSha256, guardarUltimaApkBytes } from "./ultima-apk.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
 import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
@@ -2889,16 +2889,12 @@ export function crearPreviaPanel({
   }
 
   // La ROM de las apps instaladas se escribe en OPFS al NACER el intérprete: `--rom` solo la lee
-  // en el arranque, no en los pasos de una sesión ya viva. Si el manifiesto no se puede leer, la
-  // orden sale sin ROM; nunca se inventa una lista de apps para rellenarla.
+  // en el arranque, no en los pasos de una sesión ya viva. Un registro ilegible aborta el arranque:
+  // omitir `--rom` activa la lista de compatibilidad antigua y fingiría instalaciones.
   async function rutaRomDePrevia() {
-    try {
-      return await romDeInstaladas({
-        hospedador, sesion: sesionInstaladas, conBloqueo: bloquear,
-      });
-    } catch (e) {
-      return "";
-    }
+    return romDeInstaladas({
+      hospedador, sesion: sesionInstaladas, conBloqueo: bloquear,
+    });
   }
 
   function argvDelGuion(rom = "") {
@@ -4059,6 +4055,52 @@ export function crearPreviaPanel({
     if (escrito && escrito.tipo === "error") {
       return fallar("no se pudo guardar " + nombre + ": " + escrito.error);
     }
+    const hash = hashPermisos || await hashSha256(bytes);
+    let metadata = null;
+    if (registrarFicha) {
+      // El parser de apkc lee el ZIP/AXML/resources.arsc con --sin-ejecutar: no carga classes.dex
+      // ni llama a onCreate. Esa metadata sale de estos mismos bytes antes de registrarlos.
+      let inspeccion;
+      try {
+        await hospedador.cwd(carpeta);
+        inspeccion = await hospedador.ejecutar(["preview", "--sin-ejecutar", RUTA_APK_SOLTADA]);
+      } catch (e) {
+        return fallar("no se pudo validar la metadata de " + nombre + ": " +
+          String((e && e.message) || e));
+      }
+      metadata = modeloDeSalida(inspeccion && inspeccion.consola);
+      const ejecucionMetadata = metadata && metadata.ejecucion;
+      const pasosMetadata = Number(ejecucionMetadata && ejecucionMetadata.pasos);
+      // `--sin-ejecutar` conserva una ficha `ejecucion` de cero pasos para describir el modelo.
+      // Solo se rechaza si el parser informa trabajo del dex; exigir ausencia del objeto hacía
+      // imposible importar una APK válida aunque onCreate no hubiera corrido.
+      const ejecutoDex = !!ejecucionMetadata &&
+        (!Number.isSafeInteger(pasosMetadata) || pasosMetadata !== 0);
+      if (!inspeccion || inspeccion.codigo !== 0 || !metadata || ejecutoDex ||
+          !/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(metadata.paquete || "") ||
+          typeof metadata.nombre !== "string" || !metadata.nombre.trim()) {
+        const detalle = String((inspeccion && (inspeccion.error || inspeccion.consola)) || "")
+          .trim().split("\n").filter(Boolean).pop() || "metadata incompleta o parser sin --sin-ejecutar";
+        return fallar("no se registró " + nombre + ": APK/metadata no válida (" + detalle + ")");
+      }
+      try {
+        await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256: hash,
+          modelo: metadata, archivo: nombre, conBloqueo: conBloqueoInstaladas,
+          fecha: new Date().toISOString() });
+        await guardarUltimaApkBytes(hospedador, bytes, {
+          paquete: metadata.paquete, tipo: etiqueta, origen: "APK importada: " + nombre,
+        });
+        if (typeof document !== "undefined" && typeof CustomEvent === "function") {
+          document.dispatchEvent(new CustomEvent(EVENTO_ULTIMA_APK));
+        }
+        if (typeof document !== "undefined" && typeof CustomEvent === "function") {
+          document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
+        }
+      } catch (e) {
+        return fallar("no se registró " + nombre + " antes de abrirlo: " +
+          String((e && e.message) || e));
+      }
+    }
     // cargar un apk es como encender el emulador con otra fuente: se apaga el negro, se empieza una
     // ejecución nueva y los clics anteriores dejan de valer
     apagado = false;
@@ -4070,7 +4112,6 @@ export function crearPreviaPanel({
     // aún no tiene paquete, pero el hash de sus bytes basta para no heredar la decisión de otra
     // app que pasó por la misma ruta de soltado. Hidratar aquí hace que `--permiso` viaje ya en
     // este lanzamiento, no en el modelo que llega después.
-    const hash = hashPermisos || await hashSha256(bytes);
     fijarIdentidadPermisos(paquetePermisos, hash);
     hidratarPermisos();
     for (const superficie of SUPERFICIES) limpiarCanvas(el(superficie.canvasRender));
@@ -4111,20 +4152,6 @@ export function crearPreviaPanel({
           }
         }
         hidratarPermisos();
-      }
-      if (registrarFicha) {
-        // El hash se midió AQUÍ, en la página: dentro del worker `crypto` es de solo lectura. Un
-        // fallo del registro no invalida una preview correcta, pero sí se dice en el registro.
-        try {
-          await registrar({ hospedador, sesion: sesionInstaladas, bytes, sha256: hash, modelo,
-            archivo: nombre, conBloqueo: conBloqueoInstaladas, fecha: new Date().toISOString() });
-          if (typeof document !== "undefined" && typeof CustomEvent === "function") {
-            document.dispatchEvent(new CustomEvent(EVENTO_INSTALADAS));
-          }
-        } catch (e) {
-          registrarSoltada("no se pudo registrar " + nombre + " en instaladas: " +
-            String((e && e.message) || e), "aviso");
-        }
       }
       const ejecucion = modelo.ejecucion;
       const frontera = ejecucion && ejecucion.error ? " · código no ejecutado: " + ejecucion.error : "";

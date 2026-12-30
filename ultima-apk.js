@@ -59,26 +59,80 @@ export async function guardarUltimaApk(hospedador, origen, datos = {}) {
   if (!hospedador || typeof hospedador.bytes !== "function") return null;
   const bytes = await hospedador.bytes(origen);
   if (!bytes || !bytes.length) return null;
-  const escrito = await hospedador.escribir(RUTA_ULTIMA_APK, bytes);
-  if (escrito && escrito.tipo === "error") throw new Error(escrito.error || "no se pudo escribir la copia");
-  // El paquete se conserva en la ficha para que «Usar última APK» fije la identidad de permisos
-  // `paquete|sha256`, la misma que fija `abrirFicha` con una app instalada. Se toma el que pase
-  // el llamante y, si no lo hay, se lee del manifiesto fuente; una apk soltada sin ficha deja el
-  // campo vacío, que `identidadPermisos` convierte en `sin-paquete|sha256`.
+  return guardarUltimaApkBytes(hospedador, bytes, { ...datos, origen });
+}
+
+async function leerCopia(hospedador, ruta) {
+  let respuesta;
+  try { respuesta = await hospedador.leer(ruta); }
+  catch (e) {
+    if (/ENOENT|no such file|not found|no existe/i.test(String((e && e.message) || e))) return null;
+    throw e;
+  }
+  if (respuesta && respuesta.tipo === "error") {
+    if (/ENOENT|no such file|not found|no existe/i.test(String(respuesta.error || ""))) return null;
+    throw new Error(respuesta.error || "no se pudo leer " + ruta);
+  }
+  const bytes = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
+  return bytes ? (bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes)) : new Uint8Array();
+}
+
+async function escribirCopia(hospedador, ruta, bytes) {
+  const escrito = await hospedador.escribir(ruta, bytes);
+  if (escrito && escrito.tipo === "error") throw new Error(escrito.error || "no se pudo escribir " + ruta);
+  const releido = await leerCopia(hospedador, ruta);
+  if (!releido || releido.length !== bytes.length ||
+      !releido.every((b, i) => b === bytes[i])) throw new Error("la copia no coincide al releer " + ruta);
+}
+
+async function retirarCopia(hospedador, ruta) {
+  const borrado = await hospedador.limpiar(ruta);
+  if (!borrado || (borrado.borradoDelDisco !== true && borrado.existia !== false)) {
+    throw new Error((borrado && borrado.error) || "no se pudo retirar " + ruta);
+  }
+}
+
+// Persiste bytes de una APK ya validada, incluso cuando no proceden de un build del proyecto.
+// La ficha se publica después de verificar la copia; en fallo se restaura el par anterior.
+export async function guardarUltimaApkBytes(hospedador, entrada, datos = {}) {
+  if (!hospedador || typeof hospedador.leer !== "function" ||
+      typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
+    throw new Error("el hospedador no expone leer/escribir/limpiar para guardar la última APK");
+  }
+  const bytes = entrada instanceof Uint8Array ? entrada.slice() : new Uint8Array(entrada || []);
+  if (!bytes.length) throw new Error("la última APK no tiene bytes");
+  const sha256 = await hashSha256(bytes);
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error("no se pudo medir el SHA-256 de la última APK");
+  const anteriorAPK = await leerCopia(hospedador, RUTA_ULTIMA_APK);
+  const anteriorMeta = await leerCopia(hospedador, RUTA_ULTIMA_META);
   const declarado = datos && typeof datos.paquete === "string" ? datos.paquete.trim() : "";
   const paquete = declarado || await paqueteDelProyecto(hospedador);
   const meta = {
     ruta: RUTA_ULTIMA_APK,
-    origen: String(origen || ""),
+    origen: String((datos && datos.origen) || ""),
     tipo: String((datos && datos.tipo) || ""),
     bytes: bytes.length,
-    sha256: await hashSha256(bytes),
+    sha256,
     paquete,
     fecha: new Date().toISOString(),
   };
-  const ficha = await hospedador.escribir(
-    RUTA_ULTIMA_META, new TextEncoder().encode(JSON.stringify(meta)));
-  if (ficha && ficha.tipo === "error") throw new Error(ficha.error || "no se pudo escribir la ficha");
+  const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
+  try {
+    await escribirCopia(hospedador, RUTA_ULTIMA_APK, bytes);
+    await escribirCopia(hospedador, RUTA_ULTIMA_META, metaBytes);
+  } catch (e) {
+    try {
+      if (anteriorAPK === null) await retirarCopia(hospedador, RUTA_ULTIMA_APK);
+      else await escribirCopia(hospedador, RUTA_ULTIMA_APK, anteriorAPK);
+      if (anteriorMeta === null) await retirarCopia(hospedador, RUTA_ULTIMA_META);
+      else await escribirCopia(hospedador, RUTA_ULTIMA_META, anteriorMeta);
+    } catch (restauracion) {
+      throw new Error("falló la copia de última APK y no se pudo verificar la restauración previa: " +
+        String((restauracion && restauracion.message) || restauracion));
+    }
+    throw new Error("falló la copia de última APK; se restauró la anterior: " +
+      String((e && e.message) || e));
+  }
   return meta;
 }
 
@@ -103,6 +157,8 @@ export async function leerUltimaApk(hospedador) {
     bytes = null;
   }
   if (!bytes || !bytes.length) return vacio;
+  const medidos = await hashSha256(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  if (!meta || meta.sha256 !== medidos || Number(meta.bytes) !== bytes.length) return vacio;
   return { hay: true, meta, bytes: bytes.length };
 }
 

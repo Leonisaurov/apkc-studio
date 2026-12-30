@@ -13,9 +13,9 @@
 // aquí, que nunca corre en el worker. Sin hash no se registra nada: una ficha sin medida no se
 // puede verificar después y no debe parecer una app instalada.
 //
-// La identidad no se inventa: `paquete` y `actividad` salen del JSON real de `apkc preview`.
-// Solo si aún no hay modelo se toman del nombre de fichero, y `origen` lo rotula como
-// "nombre-de-fichero" para que nadie lo confunda con un paquete medido.
+// La identidad no se inventa: `paquete`, etiqueta y actividad salen del parseo real de la APK.
+// La actividad puede estar vacía en un paquete sin launcher; el nombre de fichero nunca se usa
+// como identidad instalada.
 
 import { hashSha256 } from "./ultima-apk.js";
 
@@ -25,6 +25,7 @@ export const EVENTO_INSTALADAS = "apkc:instaladas";
 const RE_SESION = /^[A-Za-z0-9_-]{1,64}$/;
 const RE_SHA = /^[0-9a-f]{64}$/;
 const RE_SHA12 = /^[0-9a-f]{12}$/;
+const RE_PAQUETE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/;
 const RE_SEGMENTO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function texto(valor) {
@@ -106,14 +107,14 @@ function identidadDe(modelo, archivo) {
   const paquete = texto(m && m.paquete);
   const actividad = texto(m && m.actividad);
   const delFichero = nombreDeArchivo(archivo);
-  if (paquete && actividad) {
+  if (paquete) {
     return {
       paquete, actividad,
       nombre: texto(m.nombre) || paquete,
       origen: "preview",
     };
   }
-  // Sin modelo completo no se adivina una actividad: el nombre del fichero se dice explícitamente.
+  // Sin metadata medida no se adivina una actividad ni un paquete desde el nombre de fichero.
   return {
     paquete: delFichero,
     actividad: "",
@@ -126,17 +127,29 @@ function manifiestoVacio(sesion) {
   return { version: 1, sesion: sanitizarSesion(sesion), actualizado: "", apps: [] };
 }
 
-async function leerManifiesto(hospedador, sesion) {
-  const respuesta = await hospedador.leer(rutaManifiesto(sesion));
+function esNoExiste(error) {
+  return /(?:ENOENT|no such file|not found|no existe)/i.test(String(error || ""));
+}
+
+async function leerManifiestoConBytes(hospedador, sesion) {
+  let respuesta;
+  try {
+    respuesta = await hospedador.leer(rutaManifiesto(sesion));
+  } catch (e) {
+    if (esNoExiste(e && e.message)) return { manifiesto: manifiestoVacio(sesion), bytes: null };
+    throw e;
+  }
   if (respuesta && respuesta.tipo === "error") {
+    if (esNoExiste(respuesta.error)) return { manifiesto: manifiestoVacio(sesion), bytes: null };
     throw new Error(respuesta.error || "no se pudo leer el manifiesto de instaladas");
   }
-  const bytes = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
-  if (!bytes || !bytes.length) return manifiestoVacio(sesion);
+  const crudos = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
+  const bytes = crudos ? (crudos instanceof Uint8Array ? crudos.slice() : new Uint8Array(crudos))
+    : new Uint8Array();
+  if (!bytes.length) return { manifiesto: manifiestoVacio(sesion), bytes };
   let dato = null;
   try {
-    dato = JSON.parse(new TextDecoder().decode(
-      bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)));
+    dato = JSON.parse(new TextDecoder().decode(bytes));
   } catch (e) {
     throw new Error("manifiesto de instaladas ilegible: " + String((e && e.message) || e));
   }
@@ -146,7 +159,11 @@ async function leerManifiesto(hospedador, sesion) {
   if (dato.sesion && dato.sesion !== sanitizarSesion(sesion)) {
     throw new Error("el manifiesto de instaladas es de otra sesión");
   }
-  return dato;
+  return { manifiesto: dato, bytes };
+}
+
+async function leerManifiesto(hospedador, sesion) {
+  return (await leerManifiestoConBytes(hospedador, sesion)).manifiesto;
 }
 
 async function escribirBytes(hospedador, sesion, ruta, bytes) {
@@ -173,29 +190,41 @@ export async function registrar({
   hospedador, sesion, bytes, sha256, modelo, archivo, conBloqueo, fecha,
 } = {}) {
   if (!hospedador || typeof hospedador.leer !== "function" ||
-      typeof hospedador.escribir !== "function") {
-    throw new Error("el hospedador no expone leer/escribir");
+      typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
+    throw new Error("el hospedador no expone leer/escribir/limpiar para registrar de forma verificable");
   }
   const id = idDe(sesion);
   if (!bytes || !bytes.length) throw new Error("no hay bytes de apk para registrar");
   const datos = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
   const suma = String(sha256 || "").toLowerCase() || await hashSha256(datos);
   if (!RE_SHA.test(suma)) throw new Error("sin SHA-256 medido: calcúlalo en la página con hashSha256");
+  if (await hashSha256(datos) !== suma) throw new Error("el SHA-256 no corresponde a los bytes que se van a registrar");
   const identidad = identidadDe(modelo, archivo);
+  if (!modelo || !RE_PAQUETE.test(identidad.paquete) || !identidad.nombre || identidad.origen !== "preview") {
+    throw new Error("el APK no trae metadata de paquete validada; no se registra por nombre de fichero");
+  }
   const ruta = rutaApk(id, identidad.paquete, suma.slice(0, 12));
   const fechaISO = fecha || new Date().toISOString();
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
 
   return bloquear(async () => {
-    const manifiesto = await leerManifiesto(hospedador, id);
+    const lectura = await leerManifiestoConBytes(hospedador, id);
+    const manifiesto = lectura.manifiesto;
     const anterior = manifiesto.apps.find((a) => a && a.paquete === identidad.paquete);
-    if (anterior && anterior.sha256 === suma) {
+    if (anterior && anterior.sha256 === suma && anterior.ruta === ruta) {
+      const yaGuardados = await hospedador.leer(anterior.ruta);
+      const guardados = yaGuardados && yaGuardados.bytes !== undefined ? yaGuardados.bytes : yaGuardados;
+      if (guardados && await hashSha256(guardados instanceof Uint8Array
+        ? guardados : new Uint8Array(guardados)) === suma) {
       return { ficha: anterior, cambio: "sin-cambios", manifiesto };
+      }
     }
     const ficha = {
       paquete: identidad.paquete,
       actividad: identidad.actividad,
       nombre: identidad.nombre,
+      version: texto(modelo.version),
+      versionCode: Number.isSafeInteger(Number(modelo.versionCode)) ? Number(modelo.versionCode) : 0,
       sha256: suma,
       bytes: datos.length,
       ruta,
@@ -206,10 +235,56 @@ export async function registrar({
       ? manifiesto.apps.map((a) => (a === anterior ? ficha : a))
       : [...manifiesto.apps, ficha];
     await escribirBytes(hospedador, id, ruta, datos);
-    await escribirBytes(hospedador, id, rutaManifiesto(id),
-      new TextEncoder().encode(JSON.stringify({
-        version: 1, sesion: id, actualizado: fechaISO, apps,
-      })));
+    const releidos = await hospedador.leer(ruta);
+    const bytesReleidos = releidos && releidos.bytes !== undefined ? releidos.bytes : releidos;
+    if (!bytesReleidos || bytesReleidos.tipo === "error" ||
+        await hashSha256(bytesReleidos instanceof Uint8Array
+          ? bytesReleidos : new Uint8Array(bytesReleidos)) !== suma) {
+      throw new Error("los bytes del APK no coinciden al releer la ruta de instaladas");
+    }
+    const rutaIndice = rutaManifiesto(id);
+    const bytesIndice = new TextEncoder().encode(JSON.stringify({
+      version: 1, sesion: id, actualizado: fechaISO, apps,
+    }));
+    try {
+      await escribirBytes(hospedador, id, rutaIndice, bytesIndice);
+      const respuestaIndice = await hospedador.leer(rutaIndice);
+      const indiceLeido = respuestaIndice && respuestaIndice.bytes !== undefined
+        ? respuestaIndice.bytes : respuestaIndice;
+      if (!indiceLeido || indiceLeido.tipo === "error" || indiceLeido.length !== bytesIndice.length ||
+          !indiceLeido.every((byte, i) => byte === bytesIndice[i])) {
+        throw new Error("el manifiesto no coincide al releerlo después de guardar");
+      }
+      const comprobado = JSON.parse(new TextDecoder().decode(indiceLeido));
+      if (comprobado.sesion !== id || !Array.isArray(comprobado.apps) ||
+          comprobado.apps.length !== apps.length ||
+          !comprobado.apps.some((a) => a && a.paquete === ficha.paquete && a.sha256 === suma)) {
+        throw new Error("el manifiesto guardado no confirma la app registrada");
+      }
+    } catch (e) {
+      try {
+        if (lectura.bytes === null) {
+          const borrado = await hospedador.limpiar(rutaIndice);
+          if (!borrado || borrado.borradoDelDisco !== true) {
+            throw new Error("no se pudo retirar el manifiesto parcial");
+          }
+        } else {
+          await escribirBytes(hospedador, id, rutaIndice, lectura.bytes);
+          const restaurado = await hospedador.leer(rutaIndice);
+          const bytesRestaurados = restaurado && restaurado.bytes !== undefined
+            ? restaurado.bytes : restaurado;
+          if (!bytesRestaurados || bytesRestaurados.length !== lectura.bytes.length ||
+              !bytesRestaurados.every((byte, i) => byte === lectura.bytes[i])) {
+            throw new Error("la restauración del manifiesto anterior no se pudo verificar");
+          }
+        }
+      } catch (restauracion) {
+        throw new Error("no se confirmó la instalación y falló la restauración del registro anterior: " +
+          String((restauracion && restauracion.message) || restauracion));
+      }
+      throw new Error("no se confirmó la instalación; se conservó el registro anterior: " +
+        String((e && e.message) || e));
+    }
     if (anterior && anterior.ruta && anterior.ruta !== ruta) {
       await borrarSiPuede(hospedador, id, anterior.ruta);
     }
@@ -246,19 +321,21 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
   });
 }
 
-// La ROM se construye SOLO con lo que el manifiesto ya midió al registrar: `paquete` y
-// `actividad` verificados y `nombre`, la etiqueta medida. Ninguna etiqueta se escribe aquí a mano.
-// Incluso si no hay fichas válidas, se escribe `apps: []`. Omitir la clave selecciona la ROM
-// histórica con seis paquetes de compatibilidad y hace que PackageManager muestre instalaciones
-// que no existen en el registro OPFS.
+// La ROM recibe solo fichas cuyos APK y SHA se releyeron en listar. También conserva la ruta y el
+// hash para que el emulador conecte `ApplicationInfo.sourceDir` con los bytes reales del APK.
+// Ninguna etiqueta se escribe aquí a mano. Una lista vacía explícita suprime las semillas históricas.
 export function romDeManifiesto(manifiesto) {
   const apps = [];
   for (const ficha of manifiesto && Array.isArray(manifiesto.apps) ? manifiesto.apps : []) {
     if (!ficha || typeof ficha !== "object") continue;
     const paquete = texto(ficha.paquete);
     const etiqueta = texto(ficha.nombre);
-    if (!paquete || !etiqueta) continue;
-    apps.push({ paquete, etiqueta, actividad: texto(ficha.actividad) });
+    const ruta = texto(ficha.ruta);
+    const sha256 = texto(ficha.sha256).toLowerCase();
+    if (!RE_PAQUETE.test(paquete) || !etiqueta || !ruta || !RE_SHA.test(sha256)) continue;
+    apps.push({ paquete, etiqueta, actividad: texto(ficha.actividad), version: texto(ficha.version),
+      versionCode: Number.isSafeInteger(Number(ficha.versionCode)) ? Number(ficha.versionCode) : 0,
+      ruta, sha256 });
   }
   return { apps };
 }
@@ -275,7 +352,12 @@ export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
   return bloquear(async () => {
     const manifiesto = await leerManifiesto(hospedador, id);
-    const rom = romDeManifiesto(manifiesto);
+    const apps = [];
+    for (const ficha of manifiesto.apps) {
+      if (!ficha || typeof ficha !== "object") continue;
+      if (!(await motivoNoDisponible(hospedador, id, ficha))) apps.push(ficha);
+    }
+    const rom = romDeManifiesto({ ...manifiesto, apps });
     const ruta = rutaRom(id);
     const respuesta = await hospedador.escribir(ruta,
       new TextEncoder().encode(JSON.stringify(rom)));
@@ -287,6 +369,9 @@ export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
 }
 
 async function motivoNoDisponible(hospedador, sesion, ficha) {
+  if (!RE_PAQUETE.test(texto(ficha && ficha.paquete)) || !texto(ficha && ficha.nombre)) {
+    return "metadata de paquete o etiqueta no válida";
+  }
   let ruta;
   try {
     ruta = rutaDentroDe(sesion, ficha.ruta);
@@ -302,6 +387,8 @@ async function motivoNoDisponible(hospedador, sesion, ficha) {
   if (respuesta && respuesta.tipo === "error") return "sin APK";
   const bytes = respuesta && respuesta.bytes !== undefined ? respuesta.bytes : respuesta;
   if (!bytes || !bytes.length) return "sin APK";
+  if (Number.isSafeInteger(Number(ficha.bytes)) && Number(ficha.bytes) > 0 &&
+      Number(ficha.bytes) !== bytes.length) return "tamaño distinto";
   const esperado = texto(ficha.sha256).toLowerCase();
   if (!RE_SHA.test(esperado)) return "sin hash verificable";
   const medido = await hashSha256(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));

@@ -22,6 +22,7 @@ import * as vistaXml from "./vista-xml.js";
 import * as layoutEditor from "./layout-editor.js";
 import * as permisosMod from "./permisos.js";
 import * as instaladas from "./instaladas.js";
+import { hashSha256 } from "./ultima-apk.js";
 import * as depsMod from "./deps.js";
 import * as coordMod from "./deps-coordenada.js";
 import * as wispMod from "./wisp.js";
@@ -1253,8 +1254,8 @@ console.log("rectsEscalados (ApkShare, EditText + un botón): " + JSON.stringify
 // Las filas reales de ApkShare son LinearLayout sin texto con un TextView `textoDinamico`
 // dentro. Antes `regionesDeLista` miraba solo a los hijos directos, no encontraba texto y
 // cogía la pista del EditText («Search. . .») como si fuera una fila. Con dos filas reales no
-// debe sintetizarse zona alguna; con una, el texto tiene que ser el del TextView anidado; con
-// ninguna, la zona existe pero su texto queda vacío para que solo se pinten las barras.
+// debe sintetizarse zona alguna; con una, la fila real debe quedarse una sola vez en la
+// jerarquía; con ninguna, la zona puede tener barras sin texto hasta que llegue el adaptador.
 const filaDeListaApkShare = (nombre, y) => ({
   tipo: "LinearLayout", ancho: "match_parent", alto: "wrap_content",
   rect: { x: 0, y, ancho: 360, alto: 24 }, hijos: [
@@ -1284,12 +1285,16 @@ if (zonasSeisFilas.length !== 0) {
     JSON.stringify(zonasSeisFilas));
 }
 const zonasUnaFila = vistaPrevia.regionesDeLista(modeloConListaApkShare([nombresRealesApkShare[0]]));
-// El TextView anidado acaba en y=116, por debajo del rect de su contenedor (y=94): `arriba`
-// debe venir del descendiente, no del hijo directo.
-if (zonasUnaFila.length !== 1 || zonasUnaFila[0].texto !== nombresRealesApkShare[0] ||
-    zonasUnaFila[0].y !== 116) {
-  mal("regionesDeLista no leyó el nombre real del TextView anidado ni su rect: " +
+if (zonasUnaFila.length !== 0) {
+  mal("regionesDeLista repitió una fila real del adaptador: " +
     JSON.stringify(zonasUnaFila));
+}
+const zonasNombresIguales = vistaPrevia.regionesDeLista(modeloConListaApkShare([
+  "com.example.shared", "com.example.shared",
+]));
+if (zonasNombresIguales.length !== 0) {
+  mal("regionesDeLista alteró filas reales con etiquetas idénticas: " +
+    JSON.stringify(zonasNombresIguales));
 }
 const zonasSinFilas = vistaPrevia.regionesDeLista(modeloConListaApkShare([]));
 if (zonasSinFilas.length !== 1 || zonasSinFilas[0].texto !== "") {
@@ -1297,7 +1302,8 @@ if (zonasSinFilas.length !== 1 || zonasSinFilas[0].texto !== "") {
 }
 console.log("regionesDeLista (ApkShare, filas anidadas): " + JSON.stringify({
   conSeis: zonasSeisFilas.length,
-  conUna: zonasUnaFila.map((z) => ({ y: z.y, texto: z.texto })),
+  conUna: zonasUnaFila.length,
+  conNombresIguales: zonasNombresIguales.length,
   sinFilas: zonasSinFilas.map((z) => ({ y: z.y, texto: z.texto })),
 }));
 // §337. la pintura sigue recortada al marco y la capa del EditText se recorta al canvas. El
@@ -1498,6 +1504,33 @@ function estiloAntes(llamadas, indice, propiedad) {
       mal("la fila «" + nombre + "» no se pinta con la tinta de la lista");
     }
   }
+  const nombreUnico = "share.apps.util";
+  const lienzoUnaFila = lienzoFalso(360, 640);
+  const pintadoUnaFila = vistaPrevia.pintarModelo(lienzoUnaFila.canvas,
+    modeloConListaApkShare([nombreUnico]), { ancho: 360, alto: 640 });
+  const dibujosUnaFila = lienzoUnaFila.llamadas.filter((c) => c.nombre === "fillText" &&
+    c.args[0] === nombreUnico);
+  if (dibujosUnaFila.length !== 1 || pintadoUnaFila.sintesis.filas !== 0) {
+    mal("una app instalada se dibujó más de una vez en el canvas: " +
+      JSON.stringify({ dibujos: dibujosUnaFila.length, sintesis: pintadoUnaFila.sintesis }));
+  }
+  const lienzoEtiquetasIguales = lienzoFalso(360, 640);
+  const pintadoEtiquetasIguales = vistaPrevia.pintarModelo(lienzoEtiquetasIguales.canvas,
+    modeloConListaApkShare(["com.example.shared", "com.example.shared"]), { ancho: 360, alto: 640 });
+  const dibujosIguales = lienzoEtiquetasIguales.llamadas.filter((c) => c.nombre === "fillText" &&
+    c.args[0] === "com.example.shared");
+  if (!pintadoEtiquetasIguales.lista || pintadoEtiquetasIguales.lista.filas !== 2 ||
+      dibujosIguales.length !== 2 || pintadoEtiquetasIguales.sintesis.filas !== 0) {
+    mal("la lista deduplicó dos apps con la misma etiqueta: " + JSON.stringify({
+      lista: pintadoEtiquetasIguales.lista, dibujos: dibujosIguales.length,
+      sintesis: pintadoEtiquetasIguales.sintesis,
+    }));
+  }
+  console.log("pintura del adaptador (una app y dos etiquetas iguales): " + JSON.stringify({
+    uno: { etiquetas: dibujosUnaFila.length, sintesis: pintadoUnaFila.sintesis.filas },
+    iguales: { filas: pintadoEtiquetasIguales.lista?.filas, etiquetas: dibujosIguales.length,
+      sintesis: pintadoEtiquetasIguales.sintesis.filas },
+  }));
   const primeraFila = llamadas.find((c) => c.nombre === "fillText" && c.args[0] === "Search. . .");
   if (!primeraFila || estiloAntes(llamadas, llamadas.indexOf(primeraFila), "fillStyle") === "#eeeeee") {
     mal("la franja de búsqueda cambió con la paleta de la lista");
@@ -2547,11 +2580,15 @@ for (const [entrada, valido, esperado] of casosLocale) {
 // La ROM del emulador sale de los manifiestos medidos, nunca de una lista escrita aquí. La
 // etiqueta es el `nombre` que se midió al registrar, y sin apps la ROM no trae la clave `apps`.
 {
+  const bytesRom = new TextEncoder().encode("APK fixture para PackageManager");
+  const shaRom = await hashSha256(bytesRom);
+  const rutaApkRom = "/sdk/instaladas/compartido/apps/ejemplo-apk-" + shaRom.slice(0, 12) + ".apk";
   const ficha = { paquete: "com.ejemplo.apk", actividad: ".Main", nombre: "ApkShare",
-    sha256: "a".repeat(64), ruta: "/sdk/instaladas/compartido/apps/ejemplo-apk-aaaaaaaaaaaa.apk" };
+    version: "1.0", versionCode: 1, bytes: bytesRom.length, sha256: shaRom, ruta: rutaApkRom };
   const rom = instaladas.romDeManifiesto({ apps: [ficha, null, { paquete: "", nombre: "x" }] });
   if (JSON.stringify(rom) !== JSON.stringify({ apps: [{ paquete: "com.ejemplo.apk",
-    etiqueta: "ApkShare", actividad: ".Main" }] })) {
+    etiqueta: "ApkShare", actividad: ".Main", version: "1.0", versionCode: 1,
+    ruta: rutaApkRom, sha256: shaRom }] })) {
     mal("romDeManifiesto no usa la etiqueta medida ni filtra las fichas sin paquete: " + JSON.stringify(rom));
   }
   const romVacia = instaladas.romDeManifiesto({ apps: [] });
@@ -2562,7 +2599,7 @@ for (const [entrada, valido, esperado] of casosLocale) {
   const hospedadorRom = {
     leer: async (ruta) => ({ tipo: "contenido", bytes: ruta === instaladas.rutaManifiesto("compartido")
       ? new TextEncoder().encode(JSON.stringify({ version: 1, sesion: "compartido", apps: [ficha] }))
-      : new Uint8Array() }),
+      : ruta === rutaApkRom ? bytesRom.slice() : new Uint8Array() }),
     escribir: async (ruta, bytes) => { escrito.set(ruta, bytes.slice()); return { tipo: "ok" }; },
   };
   const rutaRom = await instaladas.romDeInstaladas({ hospedador: hospedadorRom, sesion: "compartido" });
