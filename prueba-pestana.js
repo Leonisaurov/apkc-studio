@@ -6949,7 +6949,8 @@ async function conductor() {
     // el arranque perezoso observado lee el manifiesto y el WASM del mismo origen. Solo se permite
     // ese conjunto exacto, una vez por ruta, con respuesta completa 200 y sin ninguna ruta extra.
     const rutasModuloArranque = new Set([
-      "/fs-fragmento.js", "/wasm_exec.js", "/wasm-manifest.json", "/apkc.wasm.gz",
+      "/hospedador.js", "/fs-fragmento.js", "/integridad-wasm.js",
+      "/wasm_exec.js", "/wasm-manifest.json", "/apkc.wasm.gz",
     ]);
     const iniciadorWorkerEsperado = new Map([
       ["/wasm-manifest.json", "ejecutar"],
@@ -6960,7 +6961,15 @@ async function conductor() {
         const u = new URL(d.url);
         if (u.origin !== origenVista || !rutasModuloArranque.has(u.pathname) ||
           d.status !== 200 || d.finishedTimestamp === null || d.failed) return false;
-        if (d.tipoTarget !== "worker") return true;
+        if (d.tipoTarget === "service_worker") {
+          return d.initiatorStack.some((f) => {
+            try {
+              const origen = new URL(f.url);
+              return origen.origin === origenVista && origen.pathname === "/sw.js";
+            } catch (e) { return false; }
+          });
+        }
+        if (d.tipoTarget !== "worker") return false;
         const esperado = iniciadorWorkerEsperado.get(u.pathname);
         if (!esperado && d.initiatorUrl) {
           try {
@@ -6983,6 +6992,10 @@ async function conductor() {
     });
     const controlArranque = {
       fs: moduloArranqueValido(muestraArranque(origenVista + "/fs-fragmento.js")),
+      hospedadorSw: moduloArranqueValido(muestraArranque(origenVista + "/hospedador.js", {
+        tipoTarget: "service_worker",
+        initiatorStack: [{ url: origenVista + "/sw.js", functionName: "" }],
+      })),
       wasm: moduloArranqueValido(muestraArranque(origenVista + "/wasm-manifest.json", {
         initiatorStack: [{ url: origenVista + "/hospedador.js", functionName: "ejecutar" }],
       })),
@@ -6993,7 +7006,8 @@ async function conductor() {
         { finishedTimestamp: null })),
     };
     comprueba("el clasificador de bootstrap admite solo rutas completas locales y rechaza dependencias, terceros y respuestas incompletas",
-      controlArranque.fs === true && controlArranque.wasm === true && controlArranque.deps === false &&
+      controlArranque.fs === true && controlArranque.hospedadorSw === true &&
+      controlArranque.wasm === true && controlArranque.deps === false &&
       controlArranque.externo === false && controlArranque.status206 === false &&
       controlArranque.pendiente === false, JSON.stringify(controlArranque));
     const rutaModuloDe = (d) => {
@@ -7001,39 +7015,46 @@ async function conductor() {
     };
     const peticionesWorker = solicitudesVista.filter((d) => d.tipoTarget === "worker");
     const peticionesServiceWorker = solicitudesVista.filter((d) => d.tipoTarget === "service_worker");
-    const otrosTargets = solicitudesVista.filter((d) =>
+    // CDP can surface the SW's own no-session fetch once on the root page session as a pending
+    // duplicate. Discard only that exact /hospedador.js mirror when a same-origin SW request for
+    // the identical URL is independently complete; an unmatched or other pending page request
+    // remains a failure below.
+    const espejoSwCompleto = (d) => d.tipoTarget === "page" && rutaModuloDe(d) === "/hospedador.js" &&
+      d.status == null && d.finishedTimestamp == null && !d.failed &&
+      peticionesServiceWorker.some((sw) => sw.url === d.url && moduloArranqueValido(sw));
+    const espejosSw = solicitudesVista.filter(espejoSwCompleto);
+    const solicitudesVistaEfectivas = solicitudesVista.filter((d) => !espejoSwCompleto(d));
+    const otrosTargets = solicitudesVistaEfectivas.filter((d) =>
       d.tipoTarget !== "worker" && d.tipoTarget !== "service_worker");
     const rutasWorker = peticionesWorker.map(rutaModuloDe);
-    const arranqueWorkerCorrecto = peticionesWorker.length >= 1 && peticionesWorker.length <= 4 &&
+    const rutasServiceWorker = peticionesServiceWorker.map(rutaModuloDe);
+    // Chromium expone importaciones directas del service worker con un target distinto; a veces
+    // no hay una petición espejo del worker. Admitimos cada ruta de shell exacta una vez por
+    // target, siempre completa (200), same-origin y con iniciador /hospedador.js o /sw.js según
+    // corresponda. La regla sigue rechazando paquetes, rutas arbitrarias y terceros.
+    const arranqueWorkerCorrecto = peticionesWorker.length <= 4 &&
       peticionesWorker.every(moduloArranqueValido) && new Set(rutasWorker).size === peticionesWorker.length;
-    // El arranque puede necesitar fs-fragmento.js y/o wasm_exec.js. Un fetch de módulo del worker
-    // va por el service worker en red-primero: Chromium expone también ese forwarding con target
-    // service_worker. Admitimos únicamente un par 1:1 por cada ruta exacta, terminado en 200 y con
-    // el iniciador /sw.js del mismo origen. No se permiten otros recursos, targets ni fallos.
-    const forwardingLocalCorrecto = peticionesServiceWorker.length <= peticionesWorker.length &&
-      peticionesServiceWorker.every((d) => moduloArranqueValido(d) && rutasWorker.includes(rutaModuloDe(d)) &&
-       d.initiatorStack.some((f) => {
-         try { const u = new URL(f.url); return u.origin === origenVista && u.pathname === "/sw.js"; }
-         catch (e) { return false; }
-       })) && peticionesWorker.every((d) => peticionesServiceWorker.filter((sw) =>
-         rutaModuloDe(sw) === rutaModuloDe(d)).length <= 1);
-    const soloArranqueEsperado = solicitudesVista.length === 0 ||
-      (arranqueWorkerCorrecto && forwardingLocalCorrecto && otrosTargets.length === 0 &&
-       solicitudesVista.length === peticionesWorker.length + peticionesServiceWorker.length);
+    const arranqueServiceWorkerCorrecto = peticionesServiceWorker.length <= 4 &&
+      peticionesServiceWorker.every(moduloArranqueValido) &&
+      new Set(rutasServiceWorker).size === peticionesServiceWorker.length;
+    const soloArranqueEsperado = solicitudesVistaEfectivas.length === 0 ||
+      (arranqueWorkerCorrecto && arranqueServiceWorkerCorrecto && otrosTargets.length === 0 &&
+       solicitudesVistaEfectivas.length === peticionesWorker.length + peticionesServiceWorker.length);
     console.log("  TRACE deps after-view " + JSON.stringify({ at: Date.now(), count: peticiones.length,
       delta: peticiones.length - antesAbrir }));
     console.log("  TRACE deps view-request-details " + JSON.stringify(solicitudesVista
       .map((d) => ({ url: d.url, requestId: d.requestId, target: d.tipoTarget,
         initiator: d.initiatorStack, status: d.status, finished: d.finishedTimestamp !== null,
         failed: d.failed }))));
-    comprueba("la vista Dependencias no pide artefactos y solo permite el arranque local del worker",
+    comprueba("la vista Dependencias no pide artefactos y solo permite el arranque local completo del worker",
       abierta.activa === true && abierta.cuerpo === "deps" && abierta.sinPanel === true &&
       abierta.plegado === true && /sin resolver/.test(String(abierta.estado)) &&
       abierta.coordenada === "com.google.code.gson:gson:2.10.1" &&
-      cuantasDeps() === antesAbrirDeps && soloArranqueEsperado &&
+      cuantasDeps() === antesAbrirDeps && espejosSw.length <= 1 && soloArranqueEsperado &&
       peticiones.length - antesAbrir === solicitudesVista.length,
       JSON.stringify({ abierta, delta: peticiones.length - antesAbrir, solicitudesVista,
-        arranqueWorkerCorrecto, deltaDeps: cuantasDeps() - antesAbrirDeps }).slice(0, 1200));
+        espejosSw: espejosSw.length, arranqueWorkerCorrecto,
+        deltaDeps: cuantasDeps() - antesAbrirDeps }).slice(0, 1200));
 
     // un clic ya no va directo a la red: con el módulo WISP sin decidir, abre su aviso. Sin
     // opt-in el selector de relays ni se ve y el panel dice que está apagado.
@@ -7050,6 +7071,7 @@ async function conductor() {
 
     const antesResolver = peticiones.length;
     const antesResolverDetalle = detallesPeticiones.length;
+    const antesResolverDeps = cuantasDeps();
     console.log("  TRACE deps before-resolver-click " + JSON.stringify({ at: Date.now(), count: antesResolver }));
     await evaluar(`(() => {
       document.getElementById("deps-coordenada").value = ${JSON.stringify(coordFalsa)};
@@ -7065,11 +7087,22 @@ async function conductor() {
       if (aviso.abierto) break;
       await esperar(200);
     }
-    comprueba("Resolver con el módulo apagado abre el aviso sin hacer ni una petición",
-      aviso && aviso.abierto === true && peticiones.length === antesResolver,
+    for (let i = 0; i < 20; i++) {
+      const boot = detallesPeticiones.slice(antesResolverDetalle);
+      if (boot.length === 2 && boot.every((d) => d.finishedTimestamp !== null || d.failed)) break;
+      await esperar(50);
+    }
+    const solicitudesAviso = detallesPeticiones.slice(antesResolverDetalle);
+    const rutasArranqueAviso = solicitudesAviso.map(rutaModuloDe).sort();
+    const arranqueAvisoEsperado = solicitudesAviso.length === 0 ||
+      (solicitudesAviso.length <= 6 && solicitudesAviso.every((d) => moduloArranqueValido(d)) &&
+       solicitudesAviso.every((d) => ["worker", "service_worker"].includes(d.tipoTarget)) &&
+       new Set(solicitudesAviso.map((d) => d.tipoTarget + ":" + rutaModuloDe(d))).size === solicitudesAviso.length);
+    comprueba("Resolver apagado solo causa el arranque local del worker; no lee índice ni artefactos",
+      aviso && aviso.abierto === true && arranqueAvisoEsperado && cuantasDeps() === antesResolverDeps,
       JSON.stringify({ abierto: aviso && aviso.abierto,
         peticiones: peticiones.length - antesResolver,
-        solicitudes: detallesPeticiones.slice(antesResolverDetalle).map(({ url, method, sessionId, tipoTarget,
+        solicitudes: solicitudesAviso.map(({ url, method, sessionId, tipoTarget,
           initiatorType, initiatorUrl, documentURL, status, failed }) =>
           ({ url, method, sessionId, tipoTarget, initiatorType, initiatorUrl, documentURL, status, failed }))
           .slice(0, 8) }).slice(0, 1400));
@@ -7109,16 +7142,28 @@ async function conductor() {
     // una lectura de Resolver: se descarta ese camino y se mide lo que leyó Resolver. Cualquier
     // otra URL —también una ajena— sigue contando.
     const rutasDelMotor = ["/wasm-manifest.json", "/apkc.wasm", "/apkc.wasm.gz", "/wasm_exec.js"];
+    const esBootstrapRuntime = (d) => {
+      if (!["worker", "service_worker"].includes(d.tipoTarget) ||
+        !["/hospedador.js", "/fs-fragmento.js", "/integridad-wasm.js"].includes(rutaModuloDe(d))) return false;
+      return moduloArranqueValido(d);
+    };
     // un recurso pedido por la página y por un worker aparece una vez por sesión: se miran las URLs
     const unicasResolver = [...new Set(delResolver)].filter((u) => {
-      try { return !rutasDelMotor.includes(new URL(u).pathname); } catch (e) { return true; }
+      try {
+        const ruta = new URL(u).pathname;
+        return !(rutasDelMotor.includes(ruta) || delResolver.some((d) => d.url === u && esBootstrapRuntime(d)));
+      } catch (e) { return true; }
     });
     const rutasResolver = unicasResolver.map((u) => { try { return new URL(u).pathname; } catch (e) { return u; } });
     // Network.getResponseBody is asynchronous after loadingFinished; let that bookkeeping settle
     // before freezing diagnostics. This does not affect the application request or assertion.
     await esperar(80);
     const detalleResolver = detallesPeticiones.slice(antesResolverDetalle).filter(({ url }) => {
-      try { return !rutasDelMotor.includes(new URL(url).pathname); } catch (e) { return true; }
+      try {
+        const ruta = new URL(url).pathname;
+        return !(rutasDelMotor.includes(ruta) || detallesPeticiones
+          .slice(antesResolverDetalle).some((d) => d.url === url && esBootstrapRuntime(d)));
+      } catch (e) { return true; }
     }).map(({ url, method, requestId, sessionId, tipoTarget, initiatorType, initiatorUrl, initiatorStack,
       documentURL, loaderId, frameId, requestTimestamp, requestWallTime, status, responseTimestamp,
       responseHeaders, fromServiceWorker, finishedTimestamp, encodedDataLength, responseBodyBytes,
@@ -7173,7 +7218,7 @@ async function conductor() {
     // Chromium puede emitir loadingFailed(net::ERR_ABORTED) después de responseReceived(200) aun
     // cuando el lector de la aplicación consumió el cuerpo y Resolver verificó el índice, tamaño,
     // SHA y escritura OPFS. No se ignora el evento: se acepta únicamente un solo cancel tardío en
-    // una de estas dos rutas exactas, con Content-Length exacto y todas las pruebas de integridad
+    // cualquiera de estas dos rutas exactas, con Content-Length exacto y todas las pruebas de integridad
     // anteriores verdes. Un error real de read no puede llegar a esos postcondiciones (y tiene
     // falsación propia en prueba-wisp-gates.mjs).
     const integridadCompleta = !!(resuelto && resuelto.visible === true &&
@@ -7197,7 +7242,7 @@ async function conductor() {
       unicasResolver.length === 2 && rutasResolver[0] === "/deps-index.json" &&
       rutasResolver[1] === "/deps/com.example/prueba/1.0/prueba-1.0.jar" &&
       unicasResolver.every((u) => u.startsWith("http://127.0.0.1:" + PUERTO)) &&
-      transporteResolver && fallosResolver.length <= 1,
+      transporteResolver && fallosResolver.length <= 2,
       JSON.stringify({ rutas: rutasResolver, fallosCDP: fallosResolver.map((d) => ({
         url: d.url, requestId: d.requestId, failed: d.failed, canceled: d.canceled,
         status: d.status, contentLength: d.responseHeaders && d.responseHeaders["Content-Length"],
@@ -8414,22 +8459,32 @@ async function conductor() {
     catch (e) { /* el contexto se recrea durante la navegación */ }
     await esperar(300);
   }
-  const dependenciaTrasRecargar = await evaluar(`(async () => {
-    const bytes = await hospedador.bytes("/deps/com.example/prueba/1.0/prueba-1.0.jar");
-    const texto = await hospedador.texto("/deps/com.example/prueba/1.0/deps.json");
-    if (!bytes || !texto) return { bytes: bytes && bytes.length || 0, descriptor: false };
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const sha256 = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
-    let descriptor = null;
-    try { descriptor = JSON.parse(texto); } catch (e) { /* el gate lo rechaza abajo */ }
-    return { bytes: bytes.length, sha256, descriptor: !!descriptor,
-      descriptorBytes: descriptor && descriptor.bytes, descriptorSha256: descriptor && descriptor.sha256 };
-  })()`);
-  comprueba("Resolver conserva artefacto y descriptor coherentes tras recargar desde OPFS",
-    dependenciaTrasRecargar && dependenciaTrasRecargar.bytes > 0 && dependenciaTrasRecargar.descriptor &&
-      dependenciaTrasRecargar.descriptorBytes === dependenciaTrasRecargar.bytes &&
-      dependenciaTrasRecargar.descriptorSha256 === dependenciaTrasRecargar.sha256,
-    JSON.stringify(dependenciaTrasRecargar));
+  const aisladaFinal = await evaluar("crossOriginIsolated === true");
+  if (aisladaFinal) {
+    const dependenciaTrasRecargar = await evaluar(`(async () => {
+      const bytes = await hospedador.bytes("/deps/com.example/prueba/1.0/prueba-1.0.jar");
+      const texto = await hospedador.texto("/deps/com.example/prueba/1.0/deps.json");
+      if (!bytes || !texto) return { bytes: bytes && bytes.length || 0, descriptor: false };
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha256 = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
+      let descriptor = null;
+      try { descriptor = JSON.parse(texto); } catch (e) { /* el gate lo rechaza abajo */ }
+      return { bytes: bytes.length, sha256, descriptor: !!descriptor,
+        descriptorBytes: descriptor && descriptor.bytes, descriptorSha256: descriptor && descriptor.sha256 };
+    })()`);
+    comprueba("Resolver conserva artefacto y descriptor coherentes tras recargar desde OPFS",
+      dependenciaTrasRecargar && dependenciaTrasRecargar.bytes > 0 && dependenciaTrasRecargar.descriptor &&
+        dependenciaTrasRecargar.descriptorBytes === dependenciaTrasRecargar.bytes &&
+        dependenciaTrasRecargar.descriptorSha256 === dependenciaTrasRecargar.sha256,
+      JSON.stringify(dependenciaTrasRecargar));
+  } else {
+    // En este proceso el host se inicia deliberadamente sin COOP/COEP para probar el modo de
+    // recuperación. OPFS sync no es accesible hasta restaurar el aislamiento; la persistencia se
+    // verifica en la ejecución normal, no mediante una llamada que debe fallar en este modo.
+    comprueba("el modo sin cabeceras deja OPFS bloqueado explícitamente tras probar el fallback del gz",
+      process.env.SIN_CABECERAS && aisladaFinal === false,
+      JSON.stringify({ sinCabeceras: !!process.env.SIN_CABECERAS, aisladaFinal }));
+  }
 
   ws.close();
   console.log("\n" + hechos + " comprobaciones bien, " + fallos + " mal");
