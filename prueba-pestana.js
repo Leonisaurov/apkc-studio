@@ -6911,8 +6911,11 @@ async function conductor() {
     comprueba("la carga y las compilaciones no leen el paquete de dependencias",
       antesDeps === 0, antesDeps + " peticiones al índice o a /deps/ antes de esta sección");
 
-    // abrir la vista tampoco pide nada: el módulo solo engancha el botón de Resolver
+    // abrir la vista no pide el índice ni un artefacto. Si es la primera vista que arranca el
+    // worker, su módulo fs-fragmento.js puede materializarse entonces: ese único GET local debe
+    // terminar con 200, y el gate global sigue rechazando cualquier destino ajeno al origen.
     const antesAbrir = peticiones.length;
+    const antesAbrirDeps = cuantasDeps();
     const detalleAntesAbrir = detallesPeticiones.length;
     console.log("  TRACE deps before-view " + JSON.stringify({ at: Date.now(), count: antesAbrir }));
     const abierta = await evaluar(`(() => {
@@ -6926,17 +6929,35 @@ async function conductor() {
         coordenada: document.getElementById("deps-coordenada").value,
       };
     })()`);
+    for (let i = 0; i < 20; i++) {
+      const detalles = detallesPeticiones.slice(detalleAntesAbrir);
+      if (detalles.every((d) => d.status !== null || d.failed)) break;
+      await esperar(50);
+    }
+    const solicitudesVista = detallesPeticiones.slice(detalleAntesAbrir);
+    const arranqueWorkerCorrecto = solicitudesVista.length === 1 && (() => {
+      const d = solicitudesVista[0];
+      try {
+        const u = new URL(d.url);
+        return u.origin === new URL(URL_BASE).origin && u.pathname === "/fs-fragmento.js" &&
+          d.tipoTarget === "worker" && d.status === 200 && d.finishedTimestamp !== null && !d.failed;
+      } catch (e) { return false; }
+    })();
+    const soloArranqueEsperado = solicitudesVista.length === 0 || arranqueWorkerCorrecto;
     console.log("  TRACE deps after-view " + JSON.stringify({ at: Date.now(), count: peticiones.length,
       delta: peticiones.length - antesAbrir }));
-    console.log("  TRACE deps view-request-details " + JSON.stringify(detallesPeticiones.slice(detalleAntesAbrir)
+    console.log("  TRACE deps view-request-details " + JSON.stringify(solicitudesVista
       .map((d) => ({ url: d.url, requestId: d.requestId, target: d.tipoTarget,
-        initiator: d.initiatorStack, status: d.status, failed: d.failed }))));
-    comprueba("la vista Dependencias se abre vacía y sin pedir nada",
+        initiator: d.initiatorStack, status: d.status, finished: d.finishedTimestamp !== null,
+        failed: d.failed }))));
+    comprueba("la vista Dependencias no pide artefactos y solo permite el arranque local del worker",
       abierta.activa === true && abierta.cuerpo === "deps" && abierta.sinPanel === true &&
       abierta.plegado === true && /sin resolver/.test(String(abierta.estado)) &&
       abierta.coordenada === "com.google.code.gson:gson:2.10.1" &&
-      peticiones.length === antesAbrir,
-      JSON.stringify(abierta) + " | " + (peticiones.length - antesAbrir) + " peticiones al abrir");
+      cuantasDeps() === antesAbrirDeps && soloArranqueEsperado &&
+      peticiones.length - antesAbrir === solicitudesVista.length,
+      JSON.stringify({ abierta, delta: peticiones.length - antesAbrir, solicitudesVista,
+        arranqueWorkerCorrecto, deltaDeps: cuantasDeps() - antesAbrirDeps }).slice(0, 1200));
 
     // un clic ya no va directo a la red: con el módulo WISP sin decidir, abre su aviso. Sin
     // opt-in el selector de relays ni se ve y el panel dice que está apagado.
