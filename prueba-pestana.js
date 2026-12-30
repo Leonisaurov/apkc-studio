@@ -34,6 +34,10 @@ const APK_FIXTURE_COMPOSE = process.env.APKC_COMPOSE_REPRO_APK || "";
 // fixture del bloque de idioma: la plantilla «traducido» trae id/saludo y values-es, que la APK
 // general no tiene. Viaja aparte para no cambiar la APK que usan el resto de comprobaciones.
 const APK_FIXTURE_I18N = process.env.APK_FIXTURE_I18N || "";
+if (!APK_FIXTURE_I18N) falta("APK_FIXTURE_I18N apuntando a la APK traducida del bloque de idioma");
+if (!fs.existsSync(APK_FIXTURE_I18N)) falta("APK_FIXTURE_I18N no existe: " + APK_FIXTURE_I18N);
+const BYTES_FIXTURE_I18N = fs.readFileSync(APK_FIXTURE_I18N);
+const SHA_FIXTURE_I18N = createHash("sha256").update(BYTES_FIXTURE_I18N).digest("hex");
 // APK opcional con una DSO ARM64 real: ejecuta la ruta DEX→JNI→guest Go también dentro de Chromium.
 const APK_FIXTURE_NATIVE = process.env.APK_FIXTURE_NATIVE || "";
 const APK_FIXTURE_NATIVE_EXPECTED = process.env.APK_FIXTURE_NATIVE_EXPECTED
@@ -86,6 +90,8 @@ if (APK_FIXTURE_COMPOSE) {
   }
 }
 if (!KS || !fs.existsSync(KS)) falta("KS_EJEMPLO apuntando a un keystore");
+console.log("--- fixture de idioma: " + APK_FIXTURE_I18N + " · " + BYTES_FIXTURE_I18N.length +
+  " bytes · sha256 " + SHA_FIXTURE_I18N);
 if (APK_FIXTURE_NATIVE && !fs.existsSync(APK_FIXTURE_NATIVE)) falta("APK_FIXTURE_NATIVE no existe");
 if (APK_FIXTURE_SYSTEM_PROFILE && !fs.existsSync(APK_FIXTURE_SYSTEM_PROFILE)) falta("APK_FIXTURE_SYSTEM_PROFILE no existe");
 if (APK_FIXTURE_TERMUX && !fs.existsSync(APK_FIXTURE_TERMUX)) falta("APK_FIXTURE_TERMUX no existe");
@@ -6939,14 +6945,57 @@ async function conductor() {
     }
     const solicitudesVista = detallesPeticiones.slice(detalleAntesAbrir);
     const origenVista = new URL(URL_PAGINA).origin;
-    const rutasModuloArranque = new Set(["/fs-fragmento.js", "/wasm_exec.js"]);
+    // Abrir Dependencias puede ser el primer consumidor del worker. Además de sus dos módulos,
+    // el arranque perezoso observado lee el manifiesto y el WASM del mismo origen. Solo se permite
+    // ese conjunto exacto, una vez por ruta, con respuesta completa 200 y sin ninguna ruta extra.
+    const rutasModuloArranque = new Set([
+      "/fs-fragmento.js", "/wasm_exec.js", "/wasm-manifest.json", "/apkc.wasm.gz",
+    ]);
+    const iniciadorWorkerEsperado = new Map([
+      ["/wasm-manifest.json", "ejecutar"],
+      ["/apkc.wasm.gz", "entero"],
+    ]);
     const moduloArranqueValido = (d) => {
       try {
         const u = new URL(d.url);
-        return u.origin === origenVista && rutasModuloArranque.has(u.pathname) &&
-          d.status === 200 && d.finishedTimestamp !== null && !d.failed;
+        if (u.origin !== origenVista || !rutasModuloArranque.has(u.pathname) ||
+          d.status !== 200 || d.finishedTimestamp === null || d.failed) return false;
+        if (d.tipoTarget !== "worker") return true;
+        const esperado = iniciadorWorkerEsperado.get(u.pathname);
+        if (!esperado && d.initiatorUrl) {
+          try {
+            const inicio = new URL(d.initiatorUrl);
+            if (inicio.origin === origenVista && inicio.pathname === "/hospedador.js") return true;
+          } catch (e) { /* comprobar el stack CDP antes de rechazar */ }
+        }
+        return d.initiatorStack.some((f) => {
+          try {
+            const origen = new URL(f.url);
+            return origen.origin === origenVista && origen.pathname === "/hospedador.js" &&
+              (!esperado || f.functionName === esperado);
+          } catch (e) { return false; }
+        });
       } catch (e) { return false; }
     };
+    const muestraArranque = (url, extra = {}) => ({
+      url, tipoTarget: "worker", initiatorUrl: origenVista + "/hospedador.js",
+      initiatorStack: [], status: 200, finishedTimestamp: 1, failed: "", ...extra,
+    });
+    const controlArranque = {
+      fs: moduloArranqueValido(muestraArranque(origenVista + "/fs-fragmento.js")),
+      wasm: moduloArranqueValido(muestraArranque(origenVista + "/wasm-manifest.json", {
+        initiatorStack: [{ url: origenVista + "/hospedador.js", functionName: "ejecutar" }],
+      })),
+      deps: moduloArranqueValido(muestraArranque(origenVista + "/deps-index.json")),
+      externo: moduloArranqueValido(muestraArranque("https://example.invalid/fs-fragmento.js")),
+      status206: moduloArranqueValido(muestraArranque(origenVista + "/fs-fragmento.js", { status: 206 })),
+      pendiente: moduloArranqueValido(muestraArranque(origenVista + "/fs-fragmento.js",
+        { finishedTimestamp: null })),
+    };
+    comprueba("el clasificador de bootstrap admite solo rutas completas locales y rechaza dependencias, terceros y respuestas incompletas",
+      controlArranque.fs === true && controlArranque.wasm === true && controlArranque.deps === false &&
+      controlArranque.externo === false && controlArranque.status206 === false &&
+      controlArranque.pendiente === false, JSON.stringify(controlArranque));
     const rutaModuloDe = (d) => {
       try { return new URL(d.url).pathname; } catch (e) { return ""; }
     };
@@ -6955,7 +7004,7 @@ async function conductor() {
     const otrosTargets = solicitudesVista.filter((d) =>
       d.tipoTarget !== "worker" && d.tipoTarget !== "service_worker");
     const rutasWorker = peticionesWorker.map(rutaModuloDe);
-    const arranqueWorkerCorrecto = peticionesWorker.length >= 1 && peticionesWorker.length <= 2 &&
+    const arranqueWorkerCorrecto = peticionesWorker.length >= 1 && peticionesWorker.length <= 4 &&
       peticionesWorker.every(moduloArranqueValido) && new Set(rutasWorker).size === peticionesWorker.length;
     // El arranque puede necesitar fs-fragmento.js y/o wasm_exec.js. Un fetch de módulo del worker
     // va por el service worker en red-primero: Chromium expone también ese forwarding con target
@@ -7700,8 +7749,7 @@ async function conductor() {
   // arranque de `apkc preview`, sin recompilar ni reempaquetar. Es la punta CDP del flag que la
   // sesión wasm hereda después, cuando la orden viva ya no lleva esa bandera. Aquí se sembra la
   // fixture «traducido» (si e2e.sh la pasó) y no la general: es el único bloque que la necesita.
-  const bytesI18n = APK_FIXTURE_I18N && fs.existsSync(APK_FIXTURE_I18N)
-    ? Array.from(fs.readFileSync(APK_FIXTURE_I18N)) : Array.from(fs.readFileSync(APK));
+  const bytesI18n = Array.from(BYTES_FIXTURE_I18N);
   const idiomaApp = await evaluar(`(async () => {
     const bytes = new Uint8Array(${JSON.stringify(bytesI18n)});
     await hospedador.escribir("/proyecto/build/app.apk", bytes);
