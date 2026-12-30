@@ -122,7 +122,7 @@ const SHELL = [
   "./main.js", "./temas.js", "./offline.js",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
-  "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js",
+  "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js", "./integridad-wasm.js",
   "./fusion.js", "./historial.js", "./hospedador.js", "./idioma.js",
   "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
   "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",

@@ -238,9 +238,11 @@ async function conductor() {
   if (listo !== true) throw new Error("la página no dejó usar OPFS");
 
   const wasmIntegridad = await evaluar(`(async () => {
+    try {
     const manifiesto = await (await fetch("/wasm-manifest.json?launcher-test=1", { cache: "no-store" })).json();
     const r = await fetch("/apkc.wasm?launcher-test=1", { cache: "no-store" });
     const bytes = await r.arrayBuffer();
+    const cabecera = Array.from(new Uint8Array(bytes, 0, 4));
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     const sha = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     const gz = await fetch("/apkc.wasm.gz?launcher-test=1", { cache: "no-store" }).then((x) => x.arrayBuffer());
@@ -252,12 +254,16 @@ async function conductor() {
       descomprimido = { disponible: true, bytes: plano.byteLength, sha: planoSha };
     }
     return { status: r.status, bytes: bytes.byteLength, sha, expectedBytes: manifiesto.bytes,
+      cabecera, cabeceraWasm: cabecera.join(",") === "0,97,115,109",
       expectedSha: manifiesto.sha256, gzBytes: gz.byteLength, gzSha, expectedGzBytes: manifiesto.gzBytes,
       expectedGzSha: manifiesto.gzSha256, descomprimido, crypto: !!crypto.subtle };
+    } catch (e) { return { fetchError: String(e && e.message || e) }; }
   })()`);
-  comprueba("la respuesta Chromium del WASM coincide con el manifiesto servido",
-    !!(wasmIntegridad && wasmIntegridad.status === 200 && wasmIntegridad.bytes === wasmIntegridad.expectedBytes &&
-      wasmIntegridad.sha === wasmIntegridad.expectedSha), JSON.stringify(wasmIntegridad));
+  const wasmValido = !!(wasmIntegridad && wasmIntegridad.status === 200 &&
+    wasmIntegridad.bytes === wasmIntegridad.expectedBytes && wasmIntegridad.sha === wasmIntegridad.expectedSha &&
+    wasmIntegridad.cabeceraWasm);
+  comprueba("la respuesta Chromium del WASM coincide con el manifiesto y la cabecera", wasmValido,
+    JSON.stringify(wasmIntegridad));
 
   // 0. con el registro vacío, la vista dice que no hay aplicaciones
   const vacio = await evaluar(`(async () => {

@@ -9,10 +9,7 @@
 // wasm_exec.js viene del GOROOT de quien construyó el binario y lo sirve servidor.js desde
 // /wasm_exec.js: no se copia ni se versiona (regla 2 del repo).
 import { crearFs } from "./fs-fragmento.js";
-
-// Cabecera de un módulo wasm: 00 61 73 6d. Un cuerpo truncado puede venir con 200 y pasar el
-// `ok` del fetch, así que se comprueba antes de confiar en los bytes.
-const magicoWasm = (b) => b && b.length > 7 && b[0] === 0 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d;
+import { evaluarIntegridadWasm } from "./integridad-wasm.js";
 
 let sistema = null;            // { fs, montar, extraer, lista, ... } — se asigna AL FINAL del init
 let arranque = null;           // la promesa del init en curso: ver iniciar()
@@ -312,13 +309,9 @@ async function ejecutar(argv, env, idSesion) {
       return Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, "0")).join("");
     };
     const íntegro = async (c) => {
-      if (!magicoWasm(c) || c.length < 1024) return false;
-      if (manifest && manifest.bytes && c.length !== manifest.bytes) return false;
-      if (manifest && manifest.sha256) {
-        const h = await huella(c);
-        if (h && h !== manifest.sha256) return false;
-      }
-      return true;
+      const estado = await evaluarIntegridadWasm(c, manifest, huella);
+      if (!estado.ok) console.warn("apkc.wasm rechazado:", estado.motivo, JSON.stringify(estado));
+      return estado.ok;
     };
     // Una copia no íntegra se borra de TODAS las cachés, no solo de la activa: `caches.match`
     // busca en todas y una versión anterior podría seguir sirviendo los mismos bytes malos.
@@ -351,6 +344,7 @@ async function ejecutar(argv, env, idSesion) {
     };
     const pruebaGz = async (gz) => {
       const c = await descomprime(gz);
+      if (!c) console.warn("apkc.wasm rechazado: gzip no se pudo descomprimir");
       if (!c || !(await íntegro(c))) return false;
       bytesModule = c;
       return true;
@@ -362,10 +356,15 @@ async function ejecutar(argv, env, idSesion) {
         const base = new URL(ruta.replace(/^\/+/, ""), import.meta.url).href;
         const url = directo ? base + "?directo=" + Date.now() : base;
         const r = await fetch(url);
-        if (!r.ok) return false;
+        if (!r.ok) {
+          console.warn("apkc.wasm rechazado: HTTP", ruta, r.status);
+          return false;
+        }
         const b = new Uint8Array(await r.arrayBuffer());
         const bien = comprimido ? await pruebaGz(b) : await íntegro(b);
         if (!bien) {
+          const h = await huella(b);
+          console.warn("apkc.wasm rechazado: respuesta", ruta, b.length, h || "sin crypto");
           await borrarCopia(ruta);
           return false;
         }
