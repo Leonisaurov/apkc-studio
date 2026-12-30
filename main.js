@@ -45,6 +45,20 @@ const launcherLado = crearLauncher({
 });
 launcherLado.iniciar();
 
+// La lista también vive junto al preview dividido del Editor. Las tres instancias usan el mismo
+// registro OPFS, candado, abridor y eventos; solo cambia el prefijo de sus ids.
+const launcherEditor = crearLauncher({
+  hospedador,
+  sesion: SESION_INSTALADAS,
+  conBloqueo: conBloqueoInstaladas,
+  abrirFicha: (ficha) => PREVIA_PANEL.abrirFicha(ficha),
+  conmutar: mostrar,
+  aplicarModo: (modo) => PREVIA_PANEL.aplicarModo(modo, true),
+  eventoVista: EVENTO_VISTA,
+  prefijo: "editor-apps",
+});
+launcherEditor.iniciar();
+
 // El `<details>` nace plegado en pantalla estrecha (`matchMedia`): en móvil ocuparía el ancho
 // completo y taparía el teléfono. La clase `apps-abiertas` del `<html>` dice al CSS si el panel
 // está desplegado para que, en modo teléfono, el canvas se desplace en vez de quedar cubierto.
@@ -65,11 +79,11 @@ if (typeof document !== "undefined") {
 // los bytes y la carpeta vieja están verificados. Si falla, se sigue con `VENTANA` en esta pestaña,
 // se avisa y se reintenta en el próximo cargue (la clave sigue sin estar).
 migrar({ hospedador, sesionAnterior: VENTANA, conBloqueoInstaladas })
-  .then(() => { launcher.actualizar(); launcherLado.actualizar(); })
+  .then(() => { launcher.actualizar(); launcherLado.actualizar(); launcherEditor.actualizar(); })
   .catch((e) => {
     const texto = "las apps siguen en esta ventana: no se pudo migrar el registro (" +
       String((e && e.message) || e) + ")";
-    for (const avisoId of ["apps-estado", "lado-apps-estado"]) {
+    for (const avisoId of ["apps-estado", "lado-apps-estado", "editor-apps-estado"]) {
       const aviso = typeof document === "undefined" ? null : document.getElementById(avisoId);
       if (aviso) {
         aviso.textContent = texto;
@@ -81,6 +95,7 @@ migrar({ hospedador, sesionAnterior: VENTANA, conBloqueoInstaladas })
 if (typeof window !== "undefined") {
   window.LAUNCHER = launcher;
   window.LAUNCHER_LADO = launcherLado;
+  window.LAUNCHER_EDITOR = launcherEditor;
 }
 
 // El proxy de reposo usa la misma cola del hospedador que el núcleo vivo. Se instala en el punto

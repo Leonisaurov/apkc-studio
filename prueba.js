@@ -2554,8 +2554,9 @@ for (const [entrada, valido, esperado] of casosLocale) {
     etiqueta: "ApkShare", actividad: ".Main" }] })) {
     mal("romDeManifiesto no usa la etiqueta medida ni filtra las fichas sin paquete: " + JSON.stringify(rom));
   }
-  if ("apps" in instaladas.romDeManifiesto({ apps: [] })) {
-    mal("romDeManifiesto inventó una lista `apps` vacía: la ROM debe salir sin la clave");
+  const romVacia = instaladas.romDeManifiesto({ apps: [] });
+  if (!Array.isArray(romVacia.apps) || romVacia.apps.length !== 0) {
+    mal("romDeManifiesto debe escribir apps=[] para que PackageManager no muestre semillas");
   }
   const escrito = new Map();
   const hospedadorRom = {
@@ -4855,6 +4856,10 @@ for (const [id, donde] of [
     .map((eje) => ["previa-inspector-tirador-" + eje, `el tirador ${eje} del panel flotante`]),
   ["previa-inspector-cerrar", "el botón que cierra el registro y la consola del panel"],
   ["previa-inspector-abrir", "el botón que abre el registro y la consola del panel"],
+  ["editor-apps", "el registro de apps junto a la previsualización dividida del Editor"],
+  ["editor-apps-lista", "la lista de apps instaladas junto al Editor"],
+  ["editor-apps-estado", "el estado del registro de apps junto al Editor"],
+  ["editor-apps-vacias", "el estado vacío del registro de apps junto al Editor"],
   ["previa-detalle-modelo", "el detalle del modelo en la capa flotante del panel"],
   ["vista-cuerpo", "la superficie del emulador de la vista Pantalla"],
   ["vista-emulador-controles", "la barra de controles del emulador en Pantalla"],
@@ -4880,6 +4885,12 @@ for (const [id, donde] of [
   ["vista-lado-soltar", "el botón que suelta la consola y la deja flotante"],
 ]) {
   if (!ids.has(id)) mal(`${donde} (${id}) no está en index.html`);
+}
+const mainEditorApps = fs.readFileSync(path.join(__dirname, "main.js"), "utf8");
+if (!/prefijo:\s*["']editor-apps["']/.test(mainEditorApps) ||
+    !/launcherEditor\.iniciar\(\)/.test(mainEditorApps) ||
+    !/launcherEditor\.actualizar\(\)/.test(mainEditorApps)) {
+  mal("el registro del Editor no comparte el launcher OPFS ni se refresca tras migración");
 }
 if (!/<input type="file" id="abrir-paquete-emulador"[^>]*accept="[^"]*\.apk,[^"]*\.aab/.test(html)) {
   mal("el selector del emulador no acepta APK y AAB");

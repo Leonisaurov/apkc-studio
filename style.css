@@ -528,6 +528,23 @@ kbd {
   color: var(--texto-medio);
 }
 #lado-apps .lado-apps-borrar-todas { flex: 0 0 auto; align-self: flex-start; font-size: 11px; }
+.previa-apps {
+  flex: 0 0 auto;
+  max-height: min(24vh, 220px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--borde2);
+  border-radius: 6px;
+  background: var(--superficie2);
+}
+.previa-apps > summary { flex: 0 0 auto; cursor: pointer; font-size: 12px; line-height: 30px; }
+.previa-apps .apps-lista { min-height: 0; overflow-y: auto; gap: 6px; max-width: none; }
+.previa-apps .apps-fila > button { padding: 6px 8px; font-size: 11px; }
+.previa-apps .apps-detalle { font-size: 10px; overflow-wrap: anywhere; }
+.previa-apps .apps-vacio-lado { margin: 4px 0; font-size: 11px; color: var(--texto-medio); }
+.previa-apps .lado-apps-borrar-todas { flex: 0 0 auto; align-self: flex-start; font-size: 11px; }
 .previa-modo-vista {
   position: relative;
   flex: 1 1 auto;

@@ -867,6 +867,16 @@
                     <p class="previa-progreso-texto"></p>
                   </div>
                 </div>
+                <details id="editor-apps" class="previa-apps">
+                  <summary>Apps instaladas</summary>
+                  <p id="editor-apps-sesion" class="apps-vacio-lado"></p>
+                  <p id="editor-apps-estado" class="apps-vacio-lado" role="status" aria-live="polite" hidden></p>
+                  <p id="editor-apps-vacias" class="apps-vacio-lado" role="status" hidden>No hay APK registradas
+                    en este origen. Abre una APK válida para añadirla.</p>
+                  <button id="editor-apps-borrar-todas" class="lado-apps-borrar-todas" type="button"
+                          title="Borrar todas las apps registradas y sus bytes">Borrar todas</button>
+                  <ul id="editor-apps-lista" class="apps-lista"></ul>
+                </details>
                 <div id="previa-inspector" class="previa-inspector" data-modo="libre">
                   <div id="previa-inspector-tirador-oeste" class="tirador-previa tirador-oeste" data-eje="oeste"
                        role="separator" tabindex="0" aria-orientation="vertical"

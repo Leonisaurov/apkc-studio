@@ -205,8 +205,10 @@ export function crearLauncher({
       });
     }
     // si la página se abrió con #apps o #vista, `mostrar()` ya pasó antes de que este módulo se montara
-    if (document.body && (document.body.dataset.vista === "apps" ||
-        document.body.dataset.vista === "vista")) actualizar();
+    if (prefijo === "editor-apps" || (document.body &&
+        (document.body.dataset.vista === "apps" || document.body.dataset.vista === "vista"))) {
+      actualizar();
+    }
   }
 
   return { iniciar, actualizar, borrarUno, borrarTodo };

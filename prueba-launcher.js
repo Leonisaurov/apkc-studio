@@ -21,6 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHROME = process.env.CHROME_BIN || "chromium-browser";
 const WASM = process.env.APKC_WASM || "";
 const APK = process.env.APK_EJEMPLO || "";
+const APK_SECUNDARIA = process.env.APK_EJEMPLO_2 || "";
 const KS = process.env.KS_EJEMPLO || "";
 // El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
 const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
@@ -29,6 +30,7 @@ const PUERTO = Number(process.env.LAUNCHER_SERVIDOR_PORT || 8803);
 const CDP = process.env.LAUNCHER_CDP || "9373";
 const URL_PAGINA = "http://127.0.0.1:" + PUERTO + "/index.html";
 const ORIGEN = "http://127.0.0.1:" + PUERTO;
+const SITIO = process.env.SITIO_DIR || __dirname;
 
 let fallos = 0;
 function comprueba(nombre, cond, detalle) {
@@ -57,7 +59,7 @@ if (await puertoOcupado(PUERTO)) falta("el puerto " + PUERTO + " ya está ocupad
 if (await puertoOcupado(Number(CDP))) falta("el puerto CDP " + CDP + " ya está ocupado: cambia LAUNCHER_CDP");
 
 const envServidor = {
-  ...process.env, SITIO_DIR: __dirname, APKC_WASM: path.resolve(WASM),
+  ...process.env, SITIO_DIR: path.resolve(SITIO), APKC_WASM: path.resolve(WASM),
   APK_EJEMPLO: path.resolve(APK),
 };
 if (KS && fs.existsSync(KS)) envServidor.KS_EJEMPLO = path.resolve(KS);
@@ -180,12 +182,29 @@ async function conductor() {
   })()`);
   comprueba("sin fichas se muestra #apps-vacias", !!(vacio && vacio.vacias && vacio.filas === 0),
     JSON.stringify(vacio));
+  const romSinApps = await evaluar(`(async () => {
+    const modulo = await import("/instaladas.js");
+    const ruta = await modulo.romDeInstaladas({ hospedador: window.hospedador, sesion: "compartido" });
+    const rom = JSON.parse(await window.hospedador.texto(ruta));
+    return { ruta, apps: rom.apps, lista: Array.isArray(rom.apps) };
+  })()`);
+  comprueba("una sesión vacía entrega apps=[] a PackageManager, sin paquetes de compatibilidad",
+    !!(romSinApps && romSinApps.lista && romSinApps.apps.length === 0), JSON.stringify(romSinApps));
+  const editorVacio = await evaluar(`(() => ({
+    panel: !!document.getElementById("editor-apps"),
+    vacio: document.getElementById("editor-apps-vacias")?.hidden === false,
+    filas: document.querySelectorAll("#editor-apps-lista > li").length,
+  }))()`);
+  comprueba("el lateral del Editor comparte el estado vacío del registro",
+    !!(editorVacio && editorVacio.panel && editorVacio.vacio && editorVacio.filas === 0),
+    JSON.stringify(editorVacio));
 
   // 1. apertura directa: soltar la APK en el canvas de Pantalla
   const soltado = await evaluar(`(async () => {
     const r = await fetch("/apk-ejemplo");
     if (!r.ok) return { error: "HTTP " + r.status };
     const bytes = await r.arrayBuffer();
+    window.__launcherBytes = new Uint8Array(bytes.slice(0));
     const archivo = new File([bytes], "launcher.apk",
       { type: "application/vnd.android.package-archive" });
     const dt = new DataTransfer();
@@ -209,6 +228,64 @@ async function conductor() {
   })()`);
   comprueba("el arrastre directo entrega un modelo crudo", !!(soltado && soltado.modelo && soltado.modelo.raiz),
     soltado && soltado.error ? soltado.error : JSON.stringify({ bytes: soltado && soltado.bytes }));
+
+  const lateralEditor = await evaluar(`(async () => {
+    for (let i = 0; i < 200; i++) {
+      const boton = document.getElementById("editor-apps-abrir-0");
+      if (boton) return {
+        filas: document.querySelectorAll("#editor-apps-lista > li").length,
+        paquete: boton.dataset.paquete,
+        sha: boton.dataset.sha,
+        vacias: document.getElementById("editor-apps-vacias").hidden,
+      };
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return { filas: document.querySelectorAll("#editor-apps-lista > li").length,
+      estado: document.getElementById("editor-apps-estado")?.textContent || "" };
+  })()`);
+  comprueba("el lateral del Editor refleja la APK registrada con el mismo hash",
+    !!(lateralEditor && lateralEditor.filas === 1 && lateralEditor.paquete &&
+      /^[0-9a-f]{64}$/.test(String(lateralEditor.sha || "")) && lateralEditor.vacias === true),
+    JSON.stringify(lateralEditor));
+
+  const cicloEmulador = await evaluar(`(async () => {
+    const bytes = window.__launcherBytes;
+    const previo = await import("/ultima-apk.js");
+    const guardada = await previo.guardarUltimaApk(window.hospedador,
+      "/previa-soltada/apk-soltado.apk", { tipo: "fixture de ciclo", paquete: "com.hola.apkcstudio" });
+    const espera = async (etiqueta, referencia) => {
+      for (let i = 0; i < 160; i++) {
+        const modelo = window.PREVIA_PANEL.modeloCrudo();
+        const estado = document.getElementById("previa-render-estado")?.textContent || "";
+        if (modelo && modelo !== referencia && modelo.raiz &&
+            modelo.paquete === "com.hola.apkcstudio") {
+          return { ok: true, ruta: modelo.ruta, estado, pasos: modelo.ejecucion?.pasos };
+        }
+        if (/no se pudo|no hay copia|no devolvió/i.test(estado)) return { ok: false, estado };
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return { ok: false, estado: etiqueta + ": plazo agotado" };
+    };
+    let referencia = window.PREVIA_PANEL.modeloCrudo();
+    document.getElementById("previa-usar-ultima").click();
+    const usar = await espera("usar última", referencia);
+    referencia = window.PREVIA_PANEL.modeloCrudo();
+    document.getElementById("previa-energia").click();
+    const apagado = document.getElementById("previa-energia").getAttribute("aria-pressed");
+    document.getElementById("previa-energia").click();
+    const encendido = document.getElementById("previa-energia").getAttribute("aria-pressed");
+    const vuelta = await espera("encendido", referencia);
+    referencia = window.PREVIA_PANEL.modeloCrudo();
+    document.getElementById("previa-reiniciar").click();
+    const reinicio = await espera("reinicio", referencia);
+    return { guardada: { bytes: guardada.bytes, sha256: guardada.sha256 },
+      usar, apagado, encendido, vuelta, reinicio };
+  })()`);
+  comprueba("la última APK persistida puede usarse, apagarse/encenderse y reiniciarse",
+    !!(cicloEmulador && cicloEmulador.guardada?.sha256 && cicloEmulador.usar?.ok &&
+      cicloEmulador.apagado === "false" && cicloEmulador.encendido === "true" &&
+      cicloEmulador.vuelta?.ok && cicloEmulador.reinicio?.ok),
+    JSON.stringify(cicloEmulador).slice(0, 500));
 
   // 2. entrar en Aplicaciones: el registro debe tener la ficha recién escrita
   const vistaApps = await evaluar(`(async () => {
@@ -354,9 +431,26 @@ async function conductor() {
           const fila = document.querySelector("#apps-lista li[data-sha='" + SHA + "']");
           if (fila) {
             const boton = fila.querySelector("button[data-indice]");
+            const inicial = window.PREVIA_PANEL.modeloCrudo();
+            document.getElementById("previa-usar-ultima").click();
+            let ultima = null;
+            for (let k = 0; k < 160; k++) {
+              const modelo = window.PREVIA_PANEL.modeloCrudo();
+              if (modelo && modelo !== inicial && modelo.raiz && modelo.paquete === "com.hola.apkcstudio") {
+                ultima = { ok: true, pasos: modelo.ejecucion?.pasos };
+                break;
+              }
+              const estado = document.getElementById("previa-render-estado")?.textContent || "";
+              if (/no se pudo|no hay copia|no devolvió/i.test(estado)) {
+                ultima = { ok: false, estado };
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 100));
+            }
             return { sha: fila.dataset.sha, botonSha: boton ? boton.dataset.sha : "",
               filas: document.querySelectorAll("#apps-lista > li").length,
-              clave: localStorage.getItem("apkc-studio/instaladas/sesion") };
+              clave: localStorage.getItem("apkc-studio/instaladas/sesion"),
+              ultima, ultimoTitulo: document.getElementById("previa-usar-ultima")?.title };
           }
           await new Promise((r) => setTimeout(r, 100));
         }
@@ -368,7 +462,7 @@ async function conductor() {
   }
   comprueba("persistencia: la recarga conserva la ficha y el sha",
     !!(trasRecarga && trasRecarga.sha === shaFicha && trasRecarga.botonSha === shaFicha &&
-       trasRecarga.filas === 1 && trasRecarga.clave === "v2:compartido"),
+       trasRecarga.filas === 1 && trasRecarga.clave === "v2:compartido" && trasRecarga.ultima?.ok),
     JSON.stringify(trasRecarga));
 
   // 7. borrar una: el botón exige que el borrado llegue al disco antes de quitar la ficha.
@@ -437,9 +531,12 @@ async function conductor() {
       const apps = crudo ? JSON.parse(crudo).apps : null;
       const lectura = await window.hospedador.leer(${JSON.stringify(
         paraTodas && paraTodas.ruta ? paraTodas.ruta : "/sdk/instaladas/compartido/apps/ninguna.apk")});
-      if (apps && apps.length === 0 && !lectura.bytes) {
+      const filas = document.querySelectorAll("#apps-lista > li").length;
+      const editorFilas = document.querySelectorAll("#editor-apps-lista > li").length;
+      const ladoFilas = document.querySelectorAll("#lado-apps-lista > li").length;
+      if (apps && apps.length === 0 && !lectura.bytes && filas === 0 && editorFilas === 0 && ladoFilas === 0) {
         return { apps: apps.length, lectura: lectura.tipo, bytes: lectura.bytes,
-          filas: document.querySelectorAll("#apps-lista > li").length };
+          filas, editorFilas, ladoFilas };
       }
       await new Promise((r) => setTimeout(r, 100));
     }
@@ -496,6 +593,46 @@ async function conductor() {
     !!(interleaved && (interleaved.apps === 0 || interleaved.apps === 1) &&
        interleaved.medidos && interleaved.medidos.length === interleaved.apps &&
        interleaved.resultados === 2), JSON.stringify(interleaved));
+
+  if (APK_SECUNDARIA && fs.existsSync(APK_SECUNDARIA)) {
+    const bytesSegunda = Array.from(fs.readFileSync(APK_SECUNDARIA));
+    const dosApps = await evaluar(`(async () => {
+      const bytes = new Uint8Array(${JSON.stringify(bytesSegunda)});
+      const abierto = await window.PREVIA_PANEL.abrirApkSoltada(new File([bytes], "traducido.apk",
+        { type: "application/vnd.android.package-archive" }));
+      if (!abierto) return { error: "la segunda APK first-party no abrió" };
+      await Promise.all([window.LAUNCHER.actualizar(), window.LAUNCHER_LADO.actualizar(),
+        window.LAUNCHER_EDITOR.actualizar()]);
+      const paquetes = (selector) => Array.from(document.querySelectorAll(selector),
+        (n) => n.dataset.paquete).filter(Boolean).sort();
+      const esperado = ["com.hola.apkcstudio", "com.hola.traducido"];
+      const apps = JSON.parse(await window.hospedador.texto(
+        "/sdk/instaladas/compartido/manifiesto.json")).apps;
+      const resultado = {
+        manifiesto: apps.map((a) => a.paquete).sort(),
+        editor: paquetes("#editor-apps-lista button[data-paquete]"),
+        pantalla: paquetes("#lado-apps-lista button[data-paquete]"),
+        aplicaciones: paquetes("#apps-lista button[data-paquete]"),
+        hashes: apps.map((a) => a.sha256),
+      };
+      await window.LAUNCHER.borrarTodo();
+      return { ...resultado,
+        vacio: JSON.parse(await window.hospedador.texto(
+          "/sdk/instaladas/compartido/manifiesto.json")).apps.length === 0,
+        esperado };
+    })()`);
+    const esperado = ["com.hola.apkcstudio", "com.hola.traducido"];
+    comprueba("dos APK first-party aparecen desde PackageManager/registro y en Editor + Pantalla",
+      !!(dosApps && JSON.stringify(dosApps.manifiesto) === JSON.stringify(esperado) &&
+        JSON.stringify(dosApps.editor) === JSON.stringify(esperado) &&
+        JSON.stringify(dosApps.pantalla) === JSON.stringify(esperado) &&
+        JSON.stringify(dosApps.aplicaciones) === JSON.stringify(esperado) &&
+        Array.isArray(dosApps.hashes) && dosApps.hashes.length === 2 &&
+        dosApps.hashes.every((h) => /^[0-9a-f]{64}$/.test(h)) && dosApps.vacio),
+      JSON.stringify(dosApps).slice(0, 650));
+  } else {
+    console.log("no aplica: segunda APK first-party ausente (APK_EJEMPLO_2)");
+  }
 
   ws.close();
   if (distintos.length === 0 && fallos === 0) {

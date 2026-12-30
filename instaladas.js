@@ -248,8 +248,9 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
 
 // La ROM se construye SOLO con lo que el manifiesto ya midió al registrar: `paquete` y
 // `actividad` verificados y `nombre`, la etiqueta medida. Ninguna etiqueta se escribe aquí a mano.
-// Sin fichas válidas no se inventa una app: la ROM sale sin la clave `apps`, que es lo que el
-// intérprete entiende como «no hay nada sembrado».
+// Incluso si no hay fichas válidas, se escribe `apps: []`. Omitir la clave selecciona la ROM
+// histórica con seis paquetes de compatibilidad y hace que PackageManager muestre instalaciones
+// que no existen en el registro OPFS.
 export function romDeManifiesto(manifiesto) {
   const apps = [];
   for (const ficha of manifiesto && Array.isArray(manifiesto.apps) ? manifiesto.apps : []) {
@@ -259,7 +260,7 @@ export function romDeManifiesto(manifiesto) {
     if (!paquete || !etiqueta) continue;
     apps.push({ paquete, etiqueta, actividad: texto(ficha.actividad) });
   }
-  return apps.length ? { apps } : {};
+  return { apps };
 }
 
 // Escribe la ROM de las apps registradas y devuelve la ruta para `--rom`. Un manifiesto ilegible
