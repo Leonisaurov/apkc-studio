@@ -623,12 +623,10 @@ const conductor = `(async () => {
       await hospedador.bytes(PROYECTO + "/AndroidManifest.xml"));
     const paqueteSwap = (/package="([^"]+)"/.exec(manifiestoSwap) || [])[1] || "";
     // El dex del apk es byte a byte el que ya ejecuta la sesión: un delta vacío no publica ningún
-    // intercambio y la aserción de los cuatro campos quedaría sin probar nada. Se cambia una
-    // palabra de la última instrucción de los métodos elegidos de MainActivity (se conservan la
-    // estructura y el tamaño del fichero) para que el delta tenga un cuerpo nuevo que instalar.
-    // El primer swap cambia onCreate; el del proto cambia además onCreateOptionsMenu, que es el
-    // último cambio del delta y por tanto el que llega a la línea «aplicado desde proto.dex».
-    const dexConCambios = (bytes, nombres) => {
+    // intercambio y la aserción de los cuatro campos quedaría sin probar nada. Se cambia un
+    // operando constante de ancho fijo en el método objetivo, sin reescribir sus referencias.
+    // Los dos envíos usan el mismo método para comparar el despacho por clase con el proto explícito.
+    const dexConCambios = async (bytes, nombres) => {
       const d = new Uint8Array(bytes);
       const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
       const u4 = (o) => dv.getUint32(o, true);
@@ -645,9 +643,66 @@ const conductor = `(async () => {
         while (p < d.length && d[p] !== 0) p++;
         return new TextDecoder().decode(d.subarray(ini, p));
       };
-      const nombreMetodo = (i) => cadena(u2(u4(92) + 8 * i + 4));
+      const nombreMetodo = (i) => cadena(u4(u4(92) + 8 * i + 4));
       const buscados = new Set(nombres);
       const diana = "L" + paqueteSwap.split(".").join("/") + "/MainActivity;";
+      const anchos = new Uint8Array(256).fill(1);
+      for (const op of [0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a,
+        0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29, 0xfe, 0xff]) anchos[op] = 2;
+      for (let op = 0x2d; op <= 0x3d; op++) anchos[op] = 2;
+      for (let op = 0x44; op <= 0x6d; op++) anchos[op] = 2;
+      for (let op = 0x90; op <= 0xaf; op++) anchos[op] = 2;
+      for (let op = 0xd0; op <= 0xe2; op++) anchos[op] = 2;
+      for (const op of [0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25,
+        0x26, 0x2a, 0xfc, 0xfd]) anchos[op] = 3;
+      for (let op = 0x6e; op <= 0x72; op++) anchos[op] = 3;
+      for (let op = 0x74; op <= 0x78; op++) anchos[op] = 3;
+      anchos[0x18] = 5;
+      anchos[0xfa] = anchos[0xfb] = 4;
+      const ancho = (pc, inicio, insns) => {
+        const palabra = u2(inicio + pc * 2);
+        const op = palabra & 255;
+        if (op === 0 && (palabra >>> 8) === 1) return 4 + 2 * u2(inicio + (pc + 1) * 2);
+        if (op === 0 && (palabra >>> 8) === 2) return 2 + 4 * u2(inicio + (pc + 1) * 2);
+        if (op === 0 && (palabra >>> 8) === 3) {
+          const elemento = u2(inicio + (pc + 1) * 2);
+          const elementos = u4(inicio + (pc + 2) * 2);
+          return 4 + Math.ceil(elemento * elementos / 2);
+        }
+        return anchos[op];
+      };
+      const cambiarLiteral = (codigo) => {
+        const insns = u4(codigo + 12);
+        const inicio = codigo + 16;
+        for (let pc = 0; pc < insns;) {
+          const palabra = u2(inicio + pc * 2);
+          const op = palabra & 255;
+          const avanzar = ancho(pc, inicio, insns);
+          if (!avanzar || pc + avanzar > insns) throw new Error("el ancho de instrucción sale del code_item");
+          // Cambia únicamente el operando de una constante: el opcode, sus registros y el
+          // número de unidades permanecen iguales. Intercambiar palabras arbitrarias puede
+          // convertir el operando de un invoke en opcode y fabricar method_idx inexistentes.
+          if (op === 0x12) {
+            dv.setUint16(inicio + pc * 2, palabra ^ 0x0100, true);
+            return true;
+          }
+          if (op === 0x13 || op === 0x14 || op === 0x18) {
+            const pos = inicio + (pc + 1) * 2;
+            dv.setUint16(pos, u2(pos) ^ 1, true);
+            return true;
+          }
+          if (op === 0x1a) {
+            const pos = inicio + (pc + 1) * 2;
+            const actual = u2(pos);
+            const cantidad = u4(56);
+            if (cantidad < 2) return false;
+            dv.setUint16(pos, actual === 0 ? 1 : 0, true);
+            return true;
+          }
+          pc += avanzar;
+        }
+        return false;
+      };
       const saltarCampos = (p, cant) => {
         for (let f = 0; f < cant; f++) { [, p] = uleb(p); [, p] = uleb(p); }
         return p;
@@ -659,19 +714,9 @@ const conductor = `(async () => {
           [salto, p] = uleb(p); idx += salto;
           [, p] = uleb(p);
           [codigo, p] = uleb(p);
-          if (codigo && buscados.has(nombreMetodo(idx))) {
-            const insns = u4(codigo + 12);
-            const ini = codigo + 16;
-            // Un nop exacto sigue siendo nop al cambiar su bit bajo; si no hay nop, se intercambian
-            // las dos primeras palabras (dos opcodes válidos, otro cuerpo para la firma del delta).
-            const nop = Array.from({ length: insns }, (k) => ini + 2 * k)
-              .find((o) => u2(o) === 0);
-            if (nop !== undefined) dv.setUint16(nop, 1, true);
-            else if (insns > 1) {
-              const a = u2(ini);
-              dv.setUint16(ini, u2(ini + 2), true);
-              dv.setUint16(ini + 2, a, true);
-            }
+          if (idx >= u4(88)) throw new Error("class_data method_idx " + idx + " excede method_ids");
+          if (codigo && buscados.has(nombreMetodo(idx)) && !cambiarLiteral(codigo)) {
+            throw new Error("no safe literal instruction found in " + nombreMetodo(idx));
           }
         }
         return p;
@@ -691,12 +736,25 @@ const conductor = `(async () => {
         parchearMetodos(p, virtuales, 0);              // métodos virtuales
         break;
       }
+      // Mantén un DEX autoconsistente para el mismo lector que valida la ejecución.
+      const firma = new Uint8Array(await crypto.subtle.digest("SHA-1", d.subarray(32)));
+      d.set(firma, 12);
+      let a = 1, b = 0;
+      for (let i = 12; i < d.length; i++) { a = (a + d[i]) % 65521; b = (b + a) % 65521; }
+      dv.setUint32(8, ((b << 16) | a) >>> 0, true);
+      const firmaVerificada = new Uint8Array(await crypto.subtle.digest("SHA-1", d.subarray(32)));
+      if (firmaVerificada.some((byte, i) => byte !== d[12 + i]))
+        throw new Error("el SHA-1 del dex editado no coincide con su cabecera");
+      let sumaA = 1, sumaB = 0;
+      for (let i = 12; i < d.length; i++) { sumaA = (sumaA + d[i]) % 65521; sumaB = (sumaB + sumaA) % 65521; }
+      if (u4(8) !== (((sumaB << 16) | sumaA) >>> 0))
+        throw new Error("el Adler-32 del dex editado no coincide con su cabecera");
       return d;
     };
-    const conDex = (nombres) => (typeof dexCrudo === "string" || !dexCrudo
+    const conDex = async (nombres) => (typeof dexCrudo === "string" || !dexCrudo
       ? dexCrudo : dexConCambios(dexCrudo, nombres));
-    const dexSwap = conDex(["onCreate"]);
-    const dexProto = conDex(["onCreate", "onCreateOptionsMenu"]);
+    const dexSwap = await conDex(["onCreateOptionsMenu"]);
+    const dexProto = await conDex(["onCreateOptionsMenu"]);
     // la primera firma cambia la clase entera, sin «/metodo». El troceo de la firma lo hace
     // parteFirmaDeIntercambio (apkc/preview.go): corta la clase por su PRIMER «;» con
     // strings.IndexByte, así que un proto con tipos de referencia conserva sus «;». Más abajo
