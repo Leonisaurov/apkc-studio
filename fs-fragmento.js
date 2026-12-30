@@ -43,6 +43,9 @@ export function crearFs(carpeta) {
     const n = {
       dir: esDir, data: datos, almacen: datos, mode: esDir ? MODO_DIR : MODO_FICHERO,
       mtimeMs: ahora, atimeMs: ahora, ctimeMs: ahora, uid: 1000, gid: 1000, acceso: null,
+      // Solo se refleja el nodo en OPFS si esta instancia lo ha modificado desde su última
+      // escritura duradera. Abrir para lectura no convierte los bytes en cambios pendientes.
+      dirty: false,
       // Un mismo nodo puede tener varios fd abiertos. El handle exclusivo es del nodo, no del fd:
       // se cuenta cuántos fd lo usan para no cerrarlo cuando todavía queda uno escribiendo.
       abiertos: 0,
@@ -198,6 +201,7 @@ export function crearFs(carpeta) {
       n.acceso.write(n.data, { at: 0 });
       n.acceso.truncate(n.data.length);
       n.acceso.flush();
+      n.dirty = false;
       return true;
     } catch (e) { return false; }
   }
@@ -287,12 +291,15 @@ export function crearFs(carpeta) {
           } else {
             n = nuevoNodo(a, false);
             n.sinCargar = true;
+            // O_CREAT tiene que materializar incluso el fichero vacío al cerrar.
+            n.dirty = true;
           }
         }
         if (n.dir && (flags & (N.O_WRONLY | N.O_RDWR))) return void r(err("EISDIR", a));
         if (!n.sinCargar) await asegurarAcceso(n, a, !!(flags & (N.O_WRONLY | N.O_RDWR | N.O_APPEND | N.O_TRUNC)));
         if (!n.dir && (flags & N.O_TRUNC)) {
           reemplazarDatos(n, new Uint8Array(0));
+          n.dirty = true;
           if (n.acceso) { try { n.acceso.truncate(0); } catch (e) { /* en memoria ya está truncado */ } }
         }
         const fd = proximoFd++;
@@ -312,12 +319,14 @@ export function crearFs(carpeta) {
       if (typeof n.abiertos === "number") n.abiertos = Math.max(0, n.abiertos - 1);
       (async () => {
         try {
-          if (!n.acceso) {                     // nunca llegó a tener espejo: ahora o nunca
+          if (n.dirty && !n.acceso) {           // solo una escritura pendiente necesita espejo
             await asegurarAcceso(n, a, true);
           }
-          // Siempre se espeja lo que hay en memoria, aunque queden otros fd abiertos: el que
-          // cierra no puede dejar al otro escribiendo solo en memoria.
-          escribirEspejo(n);
+          // Un open/read/close no cambia el contenido en memoria. Espejar todos los ficheros al
+          // cerrar un descriptor de solo lectura reescribía megabytes durante cada build no-op.
+          // Las escrituras siguen espejándose aunque quede otro fd abierto: el último escritor
+          // no puede dejar los cambios únicamente en memoria.
+          if (n.dirty && n.acceso) escribirEspejo(n);
           if (n.acceso && n.abiertos <= 0) {
             try { n.acceso.close(); } catch (e) { /* ya cerrado */ }
             n.acceso = null;
@@ -350,6 +359,7 @@ export function crearFs(carpeta) {
       const desde = (pos === null || pos === undefined)
         ? (d.append ? d.nodo.data.length : d.pos) : pos;
       escribirDatos(d.nodo, trozo, desde);
+      d.nodo.dirty = true;
       d.nodo.mtimeMs = Date.now();
       if (pos === null || pos === undefined) d.pos = desde + trozo.length;
       llamar(cb)(null, trozo.length);
@@ -364,6 +374,7 @@ export function crearFs(carpeta) {
       if (d.flujo) { consola.escribir(new TextDecoder().decode(trozo)); return trozo.length; }
       const desde = position === null ? (d.append ? d.nodo.data.length : d.pos) : position;
       escribirDatos(d.nodo, trozo, desde);
+      d.nodo.dirty = true;
       if (position === null) d.pos = desde + trozo.length;
       return trozo.length;
     },
@@ -507,6 +518,7 @@ export function crearFs(carpeta) {
           if (v.dir) continue;
           const nuevo = hasta + k.slice(de.length);
           await escribirBytesOPFS(nuevo, v.data);
+          v.dirty = false;
           creados.push(nuevo);
         }
         for (const [k, v] of hijos) {
@@ -545,6 +557,7 @@ export function crearFs(carpeta) {
       const d = descriptores.get(fd);
       if (!d) return void llamar(cb)(err("EBADF", "fd" + fd));
       truncarDatos(d.nodo, largo);
+      d.nodo.dirty = true;
       if (d.nodo.acceso) { try { d.nodo.acceso.truncate(largo); } catch (e) { /* en memoria ya está */ } }
       llamar(cb)(null);
     },
@@ -553,6 +566,7 @@ export function crearFs(carpeta) {
       const n = raiz.get(absoluta(String(calle)));
       if (!n) return void llamar(cb)(err("ENOENT", String(calle)));
       truncarDatos(n, largo);
+      n.dirty = true;
       llamar(cb)(null);
     },
 
@@ -653,6 +667,7 @@ export function crearFs(carpeta) {
       try {
         sh = await fh.createSyncAccessHandle();
         sh.write(n.data, { at: 0 }); sh.truncate(n.data.length); sh.flush();
+        n.dirty = false;
         return n.data.length;
       } catch (e) {
         return { ok: false, error: "no se pudo espejar en OPFS " + a + ": " +

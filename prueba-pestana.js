@@ -451,11 +451,14 @@ async function conductor() {
           otherStages[name] = Number(value) * (unit === "s" ? 1000 : 1);
         }
         const input = log.match(/\\[timing\\] dex class bytes read [0-9.]+(?:ms|s) (\\d+) (\\d+)/);
+        const fuentesGo = /\\d+ fuentes de Java en Go/.test(log);
+        const fuentesReutilizadas = /ningun fuente cambio: se reutilizan las clases/.test(log);
         const entries = await leerZip(bytes);
         const entryHashes = [];
         for (const e of entries) if (!e.dir) entryHashes.push([e.ruta,
           Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", e.datos)), x => x.toString(16).padStart(2,"0")).join("")]);
         return { wallMs: wall, dexStageMs: stage ? Number(stage[1]) * (stage[2] === "s" ? 1000 : 1) : null,
+          fuentesGo, fuentesReutilizadas,
           reused: m ? Number(m[1]) : null, total: m ? Number(m[2]) : null,
           entryHashes, detail, otherStages, classInput: input ? { files: Number(input[1]), bytes: Number(input[2]) } : null,
           fallbackWarning: /dexcache\\.bin[^\\n]*(?:resumen|cach[eé]|truncada)/i.test(log.replace(/\\u001b\\[[0-9;]*m/g, "")) };
@@ -476,6 +479,7 @@ async function conductor() {
         await hospedador.escribir(path, new TextEncoder().encode(original));
         await correr(["clean"]);
         seed = await build(true);
+        const noOp = await build(true);
         await hospedador.escribir(path, new TextEncoder().encode(edited));
         edit = await build(true);
         if (!cleanFirst) {
@@ -483,7 +487,8 @@ async function conductor() {
           clean = await build(false);
         }
         const byteEquivalent = JSON.stringify(edit.entryHashes) === JSON.stringify(clean.entryHashes);
-        runs.push({ order: cleanFirst ? "clean-first" : "edit-first", seed, edit, clean, byteEquivalent });
+        runs.push({ order: cleanFirst ? "clean-first" : "edit-first", seed, noOp, edit, clean,
+          byteEquivalent, noOpEquivalent: JSON.stringify(seed.entryHashes) === JSON.stringify(noOp.entryHashes) });
       }
       await hospedador.escribir(path, new TextEncoder().encode(original));
       await correr(["clean"]);
@@ -498,12 +503,14 @@ async function conductor() {
       const fallbackClean = await build(false);
       fallback.fallbackBytesEqual = JSON.stringify(fallback.entryHashes) === JSON.stringify(fallbackClean.entryHashes);
       return { classes: ${classCount}, runs, fallback, medianEditWallMs: runs.map(x => x.edit.wallMs).sort((a,b)=>a-b)[1],
+        medianNoOpWallMs: runs.map(x => x.noOp.wallMs).sort((a,b)=>a-b)[1],
         medianCleanWallMs: runs.map(x => x.clean.wallMs).sort((a,b)=>a-b)[1],
         medianEditDexStageMs: runs.map(x => x.edit.dexStageMs).sort((a,b)=>a-b)[1],
         medianCleanDexStageMs: runs.map(x => x.clean.dexStageMs).sort((a,b)=>a-b)[1] };
     })()`);
     console.log("I4_OPFS_PERFORMANCE " + JSON.stringify(datos));
-    if (datos.runs.some(x => !x.byteEquivalent || !x.edit.reused || x.edit.reused >= x.edit.total) ||
+    if (datos.runs.some(x => !x.byteEquivalent || !x.noOpEquivalent || !x.noOp.fuentesReutilizadas || x.noOp.fuentesGo ||
+        !x.edit.reused || x.edit.reused >= x.edit.total) ||
         !datos.fallback.fallbackWarning || !datos.fallback.fallbackBytesEqual ||
         datos.runs.some(x => x.edit.dexStageMs == null || x.clean.dexStageMs == null)) {
       throw new Error("I4 performance gate: invariantes I4 o timing dex-stage fallaron");

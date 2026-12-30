@@ -4,6 +4,7 @@ import { crearFs, N } from "./fs-fragmento.js";
 function opfsFalso() {
   const archivos = new Map();
   const dirs = new Map();
+  const metricas = { handle: 0, read: 0, write: 0, truncate: 0, flush: 0 };
 
   function carpeta(path) {
     if (dirs.has(path)) return dirs.get(path);
@@ -21,15 +22,18 @@ function opfsFalso() {
         }
         return {
           async createSyncAccessHandle() {
+            metricas.handle++;
             return {
               getSize: () => archivos.get(child).length,
               read(destino, { at = 0 } = {}) {
+                metricas.read++;
                 const datos = archivos.get(child);
                 const cantidad = Math.max(0, Math.min(destino.length, datos.length - at));
                 destino.set(datos.subarray(at, at + cantidad));
                 return cantidad;
               },
               write(datos, { at = 0 } = {}) {
+                metricas.write++;
                 const previo = archivos.get(child);
                 const nuevo = new Uint8Array(Math.max(previo.length, at + datos.length));
                 nuevo.set(previo);
@@ -38,12 +42,13 @@ function opfsFalso() {
                 return datos.length;
               },
               truncate(largo) {
+                metricas.truncate++;
                 const previo = archivos.get(child);
                 const nuevo = new Uint8Array(largo);
                 nuevo.set(previo.subarray(0, Math.min(largo, previo.length)));
                 archivos.set(child, nuevo);
               },
-              flush() {},
+              flush() { metricas.flush++; },
               close() {},
             };
           },
@@ -57,7 +62,7 @@ function opfsFalso() {
     dirs.set(path, d);
     return d;
   }
-  return carpeta("/");
+  return { root: carpeta("/"), archivos, metricas };
 }
 
 function abrir(fs, ruta, flags) {
@@ -72,6 +77,15 @@ function truncar(fs, ruta, largo) {
   });
 }
 
+function cerrar(fs, fd) {
+  return new Promise((resolve, reject) => {
+    fs.close(fd, (error) => error ? reject(error) : resolve());
+  });
+}
+
+const disco = opfsFalso();
+const fs = crearFs(disco.root);
+
 function leer(fs, fd, largo, posicion = 0) {
   return new Promise((resolve, reject) => {
     const destino = new Uint8Array(largo);
@@ -82,7 +96,6 @@ function leer(fs, fd, largo, posicion = 0) {
   });
 }
 
-const fs = crearFs(opfsFalso());
 const fd = await abrir(fs.fs, "/fragmentado.bin", N.O_CREAT | N.O_RDWR);
 const fragmento = 1024;
 const cantidadFragmentos = 1024;
@@ -162,4 +175,32 @@ await new Promise((resolve, reject) => {
 });
 assert.deepEqual(await leer(fs.fs, fdAsync, asyncBytes.length), asyncBytes, "write asíncrono avanza el descriptor");
 
-console.log("fs-fragmento: exactitud, escritura posicional, append, huecos y truncate comprobados");
+// Abrir, leer y cerrar un fichero ya duradero no debe volver a escribir el fichero entero en OPFS.
+const soloLectura = Uint8Array.of(11, 22, 33, 44);
+disco.archivos.set("/solo-lectura.bin", soloLectura.slice());
+const antesLectura = disco.metricas.write;
+const fdLectura = await abrir(fs.fs, "/solo-lectura.bin", N.O_RDONLY);
+assert.deepEqual(await leer(fs.fs, fdLectura, soloLectura.length), soloLectura,
+  "el descriptor de solo lectura recibe los bytes persistidos");
+await cerrar(fs.fs, fdLectura);
+assert.equal(disco.metricas.write, antesLectura, "close de solo lectura no reescribe OPFS");
+assert.deepEqual(disco.archivos.get("/solo-lectura.bin"), soloLectura,
+  "close de solo lectura conserva bytes persistidos");
+
+// Las escrituras reales sí se espejan; fsync las hace duraderas una sola vez y close no duplica.
+const fdEscritura = await abrir(fs.fs, "/solo-lectura.bin", N.O_RDWR);
+assert.equal(fs.fs.writeSync(fdEscritura, Uint8Array.of(99)), 1);
+await new Promise((resolve, reject) => fs.fs.fsync(fdEscritura, (error) => error ? reject(error) : resolve()));
+const despuesFsync = disco.metricas.write;
+await cerrar(fs.fs, fdEscritura);
+assert.equal(disco.metricas.write, despuesFsync, "close no vuelve a espejar tras fsync exitoso");
+assert.equal(disco.archivos.get("/solo-lectura.bin")[0], 99, "fsync preserva el byte escrito");
+
+// O_CREAT tiene que persistir también un fichero vacío al cerrarlo.
+const antesVacio = disco.metricas.write;
+const fdVacio = await abrir(fs.fs, "/vacio.bin", N.O_CREAT | N.O_WRONLY);
+await cerrar(fs.fs, fdVacio);
+assert.equal(disco.metricas.write, antesVacio + 1, "crear fichero vacío hace una escritura de persistencia");
+assert.equal(disco.archivos.get("/vacio.bin").length, 0, "el fichero vacío queda en OPFS");
+
+console.log("fs-fragmento: exactitud y dirty-close; lectura no reescribe, fsync no duplica, O_CREAT vacío persiste");
