@@ -6938,7 +6938,7 @@ async function conductor() {
       await esperar(50);
     }
     const solicitudesVista = detallesPeticiones.slice(detalleAntesAbrir);
-    const origenVista = new URL(URL_BASE).origin;
+    const origenVista = new URL(URL_PAGINA).origin;
     const moduloFSValido = (d) => {
       try {
         const u = new URL(d.url);
