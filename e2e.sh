@@ -471,6 +471,29 @@ fi
 APK_FIXTURE_I18N="$TMP/studio-e2e-traducido/com.hola.traducido/build/app.apk"
 [ -f "$APK_FIXTURE_I18N" ] || APK_FIXTURE_I18N=""
 
+# La aceptación del inventario usa dos APK first-party construidas desde fuente en este run.
+# Comparten etiqueta visible y tienen paquetes distintos; la primera se instala antes de su
+# onCreate y consulta PackageManager de forma asíncrona mediante Handler + ListView.
+APK_FIXTURE_INSTALLED_SELF="$TMP/studio-e2e-inventory-self/com.ejemplo.notas"
+APK_FIXTURE_DUPLICATE_LABEL="$TMP/studio-e2e-inventory-twin/com.hola.apkcstudio"
+rm -rf "$APK_FIXTURE_INSTALLED_SELF" "$APK_FIXTURE_DUPLICATE_LABEL"
+mkdir -p "$APK_FIXTURE_INSTALLED_SELF" "$APK_FIXTURE_DUPLICATE_LABEL"
+cp -R "$AQUI/fixtures/installed-self/." "$APK_FIXTURE_INSTALLED_SELF/" ||
+  falla "no se pudo preparar la fixture instalada con PackageManager"
+cp -R "$AQUI/fixtures/installed-self/." "$APK_FIXTURE_DUPLICATE_LABEL/" ||
+  falla "no se pudo preparar la fixture de etiqueta duplicada"
+FIXTURE_DUP_ROOT="$APK_FIXTURE_DUPLICATE_LABEL" node -e '
+  const fs = require("node:fs"); const path = require("node:path");
+  const root = process.env.FIXTURE_DUP_ROOT;
+  for (const file of ["AndroidManifest.xml", "src/com/ejemplo/notas/MainActivity.java",
+      "src/com/ejemplo/notas/Cargador.java"]) {
+    const full = path.join(root, file);
+    fs.writeFileSync(full, fs.readFileSync(full, "utf8").replaceAll("com.ejemplo.notas", "com.hola.apkcstudio"));
+  }
+' || falla "no se pudo preparar el paquete distinto con la misma etiqueta"
+compilar_fixture "$APK_FIXTURE_INSTALLED_SELF"
+compilar_fixture "$APK_FIXTURE_DUPLICATE_LABEL"
+
 preflight_pestana
 
 # 3. el navegador real, si esta y si no se pidio omitirlo: el DOM, el click de descarga y el
