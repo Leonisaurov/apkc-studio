@@ -6894,6 +6894,7 @@ async function conductor() {
 
     // abrir la vista tampoco pide nada: el módulo solo engancha el botón de Resolver
     const antesAbrir = peticiones.length;
+    const detalleAntesAbrir = detallesPeticiones.length;
     console.log("  TRACE deps before-view " + JSON.stringify({ at: Date.now(), count: antesAbrir }));
     const abierta = await evaluar(`(() => {
       document.querySelector('nav.actividad [data-vista="deps"]').click();
@@ -6908,6 +6909,9 @@ async function conductor() {
     })()`);
     console.log("  TRACE deps after-view " + JSON.stringify({ at: Date.now(), count: peticiones.length,
       delta: peticiones.length - antesAbrir }));
+    console.log("  TRACE deps view-request-details " + JSON.stringify(detallesPeticiones.slice(detalleAntesAbrir)
+      .map((d) => ({ url: d.url, requestId: d.requestId, target: d.tipoTarget,
+        initiator: d.initiatorStack, status: d.status, failed: d.failed }))));
     comprueba("la vista Dependencias se abre vacía y sin pedir nada",
       abierta.activa === true && abierta.cuerpo === "deps" && abierta.sinPanel === true &&
       abierta.plegado === true && /sin resolver/.test(String(abierta.estado)) &&
