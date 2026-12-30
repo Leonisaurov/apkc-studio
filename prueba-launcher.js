@@ -126,25 +126,93 @@ async function conductor() {
   let id = 0;
   const colas = new Map();
   const peticiones = [];
+  const trazasWasm = [];
   const excepciones = [];
+  let sesionWorker = "";
+  let exec;
   ws.addEventListener("message", (ev) => {
     const m = JSON.parse(ev.data);
+    if (m.method === "Target.attachedToTarget" && m.params?.targetInfo?.type === "worker") {
+      sesionWorker = String(m.params.sessionId || "");
+      trazasWasm.push({ evento: "attached", target: "worker", id: m.params.targetInfo.targetId,
+        url: m.params.targetInfo.url, sessionId: sesionWorker });
+      if (exec && sesionWorker) {
+        void exec("Runtime.enable", {}, sesionWorker);
+        void exec("Network.enable", {}, sesionWorker);
+        void exec("Runtime.evaluate", { expression: "JSON.stringify({secure: self.isSecureContext, crypto: typeof crypto !== 'undefined' && !!crypto.subtle, decompress: typeof DecompressionStream, response: typeof Response, origin: self.location.origin})", returnByValue: true }, sesionWorker)
+          .then((r) => trazasWasm.push({ evento: "worker-capabilities", value: r.result?.result?.value || "", error: r.error?.message || "" }));
+        if (process.env.APKC_TEST_BYPASS_SW === "1") {
+          void exec("Network.setBypassServiceWorker", { bypass: true }, sesionWorker);
+        }
+      }
+    }
     if (m.id && colas.has(m.id)) { colas.get(m.id)(m); colas.delete(m.id); }
     if (m.method === "Network.requestWillBeSent") {
-      peticiones.push(String((m.params && m.params.request && m.params.request.url) || ""));
+      const url = String((m.params && m.params.request && m.params.request.url) || "");
+      peticiones.push(url);
+      if (/wasm-manifest|apkc\.wasm/.test(url)) trazasWasm.push({ evento: "request", target: m.sessionId === sesionWorker ? "worker" : "page", url,
+        requestId: m.params.requestId, initiator: m.params.initiator?.type || "" });
+    }
+    if (m.method === "Network.responseReceived" &&
+        /wasm-manifest|apkc\.wasm/.test(String(m.params?.response?.url || ""))) {
+      trazasWasm.push({ evento: "response", target: m.sessionId === sesionWorker ? "worker" : "page", url: m.params.response.url,
+        requestId: m.params.requestId, status: m.params.response.status,
+        source: m.params.response.fromServiceWorker ? "service-worker" : "network",
+        mime: m.params.response.mimeType });
+    }
+    if (m.method === "Network.loadingFinished" && trazasWasm.some((x) => x.requestId === m.params.requestId)) {
+      trazasWasm.push({ evento: "finished", target: m.sessionId === sesionWorker ? "worker" : "page",
+        requestId: m.params.requestId, bytes: m.params.encodedDataLength });
+      if (m.sessionId === sesionWorker && exec) {
+        void exec("Network.getResponseBody", { requestId: m.params.requestId }, sesionWorker).then((r) => {
+          const body = r.result || {};
+          const texto = body.body || "";
+          const bytes = body.base64Encoded
+            ? Math.floor(texto.length * 3 / 4) - (texto.endsWith("==") ? 2 : texto.endsWith("=") ? 1 : 0)
+            : texto.length;
+          trazasWasm.push({ evento: "worker-body", requestId: m.params.requestId,
+            bytes,
+            base64: !!body.base64Encoded, error: r.error?.message || "" });
+        });
+      }
+    }
+    if (m.method === "Network.loadingFailed" && trazasWasm.some((x) => x.requestId === m.params.requestId)) {
+      trazasWasm.push({ evento: "failed", target: m.sessionId === sesionWorker ? "worker" : "page", requestId: m.params.requestId,
+        error: m.params.errorText, canceled: m.params.canceled === true });
+    }
+    if (m.method === "Runtime.consoleAPICalled" && m.sessionId === sesionWorker) {
+      trazasWasm.push({ evento: "worker-console", level: m.params.type,
+        texto: (m.params.args || []).map((x) => x.value || x.description || "").join(" ").slice(0, 500) });
+    }
+    if (m.method === "Runtime.exceptionThrown" && m.sessionId === sesionWorker) {
+      trazasWasm.push({ evento: "worker-exception", texto: String(m.params.exceptionDetails?.text || "").slice(0, 500) });
     }
     if (m.method === "Runtime.exceptionThrown") {
       excepciones.push(String((m.params && m.params.exceptionDetails &&
         m.params.exceptionDetails.text) || "excepción"));
     }
   });
-  const exec = (method, params) => new Promise((res) => {
+  exec = (method, params, sessionId = "") => new Promise((res) => {
     const n = ++id;
     colas.set(n, res);
-    ws.send(JSON.stringify({ id: n, method, params: params || {} }));
+    ws.send(JSON.stringify({ id: n, method, params: params || {}, ...(sessionId ? { sessionId } : {}) }));
   });
   await exec("Runtime.enable");
   await exec("Network.enable");
+  if (process.env.APKC_TEST_BYPASS_SW === "1") await exec("Network.setBypassServiceWorker", { bypass: true });
+  await exec("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  const destinos = await exec("Target.getTargets");
+  const workers = (destinos.result?.targetInfos || []).filter((x) => x.type === "worker");
+  if (workers.length) trazasWasm.push({ evento: "targets", workers: workers.map((x) => ({ id: x.targetId, url: x.url })) });
+  const worker = workers[0];
+  if (worker) {
+    const adjunto = await exec("Target.attachToTarget", { targetId: worker.targetId, flatten: true });
+    sesionWorker = String(adjunto.result?.sessionId || "");
+    if (sesionWorker) {
+      await exec("Runtime.enable", {}, sesionWorker);
+      await exec("Network.enable", {}, sesionWorker);
+    }
+  }
   const evaluarSinPlazo = async (expression) => {
     const r = await exec("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (r.result && r.result.exceptionDetails) {
@@ -168,6 +236,28 @@ async function conductor() {
   comprueba("la página carga aislada con el panel y el launcher montados", listo === true,
     JSON.stringify({ listo, excepciones: excepciones.slice(0, 2) }));
   if (listo !== true) throw new Error("la página no dejó usar OPFS");
+
+  const wasmIntegridad = await evaluar(`(async () => {
+    const manifiesto = await (await fetch("/wasm-manifest.json?launcher-test=1", { cache: "no-store" })).json();
+    const r = await fetch("/apkc.wasm?launcher-test=1", { cache: "no-store" });
+    const bytes = await r.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    const gz = await fetch("/apkc.wasm.gz?launcher-test=1", { cache: "no-store" }).then((x) => x.arrayBuffer());
+    const gzSha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", gz)), (b) => b.toString(16).padStart(2, "0")).join("");
+    let descomprimido = { disponible: typeof DecompressionStream === "function" };
+    if (descomprimido.disponible) {
+      const plano = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      const planoSha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", plano)), (b) => b.toString(16).padStart(2, "0")).join("");
+      descomprimido = { disponible: true, bytes: plano.byteLength, sha: planoSha };
+    }
+    return { status: r.status, bytes: bytes.byteLength, sha, expectedBytes: manifiesto.bytes,
+      expectedSha: manifiesto.sha256, gzBytes: gz.byteLength, gzSha, expectedGzBytes: manifiesto.gzBytes,
+      expectedGzSha: manifiesto.gzSha256, descomprimido, crypto: !!crypto.subtle };
+  })()`);
+  comprueba("la respuesta Chromium del WASM coincide con el manifiesto servido",
+    !!(wasmIntegridad && wasmIntegridad.status === 200 && wasmIntegridad.bytes === wasmIntegridad.expectedBytes &&
+      wasmIntegridad.sha === wasmIntegridad.expectedSha), JSON.stringify(wasmIntegridad));
 
   // 0. con el registro vacío, la vista dice que no hay aplicaciones
   const vacio = await evaluar(`(async () => {
@@ -227,7 +317,8 @@ async function conductor() {
         ? document.querySelector("#vista-previa-progreso .previa-progreso-texto").textContent : "" };
   })()`);
   comprueba("el arrastre directo entrega un modelo crudo", !!(soltado && soltado.modelo && soltado.modelo.raiz),
-    soltado && soltado.error ? soltado.error : JSON.stringify({ bytes: soltado && soltado.bytes }));
+    soltado && soltado.error ? soltado.error + " · wasm=" + JSON.stringify(trazasWasm) : JSON.stringify({ bytes: soltado && soltado.bytes }));
+  if (process.env.APKC_TEST_DIAGNOSTIC_ONLY === "1") return;
 
   const lateralEditor = await evaluar(`(async () => {
     for (let i = 0; i < 200; i++) {
