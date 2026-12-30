@@ -501,7 +501,14 @@ const servidor = http.createServer((req, res) => {
     res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
     return void res.end("no se pudo leer " + path.basename(fichero) + "\n");
   }
-  res.writeHead(200, { "Content-Type": MIME[path.extname(fichero)] || "application/octet-stream" });
+  const cabeceras = { "Content-Type": MIME[path.extname(fichero)] || "application/octet-stream" };
+  // Resolver lee el índice y cada artefacto como un stream acotado. Publicar el tamaño exacto en
+  // este servidor de prueba deja al gate comparar el framing HTTP y el cuerpo observado por CDP
+  // con los bytes de la fixture, aunque Chromium informe por separado de un cancel tardío.
+  if (ruta === "/deps-index.json" || ruta.startsWith("/deps/")) {
+    cabeceras["Content-Length"] = String(cuerpo.length);
+  }
+  res.writeHead(200, cabeceras);
   res.end(req.method === "HEAD" ? undefined : cuerpo);
 });
 

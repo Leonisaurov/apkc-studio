@@ -320,15 +320,49 @@ async function conductor() {
       const d = { url: p.request && p.request.url || "", method: p.request && p.request.method || "",
         requestId: p.requestId || "", sessionId: m.sessionId || "", tipoTarget: (sesiones.get(m.sessionId || "") || {}).tipo || "page",
         initiatorType: p.initiator && p.initiator.type || "", initiatorUrl: p.initiator && p.initiator.url || "",
-        documentURL: p.documentURL || "", status: null, failed: "" };
+        initiatorStack: p.initiator && p.initiator.stack && p.initiator.stack.callFrames
+          ? p.initiator.stack.callFrames.slice(0, 4).map((f) => ({ url: f.url, functionName: f.functionName,
+            lineNumber: f.lineNumber, columnNumber: f.columnNumber })) : [],
+        documentURL: p.documentURL || "", loaderId: p.loaderId || "", frameId: p.frameId || "",
+        requestTimestamp: p.timestamp || null, requestWallTime: p.wallTime || null,
+        status: null, responseTimestamp: null, responseHeaders: null, fromServiceWorker: false,
+        finishedTimestamp: null, encodedDataLength: null, responseBodyBytes: null, responseBodyError: "",
+        failed: "", failedTimestamp: null, canceled: false, blockedReason: "" };
       detallesPeticiones.push(d);
       if (d.requestId) peticionesPorId.set((m.sessionId || "") + "|" + d.requestId, d);
+      if (/\/deps-index\.json$|\/deps\//.test(new URL(d.url).pathname)) {
+        console.log("  CDP deps requestWillBeSent " + JSON.stringify({ requestId: d.requestId,
+          url: d.url, sessionId: d.sessionId, tipoTarget: d.tipoTarget, timestamp: d.requestTimestamp,
+          observedAtMs: Date.now(), initiator: d.initiatorStack }));
+      }
     } else if (m.method === "Network.responseReceived") {
       const p = m.params || {}, d = peticionesPorId.get((m.sessionId || "") + "|" + (p.requestId || ""));
-      if (d && p.response) d.status = p.response.status;
+      if (d && p.response) {
+        d.status = p.response.status;
+        d.responseTimestamp = p.timestamp || null;
+        d.responseHeaders = p.response.headers || null;
+        d.fromServiceWorker = !!p.response.fromServiceWorker;
+      }
+    } else if (m.method === "Network.loadingFinished") {
+      const p = m.params || {}, d = peticionesPorId.get((m.sessionId || "") + "|" + (p.requestId || ""));
+      if (d) {
+        d.finishedTimestamp = p.timestamp || null;
+        d.encodedDataLength = p.encodedDataLength == null ? null : p.encodedDataLength;
+        if (/\/deps-index\.json$|\/deps\//.test(new URL(d.url).pathname)) {
+          execEnSesion("Network.getResponseBody", { requestId: p.requestId }, m.sessionId || "")
+            .then((r) => { if (r && r.result && d) d.responseBodyBytes = r.result.base64Encoded
+              ? Buffer.from(r.result.body, "base64").length : Buffer.byteLength(r.result.body || ""); })
+            .catch((e) => { d.responseBodyError = String(e && e.message || e); });
+        }
+      }
     } else if (m.method === "Network.loadingFailed") {
       const p = m.params || {}, d = peticionesPorId.get((m.sessionId || "") + "|" + (p.requestId || ""));
-      if (d) d.failed = p.errorText || "failed";
+      if (d) {
+        d.failed = p.errorText || "failed";
+        d.failedTimestamp = p.timestamp || null;
+        d.canceled = !!p.canceled;
+        d.blockedReason = p.blockedReason || "";
+      }
     }
     gates.acumularRed({ peticiones, webSockets }, m);
   });
@@ -6846,6 +6880,7 @@ async function conductor() {
   //     navegador: aquí no puede aparecer ni Maven, ni un proxy, ni un CDN. El índice y el
   //     artefacto falsos los sirve `servidor.js` desde una copia de studio (ver el arranque).
   {
+    const bytesIndiceFalso = fs.statSync(path.join(SITIO_PRUEBA, "deps-index.json")).size;
     const esDeDeps = (u) => {
       try {
         const x = new URL(u);
@@ -6859,6 +6894,7 @@ async function conductor() {
 
     // abrir la vista tampoco pide nada: el módulo solo engancha el botón de Resolver
     const antesAbrir = peticiones.length;
+    console.log("  TRACE deps before-view " + JSON.stringify({ at: Date.now(), count: antesAbrir }));
     const abierta = await evaluar(`(() => {
       document.querySelector('nav.actividad [data-vista="deps"]').click();
       return {
@@ -6870,6 +6906,8 @@ async function conductor() {
         coordenada: document.getElementById("deps-coordenada").value,
       };
     })()`);
+    console.log("  TRACE deps after-view " + JSON.stringify({ at: Date.now(), count: peticiones.length,
+      delta: peticiones.length - antesAbrir }));
     comprueba("la vista Dependencias se abre vacía y sin pedir nada",
       abierta.activa === true && abierta.cuerpo === "deps" && abierta.sinPanel === true &&
       abierta.plegado === true && /sin resolver/.test(String(abierta.estado)) &&
@@ -6892,6 +6930,7 @@ async function conductor() {
 
     const antesResolver = peticiones.length;
     const antesResolverDetalle = detallesPeticiones.length;
+    console.log("  TRACE deps before-resolver-click " + JSON.stringify({ at: Date.now(), count: antesResolver }));
     await evaluar(`(() => {
       document.getElementById("deps-coordenada").value = ${JSON.stringify(coordFalsa)};
       document.getElementById("deps-resolver").click();
@@ -6924,6 +6963,8 @@ async function conductor() {
 
     // Cancelar deja el módulo apagado y esta misma pulsación sigue por el índice del propio origen
     await evaluar(`(() => { document.getElementById("wisp-aviso-cancelar").click(); return true; })()`);
+    console.log("  TRACE deps after-wisp-cancel " + JSON.stringify({ at: Date.now(), count: peticiones.length,
+      delta: peticiones.length - antesResolver }));
     let resuelto = null;
     for (let i = 0; i < 120; i++) {
       resuelto = await evaluar(`(() => ({
@@ -6953,17 +6994,30 @@ async function conductor() {
       try { return !rutasDelMotor.includes(new URL(u).pathname); } catch (e) { return true; }
     });
     const rutasResolver = unicasResolver.map((u) => { try { return new URL(u).pathname; } catch (e) { return u; } });
+    // Network.getResponseBody is asynchronous after loadingFinished; let that bookkeeping settle
+    // before freezing diagnostics. This does not affect the application request or assertion.
+    await esperar(80);
     const detalleResolver = detallesPeticiones.slice(antesResolverDetalle).filter(({ url }) => {
       try { return !rutasDelMotor.includes(new URL(url).pathname); } catch (e) { return true; }
-    }).map(({ url, method, sessionId, tipoTarget, initiatorType, initiatorUrl, documentURL, status, failed }) =>
-      ({ url, method, sessionId, tipoTarget, initiatorType, initiatorUrl, documentURL, status, failed }));
-    comprueba("Resolver lee solo el índice y su fichero, los dos del mismo origen",
-      unicasResolver.length === 2 &&
-      rutasResolver[0] === "/deps-index.json" &&
-      rutasResolver[1] === "/deps/com.example/prueba/1.0/prueba-1.0.jar" &&
-      unicasResolver.every((u) => u.startsWith("http://127.0.0.1:" + PUERTO)) &&
-      detalleResolver.length === 2 && detalleResolver.every((d) => d.status === 200 && !d.failed && d.tipoTarget === "page"),
-      JSON.stringify({ rutas: rutasResolver, solicitudes: detalleResolver }).slice(0, 1600) || "sin peticiones");
+    }).map(({ url, method, requestId, sessionId, tipoTarget, initiatorType, initiatorUrl, initiatorStack,
+      documentURL, loaderId, frameId, requestTimestamp, requestWallTime, status, responseTimestamp,
+      responseHeaders, fromServiceWorker, finishedTimestamp, encodedDataLength, responseBodyBytes,
+      responseBodyError, failed, failedTimestamp, canceled, blockedReason }) =>
+      ({ url, method, requestId, sessionId, tipoTarget, initiatorType, initiatorUrl, initiatorStack,
+        documentURL, loaderId, frameId, requestTimestamp, requestWallTime, status, responseTimestamp,
+        responseHeaders, fromServiceWorker, finishedTimestamp, encodedDataLength, responseBodyBytes,
+        responseBodyError, failed, failedTimestamp, canceled, blockedReason }));
+    console.log("  CDP Resolver lifecycle " + JSON.stringify(detalleResolver.map((d) => ({
+      url: d.url, requestId: d.requestId, sessionId: d.sessionId, target: d.tipoTarget,
+      initiatorType: d.initiatorType, initiatorStack: d.initiatorStack, loaderId: d.loaderId,
+      frameId: d.frameId, requestTimestamp: d.requestTimestamp, wallTime: d.requestWallTime,
+      status: d.status, responseTimestamp: d.responseTimestamp,
+      responseContentLength: d.responseHeaders && (d.responseHeaders["content-length"] || d.responseHeaders["Content-Length"]),
+      fromServiceWorker: d.fromServiceWorker, finishedTimestamp: d.finishedTimestamp,
+      encodedDataLength: d.encodedDataLength, responseBodyBytes: d.responseBodyBytes,
+      responseBodyError: d.responseBodyError, failed: d.failed, failedTimestamp: d.failedTimestamp,
+      canceled: d.canceled, blockedReason: d.blockedReason,
+    }))));
     comprueba("el artefacto importado muestra nombre, tamaño, hash, licencia y fecha del índice",
       resuelto && resuelto.visible === true && resuelto.nombre === "prueba-1.0.jar" &&
       /2052 bytes/.test(String(resuelto.bytes)) && resuelto.hash === hashDepFalso &&
@@ -6995,6 +7049,40 @@ async function conductor() {
       descriptor.bytes === depFalso.length && descriptor.fichero === "deps/com.example/prueba/1.0/prueba-1.0.jar",
       JSON.stringify({ bytes: enOpfs.bytes, firma: enOpfs.firma, hash: enOpfs.hash,
         descriptor: descriptor && descriptor.coordenada }).slice(0, 360));
+
+    // Chromium puede emitir loadingFailed(net::ERR_ABORTED) después de responseReceived(200) aun
+    // cuando el lector de la aplicación consumió el cuerpo y Resolver verificó el índice, tamaño,
+    // SHA y escritura OPFS. No se ignora el evento: se acepta únicamente un solo cancel tardío en
+    // una de estas dos rutas exactas, con Content-Length exacto y todas las pruebas de integridad
+    // anteriores verdes. Un error real de read no puede llegar a esos postcondiciones (y tiene
+    // falsación propia en prueba-wisp-gates.mjs).
+    const integridadCompleta = !!(resuelto && resuelto.visible === true &&
+      resuelto.nombre === "prueba-1.0.jar" && /2052 bytes/.test(String(resuelto.bytes)) &&
+      resuelto.hash === hashDepFalso && enOpfs.bytes === depFalso.length &&
+      enOpfs.hash === hashDepFalso && descriptor && descriptor.sha256 === hashDepFalso &&
+      descriptor.bytes === depFalso.length);
+    const fallosResolver = detalleResolver.filter((d) => !!d.failed);
+    const transporteResolver = detalleResolver.length === 2 && detalleResolver.every((d) => {
+      const ruta = new URL(d.url).pathname;
+      const esperado = ruta === "/deps-index.json" ? bytesIndiceFalso
+        : ruta === "/deps/com.example/prueba/1.0/prueba-1.0.jar" ? depFalso.length : -1;
+      const declarado = d.responseHeaders && (d.responseHeaders["Content-Length"] || d.responseHeaders["content-length"]);
+      const completoEnCDP = !d.failed && d.finishedTimestamp != null && d.responseBodyBytes === esperado;
+      const cancelTardioConPayloadValidado = d.failed === "net::ERR_ABORTED" && d.canceled === true &&
+        d.finishedTimestamp == null && integridadCompleta;
+      return esperado > 0 && d.status === 200 && d.tipoTarget === "page" &&
+        Number(declarado) === esperado && (completoEnCDP || cancelTardioConPayloadValidado);
+    });
+    comprueba("Resolver leyó únicamente el índice y artefacto de origen; ambos cuerpos están verificados",
+      unicasResolver.length === 2 && rutasResolver[0] === "/deps-index.json" &&
+      rutasResolver[1] === "/deps/com.example/prueba/1.0/prueba-1.0.jar" &&
+      unicasResolver.every((u) => u.startsWith("http://127.0.0.1:" + PUERTO)) &&
+      transporteResolver && fallosResolver.length <= 1,
+      JSON.stringify({ rutas: rutasResolver, fallosCDP: fallosResolver.map((d) => ({
+        url: d.url, requestId: d.requestId, failed: d.failed, canceled: d.canceled,
+        status: d.status, contentLength: d.responseHeaders && d.responseHeaders["Content-Length"],
+        payloadProof: integridadCompleta,
+      })), solicitudes: detalleResolver }).slice(0, 1600) || "sin peticiones");
 
     // una coordenada que no está en el índice se dice, no se inventa
     await evaluar(`(() => {

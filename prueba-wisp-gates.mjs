@@ -620,6 +620,71 @@ const hosts = gates.hostsDeRelays(leidos.relays);
     JSON.stringify({ motivo, cancel, release }));
 }
 
+// --- falsificación 8b: un stream HTTP truncado no se confunde con un cuerpo completo ------------
+{
+  const bytes = new TextEncoder().encode("PK\u0003\u0004artefacto completo esperado\n");
+  const indice = { version: 1, generado: "", artefactos: [{
+    coordenada: "com.example:prueba:1.0", grupo: "com.example", artefacto: "prueba", version: "1.0",
+    extension: "jar", fichero: "deps/com.example/prueba/1.0/prueba-1.0.jar",
+    bytes: bytes.length, sha256: await sha256Hex(bytes),
+  }] };
+  const respIndice = { ok: true, status: 200, headers: { get: () => "application/json" },
+    text: async () => JSON.stringify(indice) };
+  const streamRoto = (trozo) => {
+    let fase = 0, liberado = 0;
+    return { body: { getReader: () => ({
+      async read() {
+        if (fase++ === 0) return { done: false, value: trozo };
+        throw new Error("net::ERR_ABORTED: cuerpo interrumpido antes de EOF");
+      },
+      releaseLock() { liberado++; },
+    }) }, arrayBuffer: async () => { throw new Error("no debe saltarse el stream"); },
+    liberaciones: () => liberado };
+  };
+
+  let lecturasArtefacto = 0, escriturasIndiceRoto = 0, falloIndiceRoto = "";
+  try {
+    await resolverDependencia({ coord: "com.example:prueba:1.0",
+      hospedador: { escribir: async () => { escriturasIndiceRoto++; return { tipo: "escrito" }; } },
+      fetchImpl: async (url) => {
+        if (url === "./deps-index.json") {
+          return { ...streamRoto(new TextEncoder().encode(JSON.stringify(indice).slice(0, -3))),
+            ok: true, status: 200, headers: { get: () => "application/json" },
+            text: async () => { throw new Error("no debe saltarse el stream"); } };
+        }
+        lecturasArtefacto++;
+        return respIndice;
+      } });
+  } catch (e) { falloIndiceRoto = String(e && e.message || e); }
+  comprueba("índice truncado: el error de lectura falla antes de pedir artefactos o escribir OPFS",
+    /cuerpo interrumpido antes de EOF/.test(falloIndiceRoto) &&
+    lecturasArtefacto === 0 && escriturasIndiceRoto === 0,
+    JSON.stringify({ fallo: falloIndiceRoto, lecturasArtefacto, escriturasIndiceRoto }));
+
+  let escriturasArtefactoRoto = 0, falloArtefactoRoto = "", liberadoArtefacto = 0;
+  try {
+    await resolverDependencia({ coord: "com.example:prueba:1.0",
+      hospedador: { escribir: async () => { escriturasArtefactoRoto++; return { tipo: "escrito" }; } },
+      fetchImpl: async (url) => {
+        if (url === "./deps-index.json") return respIndice;
+        const s = streamRoto(bytes.subarray(0, 3));
+        const getReader = s.body.getReader.bind(s.body);
+        s.body.getReader = () => {
+          const reader = getReader();
+          const releaseLock = reader.releaseLock;
+          reader.releaseLock = () => { releaseLock(); liberadoArtefacto++; };
+          return reader;
+        };
+        return { ok: true, status: 200, headers: { get: () => "application/java-archive" }, ...s };
+      },
+    });
+  } catch (e) { falloArtefactoRoto = String(e && e.message || e); }
+  comprueba("artefacto truncado: error de lectura aborta antes de escribir OPFS",
+    /cuerpo interrumpido antes de EOF/.test(falloArtefactoRoto) &&
+    escriturasArtefactoRoto === 0 && liberadoArtefacto === 1,
+    JSON.stringify({ fallo: falloArtefactoRoto, escriturasArtefactoRoto, liberadoArtefacto }));
+}
+
 // --- falsificación 9: la ruta se normaliza antes de comparar el prefijo -------------------------
 // Cuatro rutas con el mismo sha256 válido: las tres primeras se rechazan y solo `sub/x.jar`,
 // que sí está bajo el destino pedido, se devuelve.
