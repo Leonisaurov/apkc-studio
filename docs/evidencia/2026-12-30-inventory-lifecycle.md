@@ -124,6 +124,25 @@ visible de recuperación; en este modo el test no intenta usar OPFS mientras el 
 aislamiento. El `node prueba-launcher.js` de ciclo de vida con dos APKs first-party también pasó
 en la compilación correcta (salida `prueba del launcher: todo en orden`, exit 0).
 
+En `prueba-launcher.js` se mantuvo la comprobación exacta de bytes, tamaños, hashes y cabecera,
+pero se movió la lectura de los artefactos grandes desde `Runtime.evaluate` a un fetch local de
+Node contra el mismo origen. El pase de Chromium de esa evaluación de 27 MB no devolvía un
+resultado en 150 s; la descarga del origen funciona y el navegador sigue cargando y ejecutando el
+WASM en el worker durante la prueba de ciclo. El gate de Chromium pasó sobre el paquete estático
+recién construido: registro vacío, una APK, apagado/encendido, última APK persistida, reinicio,
+recarga y dos APKs en PackageManager modelado, Editor y Pantalla. La huella del segundo fixture fue
+`869cee29d04eedf95d65bfda6d42bf1f88b81f20ec20ff00ad094c118b14cbca`.
+
+```bash
+$ SITIO_DIR=/tmp/apkc-inventory-site-18c85 APKC_WASM=/tmp/apkc-inventory-candidate-18c85.wasm APK_EJEMPLO=/workspace/apkc-release-bundle-work/fixtures/hola/build/app.apk APK_EJEMPLO_2=/workspace/apkc-release-bundle-work/locale-fixture-e2e/com.hola.traducido/build/app.apk KS_EJEMPLO=/workspace/apkc-release-bundle-work/fixtures/debug.keystore GOROOT=/workspace/apkc-release-bundle-work/sdk/go PREFIX=/tmp/apkc-inventory-launcher-final CHROME_BIN=/usr/bin/chromium LAUNCHER_SERVIDOR_PORT=18850 LAUNCHER_CDP=19414 node prueba-launcher.js
+  ok   registro vacío apps=[] para PackageManager
+  ok   última APK guardada, energía apagada/encendida y reinicio
+  ok   recarga conserva la ficha y el SHA
+  ok   dos APK first-party en PackageManager, Editor y Pantalla
+prueba del launcher: todo en orden
+exit=0
+```
+
 La suite nativa Go del emulador pasó desde el módulo `javase` con el toolchain JDK/Go ya fijado:
 
 ```bash

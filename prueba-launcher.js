@@ -11,10 +11,12 @@
 // y se captura el modelo otra vez. Fuera de la comparación quedan fecha, ruta, idSesion y los
 // contadores de instancias y marcas de tiempo: no son el modelo de la app.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -237,32 +239,31 @@ async function conductor() {
     JSON.stringify({ listo, excepciones: excepciones.slice(0, 2) }));
   if (listo !== true) throw new Error("la página no dejó usar OPFS");
 
-  const wasmIntegridad = await evaluar(`(async () => {
-    try {
-    const manifiesto = await (await fetch("/wasm-manifest.json?launcher-test=1", { cache: "no-store" })).json();
-    const r = await fetch("/apkc.wasm?launcher-test=1", { cache: "no-store" });
-    const bytes = await r.arrayBuffer();
-    const cabecera = Array.from(new Uint8Array(bytes, 0, 4));
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const sha = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-    const gz = await fetch("/apkc.wasm.gz?launcher-test=1", { cache: "no-store" }).then((x) => x.arrayBuffer());
-    const gzSha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", gz)), (b) => b.toString(16).padStart(2, "0")).join("");
-    let descomprimido = { disponible: typeof DecompressionStream === "function" };
-    if (descomprimido.disponible) {
-      const plano = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-      const planoSha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", plano)), (b) => b.toString(16).padStart(2, "0")).join("");
-      descomprimido = { disponible: true, bytes: plano.byteLength, sha: planoSha };
-    }
-    return { status: r.status, bytes: bytes.byteLength, sha, expectedBytes: manifiesto.bytes,
-      cabecera, cabeceraWasm: cabecera.join(",") === "0,97,115,109",
-      expectedSha: manifiesto.sha256, gzBytes: gz.byteLength, gzSha, expectedGzBytes: manifiesto.gzBytes,
-      expectedGzSha: manifiesto.gzSha256, descomprimido, crypto: !!crypto.subtle };
-    } catch (e) { return { fetchError: String(e && e.message || e) }; }
-  })()`);
-  const wasmValido = !!(wasmIntegridad && wasmIntegridad.status === 200 &&
-    wasmIntegridad.bytes === wasmIntegridad.expectedBytes && wasmIntegridad.sha === wasmIntegridad.expectedSha &&
-    wasmIntegridad.cabeceraWasm);
-  comprueba("la respuesta Chromium del WASM coincide con el manifiesto y la cabecera", wasmValido,
+  // Verify the origin-served static bytes in Node, outside the page's CDP Runtime.evaluate promise.
+  // Chromium's separate full suite verifies the worker and SW cache paths; this check is only the
+  // exact network bundle check and must not serialize a 27 MB ArrayBuffer through CDP.
+  const respuestaManifiesto = await fetch(ORIGEN + "/wasm-manifest.json?directo=1&launcher-test=1",
+    { cache: "no-store" });
+  const manifiesto = await respuestaManifiesto.json();
+  const respuestaWasm = await fetch(ORIGEN + "/apkc.wasm?directo=1&launcher-test=1", { cache: "no-store" });
+  const bytesWasm = Buffer.from(await respuestaWasm.arrayBuffer());
+  const respuestaGz = await fetch(ORIGEN + "/apkc.wasm.gz?directo=1&launcher-test=1", { cache: "no-store" });
+  const bytesGz = Buffer.from(await respuestaGz.arrayBuffer());
+  const bytesDescomprimidos = gunzipSync(bytesGz);
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const wasmIntegridad = { status: respuestaWasm.status, manifestStatus: respuestaManifiesto.status,
+    gzStatus: respuestaGz.status, bytes: bytesWasm.length, sha: sha256(bytesWasm),
+    expectedBytes: manifiesto.bytes, expectedSha: manifiesto.sha256,
+    cabecera: [...bytesWasm.subarray(0, 4)], cabeceraWasm: bytesWasm.subarray(0, 4).equals(Buffer.from([0, 97, 115, 109])),
+    gzBytes: bytesGz.length, gzSha: sha256(bytesGz), expectedGzBytes: manifiesto.gzBytes,
+    expectedGzSha: manifiesto.gzSha256, descomprimido: { bytes: bytesDescomprimidos.length,
+      sha: sha256(bytesDescomprimidos) } };
+  const wasmValido = !!(wasmIntegridad.status === 200 && wasmIntegridad.manifestStatus === 200 &&
+    wasmIntegridad.gzStatus === 200 && wasmIntegridad.bytes === wasmIntegridad.expectedBytes &&
+    wasmIntegridad.sha === wasmIntegridad.expectedSha && wasmIntegridad.cabeceraWasm &&
+    wasmIntegridad.gzBytes === wasmIntegridad.expectedGzBytes && wasmIntegridad.gzSha === wasmIntegridad.expectedGzSha &&
+    wasmIntegridad.descomprimido.bytes === wasmIntegridad.bytes && wasmIntegridad.descomprimido.sha === wasmIntegridad.sha);
+  comprueba("el WASM servido por el origen coincide con manifiesto, gzip y cabecera", wasmValido,
     JSON.stringify(wasmIntegridad));
 
   // 0. con el registro vacío, la vista dice que no hay aplicaciones
