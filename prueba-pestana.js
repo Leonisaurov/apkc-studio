@@ -6938,15 +6938,31 @@ async function conductor() {
       await esperar(50);
     }
     const solicitudesVista = detallesPeticiones.slice(detalleAntesAbrir);
-    const arranqueWorkerCorrecto = solicitudesVista.length === 1 && (() => {
-      const d = solicitudesVista[0];
+    const origenVista = new URL(URL_BASE).origin;
+    const moduloFSValido = (d) => {
       try {
         const u = new URL(d.url);
-        return u.origin === new URL(URL_BASE).origin && u.pathname === "/fs-fragmento.js" &&
-          d.tipoTarget === "worker" && d.status === 200 && d.finishedTimestamp !== null && !d.failed;
+        return u.origin === origenVista && u.pathname === "/fs-fragmento.js" &&
+          d.status === 200 && d.finishedTimestamp !== null && !d.failed;
       } catch (e) { return false; }
-    })();
-    const soloArranqueEsperado = solicitudesVista.length === 0 || arranqueWorkerCorrecto;
+    };
+    const peticionesWorker = solicitudesVista.filter((d) => d.tipoTarget === "worker");
+    const peticionesServiceWorker = solicitudesVista.filter((d) => d.tipoTarget === "service_worker");
+    const otrosTargets = solicitudesVista.filter((d) =>
+      d.tipoTarget !== "worker" && d.tipoTarget !== "service_worker");
+    const arranqueWorkerCorrecto = peticionesWorker.length === 1 && moduloFSValido(peticionesWorker[0]);
+    // Un worker module fetch puede ir por el service worker. En red primero, Chromium expone la
+    // petición del worker y el fetch de forwarding del SW como dos requestIds distintos; admite
+    // solo ese par exacto, completado y local. No se permiten otras URLs, targets ni fallos.
+    const forwardingLocalCorrecto = peticionesServiceWorker.length === 0 ||
+      (peticionesServiceWorker.length === 1 && moduloFSValido(peticionesServiceWorker[0]) &&
+       peticionesServiceWorker[0].initiatorStack.some((f) => {
+         try { const u = new URL(f.url); return u.origin === origenVista && u.pathname === "/sw.js"; }
+         catch (e) { return false; }
+       }));
+    const soloArranqueEsperado = solicitudesVista.length === 0 ||
+      (arranqueWorkerCorrecto && forwardingLocalCorrecto && otrosTargets.length === 0 &&
+       solicitudesVista.length === peticionesWorker.length + peticionesServiceWorker.length);
     console.log("  TRACE deps after-view " + JSON.stringify({ at: Date.now(), count: peticiones.length,
       delta: peticiones.length - antesAbrir }));
     console.log("  TRACE deps view-request-details " + JSON.stringify(solicitudesVista
