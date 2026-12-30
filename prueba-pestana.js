@@ -6931,7 +6931,10 @@ async function conductor() {
     })()`);
     for (let i = 0; i < 20; i++) {
       const detalles = detallesPeticiones.slice(detalleAntesAbrir);
-      if (detalles.every((d) => d.status !== null || d.failed)) break;
+      // Una cabecera (responseReceived) no prueba que el cuerpo haya terminado: sigue esperando
+      // loadingFinished o loadingFailed. Si todavía no llegó requestWillBeSent, conserva la
+      // ventana acotada para no aceptar una petición tardía como si la vista no hubiera pedido nada.
+      if (detalles.length && detalles.every((d) => d.finishedTimestamp !== null || d.failed)) break;
       await esperar(50);
     }
     const solicitudesVista = detallesPeticiones.slice(detalleAntesAbrir);
