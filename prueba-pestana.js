@@ -421,6 +421,9 @@ async function conductor() {
       ["/proyecto/res/layout/main.xml", '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"><TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="I4"/></LinearLayout>'],
       ["/proyecto/res/values/strings.xml", '<resources><string name="app_name">I4</string></resources>'],
       ["/proyecto/src/com/myapp/MainActivity.java", `package com.myapp; import android.app.Activity; import android.os.Bundle; import android.widget.TextView; public class MainActivity extends Activity { protected void onCreate(Bundle b) { super.onCreate(b); int n = 0; ${referencias} setContentView(new TextView(this)); } }`],
+      // Esta salida no la referencia MainActivity: al retirar su fuente, el build incremental debe
+      // quitar el .class que el emisor Go era dueño de producir, sin borrar clases ajenas.
+      ["/proyecto/src/com/myapp/Retirada.java", "package com.myapp; public class Retirada { public int value() { return 909; } }\n"],
       ...clases,
     ];
     const datos = await evaluar(`(async () => {
@@ -490,6 +493,13 @@ async function conductor() {
         runs.push({ order: cleanFirst ? "clean-first" : "edit-first", seed, noOp, edit, clean,
           byteEquivalent, noOpEquivalent: JSON.stringify(seed.entryHashes) === JSON.stringify(noOp.entryHashes) });
       }
+      const retiradaPath = "/proyecto/src/com/myapp/Retirada.java";
+      await hospedador.limpiar(retiradaPath);
+      const removedIncremental = await build(true);
+      await correr(["clean"]);
+      const removedClean = await build(false);
+      const removedByteEquivalent = JSON.stringify(removedIncremental.entryHashes) ===
+        JSON.stringify(removedClean.entryHashes);
       await hospedador.escribir(path, new TextEncoder().encode(original));
       await correr(["clean"]);
       await build(true);
@@ -502,7 +512,8 @@ async function conductor() {
       await correr(["clean"]);
       const fallbackClean = await build(false);
       fallback.fallbackBytesEqual = JSON.stringify(fallback.entryHashes) === JSON.stringify(fallbackClean.entryHashes);
-      return { classes: ${classCount}, runs, fallback, medianEditWallMs: runs.map(x => x.edit.wallMs).sort((a,b)=>a-b)[1],
+      return { classes: ${classCount}, runs, removedIncremental, removedClean, removedByteEquivalent,
+        fallback, medianEditWallMs: runs.map(x => x.edit.wallMs).sort((a,b)=>a-b)[1],
         medianNoOpWallMs: runs.map(x => x.noOp.wallMs).sort((a,b)=>a-b)[1],
         medianCleanWallMs: runs.map(x => x.clean.wallMs).sort((a,b)=>a-b)[1],
         medianEditDexStageMs: runs.map(x => x.edit.dexStageMs).sort((a,b)=>a-b)[1],
@@ -511,6 +522,7 @@ async function conductor() {
     console.log("I4_OPFS_PERFORMANCE " + JSON.stringify(datos));
     if (datos.runs.some(x => !x.byteEquivalent || !x.noOpEquivalent || !x.noOp.fuentesReutilizadas || x.noOp.fuentesGo ||
         !x.edit.reused || x.edit.reused >= x.edit.total) ||
+        !datos.removedByteEquivalent || !datos.removedIncremental.fuentesGo ||
         !datos.fallback.fallbackWarning || !datos.fallback.fallbackBytesEqual ||
         datos.runs.some(x => x.edit.dexStageMs == null || x.clean.dexStageMs == null)) {
       throw new Error("I4 performance gate: invariantes I4 o timing dex-stage fallaron");
