@@ -8286,6 +8286,32 @@ async function conductor() {
     }
   }
 
+  // Releer la pareja desde OPFS tras una recarga real. El descriptor solo vale si sus bytes y su
+  // SHA siguen describiendo el artefacto persistido; así un éxito visual sin metadata durable no
+  // puede cerrar el gate.
+  await exec("Page.navigate", { url: URL_PAGINA });
+  for (let i = 0; i < 40; i++) {
+    try { if (await evaluar("!!document.getElementById('codigo') && typeof hospedador !== 'undefined'")) break; }
+    catch (e) { /* el contexto se recrea durante la navegación */ }
+    await esperar(300);
+  }
+  const dependenciaTrasRecargar = await evaluar(`(async () => {
+    const bytes = await hospedador.bytes("/deps/com.example/prueba/1.0/prueba-1.0.jar");
+    const texto = await hospedador.texto("/deps/com.example/prueba/1.0/deps.json");
+    if (!bytes || !texto) return { bytes: bytes && bytes.length || 0, descriptor: false };
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
+    let descriptor = null;
+    try { descriptor = JSON.parse(texto); } catch (e) { /* el gate lo rechaza abajo */ }
+    return { bytes: bytes.length, sha256, descriptor: !!descriptor,
+      descriptorBytes: descriptor && descriptor.bytes, descriptorSha256: descriptor && descriptor.sha256 };
+  })()`);
+  comprueba("Resolver conserva artefacto y descriptor coherentes tras recargar desde OPFS",
+    dependenciaTrasRecargar && dependenciaTrasRecargar.bytes > 0 && dependenciaTrasRecargar.descriptor &&
+      dependenciaTrasRecargar.descriptorBytes === dependenciaTrasRecargar.bytes &&
+      dependenciaTrasRecargar.descriptorSha256 === dependenciaTrasRecargar.sha256,
+    JSON.stringify(dependenciaTrasRecargar));
+
   ws.close();
   console.log("\n" + hechos + " comprobaciones bien, " + fallos + " mal");
   apagar();
