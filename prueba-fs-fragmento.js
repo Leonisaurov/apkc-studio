@@ -4,7 +4,8 @@ import { crearFs, N } from "./fs-fragmento.js";
 function opfsFalso() {
   const archivos = new Map();
   const dirs = new Map();
-  const metricas = { handle: 0, read: 0, write: 0, truncate: 0, flush: 0 };
+  const metricas = { handle: 0, read: 0, write: 0, truncate: 0, flush: 0, close: 0 };
+  const fallas = { writeParcial: 0, writeCorto: 0, flush: 0, close: 0 };
 
   function carpeta(path) {
     if (dirs.has(path)) return dirs.get(path);
@@ -35,11 +36,16 @@ function opfsFalso() {
               write(datos, { at = 0 } = {}) {
                 metricas.write++;
                 const previo = archivos.get(child);
-                const nuevo = new Uint8Array(Math.max(previo.length, at + datos.length));
+                let cantidad = datos.length;
+                const parcial = fallas.writeParcial > 0;
+                if (parcial) { fallas.writeParcial--; cantidad = Math.max(1, Math.floor(datos.length / 2)); }
+                else if (fallas.writeCorto > 0) { fallas.writeCorto--; cantidad = Math.floor(datos.length / 2); }
+                const nuevo = new Uint8Array(Math.max(previo.length, at + cantidad));
                 nuevo.set(previo);
-                nuevo.set(datos, at);
+                nuevo.set(datos.subarray(0, cantidad), at);
                 archivos.set(child, nuevo);
-                return datos.length;
+                if (parcial) throw new Error("fixture OPFS partial write");
+                return cantidad;
               },
               truncate(largo) {
                 metricas.truncate++;
@@ -48,8 +54,14 @@ function opfsFalso() {
                 nuevo.set(previo.subarray(0, Math.min(largo, previo.length)));
                 archivos.set(child, nuevo);
               },
-              flush() { metricas.flush++; },
-              close() {},
+              flush() {
+                metricas.flush++;
+                if (fallas.flush > 0) { fallas.flush--; throw new Error("fixture OPFS flush"); }
+              },
+              close() {
+                metricas.close++;
+                if (fallas.close > 0) { fallas.close--; throw new Error("fixture OPFS close"); }
+              },
             };
           },
           async getFile() {
@@ -58,11 +70,18 @@ function opfsFalso() {
           },
         };
       },
+      async removeEntry(nombre) {
+        const child = path === "/" ? `/${nombre}` : `${path}/${nombre}`;
+        if (!archivos.delete(child) && !dirs.has(child)) {
+          throw Object.assign(new Error("missing"), { name: "NotFoundError" });
+        }
+        dirs.delete(child);
+      },
     };
     dirs.set(path, d);
     return d;
   }
-  return { root: carpeta("/"), archivos, metricas };
+  return { root: carpeta("/"), archivos, metricas, fallas };
 }
 
 function abrir(fs, ruta, flags) {
@@ -174,6 +193,8 @@ await new Promise((resolve, reject) => {
     (error, cantidad) => error ? reject(error) : resolve(cantidad));
 });
 assert.deepEqual(await leer(fs.fs, fdAsync, asyncBytes.length), asyncBytes, "write asíncrono avanza el descriptor");
+await cerrar(fs.fs, fdAsync);
+assert.deepEqual(disco.archivos.get("/async.bin"), asyncBytes, "write asíncrono se espeja al cerrar");
 
 // Abrir, leer y cerrar un fichero ya duradero no debe volver a escribir el fichero entero en OPFS.
 const soloLectura = Uint8Array.of(11, 22, 33, 44);
@@ -203,4 +224,116 @@ await cerrar(fs.fs, fdVacio);
 assert.equal(disco.metricas.write, antesVacio + 1, "crear fichero vacío hace una escritura de persistencia");
 assert.equal(disco.archivos.get("/vacio.bin").length, 0, "el fichero vacío queda en OPFS");
 
-console.log("fs-fragmento: exactitud y dirty-close; lectura no reescribe, fsync no duplica, O_CREAT vacío persiste");
+// O_TRUNC, truncate por ruta y ftruncate comparten el estado dirty con la escritura normal.
+const baseDurable = Uint8Array.of(8, 9, 10, 11);
+disco.archivos.set("/truncar.bin", baseDurable.slice());
+const fdTruncado = await abrir(fs.fs, "/truncar.bin", N.O_WRONLY | N.O_TRUNC);
+await cerrar(fs.fs, fdTruncado);
+assert.deepEqual(disco.archivos.get("/truncar.bin"), new Uint8Array(0), "O_TRUNC persiste el tamaño cero");
+const fdRuta = await abrir(fs.fs, "/truncar.bin", N.O_RDWR);
+assert.equal(fs.fs.writeSync(fdRuta, baseDurable), baseDurable.length);
+await new Promise((resolve, reject) => fs.fs.fsync(fdRuta, (error) => error ? reject(error) : resolve()));
+await new Promise((resolve, reject) => fs.fs.truncate("/truncar.bin", 2, (error) => error ? reject(error) : resolve()));
+await cerrar(fs.fs, fdRuta);
+assert.deepEqual(disco.archivos.get("/truncar.bin"), baseDurable.subarray(0, 2), "truncate por ruta persiste");
+const fdFtruncate = await abrir(fs.fs, "/truncar.bin", N.O_RDWR);
+await new Promise((resolve, reject) => fs.fs.ftruncate(fdFtruncate, 1, (error) => error ? reject(error) : resolve()));
+await cerrar(fs.fs, fdFtruncate);
+assert.deepEqual(disco.archivos.get("/truncar.bin"), baseDurable.subarray(0, 1), "ftruncate persiste");
+
+// Una escritura que falla a mitad o devuelve menos bytes nunca se declara durable; el mismo nodo
+// conserva la copia completa en memoria y el siguiente cierre puede reparar el espejo.
+async function archivoPendiente(nombre, fallar) {
+  const ruta = "/" + nombre;
+  const esperado = Uint8Array.of(51, 52, 53, 54, 55, 56);
+  const fdPendiente = await abrir(fs.fs, ruta, N.O_CREAT | N.O_RDWR);
+  assert.equal(fs.fs.writeSync(fdPendiente, esperado), esperado.length);
+  fallar();
+  await assert.rejects(cerrar(fs.fs, fdPendiente), /OPFS/,
+    "close reporta un fallo real de persistencia en vez de devolver éxito");
+  assert.deepEqual(await fs.extraer(ruta), esperado, "los bytes pendientes siguen disponibles en memoria");
+  const fdReintento = await abrir(fs.fs, ruta, N.O_RDWR);
+  await cerrar(fs.fs, fdReintento);
+  assert.deepEqual(disco.archivos.get(ruta), esperado, "reabrir y cerrar reintenta la persistencia completa");
+}
+await archivoPendiente("fallo-escritura.bin", () => { disco.fallas.writeParcial = 1; });
+await archivoPendiente("escritura-corta.bin", () => { disco.fallas.writeCorto = 1; });
+await archivoPendiente("fallo-flush.bin", () => { disco.fallas.flush = 1; });
+
+const fdFsync = await abrir(fs.fs, "/fallo-fsync.bin", N.O_CREAT | N.O_RDWR);
+const bytesFsync = Uint8Array.of(61, 62, 63, 64);
+fs.fs.writeSync(fdFsync, bytesFsync);
+disco.fallas.flush = 1;
+await new Promise((resolve, reject) => fs.fs.fsync(fdFsync, (error) => error ? resolve(error) : reject(new Error("fsync fallido devolvió éxito"))));
+await new Promise((resolve, reject) => fs.fs.fsync(fdFsync, (error) => error ? reject(error) : resolve()));
+await cerrar(fs.fs, fdFsync);
+assert.deepEqual(disco.archivos.get("/fallo-fsync.bin"), bytesFsync, "fsync puede reintentar los bytes pendientes");
+
+// Si flush ya terminó y falla close, el resultado no es éxito y el handle sigue disponible para
+// un segundo close. La segunda llamada libera el handle sin volver a escribir el contenido.
+const fdCierre = await abrir(fs.fs, "/fallo-close.bin", N.O_CREAT | N.O_RDWR);
+const bytesCierre = Uint8Array.of(71, 72, 73);
+fs.fs.writeSync(fdCierre, bytesCierre);
+disco.fallas.close = 1;
+await assert.rejects(cerrar(fs.fs, fdCierre), /fixture OPFS close/,
+  "close del handle devuelve el error del OPFS");
+assert.deepEqual(disco.archivos.get("/fallo-close.bin"), bytesCierre,
+  "flush anterior a close ya había persistido los bytes");
+const fdCierreRetry = await abrir(fs.fs, "/fallo-close.bin", N.O_RDWR);
+await cerrar(fs.fs, fdCierreRetry);
+assert.deepEqual(disco.archivos.get("/fallo-close.bin"), bytesCierre,
+  "reintentar close conserva bytes sin duplicar el espejo");
+
+const bytesMount = Uint8Array.of(101, 102, 103, 104, 105);
+const mountFallido = () => { disco.fallas.writeParcial = 1; };
+mountFallido();
+const falloMount = await fs.montar("/montado.bin", bytesMount);
+assert.equal(falloMount.ok, false, "montar no devuelve éxito tras una escritura parcial");
+assert.deepEqual(await fs.extraer("/montado.bin"), bytesMount, "montar conserva los bytes completos en memoria tras fallo");
+const fdMountRetry = await abrir(fs.fs, "/montado.bin", N.O_RDWR);
+await cerrar(fs.fs, fdMountRetry);
+assert.deepEqual(disco.archivos.get("/montado.bin"), bytesMount, "un cierre posterior repara el espejo de montar");
+disco.fallas.close = 1;
+const falloMountClose = await fs.montar("/montado-close.bin", bytesMount);
+assert.equal(falloMountClose.ok, false, "montar reporta un fallo al cerrar el handle de OPFS");
+const fdMountCloseRetry = await abrir(fs.fs, "/montado-close.bin", N.O_RDWR);
+await cerrar(fs.fs, fdMountCloseRetry);
+assert.deepEqual(disco.archivos.get("/montado-close.bin"), bytesMount,
+  "reabrir reintenta liberar el handle pendiente y persiste los bytes");
+
+// `rename` escribe primero el destino. Una escritura parcial debe quedar como error y no cambiar
+// el nombre en memoria; el destino parcial se limpia cuando la restauración del origen es segura.
+const bytesRename = Uint8Array.of(111, 112, 113, 114);
+disco.archivos.set("/origen.bin", bytesRename.slice());
+const fdRenameSeed = await abrir(fs.fs, "/origen.bin", N.O_RDONLY);
+await cerrar(fs.fs, fdRenameSeed);
+disco.fallas.writeCorto = 1;
+const renameError = await new Promise((resolve) => fs.fs.rename("/origen.bin", "/destino.bin", (error) => resolve(error)));
+assert.ok(renameError, "rename rechaza una escritura corta del destino");
+assert.equal(await fs.existe("/origen.bin"), true, "rename fallido conserva el origen en memoria");
+assert.equal(await fs.existe("/destino.bin"), false, "rename fallido no publica destino en memoria");
+assert.deepEqual(disco.archivos.get("/origen.bin"), bytesRename, "rename fallido conserva bytes del origen");
+assert.equal(disco.archivos.has("/destino.bin"), false, "rename fallido limpia el destino parcial");
+disco.fallas.close = 1;
+const renameCloseError = await new Promise((resolve) => fs.fs.rename("/origen.bin", "/destino-close.bin", (error) => resolve(error)));
+assert.ok(renameCloseError, "rename reporta el fallo de close después del flush");
+assert.equal(disco.archivos.has("/destino-close.bin"), false,
+  "rollback reintenta cerrar y quita destino escrito antes del fallo de close");
+assert.deepEqual(disco.archivos.get("/origen.bin"), bytesRename, "rollback conserva el origen tras fallo de close");
+
+// Varios fd comparten un nodo: cerrar uno de lectura debe persistir el cambio pendiente del otro,
+// y el último close no debe repetirlo.
+const compartido = "/multiples-fd.bin";
+const fdCompartidoWriter = await abrir(fs.fs, compartido, N.O_CREAT | N.O_RDWR);
+const fdCompartidoReader = await abrir(fs.fs, compartido, N.O_RDONLY);
+const bytesCompartidos = Uint8Array.of(91, 92, 93);
+fs.fs.writeSync(fdCompartidoWriter, bytesCompartidos);
+const espejoAntesCompartidos = disco.metricas.write;
+await cerrar(fs.fs, fdCompartidoReader);
+assert.deepEqual(disco.archivos.get(compartido), bytesCompartidos, "un fd compartido no pierde bytes pendientes");
+const espejoTrasPrimerClose = disco.metricas.write;
+await cerrar(fs.fs, fdCompartidoWriter);
+assert.equal(disco.metricas.write, espejoTrasPrimerClose, "el segundo close no vuelve a espejar");
+assert.equal(espejoTrasPrimerClose, espejoAntesCompartidos + 1, "el nodo compartido se espeja una vez");
+
+console.log("fs-fragmento: dirty-close; mutation paths, short/partial write, flush/close retry, shared fds");

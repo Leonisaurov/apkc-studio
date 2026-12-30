@@ -114,12 +114,29 @@ export function crearFs(carpeta) {
   const tramosDe = (a) => a.split("/").filter(Boolean);
 
   // --- OPFS ---------------------------------------------------------------------------
+  // Un close de acceso sincrónico puede fallar aunque ya haya completado flush. Conservamos ese
+  // handle para que la siguiente operación sobre la ruta reintente cerrarlo; soltar la referencia
+  // aquí podría dejar bloqueado el fichero y hacer fallar el rollback o la reapertura.
+  const accesosPendientes = new Map();
+  function cerrarPendienteOPFS(a) {
+    const sh = accesosPendientes.get(a);
+    if (!sh) return;
+    sh.close();
+    accesosPendientes.delete(a);
+  }
+  function cerrarPendientesOPFS(prefijo) {
+    const base = limpiar(prefijo);
+    for (const ruta of [...accesosPendientes.keys()]) {
+      if (ruta === base || ruta.startsWith(base + "/")) cerrarPendienteOPFS(ruta);
+    }
+  }
   async function directorio(tramos, crear) {
     let d = carpeta;
     for (const t of tramos) d = await d.getDirectoryHandle(t, { create: !!crear });
     return d;
   }
   async function ficheroOPFS(a, crear) {
+    cerrarPendienteOPFS(a);
     const tramos = tramosDe(a);
     const nombre = tramos.pop();
     try {
@@ -131,6 +148,7 @@ export function crearFs(carpeta) {
     }
   }
   async function borrarOPFS(a, recursivo) {
+    cerrarPendientesOPFS(a);
     const tramos = tramosDe(a);
     const nombre = tramos.pop();
     let d;
@@ -197,13 +215,17 @@ export function crearFs(carpeta) {
   // handle al que nadie había escrito todavía (fichero vacío tras recargar).
   function escribirEspejo(n) {
     if (!n.acceso || n.dir) return false;
-    try {
-      n.acceso.write(n.data, { at: 0 });
-      n.acceso.truncate(n.data.length);
-      n.acceso.flush();
-      n.dirty = false;
-      return true;
-    } catch (e) { return false; }
+    const escritos = n.acceso.write(n.data, { at: 0 });
+    if (escritos !== n.data.length) {
+      throw new Error("escritura OPFS incompleta: " + escritos + "/" + n.data.length + " bytes");
+    }
+    n.acceso.truncate(n.data.length);
+    n.acceso.flush();
+    // `dirty` se limpia solo después de que el contenido completo quedó escrito, truncado y
+    // confirmado por flush. Si cualquiera de esas operaciones falla, el siguiente cierre o
+    // fsync debe poder reintentar con los bytes que siguen en memoria.
+    n.dirty = false;
+    return true;
   }
 
   // Escribir bytes en una ruta de OPFS abriendo y cerrando el handle exclusivo. La usa `rename`
@@ -211,14 +233,26 @@ export function crearFs(carpeta) {
   async function escribirBytesOPFS(a, bytes) {
     const fh = await ficheroOPFS(a, true);
     let sh = null;
+    let fallo = null;
     try {
       sh = await fh.createSyncAccessHandle();
-      sh.write(bytes, { at: 0 });
+      const escritos = sh.write(bytes, { at: 0 });
+      if (escritos !== bytes.length) {
+        throw new Error("escritura OPFS incompleta: " + escritos + "/" + bytes.length + " bytes en " + a);
+      }
       sh.truncate(bytes.length);
       sh.flush();
-    } finally {
-      if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
+    } catch (e) {
+      fallo = e;
     }
+    if (sh) {
+      try { sh.close(); }
+      catch (e) {
+        accesosPendientes.set(a, sh);
+        if (!fallo) fallo = e;
+      }
+    }
+    if (fallo) throw fallo;
   }
 
   // los flujos reales viven fuera del árbol: sin esto la salida de apkc se pierde en un
@@ -318,6 +352,7 @@ export function crearFs(carpeta) {
       const n = d.nodo, a = d.calle;
       if (typeof n.abiertos === "number") n.abiertos = Math.max(0, n.abiertos - 1);
       (async () => {
+        let fallo = null;
         try {
           if (n.dirty && !n.acceso) {           // solo una escritura pendiente necesita espejo
             await asegurarAcceso(n, a, true);
@@ -326,13 +361,21 @@ export function crearFs(carpeta) {
           // cerrar un descriptor de solo lectura reescribía megabytes durante cada build no-op.
           // Las escrituras siguen espejándose aunque quede otro fd abierto: el último escritor
           // no puede dejar los cambios únicamente en memoria.
-          if (n.dirty && n.acceso) escribirEspejo(n);
+          if (n.dirty && n.acceso && !escribirEspejo(n)) {
+            throw new Error("no se pudo espejar " + a + " en OPFS: sin handle exclusivo");
+          }
+        } catch (e) {
+          fallo = e;
+        }
+        try {
           if (n.acceso && n.abiertos <= 0) {
-            try { n.acceso.close(); } catch (e) { /* ya cerrado */ }
+            n.acceso.close();
             n.acceso = null;
           }
-          r(null);
-        } catch (e) { r(e); }
+        } catch (e) {
+          if (!fallo) fallo = e;
+        }
+        r(fallo);
       })();
     },
 
@@ -517,9 +560,11 @@ export function crearFs(carpeta) {
         for (const [k, v] of hijos) {
           if (v.dir) continue;
           const nuevo = hasta + k.slice(de.length);
+          // Incluye el destino antes de escribirlo: una escritura que falle a mitad puede haber
+          // creado bytes parciales, y el rollback debe intentar retirarlos también.
+          creados.push(nuevo);
           await escribirBytesOPFS(nuevo, v.data);
           v.dirty = false;
-          creados.push(nuevo);
         }
         for (const [k, v] of hijos) {
           if (v.dir) continue;
@@ -657,6 +702,7 @@ export function crearFs(carpeta) {
       }
       const n = nuevoNodo(a, false);
       n.sinCargar = true;
+      n.dirty = true;
       reemplazarDatos(n, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
       const fh = await ficheroOPFS(a, true);
       // Otra ventana puede sostener el handle exclusivo: createSyncAccessHandle() lanza
@@ -664,17 +710,29 @@ export function crearFs(carpeta) {
       // el comando actual puede seguir; lo que no se pudo hacer fue el espejo en OPFS. Se devuelve
       // un fallo explícito en vez de dejar escapar la excepción, y se cierra el handle si se abrió.
       let sh = null;
+      let fallo = null;
       try {
         sh = await fh.createSyncAccessHandle();
-        sh.write(n.data, { at: 0 }); sh.truncate(n.data.length); sh.flush();
-        n.dirty = false;
-        return n.data.length;
+        const escritos = sh.write(n.data, { at: 0 });
+        if (escritos !== n.data.length) {
+          throw new Error("escritura OPFS incompleta: " + escritos + "/" + n.data.length + " bytes");
+        }
+        sh.truncate(n.data.length);
+        sh.flush();
       } catch (e) {
-        return { ok: false, error: "no se pudo espejar en OPFS " + a + ": " +
-          String((e && e.message) || e) };
-      } finally {
-        if (sh) { try { sh.close(); } catch (e) { /* ya estaba cerrado */ } }
+        fallo = e;
       }
+      if (sh) {
+        try { sh.close(); }
+        catch (e) {
+          accesosPendientes.set(a, sh);
+          if (!fallo) fallo = e;
+        }
+      }
+      if (fallo) return { ok: false, error: "no se pudo espejar en OPFS " + a + ": " +
+        String((fallo && fallo.message) || fallo) };
+      n.dirty = false;
+      return n.data.length;
     },
     // Leer un trozo de un fichero sin copiarlo entero. Lo usa el autocompletado para mirar el
     // directorio central del android.jar (50 MB que ya están en OPFS): `extraer` devolvería los
