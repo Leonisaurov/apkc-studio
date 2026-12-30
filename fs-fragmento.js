@@ -760,24 +760,12 @@ export function crearFs(carpeta) {
       if (n && !n.dir && !n.descubierto) return n.data;
       const fh = await ficheroOPFS(a, false);
       if (!fh) return null;
-      // Otra pestaña del mismo origen puede tener el acceso exclusivo abierto en este momento.
-      // Antes eso reventaba la lectura y la pestaña nueva decía «no existe» (un e2e intermitente
-      // lo destapó). getFile() no pide el acceso exclusivo y da una copia consistente.
-      let sh = null;
-      try { sh = await fh.createSyncAccessHandle(); } catch (e) { sh = null; }
-      if (!sh) {
-        const copia = await fh.getFile();
-        return new Uint8Array(await copia.arrayBuffer());
-      }
-      try {
-        const buf = new Uint8Array(sh.getSize());
-        sh.read(buf, { at: 0 });
-        return buf;
-      } finally {
-        // si `getSize()` o `read()` lanza, el handle exclusivo tiene que cerrarse igual:
-        // dejarlo abierto bloquea la pestaña hasta matar el worker.
-        try { sh.close(); } catch (e) { /* ya estaba cerrado */ }
-      }
+      // La extracción es de solo lectura: getFile() entrega una instantánea consistente y no
+      // espera el acceso exclusivo de createSyncAccessHandle. Ese acquire puede quedar en cola
+      // mientras otra sesión libera su handle; usarlo aquí hacía que «Usar última APK» tras una
+      // recarga se quedara esperando al leer el APK de la ROM, antes de ejecutar preview.
+      const copia = await fh.getFile();
+      return new Uint8Array(await copia.arrayBuffer());
     },
     // Borrar una rama entera (memoria y OPFS), de verdad y de una vez: borrar entrada a entrada
     // deja los directorios no vacíos atrás (removeEntry los rechaza), y un /proyecto heredado de

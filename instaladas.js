@@ -193,7 +193,6 @@ export async function registrar({
       typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
     throw new Error("el hospedador no expone leer/escribir/limpiar para registrar de forma verificable");
   }
-  const id = idDe(sesion);
   if (!bytes || !bytes.length) throw new Error("no hay bytes de apk para registrar");
   const datos = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
   const suma = String(sha256 || "").toLowerCase() || await hashSha256(datos);
@@ -203,11 +202,14 @@ export async function registrar({
   if (!modelo || !RE_PAQUETE.test(identidad.paquete) || !identidad.nombre || identidad.origen !== "preview") {
     throw new Error("el APK no trae metadata de paquete validada; no se registra por nombre de fichero");
   }
-  const ruta = rutaApk(id, identidad.paquete, suma.slice(0, 12));
   const fechaISO = fecha || new Date().toISOString();
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
 
   return bloquear(async () => {
+    // El puntero puede migrar mientras esta operación espera Web Locks. Se resuelve después de
+    // adquirir el bloqueo para que el registro y la lectura posterior de ROM usen la misma sesión.
+    const id = idDe(sesion);
+    const ruta = rutaApk(id, identidad.paquete, suma.slice(0, 12));
     const lectura = await leerManifiestoConBytes(hospedador, id);
     const manifiesto = lectura.manifiesto;
     const anterior = manifiesto.apps.find((a) => a && a.paquete === identidad.paquete);
@@ -300,9 +302,9 @@ export async function listar({ hospedador, sesion, conBloqueo } = {}) {
   if (!hospedador || typeof hospedador.leer !== "function") {
     throw new Error("el hospedador no expone leer");
   }
-  const id = idDe(sesion);
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
   return bloquear(async () => {
+    const id = idDe(sesion);
     const manifiesto = await leerManifiesto(hospedador, id);
     const apps = [];
     const noDisponibles = [];
@@ -348,9 +350,9 @@ export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
       typeof hospedador.escribir !== "function") {
     throw new Error("el hospedador no expone leer/escribir");
   }
-  const id = idDe(sesion);
   const bloquear = typeof conBloqueo === "function" ? conBloqueo : (tarea) => tarea();
   return bloquear(async () => {
+    const id = idDe(sesion);
     const manifiesto = await leerManifiesto(hospedador, id);
     const apps = [];
     for (const ficha of manifiesto.apps) {
@@ -359,8 +361,21 @@ export async function romDeInstaladas({ hospedador, sesion, conBloqueo } = {}) {
     }
     const rom = romDeManifiesto({ ...manifiesto, apps });
     const ruta = rutaRom(id);
-    const respuesta = await hospedador.escribir(ruta,
-      new TextEncoder().encode(JSON.stringify(rom)));
+    const contenido = new TextEncoder().encode(JSON.stringify(rom));
+    let previo;
+    try { previo = await hospedador.leer(ruta); }
+    catch (e) {
+      if (!/ENOENT|no such file|not found|no existe/i.test(String((e && e.message) || e))) throw e;
+    }
+    if (previo && previo.tipo === "error" &&
+        !/ENOENT|no such file|not found|no existe/i.test(String(previo.error || ""))) {
+      throw new Error(previo.error || "no se pudo leer " + ruta);
+    }
+    const bytesPrevios = previo && previo.bytes !== undefined ? previo.bytes : previo;
+    const igual = bytesPrevios && bytesPrevios.length === contenido.length &&
+      contenido.every((valor, indice) => valor === bytesPrevios[indice]);
+    if (igual) return ruta;
+    const respuesta = await hospedador.escribir(ruta, contenido);
     if (respuesta && respuesta.tipo === "error") {
       throw new Error(respuesta.error || "no se pudo escribir " + ruta);
     }
@@ -494,11 +509,11 @@ export async function borrarFicha({
       typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
     throw new Error("el hospedador no expone leer/escribir/limpiar");
   }
-  const id = idDe(sesion);
   const paq = texto(paquete);
   const suma = String(sha256 || "").toLowerCase();
   if (!paq || !RE_SHA.test(suma)) throw new Error("la ficha a borrar necesita paquete y sha256");
   return bloqueoDeInstaladas(conBloqueoInstaladas, conBloqueo)(async () => {
+    const id = idDe(sesion);
     const manifiesto = await leerManifiesto(hospedador, id);
     const esObjetivo = (a) => !!a && a.paquete === paq &&
       texto(a.sha256).toLowerCase() === suma;
@@ -542,8 +557,8 @@ export async function borrarTodas({
       typeof hospedador.escribir !== "function" || typeof hospedador.limpiar !== "function") {
     throw new Error("el hospedador no expone leer/escribir/limpiar");
   }
-  const id = idDe(sesion);
   return bloqueoDeInstaladas(conBloqueoInstaladas, conBloqueo)(async () => {
+    const id = idDe(sesion);
     const anterior = await leerManifiesto(hospedador, id);
     // `limpiar` se lleva la carpeta entera, manifiesto incluido: hay que poder reponer también
     // las apks y el manifiesto originales si la reescritura del manifiesto vacío falla.

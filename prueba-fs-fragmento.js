@@ -5,7 +5,7 @@ function opfsFalso() {
   const archivos = new Map();
   const dirs = new Map();
   const metricas = { handle: 0, read: 0, write: 0, truncate: 0, flush: 0, close: 0 };
-  const fallas = { writeParcial: 0, writeCorto: 0, flush: 0, close: 0 };
+  const fallas = { writeParcial: 0, writeCorto: 0, flush: 0, close: 0, handleBloqueado: false };
 
   function carpeta(path) {
     if (dirs.has(path)) return dirs.get(path);
@@ -24,6 +24,7 @@ function opfsFalso() {
         return {
           async createSyncAccessHandle() {
             metricas.handle++;
+            if (fallas.handleBloqueado) return new Promise(() => {});
             return {
               getSize: () => archivos.get(child).length,
               read(destino, { at = 0 } = {}) {
@@ -207,6 +208,19 @@ await cerrar(fs.fs, fdLectura);
 assert.equal(disco.metricas.write, antesLectura, "close de solo lectura no reescribe OPFS");
 assert.deepEqual(disco.archivos.get("/solo-lectura.bin"), soloLectura,
   "close de solo lectura conserva bytes persistidos");
+
+// Una lectura fría después de recargar no espera el handle exclusivo de otra sesión. El fake deja
+// ese acquire pendiente para representar el caso observado en Chromium; getFile() da la instantánea.
+const bytesTrasRecarga = Uint8Array.of(91, 92, 93, 94, 95);
+disco.archivos.set("/tras-recarga.apk", bytesTrasRecarga.slice());
+const handlesAntesRecarga = disco.metricas.handle;
+disco.fallas.handleBloqueado = true;
+const fsTrasRecarga = crearFs(disco.root);
+assert.deepEqual(await fsTrasRecarga.extraer("/tras-recarga.apk"), bytesTrasRecarga,
+  "extraer tras recargar no espera createSyncAccessHandle exclusivo");
+assert.equal(disco.metricas.handle, handlesAntesRecarga,
+  "extraer de solo lectura usa getFile sin pedir un handle exclusivo");
+disco.fallas.handleBloqueado = false;
 
 // Las escrituras reales sí se espejan; fsync las hace duraderas una sola vez y close no duplica.
 const fdEscritura = await abrir(fs.fs, "/solo-lectura.bin", N.O_RDWR);

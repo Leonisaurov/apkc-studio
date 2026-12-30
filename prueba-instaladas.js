@@ -5,7 +5,7 @@
 import { hashSha256, guardarUltimaApkBytes, leerUltimaApk,
   RUTA_ULTIMA_APK, RUTA_ULTIMA_META } from "./ultima-apk.js";
 import { registrar, listar, borrarFicha, borrarTodas, borrarVerificado, EVENTO_INSTALADAS,
-  rutaDentroDe, rutaApk, rutaManifiesto, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
+  romDeInstaladas, rutaDentroDe, rutaApk, rutaManifiesto, sanitizarSesion, RAIZ_INSTALADAS } from "./instaladas.js";
 
 let fallos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
@@ -13,8 +13,10 @@ const comprueba = (ok, msg) => { if (!ok) mal(msg); return !!ok; };
 
 function hospedadorMemoria() {
   const ficheros = new Map();
+  let escrituras = 0;
   return {
     ficheros,
+    get escrituras() { return escrituras; },
     async leer(ruta) {
       if (!ficheros.has(ruta)) return { tipo: "contenido", ruta, bytes: null };
       return { tipo: "contenido", ruta, bytes: ficheros.get(ruta).slice() };
@@ -23,6 +25,7 @@ function hospedadorMemoria() {
       return ficheros.has(ruta) ? ficheros.get(ruta).slice() : null;
     },
     async escribir(ruta, datos) {
+      escrituras++;
       if (typeof ruta !== "string" || !ruta.startsWith("/")) {
         return { tipo: "error", error: "ruta no absoluta" };
       }
@@ -82,6 +85,39 @@ function textoDe(ficheros, ruta) {
     "el manifiesto en OPFS no tiene la forma acordada");
   comprueba(crudo.actualizado === "2026-11-26T10:00:00.000Z",
     "el manifiesto no guarda la fecha de actualización");
+
+  // La sesión del origen puede migrar mientras una operación espera Web Locks. Resolver la sesión
+  // dinámica después de obtener el bloqueo evita registrar en la carpeta vieja y leer ROM de la nueva.
+  const hMigracion = hospedadorMemoria();
+  let sesionDuranteEspera = "ventana-migrando";
+  const sesionDinamica = () => sesionDuranteEspera;
+  const terminaMigracionAlAdquirir = async (tarea) => {
+    sesionDuranteEspera = "compartido";
+    return tarea();
+  };
+  const bytesMigracion = apk(90, 91, 92);
+  const sumaMigracion = await hashSha256(bytesMigracion);
+  const registradaTrasMigracion = await registrar({ hospedador: hMigracion, sesion: sesionDinamica,
+    bytes: bytesMigracion, sha256: sumaMigracion,
+    modelo: { paquete: "com.ejemplo.migrada", actividad: ".MainActivity", nombre: "Migrada" },
+    archivo: "migrada.apk", conBloqueo: terminaMigracionAlAdquirir });
+  const manifiestoCompartido = JSON.parse(textoDe(hMigracion.ficheros,
+    rutaManifiesto("compartido")) || "{}");
+  const listaTrasMigracion = await listar({ hospedador: hMigracion, sesion: sesionDinamica,
+    conBloqueo: async (tarea) => tarea() });
+  const rutaRomMigrada = await romDeInstaladas({ hospedador: hMigracion, sesion: sesionDinamica,
+    conBloqueo: async (tarea) => { sesionDuranteEspera = "compartido"; return tarea(); } });
+  const escriturasAntesRomRepetida = hMigracion.escrituras;
+  const rutaRomRepetida = await romDeInstaladas({ hospedador: hMigracion, sesion: sesionDinamica,
+    conBloqueo: async (tarea) => tarea() });
+  const romCompartida = JSON.parse(textoDe(hMigracion.ficheros, rutaRomMigrada) || "{}");
+  comprueba(registradaTrasMigracion.cambio === "nueva" && manifiestoCompartido.apps?.length === 1 &&
+    manifiestoCompartido.apps[0].paquete === "com.ejemplo.migrada" && listaTrasMigracion.apps.length === 1 &&
+    rutaRomMigrada === RAIZ_INSTALADAS + "/compartido/rom.json" &&
+    romCompartida.apps?.length === 1 && romCompartida.apps[0].paquete === "com.ejemplo.migrada" &&
+    rutaRomRepetida === rutaRomMigrada && hMigracion.escrituras === escriturasAntesRomRepetida &&
+    !hMigracion.ficheros.has(rutaManifiesto("ventana-migrando")),
+  "la migración de sesión durante Web Lock registra y prepara la ROM compartida sin reescribir la misma ROM");
 
   // 2. idempotencia: la misma apk no duplica la ficha ni reescribe el manifiesto.
   const antes = textoDe(h.ficheros, rutaManifiesto(sesion));

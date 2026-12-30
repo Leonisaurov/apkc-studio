@@ -469,8 +469,8 @@ const conductor = `(async () => {
     estado: document.getElementById("vista-previa-estado").textContent,
     registro: registro(),
   };
-  // apk válido: barra con el nombre en las tres superficies y, al terminar, el resultado en el
-  // marco, en la línea de estado y en el registro
+  // Control negativo: cuatro bytes con firma local ZIP, pero sin central directory ni Android
+  // manifest. Debe pasar la puerta de cabecera y rechazarse en metadata validation, con o sin WASM.
   soltar.apk = { soltado: soltarEn(vista, apk("vista-previa.apk")) };
   soltar.apkCarga = {
     vista: progreso("vista-previa-progreso"),
@@ -479,7 +479,7 @@ const conductor = `(async () => {
   };
   await new Promise((ok) => setTimeout(ok, 120));
   soltar.apkCarga120 = progreso("vista-previa-progreso");
-  // la barra se apaga cuando llega el resultado: se espera a que deje de decir «Abriendo …»
+  // la barra se apaga cuando llega el rechazo: se espera a que deje de decir «Abriendo …»
   await esperarTexto(() => progreso("vista-previa-progreso").texto,
     (t) => !!t && !/^Abriendo /.test(String(t)));
   soltar.apkFin = {
@@ -1687,24 +1687,24 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       /soltar:/.test(String(sl.roto.registro)) && /roto\.apk/.test(String(sl.roto.registro)),
       "el rechazo no queda en el marco, en la línea de estado y en el registro: " +
       JSON.stringify(sl.roto));
-    // el apk válido: barra con el nombre en las tres superficies y el resultado al terminar
+    // El ZIP header-only no es una APK válida: barra de validación y rechazo visible al cerrar.
     const carga = sl.apkCarga || {};
     const superficies = ["vista", "vivo", "lateral"];
     comprueba(superficies.every((k) => carga[k] && carga[k].visible === true &&
       /^Abriendo vista-previa\.apk/.test(String(carga[k].texto))),
-      "la barra de carga no aparece en las tres superficies: " + JSON.stringify(carga));
+      "la barra de validación no aparece en las tres superficies: " + JSON.stringify(carga));
     comprueba(carga.vivo && carga.lateral && carga.vivo.texto === carga.vista.texto &&
       carga.lateral.texto === carga.vista.texto,
       "las tres superficies no enseñan el mismo texto de carga: " + JSON.stringify(carga));
     comprueba(sl.apkCarga120 && sl.apkCarga120.visible === true &&
       /Abriendo vista-previa\.apk/.test(String(sl.apkCarga120.texto)),
-      "la barra del apk válido se apaga antes de verse: " + JSON.stringify(sl.apkCarga120));
+      "la barra de validación se apaga antes de verse: " + JSON.stringify(sl.apkCarga120));
     const fin = sl.apkFin || {};
     const resultado = String(fin.progreso && fin.progreso.texto);
-    comprueba(/APK soltado vista-previa\.apk|no se pudo abrir vista-previa\.apk/.test(resultado) &&
+    comprueba(/no se registró vista-previa\.apk: APK\/metadata no válida/.test(resultado) &&
       String(fin.estado) === resultado &&
       /soltar:/.test(String(fin.registro)) && /vista-previa\.apk/.test(String(fin.registro)),
-      "el resultado del apk no queda en el marco, en la línea de estado y en el registro: " +
+      "el ZIP incompleto no se rechaza en el marco, en la línea de estado y en el registro: " +
       JSON.stringify(fin));
     console.log("  soltar:", JSON.stringify({ carga: sl.apkCarga, fin: sl.apkFin, roto: sl.roto,
       imagen: sl.imagen }).slice(0, 700));
