@@ -6939,27 +6939,35 @@ async function conductor() {
     }
     const solicitudesVista = detallesPeticiones.slice(detalleAntesAbrir);
     const origenVista = new URL(URL_PAGINA).origin;
-    const moduloFSValido = (d) => {
+    const rutasModuloArranque = new Set(["/fs-fragmento.js", "/wasm_exec.js"]);
+    const moduloArranqueValido = (d) => {
       try {
         const u = new URL(d.url);
-        return u.origin === origenVista && u.pathname === "/fs-fragmento.js" &&
+        return u.origin === origenVista && rutasModuloArranque.has(u.pathname) &&
           d.status === 200 && d.finishedTimestamp !== null && !d.failed;
       } catch (e) { return false; }
+    };
+    const rutaModuloDe = (d) => {
+      try { return new URL(d.url).pathname; } catch (e) { return ""; }
     };
     const peticionesWorker = solicitudesVista.filter((d) => d.tipoTarget === "worker");
     const peticionesServiceWorker = solicitudesVista.filter((d) => d.tipoTarget === "service_worker");
     const otrosTargets = solicitudesVista.filter((d) =>
       d.tipoTarget !== "worker" && d.tipoTarget !== "service_worker");
-    const arranqueWorkerCorrecto = peticionesWorker.length === 1 && moduloFSValido(peticionesWorker[0]);
-    // Un worker module fetch puede ir por el service worker. En red primero, Chromium expone la
-    // petición del worker y el fetch de forwarding del SW como dos requestIds distintos; admite
-    // solo ese par exacto, completado y local. No se permiten otras URLs, targets ni fallos.
-    const forwardingLocalCorrecto = peticionesServiceWorker.length === 0 ||
-      (peticionesServiceWorker.length === 1 && moduloFSValido(peticionesServiceWorker[0]) &&
-       peticionesServiceWorker[0].initiatorStack.some((f) => {
+    const rutasWorker = peticionesWorker.map(rutaModuloDe);
+    const arranqueWorkerCorrecto = peticionesWorker.length >= 1 && peticionesWorker.length <= 2 &&
+      peticionesWorker.every(moduloArranqueValido) && new Set(rutasWorker).size === peticionesWorker.length;
+    // El arranque puede necesitar fs-fragmento.js y/o wasm_exec.js. Un fetch de módulo del worker
+    // va por el service worker en red-primero: Chromium expone también ese forwarding con target
+    // service_worker. Admitimos únicamente un par 1:1 por cada ruta exacta, terminado en 200 y con
+    // el iniciador /sw.js del mismo origen. No se permiten otros recursos, targets ni fallos.
+    const forwardingLocalCorrecto = peticionesServiceWorker.length <= peticionesWorker.length &&
+      peticionesServiceWorker.every((d) => moduloArranqueValido(d) && rutasWorker.includes(rutaModuloDe(d)) &&
+       d.initiatorStack.some((f) => {
          try { const u = new URL(f.url); return u.origin === origenVista && u.pathname === "/sw.js"; }
          catch (e) { return false; }
-       }));
+       })) && peticionesWorker.every((d) => peticionesServiceWorker.filter((sw) =>
+         rutaModuloDe(sw) === rutaModuloDe(d)).length <= 1);
     const soloArranqueEsperado = solicitudesVista.length === 0 ||
       (arranqueWorkerCorrecto && forwardingLocalCorrecto && otrosTargets.length === 0 &&
        solicitudesVista.length === peticionesWorker.length + peticionesServiceWorker.length);
