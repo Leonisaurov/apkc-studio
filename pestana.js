@@ -44,6 +44,12 @@ function falloSilencioso(contexto, e) {
   console.warn("[apkc] " + contexto + ": " + (e && e.message ? e.message : e));
 }
 
+// A bounded allowance only while a debug key is being created. Native
+// Web Crypto normally finishes far sooner; the Go fallback may need longer.
+export function plazoHospedador(pendientes) {
+  return Array.from(pendientes).some(p=>p.claveDebug===true) ? 90000 : 20000;
+}
+
 const hospedador = (() => {
   // el worker se crea al primer uso, no al cargar el fichero: la prueba de node exige estas
   // funciones puras (el resaltador) y no tiene Worker ni document
@@ -54,7 +60,7 @@ const hospedador = (() => {
   const pendientes = new Map();
   // Sin respuesta en este tiempo, la petición se da por perdida. Es generoso porque un build en
   // wasm tarda, y cada mensaje del worker (la salida va llegando por trozos) lo reinicia.
-  const ESPERA_WORKER = 20000;
+  // Key generation has its own bounded deadline; ordinary requests retain 20 s.
   // Último fallo del worker. Un import que no carga se repite en cada intento, así que se recuerda
   // y se responde con él sin esperar al temporizador; `detener` (el botón del usuario) lo olvida.
   let roto = null;
@@ -65,14 +71,16 @@ const hospedador = (() => {
     pendientes.delete(id);
     clearTimeout(pendiente.temporizador);
     pendiente.resuelve(valor);
+    if (pendiente.claveDebug) senalDeVida();
     return true;
   };
   const vigilar = (id) => {
     const pendiente = pendientes.get(id);
     if (!pendiente) return;
     clearTimeout(pendiente.temporizador);
+    const espera=plazoHospedador(pendientes.values());
     pendiente.temporizador = setTimeout(() => {
-      const texto = "el hospedador no respondió en " + Math.round(ESPERA_WORKER / 1000) + " s (" +
+      const texto = "el hospedador no respondió en " + Math.round(espera / 1000) + " s (" +
         (pendiente.tipo || "comando") + "): se ha reiniciado. Lo escrito en el proyecto sigue " +
         "guardado en el navegador.";
       roto = texto;
@@ -84,7 +92,7 @@ const hospedador = (() => {
       // El vigilante ya terminó el worker: el siguiente comando debe crear otra instancia en vez
       // de rechazarse por el `roto` de esta pasada.
       roto = null;
-    }, ESPERA_WORKER);
+    }, espera);
   };
   // cualquier mensaje del worker es una señal de vida: reinicia el vigilante de lo que siga pendiente
   const senalDeVida = () => { for (const id of pendientes.keys()) vigilar(id); };
@@ -159,8 +167,9 @@ const hospedador = (() => {
   const pedir = (mensaje) => new Promise((resuelve) => {
     if (roto) { resuelve(fallo(roto)); return; }
     const id = próximo++;
-    pendientes.set(id, { resuelve, temporizador: 0, tipo: String(mensaje.tipo || "comando") });
-    vigilar(id);
+    const claveDebug=mensaje.tipo==="ejecutar" && Array.isArray(mensaje.argv) && mensaje.argv[0]==="debug-keystore";
+    pendientes.set(id, { resuelve, temporizador: 0, tipo: String(mensaje.tipo || "comando"), claveDebug });
+    if (claveDebug) senalDeVida(); else vigilar(id);
     try {
       asegurar().postMessage({ ...mensaje, id });
     } catch (e) {

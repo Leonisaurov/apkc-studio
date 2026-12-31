@@ -42,6 +42,11 @@ if (estado.kotlin) estado.package = "com.hola.apkcstudio.kt";
 
 let fallos = 0, omitidos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
+if (pestanaMod.plazoHospedador([])!==20000 ||
+    pestanaMod.plazoHospedador([{tipo:"ejecutar",claveDebug:false}])!==20000 ||
+    pestanaMod.plazoHospedador([{tipo:"leer"},{tipo:"ejecutar",claveDebug:true}])!==90000) {
+  mal("solo la creación de una clave de depuración aumenta el plazo acotado del worker");
+}
 // Un «no aplica» legítimo (binario o repo de fuera que el escenario no fija) se dice y se CUENTA:
 // antes se imprimía y se olvidaba, así que el resumen no dejaba rastro de lo que no se había medido.
 const omite = (msg) => { omitidos++; console.log("  (no aplica:", msg + ")"); };
