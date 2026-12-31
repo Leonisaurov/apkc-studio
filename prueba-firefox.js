@@ -99,6 +99,7 @@ async function wd(method, ruta, cuerpo) {
     capabilities: {
       alwaysMatch: {
         browserName: "firefox",
+        webSocketUrl: true,
         "moz:firefoxOptions": { binary: FIREFOX, args: ["-headless"] },
       },
     },
@@ -109,6 +110,47 @@ async function wd(method, ruta, cuerpo) {
   await wd("POST", S + "/timeouts", { script: 180000, "page load": 180000 });
   const js = async (expresion, args = []) =>
     wd("POST", S + "/execute/sync", { script: expresion, args });
+
+  // WebDriver BiDi conserva las excepciones de módulos que ocurren durante la carga inicial,
+  // antes de que el arnés pueda ejecutar window.onerror. Son diagnósticos del navegador; no
+  // cambian la página ni convierten una carga rota en una aprobación.
+  const logsFirefox = [];
+  const bidiUrl = sesion.capabilities && sesion.capabilities.webSocketUrl;
+  let bidi = null;
+  if (bidiUrl && typeof WebSocket === "function") {
+    bidi = new WebSocket(bidiUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("WebDriver BiDi no abrió")), 5000);
+      bidi.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+      bidi.addEventListener("error", () => { clearTimeout(timer); reject(new Error("WebDriver BiDi falló al abrir")); }, { once: true });
+    });
+    let respuestaSuscripcion;
+    const recibida = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("WebDriver BiDi no confirmó la suscripción")), 5000);
+      bidi.addEventListener("message", function esperarConfirmacion(evento) {
+        let mensaje;
+        try { mensaje = JSON.parse(evento.data); } catch (e) { return; }
+        if (mensaje.id !== 1) return;
+        bidi.removeEventListener("message", esperarConfirmacion);
+        clearTimeout(timer);
+        if (mensaje.error) reject(new Error(mensaje.message || mensaje.error));
+        else resolve(mensaje);
+      });
+    });
+    bidi.addEventListener("message", (evento) => {
+      let mensaje;
+      try { mensaje = JSON.parse(evento.data); } catch (e) { return; }
+      if (mensaje.method === "log.entryAdded" || mensaje.method === "script.exceptionThrown") {
+        const detalle = mensaje.params || {};
+        logsFirefox.push({ method: mensaje.method, text: detalle.text || detalle.exception?.text || "",
+          level: detalle.level || "", source: detalle.source?.realm || detalle.source?.context || "" });
+      }
+    });
+    bidi.send(JSON.stringify({ id: 1, method: "session.subscribe",
+      params: { events: ["log.entryAdded", "script.exceptionThrown"] } }));
+    respuestaSuscripcion = await recibida;
+    void respuestaSuscripcion;
+  }
 
   await wd("POST", S + "/url", { url: URL_PAGINA });
   let estado = null;
@@ -131,6 +173,11 @@ async function wd(method, ruta, cuerpo) {
   comprueba("Firefox se recargó sola y el SW le dio crossOriginIsolated",
     estado && estado.listo && estado.aislada && estado.controlado && estado.recarga === "1",
     JSON.stringify(estado));
+  if (!estado || !estado.listo) {
+    console.error("Firefox no expuso la API de inicio; errores del navegador: " +
+      JSON.stringify(logsFirefox).slice(0, 4000));
+    throw new Error("el módulo principal no terminó de instalar window.correr/window.hospedador");
+  }
   comprueba("el arnés instrumenta WebSocket y fetch en Firefox", await js(INSTRUMENTAR_RED) === true);
 
   const opfs = await js(`return (async () => {
@@ -182,6 +229,7 @@ async function wd(method, ruta, cuerpo) {
     JSON.stringify([...new Set(fuera)].slice(0, 4)));
 
   await wd("DELETE", S);
+  try { if (bidi) bidi.close(); } catch (e) { /* sesión ya cerrada */ }
   console.log(hechos + " comprobaciones bien, " + fallos + " mal");
   process.exit(fallos ? 1 : 0);
 })().catch((e) => {
