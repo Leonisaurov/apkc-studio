@@ -2599,6 +2599,7 @@ async function conductor() {
       '        android:id="@+id/nombre"',
       '        android:layout_width="match_parent"',
       '        android:layout_height="wrap_content"',
+      '        android:hint="Search apps"',
       '        android:text=""/>',
       '    <EditText',
       '        android:id="@+id/apellido"',
@@ -2674,6 +2675,11 @@ async function conductor() {
           existe: !!campo, visible: !!(campo && !campo.hidden),
           enfocado: !!(campo && document.activeElement === campo),
           valor: campo ? campo.value : null,
+          pista: campo ? campo.placeholder : null,
+          appearance: campo ? getComputedStyle(campo).appearance : null,
+          minimo: campo ? [getComputedStyle(campo).minWidth, getComputedStyle(campo).minHeight] : null,
+          ancho: campo ? campo.getBoundingClientRect().width : null,
+          alto: campo ? campo.getBoundingClientRect().height : null,
           idRef: typeof PREVIA_PANEL !== "undefined" ? PREVIA_PANEL.campoTexto().idRef : null,
           // §338: el tema del aparato, no el del editor. CSSOM devuelve espacios en rgb(...),
           // así que cada valor se normaliza ANTES de compararlo con el literal escribible. La barra
@@ -2687,6 +2693,9 @@ async function conductor() {
       })()`);
       comprueba("al pulsar un EditText aparece un campo real enfocado sobre el rect dibujado",
         abierto.existe && abierto.visible && abierto.enfocado && abierto.valor === "" &&
+        abierto.pista === "Search apps" && abierto.appearance === "none" &&
+        abierto.minimo?.[0] === "0px" && abierto.minimo?.[1] === "0px" &&
+        abierto.ancho > 0 && abierto.alto > 0 &&
         /^0x[0-9a-f]+$/i.test(String(abierto.idRef)) &&
         abierto.idRef !== baseTexto.idRefRaiz,
         JSON.stringify({ abierto, idRefRaiz: baseTexto.idRefRaiz }));

@@ -5056,10 +5056,17 @@ export function crearPreviaPanel({
 
   function programarEscritura() {
     if (temporizadorEscritura) clearTimeout(temporizadorEscritura);
-    temporizadorEscritura = setTimeout(() => {
+    const entregar = () => {
+      // Keep the latest guest text pending while another command occupies the interpreter.
+      if (apagado || !focoTexto) { temporizadorEscritura = 0; return; }
+      if (pulsando) {
+        temporizadorEscritura = setTimeout(entregar, 40);
+        return;
+      }
       temporizadorEscritura = 0;
-      escribirAhora();
-    }, ESPERA_ESCRITURA);
+      void escribirAhora();
+    };
+    temporizadorEscritura = setTimeout(entregar, ESPERA_ESCRITURA);
   }
 
   function abrirCampoTexto(canvas, rect, evento) {
@@ -5067,6 +5074,7 @@ export function crearPreviaPanel({
     if (focoTexto && focoTexto.idRef !== rect.idRef) cerrarCampoTexto();
     focoTexto = { canvas, idRef: rect.idRef, valor: textoInicialDe(canvas, rect) };
     campoTexto.value = focoTexto.valor;
+    campoTexto.placeholder = typeof rect.pista === "string" ? rect.pista : "";
     campoTexto.hidden = false;
     campoTexto.setAttribute("aria-label", "Texto del EditText " + rect.idRef + " del emulador");
     // el mismo `pointerdown` sube al documento: sin esta marca el cierre de «toca fuera» lo cerraría

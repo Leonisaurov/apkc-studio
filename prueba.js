@@ -1300,11 +1300,24 @@ const zonasSinFilas = vistaPrevia.regionesDeLista(modeloConListaApkShare([]));
 if (zonasSinFilas.length !== 1 || zonasSinFilas[0].texto !== "") {
   mal("regionesDeLista inventó texto en una lista vacía: " + JSON.stringify(zonasSinFilas));
 }
+const modeloFilaTocableApkShare = modeloConListaApkShare(["Apk Share"]);
+modeloFilaTocableApkShare.raiz.hijos[1].hijos[0].idRef = "id/apps:0";
+modeloFilaTocableApkShare.raiz.hijos[1].hijos[0].oyente = true;
+const toqueFilaApkShare = previaPanel.oyenteEnPunto(modeloFilaTocableApkShare, 360, 640, 120, 82);
+if (!toqueFilaApkShare || toqueFilaApkShare.idRef !== "id/apps:0" || !toqueFilaApkShare.oyente) {
+  mal("ApkShare: el toque de la fila con OnItemClickListener no llega por su posición: " +
+    JSON.stringify(toqueFilaApkShare));
+}
+const modeloFilaNoTocableApkShare = modeloConListaApkShare(["Apk Share"]);
+if (previaPanel.oyenteEnPunto(modeloFilaNoTocableApkShare, 360, 640, 120, 82) !== null) {
+  mal("ApkShare: una fila sin OnItemClickListener se volvió tocable");
+}
 console.log("regionesDeLista (ApkShare, filas anidadas): " + JSON.stringify({
   conSeis: zonasSeisFilas.length,
   conUna: zonasUnaFila.length,
   conNombresIguales: zonasNombresIguales.length,
   sinFilas: zonasSinFilas.map((z) => ({ y: z.y, texto: z.texto })),
+  toqueFila: toqueFilaApkShare && { idRef: toqueFilaApkShare.idRef, oyente: toqueFilaApkShare.oyente },
 }));
 // §337. la pintura sigue recortada al marco y la capa del EditText se recorta al canvas. El
 // `getBoundingClientRect()` real sobre chromium queda en el bloque CDP condicionado.
@@ -2120,11 +2133,12 @@ const bloqueCampo = /\.previa-campo-texto\s*\{([^}]*)\}/.exec(fuenteEstilo);
 if (!bloqueCampo || !/background:\s*#ffffff/.test(bloqueCampo[1]) ||
     !/color:\s*#30323a/.test(bloqueCampo[1]) ||
     !/caret-color:\s*#30323a/.test(bloqueCampo[1]) ||
-    !/border:\s*1px solid transparent/.test(bloqueCampo[1]) ||
+    !/border:\s*0/.test(bloqueCampo[1]) || !/appearance:\s*none/.test(bloqueCampo[1]) ||
+    !/min-width:\s*0/.test(bloqueCampo[1]) || !/min-height:\s*0/.test(bloqueCampo[1]) ||
     /color-mix|--superficie2|--texto-fuerte|--acento/.test(bloqueCampo[1])) {
   mal("style.css no da al EditText el tema del aparato en reposo");
 }
-if (!/\.previa-campo-texto:focus\s*\{[^}]*border-color:\s*transparent/.test(fuenteEstilo)) {
+if (!/\.previa-campo-texto:focus\s*\{[^}]*border:\s*0/.test(fuenteEstilo)) {
   mal("style.css devuelve el color del editor al EditText al enfocarlo");
 }
 if (!/\.previa-campo-texto/.test(fuenteEstilo) ||
@@ -2724,6 +2738,51 @@ if (!fs.existsSync(rutaGate)) {
   }
 }
 
+// Firefox y Chromium entregan `input` mientras una orden previa aún ocupa el worker. El debounce
+// no debe borrar ese último texto: una vez libre el worker debe emitir exactamente una escritura.
+{
+  const fuente = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
+  const marca = "  function programarEscritura() {";
+  const inicio = fuente.indexOf(marca);
+  if (inicio < 0) mal("no se encontró programarEscritura en previa-panel.js");
+  else {
+    let nivel = 0, fin = -1;
+    for (let i = inicio; i < fuente.length && fin < 0; i++) {
+      if (fuente[i] === "{") nivel++;
+      else if (fuente[i] === "}" && --nivel === 0) fin = i + 1;
+    }
+    const fabrica = new Function("cuerpo", `
+      let temporizadorEscritura = 0, apagado = false, pulsando = true;
+      let focoTexto = { idRef: "id/searchQuery", valor: "share.apps.util" }, escrituras = 0, siguiente = 0;
+      const timers = new Map();
+      const setTimeout = (fn, ms) => { const id = ++siguiente; timers.set(id, { fn, ms }); return id; };
+      const clearTimeout = (id) => timers.delete(id);
+      const escribirAhora = () => { escrituras++; return Promise.resolve("entregado"); };
+      const ESPERA_ESCRITURA = 220;
+      eval(cuerpo);
+      return { programarEscritura, timers, setOcupado(v) { pulsando = v; },
+        disparar(id) { const t = timers.get(id); timers.delete(id); t?.fn(); },
+        escrituras: () => escrituras };
+    `);
+    const prueba = fabrica(fuente.slice(inicio, fin));
+    prueba.programarEscritura();
+    const primero = [...prueba.timers.entries()][0];
+    prueba.disparar(primero[0]);
+    const reintento = [...prueba.timers.entries()][0];
+    if (prueba.escrituras() !== 0 || !reintento || reintento[1].ms !== 40) {
+      mal("el debounce perdió la escritura mientras pulsando=true: " + JSON.stringify({
+        escrituras: prueba.escrituras(), reintento: reintento?.[1]?.ms }));
+    }
+    prueba.setOcupado(false);
+    prueba.disparar(reintento[0]);
+    if (prueba.escrituras() !== 1 || prueba.timers.size !== 0) {
+      mal("el debounce no entregó exactamente una escritura al liberar el worker: " +
+        JSON.stringify({ escrituras: prueba.escrituras(), pendientes: prueba.timers.size }));
+    }
+    console.log("EditText: escritura retenida durante orden ocupada y entregada una vez al liberar");
+  }
+}
+
 // Un build que no arranca debe decir «no compilé»; las preferencias sembradas con claves
 // heredadas o arrays falsos deben caer al respaldo seguro.
 {
@@ -2934,8 +2993,9 @@ if (!/if \(focoTexto && escalado\)[\s\S]{0,320}?delete nodo\.textoDinamico/.test
   mal("previa-panel.js no aparta el textoDinamico del EditText enfocado ni lo devuelve al cerrar");
 }
 const abrirCampo = (fuentePreviaEstado.match(/function abrirCampoTexto\([\s\S]*?\n  \}/) || [])[0] || "";
-if (!/pintarRender\(\);/.test(abrirCampo)) {
-  mal("previa-panel.js no repinta al abrir el campo, así que el texto viejo sigue bajo el input");
+if (!/pintarRender\(\);/.test(abrirCampo) ||
+    !/campoTexto\.placeholder\s*=\s*typeof rect\.pista/.test(abrirCampo)) {
+  mal("previa-panel.js no conserva la pista Android al abrir el campo ni repinta el modelo");
 }
 
 // 6d. la vista dividida: ancho del separador, ruta del layout y bloque `ejecucion`. Son funciones
