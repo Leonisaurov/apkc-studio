@@ -131,6 +131,19 @@ async function modelPackage(packageName) {
   }
   throw new Error(`expected preview package ${packageName}; got ${JSON.stringify(last)}`);
 }
+async function defaultAppIcon() {
+  return cdp.eval(`(()=>{const m=window.PREVIA_PANEL.modeloCrudo();const found=[];const seen=new Set();
+    const images=[];const walk=n=>{if(!n||typeof n!=="object"||seen.has(n))return;seen.add(n);
+      if(n.imagen)images.push({tipo:n.tipo,id:n.id,nombreImagen:n.nombreImagen,keys:Object.keys(n.imagen),nombre:n.imagen.nombre,
+        ancho:n.imagen.ancho,alto:n.imagen.alto,pixels:n.imagen.pixeles?.length||0});
+      if(n.imagen?.nombre==="android:mipmap/sym_def_app_icon")found.push(n.imagen);
+      for(const v of Object.values(n))if(v&&typeof v==="object")walk(v)};walk(m);
+    const i=found[0];if(!i)return {found:found.length,package:m?.paquete||"",keys:Object.keys(m||{}),nodosType:typeof m?.nodos,
+      nodosArray:Array.isArray(m?.nodos),images:images.slice(0,8)};
+    const alpha=(x,y)=>parseInt(i.pixeles[y*i.muestraAncho+x].slice(-2),16);
+    return {found:found.length,package:m?.paquete||"",ancho:i.ancho,alto:i.alto,muestraAncho:i.muestraAncho,
+      muestraAlto:i.muestraAlto,pixels:i.pixeles.length,corner:alpha(0,0),center:alpha(32,32),unique:new Set(i.pixeles).size}})()`);
+}
 async function waitWasmInstancesAfter(previous, label) {
   let current = Number(await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`)) || 0;
   for (let i = 0; i < 80 && current <= previous; i++) {
@@ -167,6 +180,14 @@ try {
     throw new Error(`first onCreate did not see its verified registration: ${JSON.stringify({ first, one, oneMeta, oneRows })}`);
   }
   console.log(`PASS normal selector import/first onCreate: COUNT=1 self=${oneMeta.apps[0].paquete} sha256=${oneMeta.apps[0].sha256}`);
+  let icon = await defaultAppIcon();
+  for (let i = 0; i < 60 && !icon.found; i++) { await sleep(100); icon = await defaultAppIcon(); }
+  if (icon.package !== "com.ejemplo.notas" || icon.found < 1 || icon.ancho !== 108 || icon.alto !== 108 ||
+      icon.muestraAncho !== 64 || icon.muestraAlto !== 64 || icon.pixels !== 4096 || icon.corner !== 0 ||
+      icon.center !== 255 || icon.unique < 100) {
+    throw new Error(`API 34 adaptive default icon lost its central viewport, mask, or area-filtered detail: ${JSON.stringify(icon)}`);
+  }
+  console.log(`PASS first app uses AOSP API 34 adaptive fallback viewport/mask with filtered detail: ${JSON.stringify(icon)}`);
   if ([oneRows.editor, oneRows.pantalla, oneRows.apps].some((actual) => JSON.stringify(actual) !== JSON.stringify(["com.ejemplo.notas"]))) {
     throw new Error(`first package did not appear exactly once in both surfaces: ${JSON.stringify(oneRows)}`);
   }

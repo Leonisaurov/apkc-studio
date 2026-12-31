@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { crearFs, N } from "./fs-fragmento.js";
+import { crearFs, N, errorFSParaGo } from "./fs-fragmento.js";
 
 function opfsFalso() {
   const archivos = new Map();
   const dirs = new Map();
   const metricas = { handle: 0, read: 0, write: 0, truncate: 0, flush: 0, close: 0 };
-  const fallas = { writeParcial: 0, writeCorto: 0, flush: 0, close: 0, handleBloqueado: false };
+  const fallas = { writeParcial: 0, writeCorto: 0, flush: 0, close: 0, handleBloqueado: false, handleRechazado: false, noBorrar: null };
 
   function carpeta(path) {
     if (dirs.has(path)) return dirs.get(path);
@@ -25,6 +25,7 @@ function opfsFalso() {
           async createSyncAccessHandle() {
             metricas.handle++;
             if (fallas.handleBloqueado) return new Promise(() => {});
+            if (fallas.handleRechazado) throw new DOMException("access handle busy", "InvalidStateError");
             return {
               getSize: () => archivos.get(child).length,
               read(destino, { at = 0 } = {}) {
@@ -73,6 +74,7 @@ function opfsFalso() {
       },
       async removeEntry(nombre) {
         const child = path === "/" ? `/${nombre}` : `${path}/${nombre}`;
+        if (fallas.noBorrar === child) {fallas.noBorrar=null;throw new DOMException("fixture cannot remove", "NoModificationAllowedError");}
         if (!archivos.delete(child) && !dirs.has(child)) {
           throw Object.assign(new Error("missing"), { name: "NotFoundError" });
         }
@@ -351,3 +353,42 @@ assert.equal(disco.metricas.write, espejoTrasPrimerClose, "el segundo close no v
 assert.equal(espejoTrasPrimerClose, espejoAntesCompartidos + 1, "el nodo compartido se espeja una vez");
 
 console.log("fs-fragmento: dirty-close; mutation paths, short/partial write, flush/close retry, shared fds");
+
+// Go syscall/mapJSError exige un code de errno conocido, nunca un DOMException sin code de Node.
+const falloCodigo = await abrir(fs.fs,"/errno-flush.bin",N.O_CREAT|N.O_RDWR);
+fs.fs.writeSync(falloCodigo,Uint8Array.of(1,2,3));disco.fallas.flush=1;
+await assert.rejects(cerrar(fs.fs,falloCodigo), e=>e.code==="EIO" && /fixture OPFS flush/.test(e.message), "raw JS error is mapped before reaching Go");
+const retryCodigo=await abrir(fs.fs,"/errno-flush.bin",N.O_RDWR);await cerrar(fs.fs,retryCodigo);assert.deepEqual(disco.archivos.get("/errno-flush.bin"),Uint8Array.of(1,2,3));
+const fdSinHandle=await abrir(fs.fs,"/exclusive-busy.bin",N.O_CREAT|N.O_RDWR);
+fs.fs.writeSync(fdSinHandle,Uint8Array.of(7,8,9));disco.fallas.handleRechazado=true;
+await assert.rejects(cerrar(fs.fs,fdSinHandle), e=>e.code==="EBUSY", "no exclusive handle must never acknowledge close as durable");
+assert.deepEqual(await fs.extraer("/exclusive-busy.bin"),Uint8Array.of(7,8,9));
+disco.fallas.handleRechazado=false;const retryHandle=await abrir(fs.fs,"/exclusive-busy.bin",N.O_RDWR);await cerrar(fs.fs,retryHandle);assert.deepEqual(disco.archivos.get("/exclusive-busy.bin"),Uint8Array.of(7,8,9));
+console.log("OPFS_ERRNO_AND_BUSY_CLOSE_FAIL_CLOSED_OK");
+
+for (const [nombre,code] of [["NotFoundError","ENOENT"],["QuotaExceededError","ENOSPC"],["InvalidStateError","EBUSY"],["NotAllowedError","EACCES"],["AbortError","ECANCELED"],["OtherError","EIO"]]) {
+ const e=errorFSParaGo(new DOMException("raw fixture",nombre));assert.equal(e.code,code);assert.equal(e.message,"raw fixture");
+}
+assert.equal(errorFSParaGo(Object.assign(new Error("unknown errno"),{code:"NO_SUCH_ERRNO"})).code,"EIO");
+
+// El destino de rename puede ser un APK firmado existente. Un fallo de escritura o
+// borrado de origen no tiene permiso de eliminar ni alterar esos bytes anteriores.
+const anteriorDestino=Uint8Array.of(201,202,203,204,205,206,207);
+const nuevoOrigen=Uint8Array.of(101,102,103,104);
+await fs.montar('/replace-origin.bin',nuevoOrigen);assert.deepEqual(disco.archivos.get('/replace-origin.bin'),nuevoOrigen);
+await fs.montar('/replace-dest.bin',anteriorDestino);assert.deepEqual(disco.archivos.get('/replace-dest.bin'),anteriorDestino);
+disco.fallas.writeParcial=1;
+const falloReplace=await new Promise(ok=>fs.fs.rename('/replace-origin.bin','/replace-dest.bin',ok));
+assert.ok(falloReplace);
+assert.deepEqual(disco.archivos.get('/replace-dest.bin'),anteriorDestino,'failed replacement must retain prior destination');
+assert.deepEqual(disco.archivos.get('/replace-origin.bin'),nuevoOrigen,'failed replacement must retain source');
+assert.deepEqual(await fs.extraer('/replace-dest.bin'),anteriorDestino);
+const reemplazoSeguro=await new Promise(ok=>fs.fs.rename('/replace-origin.bin','/replace-dest.bin',ok));
+assert.equal(reemplazoSeguro,null);assert.deepEqual(disco.archivos.get('/replace-dest.bin'),nuevoOrigen);assert.equal(disco.archivos.has('/replace-origin.bin'),false);
+console.log('OPFS_RENAME_REPLACE_PRIOR_DESTINATION_RESTORED_OK');
+
+await fs.montar('/remove-fail-source.bin',nuevoOrigen);await fs.montar('/remove-fail-dest.bin',anteriorDestino);
+disco.fallas.noBorrar='/remove-fail-source.bin';const falloBorrar=await new Promise(ok=>fs.fs.rename('/remove-fail-source.bin','/remove-fail-dest.bin',ok));
+assert.equal(falloBorrar.code,'EBUSY');assert.deepEqual(disco.archivos.get('/remove-fail-source.bin'),nuevoOrigen);assert.deepEqual(disco.archivos.get('/remove-fail-dest.bin'),anteriorDestino);
+const fdDestino=await abrir(fs.fs,'/remove-fail-dest.bin',N.O_RDONLY);const falloDestinoAbierto=await new Promise(ok=>fs.fs.rename('/remove-fail-source.bin','/remove-fail-dest.bin',ok));assert.equal(falloDestinoAbierto.code,'EBUSY');assert.deepEqual(disco.archivos.get('/remove-fail-dest.bin'),anteriorDestino);await cerrar(fs.fs,fdDestino);
+console.log('OPFS_RENAME_SOURCE_REMOVE_FAILURE_AND_OPEN_DESTINATION_REFUSED_OK');

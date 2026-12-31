@@ -217,6 +217,19 @@ async function wd(method, ruta, cuerpo) {
     }
     return last;
   };
+  const defaultAppIcon = () => js(`return (()=>{const m=window.PREVIA_PANEL.modeloCrudo();const found=[];const seen=new Set();
+    const walk=n=>{if(!n||typeof n!=="object"||seen.has(n))return;seen.add(n);
+      if(n.imagen?.nombre==="android:mipmap/sym_def_app_icon")found.push(n.imagen);
+      for(const v of Object.values(n))if(v&&typeof v==="object")walk(v)};walk(m);
+    const i=found[0];if(!i)return {found:found.length,package:m?.paquete||""};
+    const alpha=(x,y)=>parseInt(i.pixeles[y*i.muestraAncho+x].slice(-2),16);
+    return {found:found.length,package:m?.paquete||"",ancho:i.ancho,alto:i.alto,muestraAncho:i.muestraAncho,
+      muestraAlto:i.muestraAlto,pixels:i.pixeles.length,corner:alpha(0,0),center:alpha(32,32),unique:new Set(i.pixeles).size}})()`);
+  const waitDefaultAppIcon = async () => {
+    let icon;
+    for(let i=0;i<60;i++){icon=await defaultAppIcon();if(icon.found)return icon;await esperar(100)}
+    return icon;
+  };
   const readInventory = () => js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/instaladas/compartido/manifiesto.json");
     return b?JSON.parse(new TextDecoder().decode(b)):null})()`);
   const getRows = () => js(`return (()=>{const p=s=>Array.from(document.querySelectorAll(s+" button[data-paquete]"),b=>b.dataset.paquete).sort();
@@ -244,6 +257,11 @@ async function wd(method, ruta, cuerpo) {
     [selfRows.editor,selfRows.pantalla,selfRows.apps].every(x=>JSON.stringify(x)===JSON.stringify(["com.ejemplo.notas"]));
   comprueba("Firefox normal selector import registers exact bytes before first onCreate and shows one row on both surfaces",
     !!selfAccepted,JSON.stringify({ importedSelf,selfSha,selfRecord,model:selfModel,rows:selfRows }));
+  const icon=await waitDefaultAppIcon();
+  comprueba("Firefox renders the API 34 adaptive default app icon through PackageManager.loadIcon",
+    icon.package==="com.ejemplo.notas"&&icon.found>=1&&icon.ancho===108&&icon.alto===108&&
+      icon.muestraAncho===64&&icon.muestraAlto===64&&icon.pixels===4096&&icon.corner===0&&icon.center===255&&icon.unique>=100,
+    JSON.stringify(icon));
 
   const importedTwin = await importThroughSelector(twinBytes,"inventory-twin.apk");
   const twinModel = await waitGuest("com.hola.apkcstudio",2);

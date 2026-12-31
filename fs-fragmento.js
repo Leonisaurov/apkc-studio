@@ -16,6 +16,23 @@
 const MODO_DIR = 0o040000 | 0o755;
 const MODO_FICHERO = 0o100644;
 
+// Go syscall/mapJSError solo admite códigos errno de Node conocidos. DOMException
+// ofrece un code numérico y Error no ofrece ninguno: no deben cruzar este límite.
+const CODIGOS_FS_GO = new Set(["EPERM", "ENOENT", "EIO", "EBADF", "EAGAIN", "ENOMEM",
+  "EACCES", "EBUSY", "EEXIST", "EXDEV", "ENOTDIR", "EISDIR", "EINVAL", "EMFILE",
+  "EFBIG", "ENOSPC", "EROFS", "ENAMETOOLONG", "ENOSYS", "EDQUOT", "ENOTEMPTY",
+  "ELOOP", "EOVERFLOW", "ECANCELED"]);
+const ERRNO_OPFS = new Map([["NotFoundError", "ENOENT"], ["NotAllowedError", "EACCES"],
+  ["SecurityError", "EACCES"], ["QuotaExceededError", "ENOSPC"],
+  ["InvalidStateError", "EBUSY"], ["NoModificationAllowedError", "EBUSY"],
+  ["TypeMismatchError", "EINVAL"], ["AbortError", "ECANCELED"]]);
+export function errorFSParaGo(error) {
+  if (error && typeof error.code === "string" && CODIGOS_FS_GO.has(error.code)) return error;
+  const code = ERRNO_OPFS.get(error?.name) || "EIO";
+  return Object.assign(new Error(error?.message || String(error), {cause:error}), {code,
+    ...(typeof error?.path === "string" ? {path:error.path} : {})});
+}
+
 // constantes de Node/Linux, con los valores que Go espera traducir
 export const N = {
   O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 0o100, O_EXCL: 0o200, O_TRUNC: 0o1000,
@@ -143,7 +160,7 @@ export function crearFs(carpeta) {
       const d = await directorio(tramos, crear);
       return await d.getFileHandle(nombre, { create: !!crear });
     } catch (e) {
-      if (e && (e.name === "NotFoundError" || e.name === "NotAllowedError" || e.name === "TypeMismatchError")) return null;
+      if (!crear && e && (e.name === "NotFoundError" || e.name === "TypeMismatchError")) return null;
       throw e;
     }
   }
@@ -184,7 +201,7 @@ export function crearFs(carpeta) {
     // createSyncAccessHandle() es ASÍNCRONA (lo que es sincrónico son sus métodos:
     // read, write, getSize, flush). Guardar la promesa sin aguardarla dejaba el acceso
     // inservible: las escrituras se tragaban en el try/catch y el fichero nunca se espejaba
-    try { n.acceso = await fh.createSyncAccessHandle(); } catch (e) { n.acceso = null; }
+    try { n.acceso = await fh.createSyncAccessHandle(); n.errorAcceso = null; } catch (e) { n.acceso = null; n.errorAcceso = e; }
     // Solo un nodo DESCUBIERTO en OPFS necesita traer los bytes del disco: su `data` está vacía.
     // La memoria manda para cualquiera que ya tenga contenido en esta ventana, aunque el handle
     // exclusivo haya fallado antes y se haya conseguido después (B5: al cerrar se sobrescribía lo
@@ -282,9 +299,10 @@ export function crearFs(carpeta) {
   }
 
   const llamar = (cb) => (error, valor) => {
-    if (typeof cb !== "function") { if (error) throw error; return; }
-    if (typeof setImmediate === "function") setImmediate(() => (error ? cb(error) : cb(null, valor)));
-    else Promise.resolve().then(() => (error ? cb(error) : cb(null, valor)));
+    const fallo = error == null ? null : errorFSParaGo(error);
+    if (typeof cb !== "function") { if (fallo) throw fallo; return; }
+    if (typeof setImmediate === "function") setImmediate(() => (fallo ? cb(fallo) : cb(null, valor)));
+    else Promise.resolve().then(() => (fallo ? cb(fallo) : cb(null, valor)));
   };
 
   function caminoAbierto(a) {
@@ -361,8 +379,8 @@ export function crearFs(carpeta) {
           // cerrar un descriptor de solo lectura reescribía megabytes durante cada build no-op.
           // Las escrituras siguen espejándose aunque quede otro fd abierto: el último escritor
           // no puede dejar los cambios únicamente en memoria.
-          if (n.dirty && n.acceso && !escribirEspejo(n)) {
-            throw new Error("no se pudo espejar " + a + " en OPFS: sin handle exclusivo");
+          if (n.dirty && !escribirEspejo(n)) {
+            throw n.errorAcceso || err("EBUSY", a);
           }
         } catch (e) {
           fallo = e;
@@ -547,10 +565,15 @@ export function crearFs(carpeta) {
       const de = absoluta(String(de0)), hasta = absoluta(String(hasta0));
       const n = raiz.get(de);
       if (!n) return void llamar(cb)(err("ENOENT", de));
+      if (de === hasta) return void llamar(cb)(null);
+      if (hasta.startsWith(de + "/")) return void llamar(cb)(err("EINVAL", hasta));
+      const destinoVivo = raiz.get(hasta);
+      if (destinoVivo?.dir && !n.dir) return void llamar(cb)(err("EISDIR", hasta));
+      if (n.dir && destinoVivo) return void llamar(cb)(err("EEXIST", hasta));
       // mover el subtree entero: apkc publica un cubo con rename, y dejar ficheros detrás es
       // un build a medias
       const hijos = [...raiz.entries()].filter(([k]) => k === de || k.startsWith(de + "/"));
-      const creados = [];    // destinos ya escritos en disco
+      const creados = [];    // { ruta, anterior } de destinos que se pueden haber escrito
       const borrados = [];   // { origen, bytes } de los ficheros ya quitados del disco
       // ORDEN ESTRICTO: (1) escribir TODOS los destinos, (2) borrar los orígenes y su
       // directorio, (3) mover la memoria. Si (2) falla a mitad, se restaura cada origen desde
@@ -560,11 +583,23 @@ export function crearFs(carpeta) {
         for (const [k, v] of hijos) {
           if (v.dir) continue;
           const nuevo = hasta + k.slice(de.length);
-          // Incluye el destino antes de escribirlo: una escritura que falle a mitad puede haber
-          // creado bytes parciales, y el rollback debe intentar retirarlos también.
-          creados.push(nuevo);
+          // El destino puede ser el APK previo: no confundir reemplazo con creación.
+          // Un nodo con otro descriptor o datos pendientes no se puede sustituir a ciegas.
+          const destino = raiz.get(nuevo);
+          if (destino?.dir) throw err("EISDIR", nuevo);
+          if (destino && (destino.abiertos > 0 || destino.acceso || destino.dirty)) throw err("EBUSY", nuevo);
+          let anterior = null;
+          try {
+            const partes = tramosDe(nuevo), nombre = partes.pop();
+            const d = await directorio(partes, false);
+            const h = await d.getFileHandle(nombre, {create:false});
+            anterior = new Uint8Array(await (await h.getFile()).arrayBuffer());
+          } catch (e) {
+            // Solo NotFound demuestra ausencia; TypeMismatch puede ser un directorio real.
+            if (e?.name !== "NotFoundError") throw e;
+          }
+          creados.push({ruta:nuevo, anterior});
           await escribirBytesOPFS(nuevo, v.data);
-          v.dirty = false;
         }
         for (const [k, v] of hijos) {
           if (v.dir) continue;
@@ -580,12 +615,16 @@ export function crearFs(carpeta) {
           try { await escribirBytesOPFS(origen, bytes); restaurados++; }
           catch (e2) { /* no se retira su destino: al menos ahí siguen los bytes */ }
         }
-        if (restaurados === borrados.length) {
-          for (const nuevo of creados) {
-            try { await borrarOPFS(nuevo); } catch (e2) { /* se conserva el espejo */ }
+        let pendientes = borrados.length - restaurados;
+        if (!pendientes) {
+          for (const {ruta, anterior} of creados.reverse()) {
+            try {
+              if (anterior === null) await borrarOPFS(ruta);
+              else await escribirBytesOPFS(ruta, anterior);
+            } catch (e2) { pendientes++; /* nunca borrar un destino previo si no se pudo restaurar */ }
           }
         }
-        return void llamar(cb)(e);
+        return void llamar(cb)(pendientes ? Object.assign(new Error("rename: rollback OPFS incompleto: " + (e?.message || e), {cause:e}), {code:"EIO"}) : e);
       }
       // MEMORIA SOLO TRAS EL ÉXITO EN DISCO.
       for (const [k, v] of hijos) {
@@ -593,7 +632,7 @@ export function crearFs(carpeta) {
         const nuevo = hasta + k.slice(de.length);
         raiz.set(nuevo, v);
         v.calle = nuevo;
-        if (!v.dir) v.acceso = null;
+        if (!v.dir) { v.acceso = null; v.dirty = false; }
       }
       llamar(cb)(null);
     },
@@ -653,7 +692,7 @@ export function crearFs(carpeta) {
         // fail-closed: si no se puede espejar, se dice con un error en vez de jurar que el
         // fichero está persistido. Antes solo se hacía `flush()` sobre un handle vacío.
         if (!escribirEspejo(n)) {
-          return void llamar(cb)(new Error("no se pudo espejar " + a + " en OPFS: sin handle exclusivo"));
+          return void llamar(cb)(n.errorAcceso || err("EBUSY", a));
         }
         llamar(cb)(null);
       } catch (e) { llamar(cb)(e); }
