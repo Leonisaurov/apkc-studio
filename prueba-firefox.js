@@ -370,7 +370,7 @@ async function wd(method, ruta, cuerpo) {
   const javaHot="/proyecto/src/com/clayton/hotswap/MainActivity.java";
   const xmlHot="/proyecto/res/layout/main.xml";
   const abrirEditor=async ruta=>{
-    await js(`return (async p=>{await window.abrir(p);return true})()`,[ruta]);
+    await js(`return (async p=>{await window.abrir(p);return true})(arguments[0])`,[ruta]);
     for(let i=0;i<100;i++){
       const visible=await js(`return document.getElementById('codigo')?.offsetParent!==null`);
       if(visible)break;await esperar(100);
@@ -383,9 +383,13 @@ async function wd(method, ruta, cuerpo) {
     if(!old.includes(antes))return {ok:false,old};
     const nuevo=old.replace(antes,despues);
     await js(`return (s=>{const e=document.getElementById('codigo');e.value=s;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));document.getElementById('guardar-fichero').click();return true})()`,[nuevo]);
-    await esperar(250);
-    const guardado=await js(`return document.getElementById('codigo')?.value||''`);
-    return {ok:guardado===nuevo,old,nuevo};
+    let guardado="",persistido=false;
+    for(let i=0;i<100;i++){
+      guardado=await js(`return document.getElementById('codigo')?.value||''`);
+      persistido=await js(`return (async p=>{const b=await window.hospedador.bytes(p);return !!b&&new TextDecoder().decode(b)===arguments[1]})(arguments[0])`,[ruta,nuevo]);
+      if(persistido)break;await esperar(100);
+    }
+    return {ok:guardado===nuevo&&persistido,old,nuevo,persistido};
   };
   const stateHot=()=>js(`return ({sesion:PREVIA_PANEL.idSesion(),instancias:PREVIA_PANEL.estado().instanciasSesion,
     wasm:PREVIA_PANEL.estado().instanciasWasm,guion:PREVIA_PANEL.estado().guion})`);
