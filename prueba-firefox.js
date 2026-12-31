@@ -386,6 +386,7 @@ async function wd(method, ruta, cuerpo) {
     const opened=await abrirEditor(ruta),old=opened.value;
     if(!old.includes(antes))return {ok:false,old:old.slice(0,240),opened};
     const nuevo=old.replace(antes,despues);
+    await js(`return (()=>{const h=window.hospedador;if(!window.__hsWrites){window.__hsWrites=[];const write=h.escribir.bind(h);h.escribir=async(...args)=>{try{const r=await write(...args);window.__hsWrites.push({ruta:args[0],tipo:r?.tipo||typeof r});return r}catch(e){window.__hsWrites.push({ruta:args[0],error:String(e)});throw e}}}return true})()`);
     await js(`return (s=>{const e=document.getElementById('codigo');e.value=s;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));document.getElementById('guardar-fichero').click();return true})()`,[nuevo]);
     let guardado="",persistido=false;
     for(let i=0;i<100;i++){
@@ -393,7 +394,10 @@ async function wd(method, ruta, cuerpo) {
       persistido=await js(`return (async p=>{const b=await window.hospedador.bytes(p);return !!b&&new TextDecoder().decode(b)===arguments[1]})(arguments[0])`,[ruta,nuevo]);
       if(persistido)break;await esperar(100);
     }
-    return {ok:guardado===nuevo&&persistido,old:old.slice(0,240),nuevo:nuevo.slice(0,240),persistido,opened};
+    const disk=await js(`return (async p=>{const b=await window.hospedador.bytes(p);return b?new TextDecoder().decode(b).slice(0,240):null})(arguments[0])`,[ruta]);
+    return {ok:guardado===nuevo&&persistido,old:old.slice(0,240),nuevo:nuevo.slice(0,240),guardado:guardado.slice(0,240),disk,persistido,
+      state:await js(`return {status:document.getElementById('estado-pestana')?.textContent||'',busy:!!document.getElementById('ocupado')?.offsetParent}`),
+      writes:await js(`return window.__hsWrites||[]`),opened};
   };
   const stateHot=()=>js(`return ({sesion:PREVIA_PANEL.idSesion(),instancias:PREVIA_PANEL.estado().instanciasSesion,
     wasm:PREVIA_PANEL.estado().instanciasWasm,guion:PREVIA_PANEL.estado().guion})`);
