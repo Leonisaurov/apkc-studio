@@ -14,6 +14,13 @@ set -eu
 FALLOS=0
 avisa() { printf '  %s\n' "$*"; }
 falla() { FALLOS=$((FALLOS + 1)); avisa "FALLO: $*"; }
+mostrar_fallos_pestana() {
+  # La suite tiene cientos de líneas de evidencia: imprimir solo el final ocultaba el nombre de la
+  # comprobación concreta que falló y hacía imposible distinguir una regresión de un fallo del
+  # resumen. El grep conserva cada resultado rojo; el tail mantiene contexto y el total final.
+  if grep -q '^  FALLA ' "$1"; then grep '^  FALLA ' "$1"; fi
+  tail -12 "$1"
+}
 
 # En Termux, tcr limita CPU y memoria; en un runner Linux se ejecuta directo. TCR="" fuerza la
 # ejecución directa y TCR=<ruta> elige un ejecutor concreto (es lo que pide docs/plan.md, E1).
@@ -529,7 +536,7 @@ if [ -n "${APKC_WASM:-}" ] && [ -f "$APKC_WASM" ] && [ -n "$APK_FIXTURE" ] && [ 
        KS_EJEMPLO="${KS_EJEMPLO:-$HOME/.android/debug.keystore}" \
        KS_RELEASE="$KS_RELEASE" AAB_EJEMPLO="$AAB_EJEMPLO" \
        ANDROID_JAR="${ANDROID_JAR:-}" node "$AQUI/prueba-pestana.js" >"$TMP/studio-pestana.log" 2>&1; then
-    falla "la pestaña con apkc.wasm"; tail -12 "$TMP/studio-pestana.log"
+    falla "la pestaña con apkc.wasm"; mostrar_fallos_pestana "$TMP/studio-pestana.log"
   else
     firmada="$TMP/pestana-apk/pestanera.apk"
     if ! "$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 21 "$firmada" >"$TMP/studio-pestana-verify.log" 2>&1; then

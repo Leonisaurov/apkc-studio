@@ -2139,12 +2139,13 @@ const bloqueCampo = /\.previa-campo-texto\s*\{([^}]*)\}/.exec(fuenteEstilo);
 if (!bloqueCampo || !/background:\s*#ffffff/.test(bloqueCampo[1]) ||
     !/color:\s*#30323a/.test(bloqueCampo[1]) ||
     !/caret-color:\s*#30323a/.test(bloqueCampo[1]) ||
-    !/border:\s*0/.test(bloqueCampo[1]) || !/appearance:\s*none/.test(bloqueCampo[1]) ||
+    !/border:\s*0/.test(bloqueCampo[1]) || !/border-color:\s*transparent/.test(bloqueCampo[1]) ||
+    !/appearance:\s*none/.test(bloqueCampo[1]) ||
     !/min-width:\s*0/.test(bloqueCampo[1]) || !/min-height:\s*0/.test(bloqueCampo[1]) ||
     /color-mix|--superficie2|--texto-fuerte|--acento/.test(bloqueCampo[1])) {
   mal("style.css no da al EditText el tema del aparato en reposo");
 }
-if (!/\.previa-campo-texto:focus\s*\{[^}]*border:\s*0/.test(fuenteEstilo)) {
+if (!/\.previa-campo-texto:focus\s*\{[^}]*border:\s*0[^}]*border-color:\s*transparent/.test(fuenteEstilo)) {
   mal("style.css devuelve el color del editor al EditText al enfocarlo");
 }
 if (!/\.previa-campo-texto/.test(fuenteEstilo) ||

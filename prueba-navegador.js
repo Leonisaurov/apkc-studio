@@ -863,12 +863,24 @@ const conductor = `(async () => {
       // intérprete; el fallo del transporte se apaga antes de esa parte, porque allí sí se necesita
       // que preview corra de verdad.
       const ejecutarReal = hospedador.ejecutar;
+      const ejecutarCompartidoReal = hospedador.ejecutarParaArchivoCompartido;
       let romperPreview = true;
-      r.swapAuto = { llamadas: [] };
-      hospedador.ejecutar = (argv) => {
+      r.swapAuto = { llamadas: [], llamadasAutomaticas: [] };
+      const registrarOrden = (argv) => {
         if (Array.isArray(r.swapAuto.llamadas)) r.swapAuto.llamadas.push(argv);
         if (romperPreview && argv && argv[0] === "preview") throw new Error("transporte roto");
-        return ejecutarReal.call(hospedador, argv);
+      };
+      hospedador.ejecutar = async (argv, ...resto) => {
+        registrarOrden(argv);
+        return ejecutarReal.call(hospedador, argv, ...resto);
+      };
+      // Las órdenes de una sesión viva atraviesan el puente de archivos compartidos y no llaman
+      // a hospedador.ejecutar directamente. Interceptar solo la API clásica dejaba el control de
+      // error y la captura del argv del hot swap mirando una ruta que el usuario no usa.
+      hospedador.ejecutarParaArchivoCompartido = async (argv, ...resto) => {
+        registrarOrden(argv);
+        if (romperPreview && argv && argv[0] === "preview") throw new Error("transporte roto");
+        return ejecutarCompartidoReal.call(hospedador, argv, ...resto);
       };
       try {
         const antesCaida = PREVIA_PANEL.estado().guion.length;
@@ -1018,6 +1030,12 @@ const conductor = `(async () => {
             const codigo = (document.getElementById("ultimo-codigo").textContent || "").trim();
             if (i > 20 && codigo && /falló|error/i.test(codigo)) break;
           }
+          // Se conserva la captura antes del control manual de abajo: solo esta lista prueba que
+          // Compilar despachó el intercambio automático por la API de sesión. La llamada manual
+          // existe como control de recuperación del timeline y no puede convertir un fallo de
+          // dispatch del checkbox en un falso positivo.
+          const llamadasAutomaticas = r.swapAuto.llamadas.filter((argv) =>
+            Array.isArray(argv) && argv[0] === "preview" && argv.some((p) => p === "--intercambiar"));
           // El dex del build +5 entra como UNA orden nueva en la sesión viva: los cuatro clics
           // siguen dando 4 sin reejecutarse y el cuerpo +5 solo actúa a partir del quinto.
           let dexCincoSwap = null;
@@ -1054,11 +1072,13 @@ const conductor = `(async () => {
             timeline: timelineSwap,
             capturas: despuesSwap.totales,
             idRef: botonSwapContador ? botonSwapContador.idRef : "",
+            llamadasAutomaticas,
           });
           casillaAuto.checked = false;
         }
       } finally {
         hospedador.ejecutar = ejecutarReal;
+        hospedador.ejecutarParaArchivoCompartido = ejecutarCompartidoReal;
       }
     }
   }
@@ -1868,11 +1888,11 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
         comprueba(sa.sesion && sa.sesion.antes === sa.sesion.despues,
           "el intercambio cambió el id de sesión y por eso se repitió el guion: " +
           JSON.stringify(sa.sesion));
-        comprueba(Array.isArray(sa.llamadas) && sa.llamadas.some((argv) =>
+        comprueba(Array.isArray(sa.llamadasAutomaticas) && sa.llamadasAutomaticas.some((argv) =>
           Array.isArray(argv) && argv.some((p, i) => String(p) === "--intercambiar" &&
             String(argv[i + 1] || "").indexOf(sa.derivada + "=") === 0)),
           "el intérprete no recibió --intercambiar con la firma del anónimo: " +
-          JSON.stringify(sa.llamadas).slice(0, 500));
+          JSON.stringify(sa.llamadasAutomaticas).slice(0, 500));
         comprueba(sa.casilla === true && sa.guion.length > sa.antes &&
           Array.isArray(sa.guion) && sa.guion.some((p) =>
             String(p).indexOf("intercambiar:") === 0 && String(p).indexOf(sa.derivada) > 0),

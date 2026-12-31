@@ -6958,7 +6958,7 @@ async function conductor() {
     // el arranque perezoso observado lee el manifiesto y el WASM del mismo origen. Solo se permite
     // ese conjunto exacto, una vez por ruta, con respuesta completa 200 y sin ninguna ruta extra.
     const rutasModuloArranque = new Set([
-      "/hospedador.js", "/fs-fragmento.js", "/integridad-wasm.js",
+      "/hospedador.js", "/fs-fragmento.js", "/archivo-compartido.mjs", "/integridad-wasm.js",
       "/wasm_exec.js", "/wasm-manifest.json", "/apkc.wasm.gz",
     ]);
     const iniciadorWorkerEsperado = new Map([
