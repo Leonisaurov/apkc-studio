@@ -42,6 +42,11 @@ if (estado.kotlin) estado.package = "com.hola.apkcstudio.kt";
 
 let fallos = 0, omitidos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
+const historialDireccion=Historial.crear("direccion","original");
+const idDireccion=Historial.agregar(historialDireccion,"nuevo",{seleccion:[1,3],direccion:"backward",scroll:[12,4]});
+if(historialDireccion.nodos[idDireccion]?.dir!=="backward")
+  mal("la historia del documento pierde la dirección de selección");
+
 if (pestanaMod.plazoHospedador([])!==20000 ||
     pestanaMod.plazoHospedador([{tipo:"ejecutar",claveDebug:false}])!==20000 ||
     pestanaMod.plazoHospedador([{tipo:"leer"},{tipo:"ejecutar",claveDebug:true}])!==90000) {

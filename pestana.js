@@ -21,6 +21,7 @@ import { MODULOS, instanciaModulo, cajaRedimensionada, reducirPanel, siguienteZ,
 import { clasificar, modeloDeDrawable, pintar, coloresDeTexto } from "./visor-recurso.js";
 import { rutaSitio } from "./rutas.js";
 import { validarSdkParaCompilar } from "./compile-sdk-proyecto.mjs";
+import { crearSesionVistaEditor, posicionCampoEditor, restaurarCampoEditor } from "./sesion-vista-editor.mjs";
 import { apiSdk, decidirSdkInstalado, identidadCatalogoSdk, metadatoSdk, mismoSdk,
   SDK_PAGES_ANTERIOR } from "./sdk-instalado.mjs";
 
@@ -279,6 +280,47 @@ const estadoPestana = { ruta: null, nodo: null };
 const DOCUMENTOS = { lista: [], activa: null };
 const CONFLICTO = { doc: null, datos: null };
 const PERSISTENCIA = "apkc-studio/editor-v1";
+// Recover bounded view-only metadata without changing the current single-project layout.
+let sesionVistaClasica=null, temporizadorVista=null, cierreExplicitoVista=false;
+function rutaVistaClasica(ruta) {
+  return typeof ruta==="string" && ruta.startsWith(PROYECTO+"/") &&
+    ruta.length<=768 && !ruta.includes("\0") && !ruta.split("/").includes("..");
+}
+function obtenerSesionVista() {
+  return sesionVistaClasica ||= crearSesionVistaEditor("clasico",[]);
+}
+function reiniciarVistaSesion() {
+  clearTimeout(temporizadorVista); temporizadorVista=null;
+  obtenerSesionVista().limpiar();
+  cierreExplicitoVista=false;
+}
+function recordarPosicionVista(doc, area) {
+  if (cargandoDocumento || !doc || doc.soloLectura || !area || !rutaVistaClasica(doc.ruta)) return;
+  const sesion=obtenerSesionVista();
+  sesion.incorporarRutas([doc.ruta]);
+  sesion.recordar(doc.ruta,posicionCampoEditor(area));
+  sesion.persistir();
+}
+function persistirVistaActual() {
+  clearTimeout(temporizadorVista); temporizadorVista=null;
+  if(cargandoDocumento || typeof document==="undefined")return;
+  recordarPosicionVista(documentoActivo(),document.getElementById("codigo"));
+}
+function programarVistaActual() {
+  clearTimeout(temporizadorVista);
+  if (cargandoDocumento || !documentoActivo() || documentoActivo()?.soloLectura) return;
+  const turno=activacion,ruta=DOCUMENTOS.activa;
+  temporizadorVista=setTimeout(()=>{
+    if(turno===activacion && ruta===DOCUMENTOS.activa)persistirVistaActual();
+  },120);
+}
+function metadatosVistaRuta(ruta) {
+  if (!rutaVistaClasica(ruta)) return {cursor:null,scroll:null,direccion:"none"};
+  const sesion=obtenerSesionVista();
+  sesion.incorporarRutas([ruta]);
+  const pos=sesion.posicion(ruta);
+  return {cursor:[pos.inicio,pos.fin],scroll:[pos.arriba,pos.izquierda],direccion:pos.direccion};
+}
 // una activación lenta no puede pisar a la pestaña que se pulsó después
 let activacion = 0;
 // Solo para falsar la guardia de turno en prueba.js: la página nunca lo llama. Devuelve el
@@ -356,8 +398,8 @@ const EDITOR = {
       marcarSucio(true);
       programarHistorial();
     });
-    area.addEventListener("scroll", EDITOR.sincronizar);
-    area.addEventListener("blur", volcarHistorial);
+    area.addEventListener("scroll", () => { EDITOR.sincronizar(); programarVistaActual(); });
+    area.addEventListener("blur", () => { volcarHistorial(); persistirVistaActual(); });
     area.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       // El visor es de solo lectura: la tecla no llega a deshacer, a Tab ni a Enter.
@@ -585,6 +627,7 @@ function actualizarCursor() {  const area = document.getElementById("codigo");
   const antes = area.value.slice(0, area.selectionStart);
   const lineas = antes.split("\n");
   salida.textContent = "Ln " + lineas.length + ", Col " + (lineas[lineas.length - 1].length + 1);
+  programarVistaActual();
 }
 
 // El resaltado y esXml viven en editor.js.
@@ -983,6 +1026,7 @@ function guardarPersistencia() {
       tabs: DOCUMENTOS.lista.map((doc) => doc.ruta),
       activa: DOCUMENTOS.activa,
       abiertos: [...ARBOL.abiertos],
+      ...(cierreExplicitoVista ? {cerradoTodo:true} : {}),
     }));
   } catch (e) { /* sin persistencia, la página sigue */ }
 }
@@ -1249,6 +1293,10 @@ async function recibirRemotoDirecto(msg) {
     return;
   }
   if (msg.tipo === "proyecto") {
+    reiniciarVistaSesion();
+    for (const doc of DOCUMENTOS.lista) {
+      if (!doc.sucio) { doc.cursor=null;doc.scroll=null;doc.direccion="none"; }
+    }
     await hospedador.refrescar(PROYECTO)
       .catch((e) => falloSilencioso("refrescar el espejo tras crear un proyecto en otra ventana", e));
     const activa = DOCUMENTOS.activa;
@@ -1376,6 +1424,8 @@ function guardarEnMemoria() {
   if (area) {
     doc.cursor = [area.selectionStart, area.selectionEnd];
     doc.scroll = [area.scrollTop, area.scrollLeft];
+    doc.direccion = area.selectionDirection || "none";
+    recordarPosicionVista(doc,area);
   }
   // un documento limpio se puede releer de OPFS: no hace falta retener su texto
   if (!doc.sucio) doc.texto = null;
@@ -1421,6 +1471,7 @@ function volcarHistorial() {
   const id = Historial.agregar(arbol, EDITOR.texto(), {
     seleccion: area ? [area.selectionStart, area.selectionEnd] : [0, 0],
     scroll: area ? [area.scrollTop, area.scrollLeft] : [0, 0],
+    direccion: area?.selectionDirection || "none",
   });
   if (id) {
     Historial.guardar(VENTANA, arbol)
@@ -1441,7 +1492,8 @@ function aplicarNodoHistorial(nodo) {
   const texto = Historial.textoDe(doc.hist, nodo.id);
   EDITOR.poner(texto);
   const area = document.getElementById("codigo");
-  if (area && nodo.a) area.setSelectionRange(nodo.a[0], nodo.a[1]);
+  if (area && nodo.a) area.setSelectionRange(nodo.a[0], nodo.a[1],
+    ["none","forward","backward"].includes(nodo.dir)?nodo.dir:"none");
   if (area && nodo.s) {
     area.scrollTop = nodo.s[0];
     area.scrollLeft = nodo.s[1];
@@ -1763,10 +1815,15 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
   EDITOR.poner(doc.texto);
   actualizarFirmaAutomatica();
   const area = document.getElementById("codigo");
-  if (area && doc.cursor) area.setSelectionRange(doc.cursor[0], doc.cursor[1]);
-  if (area && doc.scroll) {
-    area.scrollTop = doc.scroll[0];
-    area.scrollLeft = doc.scroll[1];
+  if (area && doc.cursor) {
+    restaurarCampoEditor(area,{
+      inicio:doc.cursor[0],fin:doc.cursor[1],
+      direccion:["none","forward","backward"].includes(doc.direccion)?doc.direccion:"none",
+      arriba:doc.scroll?.[0]??0,izquierda:doc.scroll?.[1]??0,
+    });
+    EDITOR.sincronizar();
+  } else if (area && doc.scroll) {
+    area.scrollTop=doc.scroll[0]; area.scrollLeft=doc.scroll[1];
     EDITOR.sincronizar();
   }
   marcarSucio(sucio);
@@ -1797,6 +1854,7 @@ async function cerrarDocumento(ruta) {
   if (doc.sucio && !confirmarDescartes()) return;
   const i = DOCUMENTOS.lista.indexOf(doc);
   DOCUMENTOS.lista.splice(i, 1);
+  if (!DOCUMENTOS.lista.length) cierreExplicitoVista=true;
   if (DOCUMENTOS.activa === ruta) {
     DOCUMENTOS.activa = null;
     estadoPestana.ruta = null;
@@ -1814,7 +1872,16 @@ function remapearDocumentos(origen, destino) {
     const viejo = doc.ruta;
     if (doc.ruta === origen) doc.ruta = destino;
     else if (doc.ruta.startsWith(origen + "/")) doc.ruta = destino + doc.ruta.slice(origen.length);
-    if (doc.ruta !== viejo && doc.hist) doc.hist.ruta = doc.ruta;
+    if (doc.ruta !== viejo) {
+      if (doc.hist) doc.hist.ruta = doc.ruta;
+      if (doc.cursor && rutaVistaClasica(doc.ruta)) {
+        const sesion=obtenerSesionVista();
+        sesion.incorporarRutas([doc.ruta]);
+        sesion.recordar(doc.ruta,{inicio:doc.cursor[0],fin:doc.cursor[1],direccion:doc.direccion||"none",
+          arriba:Math.round(doc.scroll?.[0]||0),izquierda:Math.round(doc.scroll?.[1]||0)});
+        sesion.persistir();
+      }
+    }
   }
   if (DOCUMENTOS.activa === origen) DOCUMENTOS.activa = destino;
   else if (DOCUMENTOS.activa && DOCUMENTOS.activa.startsWith(origen + "/")) {
@@ -1855,6 +1922,7 @@ async function quitarDocumentosBajo(ruta) {
 
 // crear un proyecto borra /proyecto: las pestañas viejas no pueden quedar apuntando a la nada
 function limpiarEstadoEditor() {
+  reiniciarVistaSesion();
   Historial.limpiar(VENTANA).catch((e) => falloSilencioso("limpiar el historial al crear proyecto", e));
   DOCUMENTOS.lista = [];
   DOCUMENTOS.activa = null;
@@ -2252,7 +2320,8 @@ async function refrescarArbol() {
 async function abrir(ruta, yaConfirmado) {
   if (!ruta) return false;
   if (documentoDe(ruta)) return activarDocumento(ruta);
-  DOCUMENTOS.lista.push({ ruta, texto: null, sucio: false, cursor: null, scroll: null });
+  cierreExplicitoVista=false;
+  DOCUMENTOS.lista.push({ ruta, texto: null, sucio: false, ...metadatosVistaRuta(ruta) });
   renderPestanas();
   return activarDocumento(ruta);
 }
@@ -4347,7 +4416,11 @@ async function iniciarPestana() {
     const tabs = Array.isArray(guardado.tabs) ? guardado.tabs : [];
     const rutas = [...new Set(tabs.filter((ruta) =>
       nodos.some((n) => !n.dir && n.ruta === ruta)))];
-    DOCUMENTOS.lista = rutas.map((ruta) => ({ ruta, texto: null, sucio: false, cursor: null, scroll: null }));
+    // Supply the valid routes when reading storage, not afterwards: otherwise
+    // an empty initial candidate set discards all previously saved positions.
+    sesionVistaClasica=crearSesionVistaEditor("clasico",nodos.filter(n=>!n.dir && rutaVistaClasica(n.ruta)).map(n=>n.ruta));
+    cierreExplicitoVista=guardado.cerradoTodo===true && tabs.length===0;
+    DOCUMENTOS.lista = rutas.map((ruta) => ({ ruta, texto: null, sucio: false, ...metadatosVistaRuta(ruta) }));
     DOCUMENTOS.activa = null;
     renderPestanas();
     await refrescarArbol();
@@ -4358,7 +4431,7 @@ async function iniciarPestana() {
       await activarDocumento(activa);
       const editor = document.querySelector('[data-vista="pestana"]');
       if (editor) editor.click();
-    } else if (manifest) {
+    } else if (manifest && !cierreExplicitoVista) {
       await abrir(PROYECTO + "/AndroidManifest.xml");
       // si ya había proyecto en OPFS, se entra directamente al editor en vez de dejar a la
       // persona en Inicio mirando una pantalla que ya no le toca
@@ -4368,6 +4441,7 @@ async function iniciarPestana() {
       limpiarSinDocumento();
       const codigo = document.getElementById("codigo");
       if (codigo) codigo.placeholder = "Abre un fichero del explorador o crea un proyecto en Inicio.";
+      if(manifest && cierreExplicitoVista)document.querySelector('[data-vista="pestana"]')?.click();
     }
   } catch (e) {
     const aislacion = document.getElementById("aislacion");
@@ -4729,7 +4803,9 @@ if (typeof document !== "undefined") {
       const barra = document.getElementById("buscar-barra");
       if (barra && !barra.hidden) { e.preventDefault(); cerrarBusqueda(); }
     });
+    window.addEventListener("pagehide", persistirVistaActual);
     window.addEventListener("beforeunload", (e) => {
+      persistirVistaActual();
       volcarHistorial();
       if (!hayDocumentosSucios()) return;
       e.preventDefault();
