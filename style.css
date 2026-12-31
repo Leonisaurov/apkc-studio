@@ -1615,7 +1615,7 @@ body.arrastrando-paleta { cursor: grabbing; }
   outline: none;
   box-shadow: none;
 }
-.previa-campo-texto::placeholder { color: #777777; opacity: 1; }
+.previa-campo-texto::placeholder { color: var(--android-pista, #777777); opacity: 1; }
 .previa-campo-texto[hidden] { display: none; }
 /* El progreso del apk soltado: una barra indeterminada centrada sobre el marco del teléfono, en
    las tres superficies. No captura el puntero (el emulador se sigue pudiendo pulsar debajo) y su

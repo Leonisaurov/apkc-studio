@@ -1191,6 +1191,47 @@ export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, des
 
 // ¿Esta vista admite texto del usuario? Es la misma lista que el intérprete rechaza con `--escribir`
 // sobre cualquier otro tipo; mantenerla aquí evita abrir un campo donde el aparato no dejaría teclear.
+// La primera pulsación viene del lienzo, no del input HTML; aproximamos la
+// posición en el renglón con la fuente que se aplicó al campo. Las demás
+// pulsaciones y selecciones se dejan al control nativo. Nunca se selecciona
+// toda una cadena sólo por recibir foco.
+export function posicionCaretPorX(texto, x, medir) {
+  const total = texto.length;
+  if (!Number.isFinite(x) || total > 4096 || typeof medir !== 'function') return total;
+  if (x <= 0) return 0;
+  if (typeof Intl.Segmenter !== 'function') return total;
+  // No hacer una resta de avances LTR en texto de dirección mixta. La
+  // siguiente pulsación sobre el input nativo sí tiene su hit-test propio.
+  if (/[\u0590-\u08ff\ufb1d-\ufeff]/u.test(texto)) return total;
+  const limites = [0, ...Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(texto),
+    s => s.index + s.segment.length)];
+  const ancho = medir(texto);
+  if (!Number.isFinite(ancho) || ancho < 0 || x >= ancho) return total;
+  let izq = 0, der = limites.length - 1;
+  while (der - izq > 1) {
+    const mitad = (izq + der) >>> 1, avance = medir(texto.slice(0,limites[mitad]));
+    if (!Number.isFinite(avance)) return total;
+    if (avance < x) izq = mitad;
+    else der = mitad;
+  }
+  const a = medir(texto.slice(0,limites[izq])), b = medir(texto.slice(0,limites[der]));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return total;
+  return limites[x - a < b - x ? izq : der];
+}
+
+function caretInicial(input, origenX) {
+  if (!Number.isFinite(origenX)) return input.value.length;
+  const caja = input.getBoundingClientRect();
+  if (!(caja.width > 0)) return input.value.length;
+  const s = input.ownerDocument.defaultView?.getComputedStyle(input);
+  if (!s || s.direction !== 'ltr') return input.value.length;
+  const contexto = input.ownerDocument.createElement('canvas').getContext('2d');
+  if (!contexto) return input.value.length;
+  contexto.font = [s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].join(' ');
+  const inicio = caja.left + (parseFloat(s.borderLeftWidth)||0) + (parseFloat(s.paddingLeft)||0);
+  return posicionCaretPorX(input.value,origenX-inicio,t=>contexto.measureText(t).width);
+}
+
 export function esEditableTexto(tipo) {
   return TIPOS_CON_TECLADO.has(String(tipo || ""));
 }
@@ -1201,7 +1242,7 @@ export function esEditableTexto(tipo) {
 // rigiendo la pintura; aquí se leen solo `texto` y `textoDinamico` del nodo tocado.
 export function textoEditableDe(rect, nodo) {
   if (!rect || !nodo || nodo.idRef !== rect.idRef || !esEditableTexto(nodo.tipo)) return "";
-  if (typeof nodo.textoDinamico === "string" && nodo.textoDinamico !== "") return nodo.textoDinamico;
+  if (typeof nodo.textoDinamico === "string") return nodo.textoDinamico;
   return typeof nodo.texto === "string" ? nodo.texto : "";
 }
 
@@ -4998,16 +5039,40 @@ export function crearPreviaPanel({
     if (!caja || !(caja.width > 0) || !(caja.height > 0)) return;
     const sx = caja.width / espacio.ancho;
     const sy = caja.height / espacio.alto;
-    // la capa DOM va recortada al canvas: un rect del emulador que se sale por la izquierda o la
-    // derecha no puede dejar el campo visible fuera de la pantalla (§337)
-    const lugar = recortaACaja({ x: caja.left + r.x * sx, y: caja.top + r.y * sy,
-      ancho: Math.max(24, r.ancho * sx), alto: Math.max(18, r.alto * sy) }, caja);
-    if (!lugar) return;
-    campoTexto.style.left = lugar.x + "px";
-    campoTexto.style.top = lugar.y + "px";
-    campoTexto.style.width = lugar.ancho + "px";
-    campoTexto.style.height = lugar.alto + "px";
-    campoTexto.style.fontSize = Math.max(12, Math.min(28, r.alto * sy * 0.7)) + "px";
+    const modelo = canvas.__modeloPintado || modeloDelEmulador();
+    const escala = escalaPara(modelo, espacio.ancho, espacio.alto).escala || 1;
+    const rect = { x: caja.left + r.x * sx, y: caja.top + r.y * sy,
+      ancho: r.ancho * sx, alto: r.alto * sy };
+    const lugar = recortaACaja(rect, caja);
+    if (!lugar || lugar.ancho <= 0 || lugar.alto <= 0) return;
+    // Recuperado de 2ba62c6: conservar el interior de la caja que pintó el
+    // lienzo, descontando los márgenes que quedaron fuera del recorte.
+    const padding = (lado, factor, recorte) => Math.max(0,(Number(r.relleno?.[lado])||0)*escala*factor-recorte);
+    let arriba = padding("arr",sy,lugar.y-rect.y);
+    let abajo = padding("aba",sy,rect.y+rect.alto-lugar.y-lugar.alto);
+    const maxRelleno = Math.max(0,lugar.alto-1);
+    if (arriba + abajo > maxRelleno) {
+      const factor = maxRelleno / (arriba + abajo);
+      arriba *= factor; abajo *= factor;
+    }
+    let izquierda = padding("izq",sx,lugar.x-rect.x);
+    let derecha = padding("der",sx,rect.x+rect.ancho-lugar.x-lugar.ancho);
+    const maxHorizontal = Math.max(0,lugar.ancho-1);
+    if (izquierda + derecha > maxHorizontal) {
+      const factor = maxHorizontal / (izquierda + derecha);
+      izquierda *= factor; derecha *= factor;
+    }
+    const px = (Number(r.medidaTexto?.px) || r.tamanoDp*escala || 14*escala)*sy;
+    Object.assign(campoTexto.style, {
+      left:lugar.x+"px", top:lugar.y+"px", width:lugar.ancho+"px", height:lugar.alto+"px",
+      fontSize:px+"px", fontFamily:"Roboto, 'Noto Sans', system-ui, sans-serif", fontWeight:String(r.peso || 400),
+      paddingLeft:izquierda+"px", paddingRight:derecha+"px", paddingTop:arriba+"px", paddingBottom:abajo+"px",
+      backgroundColor:r.campoFondo, color:r.colorTexto, caretColor:r.colorTexto,
+      backgroundImage: !r.fondo && lugar.y+lugar.alto >= rect.y+rect.alto-0.5
+        ? "linear-gradient("+r.colorTexto+","+r.colorTexto+")" : "none",
+      backgroundRepeat:"no-repeat", backgroundPosition:"center bottom", backgroundSize:"100% "+Math.max(1,escala*sy)+"px",
+    });
+    campoTexto.style.setProperty("--android-pista",r.colorPista || r.colorTexto);
   }
 
   // Cerrar es perder el foco, no descartar lo tecleado: si quedaba una escritura aplazada se entrega
@@ -5087,11 +5152,10 @@ export function crearPreviaPanel({
     // el mismo `pointerdown` sube al documento: sin esta marca el cierre de «toca fuera» lo cerraría
     ignorarCierreTexto = evento || null;
     colocarCampoTexto();
-    campoTexto.focus();
-    // seleccionar desde el principio: `insertText` sustituye el texto sembrado en vez de concatenar
-    // detrás del caret. Con un campo vacío (0,0) deja el caret donde estaba.
+    const caret = caretInicial(campoTexto, evento?.pointerType ? evento.clientX : undefined);
+    campoTexto.focus({preventScroll:true});
     if (typeof campoTexto.setSelectionRange === "function") {
-      campoTexto.setSelectionRange(0, campoTexto.value.length);
+      campoTexto.setSelectionRange(caret, caret);
     }
     // Repintar ya: con el foco puesto, `modeloDelEmulador` oculta el `textoDinamico` de este nodo
     // para que el canvas no pinte debajo del `<input>` el mismo texto que muestra el campo.

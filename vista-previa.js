@@ -1681,6 +1681,9 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // colores y letra del layout o, si no los declara, los del tema medido del aparato
       fondo: apariencia.fondo,
       colorTexto: apariencia.colorTexto,
+      campoFondo: apariencia.fondo || colorCampoDe(temaRects),
+      colorPista: colorParaPintar(nodo.colorPista || atributoDeTexto(nodo,"textColorHint"),
+        colorPistaSobre(apariencia.fondo || colorCampoDe(temaRects))),
       boton: apariencia.boton,
       // Los botones de acción de la cabecera no pintan fondo: su gris aproximado sería tinta
       // ajena en la comparación con la captura del aparato, donde solo se ve el icono.
@@ -2592,7 +2595,7 @@ export function pintarModelo(canvas, modelo, medir) {
       ctx.font = r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
       // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
       // campo que la contiene y no por la tinta del tema de la app.
-      ctx.fillStyle = esPista ? colorPistaSobre(colorCampoDe(tema))
+      ctx.fillStyle = esPista ? r.colorPista
         : enListaPintada(r) && r.colorTexto === TEMA_APARATO.texto
           ? LISTA_TINTA
           : colorParaPintar(r.colorTexto && r.colorTexto !== TEMA_APARATO.texto

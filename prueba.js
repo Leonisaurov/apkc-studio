@@ -2540,6 +2540,16 @@ if (previaPanel.textoEditableDe(rectNombre, editConTexto) !== "Ana" ||
     previaPanel.textoEditableDe(rectNombre, editConDinamico) !== "Peña/Os") {
   mal("textoEditableDe no lee texto/textoDinamico del EditText tocado");
 }
+if (previaPanel.textoEditableDe(rectNombre, {...editConTexto, textoDinamico:""}) !== "") {
+  mal("el EditText vacío recupera texto estático después de borrarlo");
+}
+const medirCaret = t => [...t].length * 10;
+if (previaPanel.posicionCaretPorX("Ana", 11, medirCaret) !== 1 ||
+    previaPanel.posicionCaretPorX("Ana", undefined, medirCaret) !== 3 ||
+    previaPanel.posicionCaretPorX("A😀B", 19, medirCaret) !== 3 ||
+    previaPanel.posicionCaretPorX("Ana", 0, medirCaret) !== 0) {
+  mal("el caret inicial no conserva los límites de grafema ni el texto existente");
+}
 if (vistaPrevia.textoDeNodo(raizTexto) !== "orientation" ||
     vistaPrevia.textoDeNodo(prestadoTexto) !== "orientation") {
   mal("textoDeNodo dejó de preferir los campos `texto*` (se rompería la pintura)");
@@ -2554,8 +2564,8 @@ if (!/const modelo = canvas\.__modeloPintado \|\| modeloVivo;/.test(fuentePanelH
   mal("el modo editar hit-testean un modelo distinto del pintado");
 }
 if (!/textoInicialDe\(canvas, rect\)/.test(fuentePreviaEstado) ||
-    !/setSelectionRange\(0, campoTexto\.value\.length\)/.test(fuentePreviaEstado)) {
-  mal("el campo del emulador no siembra desde el rect ni selecciona todo para sustituir al teclear");
+    !/setSelectionRange\(caret, caret\)/.test(fuentePreviaEstado)) {
+  mal("el campo del emulador no siembra desde el rect ni conserva un caret no destructivo");
 }
 if (!/escribir:" \+ String\(p\.idRef\) \+ "\/" \+ String\(p\.valor/.test(fuentePreviaEstado)) {
   mal("estado() no identifica el paso de escritura por idRef");
