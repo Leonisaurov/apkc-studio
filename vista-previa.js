@@ -1237,6 +1237,13 @@ function dialogoDeModelo(modelo, ejecucion) {
     : ((ejecucion && ejecucion.dialogo) || modelo.dialogo || null);
   if (!fuente || typeof fuente !== "object") return null;
   const capa = {};
+  // Recuperado de 88a1094: el Dialog con layout debe conservar su árbol.
+  const contenido = fuente.contenido;
+  if (contenido?.raiz && Number.isInteger(contenido.ancho) && Number.isInteger(contenido.alto) &&
+      contenido.ancho > 0 && contenido.ancho <= 480 && contenido.alto > 0 && contenido.alto <= 640) {
+    capa.contenido = contenido;
+  }
+  if (Array.isArray(fuente.campos)) capa.campos = fuente.campos.filter(c=>c && typeof c.id === "string");
   for (const clave of ["titulo", "mensaje"]) {
     if (typeof fuente[clave] === "string" && fuente[clave] !== "") capa[clave] = fuente[clave];
   }
@@ -2192,12 +2199,50 @@ export function mensajeVistaPrevia(texto) {
   avisar(null, mensaje);
 }
 
+// Un Dialog con layout XML debe pintar las vistas declaradas, no el resumen
+// textual de un AlertDialog. Se reutilizan dibujo, recursos y rects del visor.
+function pintarDialogoConContenido(ctx, capa, marco, tema) {
+  const c = capa.contenido;
+  const lienzo = ctx.canvas?.ownerDocument?.createElement("canvas");
+  if (!c || !lienzo) return null;
+  const ancho = Math.max(1, Math.min(marco.ancho * .94, c.ancho * marco.escala));
+  const alto = Math.max(1, Math.min(marco.alto * .94, c.alto * (marco.escalaY || marco.escala)));
+  const pantalla = {x:0,y:0,ancho:c.ancho,alto:c.alto};
+  const dibujo = pintarModelo(lienzo, {raiz:c.raiz, pantalla, decorSistema:false,
+    tema:{ fondo:colorOpacoDe(tema?.fondo) || TEMA_APARATO.fondo, texto:colorOpacoDe(tema?.texto) || TEMA_APARATO.texto }},
+    {ancho, alto});
+  if (!dibujo?.valida) return null;
+  const x = marco.x + (marco.ancho - ancho) / 2, y = marco.y + (marco.alto - alto) / 2;
+  ctx.save();
+  ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+  ctx.fillRect(marco.x, marco.y, marco.ancho, marco.alto);
+  ctx.drawImage(lienzo, x, y, ancho, alto);
+  ctx.restore();
+  const zonas = [];
+  for (const r of rectsEscalados(dibujo.modelo, dibujo.ancho, dibujo.alto)) {
+    if (!/^0x[0-9a-f]{1,8}$/i.test(r.idRef)) continue;
+    const ref = "vista-" + r.idRef.slice(2).toLowerCase().padStart(8,"0");
+    const editable = (capa.campos || []).find(c => c.id === "dialogo-campo-" + ref);
+    const boton = (capa.botones || []).find(b => b.tipo === ref);
+    if (!editable && (!boton || !r.oyente)) continue;
+    const izq = Math.max(0, r.x), sup = Math.max(0, r.y);
+    const der = Math.min(ancho, r.x + r.ancho), inf = Math.min(alto, r.y + r.alto);
+    if (der <= izq || inf <= sup) continue;
+    zonas.push({id:editable?.id || "dialogo/" + ref, x:x+izq, y:y+sup,
+      ancho:der-izq, alto:inf-sup, editable:!!editable, texto:editable?.texto});
+  }
+  return {botones:zonas.filter(z => !z.editable).length, zonas, caja:{x,y,ancho,alto}};
+}
+
 // Capa final de un AlertDialog que el intérprete dejó abierto. Se oscurece solo el marco de la
 // pantalla y el cuadro va centrado, con el fondo y la tinta derivados del tema (los del aparato
 // cuando el modelo no declara colores). Los rótulos son SIEMPRE los del modelo: `titulo`,
 // `mensaje` y el `texto` de cada botón. Sin botones, el cuadro lleva solo el texto declarado.
 // Devuelve cuántos botones se pintaron, para el resumen; no toca el modelo ni sus rects.
 function pintarDialogo(ctx, capa, marcoRect, tema) {
+  const personalizado = capa.contenido && pintarDialogoConContenido(ctx, capa, marcoRect, tema);
+  if (personalizado) return personalizado;
+  const zonas = [];
   const escala = marcoRect.escala > 0 ? marcoRect.escala : 1;
   const escalaY = Number.isFinite(marcoRect.escalaY) && marcoRect.escalaY > 0
     ? marcoRect.escalaY : escala;
@@ -2250,6 +2295,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     const botonY = y + altoCaja - relleno - altoBoton;
     for (let i = 0; i < botones.length; i++) {
       const bx = x + i * parte + margen;
+      if (botones[i].tipo) zonas.push({id:"dialogo/"+botones[i].tipo,x:bx,y:botonY,ancho:botonAncho,alto:altoBoton});
       ctx.beginPath();
       if (typeof ctx.roundRect === "function") {
         ctx.roundRect(bx, botonY, botonAncho, altoBoton,
@@ -2266,7 +2312,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   }
   ctx.restore();
   ctx.restore();
-  return botones.length;
+  return {botones:botones.length,zonas,caja:{x,y,ancho:anchoCaja,alto:altoCaja}};
 }
 
 // Pinta el modelo en el canvas. `medir` existe para las pruebas: permite fijar la caja lógica sin
@@ -2702,7 +2748,8 @@ export function pintarModelo(canvas, modelo, medir) {
   // publicó uno; en los golden no hay capa y el pintor queda byte a byte como antes.
   const capaDialogo = modelo.dialogoVista;
   const botonesDialogo = capaDialogo
-    ? pintarDialogo(ctx, capaDialogo, marcoRect, tema) : 0;
+    ? pintarDialogo(ctx, capaDialogo, marcoRect, tema) : null;
+  canvas.__dialogoPintado = botonesDialogo;
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.
   const resumen = rects.slice(0, 40).filter((r) => r.tipo).map((r) => (r.id ? r.tipo + " · " + r.id : r.tipo)).join(", ");
@@ -2712,7 +2759,7 @@ export function pintarModelo(canvas, modelo, medir) {
   canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
     desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
-    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", botones: botonesDialogo } : null,
+    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", ...botonesDialogo } : null,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
       texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };

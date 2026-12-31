@@ -2543,6 +2543,12 @@ if (previaPanel.textoEditableDe(rectNombre, editConTexto) !== "Ana" ||
 if (previaPanel.textoEditableDe(rectNombre, {...editConTexto, textoDinamico:""}) !== "") {
   mal("el EditText vacío recupera texto estático después de borrarlo");
 }
+const modalPintado = {zonas:[{id:"dialogo/vista-7f020001",x:10,y:10,ancho:20,alto:20}]};
+if (previaPanel.objetivoDialogoPintado(null,20,20) !== null ||
+    previaPanel.objetivoDialogoPintado(modalPintado,20,20)?.zona?.id !== "dialogo/vista-7f020001" ||
+    previaPanel.objetivoDialogoPintado(modalPintado,40,40)?.zona !== null) {
+  mal("el diálogo no retiene los clics o no entrega la zona pintada");
+}
 const medirCaret = t => [...t].length * 10;
 if (previaPanel.posicionCaretPorX("Ana", 11, medirCaret) !== 1 ||
     previaPanel.posicionCaretPorX("Ana", undefined, medirCaret) !== 3 ||

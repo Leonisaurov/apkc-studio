@@ -1232,6 +1232,13 @@ function caretInicial(input, origenX) {
   return posicionCaretPorX(input.value,origenX-inicio,t=>contexto.measureText(t).width);
 }
 
+export function objetivoDialogoPintado(dialogo,x,y) {
+  if (!dialogo) return null;
+  const zona = Array.isArray(dialogo.zonas) && dialogo.zonas.find(z =>
+    Number.isFinite(x) && Number.isFinite(y) && x>=z.x && y>=z.y && x<z.x+z.ancho && y<z.y+z.alto);
+  return {zona:zona || null};
+}
+
 export function esEditableTexto(tipo) {
   return TIPOS_CON_TECLADO.has(String(tipo || ""));
 }
@@ -5244,6 +5251,14 @@ export function crearPreviaPanel({
     // aplicaría dos veces y el clic caería en la fila de al lado. La miniatura del editor sigue
     // midiendo sobre el modelo del layout, que es otro camino.
     const esEmulador = canvas && (canvas.id === "previa-lateral-canvas" || canvas.id === "vista-previa");
+    const modal = esEmulador ? objetivoDialogoPintado(canvas.__dialogoPintado,x,y) : null;
+    if (modal) {
+      e.preventDefault();
+      // La actividad debajo del diálogo nunca recibe el toque. Sólo un
+      // control pintado, registrado por el huésped, puede disparar la orden.
+      if (modal.zona && !modal.zona.editable) void pulsar(modal.zona.id);
+      return;
+    }
     const modelo = esEmulador ? (canvas.__modeloPintado || modeloDelEmulador())
       : modeloParaFramebuffer(modeloActual(), ancho, alto);
     // El MISMO desplazamiento con el que se pintó: sin él el clic caería en la fila que estaba
