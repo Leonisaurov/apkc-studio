@@ -2549,6 +2549,22 @@ if (previaPanel.objetivoDialogoPintado(null,20,20) !== null ||
     previaPanel.objetivoDialogoPintado(modalPintado,40,40)?.zona !== null) {
   mal("el diálogo no retiene los clics o no entrega la zona pintada");
 }
+const modalCancelable = {...modalPintado,caja:{x:5,y:5,ancho:30,alto:30},cancelarFuera:"dialogo/afuera-3"};
+if (previaPanel.objetivoDialogoPintado(modalCancelable,20,20)?.zona?.id !== "dialogo/vista-7f020001" ||
+    previaPanel.objetivoDialogoPintado(modalCancelable,6,6)?.accion !== null ||
+    previaPanel.objetivoDialogoPintado(modalCancelable,40,40)?.accion !== "dialogo/afuera-3" ||
+    previaPanel.objetivoDialogoPintado({...modalCancelable,cancelarFuera:"dialogo/positivo"},40,40)?.accion !== null ||
+    previaPanel.objetivoDialogoPintado({...modalCancelable,cancelarFuera:undefined},40,40)?.accion !== null ||
+    previaPanel.objetivoDialogoPintado(modalCancelable,NaN,40)?.accion !== null) {
+  mal("cancelar fuera solo obedece la generación de la capa actual y nunca un botón arbitrario");
+}
+const modeloCancelacion = {raiz:{tipo:"LinearLayout"},ejecucion:{dialogos:[
+  {cancelarFuera:"dialogo/afuera-2"},{titulo:"Actual",cancelarFuera:"dialogo/afuera-3"}]}};
+if (vistaPrevia.modeloConEjecucion(modeloCancelacion)?.dialogoVista?.cancelarFuera !== "dialogo/afuera-3" ||
+    vistaPrevia.modeloConEjecucion({raiz:{tipo:"LinearLayout"},ejecucion:{dialogos:[
+      {cancelarFuera:"dialogo/afuera-2"},{titulo:"No cancelable",cancelarFuera:"dialogo/positivo"}]}})?.dialogoVista?.cancelarFuera !== undefined) {
+  mal("el pintor no puede recuperar la acción de otra generación de diálogo");
+}
 const medirCaret = t => [...t].length * 10;
 if (previaPanel.posicionCaretPorX("Ana", 11, medirCaret) !== 1 ||
     previaPanel.posicionCaretPorX("Ana", undefined, medirCaret) !== 3 ||

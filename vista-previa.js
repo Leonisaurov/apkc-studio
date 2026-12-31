@@ -1237,6 +1237,10 @@ function dialogoDeModelo(modelo, ejecucion) {
     : ((ejecucion && ejecucion.dialogo) || modelo.dialogo || null);
   if (!fuente || typeof fuente !== "object") return null;
   const capa = {};
+  // Only the current guest dialog can supply an outside-cancel generation.
+  if (typeof fuente.cancelarFuera === "string" && /^dialogo\/afuera-[1-9][0-9]{0,19}$/.test(fuente.cancelarFuera)) {
+    capa.cancelarFuera = fuente.cancelarFuera;
+  }
   // Recuperado de 88a1094: el Dialog con layout debe conservar su árbol.
   const contenido = fuente.contenido;
   if (contenido?.raiz && Number.isInteger(contenido.ancho) && Number.isInteger(contenido.alto) &&
@@ -2583,30 +2587,40 @@ export function pintarModelo(canvas, modelo, medir) {
     const enLinea = esImagenEnLinea(r.imagen);
     const bitmap = enLinea ? imagenDePixeles(r.imagen) : null;
     let xTextoFinal = xTexto;
-    if (bitmap && typeof ctx.drawImage === "function") {
+    // Recuperado de f93dea8: el padding de ImageView delimita el drawable,
+    // sin alterar la caja del widget ni las filas con etiqueta.
+    const esImagenPura = /(?:^|\.)ImageView$/.test(r.tipo) && !r.texto;
+    const ix = esImagenPura ? r.relleno.izq * marcoRect.escala : 0;
+    const iy = esImagenPura ? r.relleno.arr * escalaYMarco : 0;
+    const iwCaja = r.ancho - ix - (esImagenPura ? r.relleno.der * marcoRect.escala : 0);
+    const ihCaja = r.alto - iy - (esImagenPura ? r.relleno.aba * escalaYMarco : 0);
+    const hayContenidoImagen = iwCaja > 0 && ihCaja > 0;
+    if (bitmap && hayContenidoImagen && typeof ctx.drawImage === "function") {
       const iw = bitmap.width || 1, ih = bitmap.height || 1;
       // La densidad del recurso (o la del icono de la app, 160 por defecto) fija su tamaño
       // intrínseco en dp: un drawable de alta densidad no se agranda como si fuera mdpi.
       const dp = medidaDp(r.imagen, modelo.icono && modelo.icono.densidad);
       const topeW = dp ? dp.ancho * marcoRect.escala : r.ancho;
       const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
-      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih, topeW / iw, topeH / ih);
+      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
       // Un renglón con imagen y texto es un `ImageView` junto a un `TextView` (las filas del
       // Gestor): el icono va a la izquierda y la etiqueta detrás, no al revés. Ningún píxel se
       // inventa: solo se coloca el bitmap que el propio nodo trae en el JSON.
       const conEtiqueta = !!r.texto && !r.boton;
       const xImagen = conEtiqueta ? r.x + r.relleno.izq * escalaTexto
-        : r.x + (r.ancho - w) / 2;
+        : r.x + ix + (iwCaja - w) / 2;
       // El hueco entre icono y etiqueta es el del adaptador (6 px) más el relleno derecho que
       // la fila declare; en los modelos sin ese relleno no cambia nada.
       if (conEtiqueta) xTextoFinal = xImagen + w + (6 + r.relleno.der) * escalaTexto;
-      ctx.drawImage(bitmap, xImagen, r.y + (r.alto - h) / 2, w, h);
-    } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
+      ctx.drawImage(bitmap, xImagen, r.y + iy + (ihCaja - h) / 2, w, h);
+    } else if (!enLinea && r.imagen && hayContenidoImagen && typeof ctx.drawImage === "function") {
       const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
-      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih);
+      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
-      ctx.drawImage(r.imagen, r.x + (r.ancho - w) / 2, r.y + (r.alto - h) / 2, w, h);
+      ctx.drawImage(r.imagen, r.x + ix + (iwCaja - w) / 2, r.y + iy + (ihCaja - h) / 2, w, h);
+    } else if (r.imagen && !hayContenidoImagen) {
+      // Padding consumes the whole drawable area; do not paint a placeholder.
     } else if (r.recurso && r.alto >= 10) {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = bordeFuerte;
@@ -2749,6 +2763,9 @@ export function pintarModelo(canvas, modelo, medir) {
   const capaDialogo = modelo.dialogoVista;
   const botonesDialogo = capaDialogo
     ? pintarDialogo(ctx, capaDialogo, marcoRect, tema) : null;
+  if (botonesDialogo && capaDialogo.cancelarFuera) {
+    botonesDialogo.cancelarFuera = capaDialogo.cancelarFuera;
+  }
   canvas.__dialogoPintado = botonesDialogo;
   // El tipo y el id de cada nodo quedan accesibles sin dibujarse: en el atributo `data-nodos`
   // del canvas y en el objeto que devuelve esta función.

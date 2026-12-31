@@ -1236,7 +1236,17 @@ export function objetivoDialogoPintado(dialogo,x,y) {
   if (!dialogo) return null;
   const zona = Array.isArray(dialogo.zonas) && dialogo.zonas.find(z =>
     Number.isFinite(x) && Number.isFinite(y) && x>=z.x && y>=z.y && x<z.x+z.ancho && y<z.y+z.alto);
-  return {zona:zona || null};
+  if (zona) return {zona};
+  const caja = dialogo.caja;
+  // Modal clicks never fall through to the activity. Only an explicit current
+  // generation from the guest can dismiss; clicks within the box do nothing.
+  const medible = caja && [x,y,caja.x,caja.y,caja.ancho,caja.alto].every(Number.isFinite) &&
+    caja.ancho > 0 && caja.alto > 0;
+  const fuera = medible && (x < caja.x || y < caja.y ||
+    x >= caja.x+caja.ancho || y >= caja.y+caja.alto);
+  const accion = fuera && typeof dialogo.cancelarFuera === "string" &&
+    /^dialogo\/afuera-[1-9][0-9]{0,19}$/.test(dialogo.cancelarFuera) ? dialogo.cancelarFuera : null;
+  return {zona:null,accion};
 }
 
 export function esEditableTexto(tipo) {
@@ -5257,6 +5267,7 @@ export function crearPreviaPanel({
       // La actividad debajo del diálogo nunca recibe el toque. Sólo un
       // control pintado, registrado por el huésped, puede disparar la orden.
       if (modal.zona && !modal.zona.editable) void pulsar(modal.zona.id);
+      else if (modal.accion) void pulsar(modal.accion);
       return;
     }
     const modelo = esEmulador ? (canvas.__modeloPintado || modeloDelEmulador())
