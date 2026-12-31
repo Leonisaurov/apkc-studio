@@ -2642,18 +2642,24 @@ async function conductor() {
       const canvas = document.getElementById("previa-lateral-canvas");
       const espacio = canvas.__espacio || { ancho: canvas.clientWidth, alto: canvas.clientHeight };
       const caja = canvas.getBoundingClientRect();
-      const rects = vp.rectsEscalados(modelo, espacio.ancho, espacio.alto);
+      // El emulador pinta el modelo escalado del framebuffer, no siempre el modelo crudo. Medir
+      // el toque sobre el modelo crudo puede caer fuera del campo después de la redistribución de
+      // texto; usar la misma geometría que consume el hit-test del canvas.
+      const modeloPintado = canvas.__modeloPintado || modelo;
+      const rects = vp.rectsEscalados(modeloPintado, espacio.ancho, espacio.alto);
+      const bajada = Number.isFinite(canvas.__bajada) ? canvas.__bajada : 0;
       const punto = (id) => {
         const r = rects.find((x) => x.id === id);
         if (!r) return null;
         return {
           x: caja.left + (r.x + r.ancho / 2) * (caja.width / espacio.ancho),
-          y: caja.top + (r.y + r.alto / 2) * (caja.height / espacio.alto),
+          y: caja.top + (r.y + r.alto / 2 + bajada) * (caja.height / espacio.alto),
         };
       };
       return {
         modelo: !!modelo,
         ids: rects.map((r) => r.id),
+        bajada,
         // el raíz puede compartir idRef con un EditText: el sembrado no debe tomar su texto
         idRefRaiz: rects.length ? rects[0].idRef : "",
         nombre: punto("id/nombre"), apellido: punto("id/apellido"), enviar: punto("id/enviar"),
@@ -2818,7 +2824,6 @@ async function conductor() {
       await evaluar(`document.getElementById("previa-energia").click()`);
       await esperar(300);
     }
-
     // 12a-ter-septies-quater. el caso del usuario, «Clicker» de tutorial: el clic se declara en el
     // layout con android:onClick y la actividad solo tiene el método. Sin esto, la ejecución no
     // registraba ningún oyente y la pestaña decía «Esta ejecución no registró ningún
