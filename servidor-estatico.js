@@ -12,6 +12,7 @@ const DIR = path.resolve(process.env.SITIO_DIR || path.join("..", "sitio"));
 const PUERTO = Number(process.argv[2] || process.env.SITIO_SERVIDOR_PORT || 8792);
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
   ".wasm": "application/wasm", ".png": "image/png", ".svg": "image/svg+xml",
   ".txt": "text/plain; charset=utf-8", ".jar": "application/java-archive",
