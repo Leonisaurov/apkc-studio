@@ -76,6 +76,15 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Icono predeterminado de Android 14
+
+`studio/apkc-emulador/assets/android-default-app-icon-api34.png` rasteriza, a 108×108 mdpi y con
+el color de acento AOSP predeterminado, los recursos `sym_def_app_icon` del framework Android 14
+(`android-14.0.0_r1`). La atribución, rutas y variante de color están en
+`studio/apkc-emulador/LICENSES/android-default-app-icon.txt`; la licencia Apache 2.0 completa está
+en `studio/apkc-emulador/LICENSES/Apache-2.0.txt`. Una superposición de dispositivo puede escoger
+otro color de acento; esta imagen representa el recurso base verificable del framework.
+
 ## SDK de Android
 
 El `android.jar` es un componente del SDK de Android de Google. **No se distribuye con este

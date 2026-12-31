@@ -1455,7 +1455,7 @@ function estiloAntes(llamadas, indice, propiedad) {
 }
 
 // La regla de PINTURA DE LISTA: las seis filas reales de ApkShare se pintan con el fondo
-// #333333, la tinta #eeeeee, divisores #3f3f3f y el robot del tema en id/app_icon. Es una regla
+// #333333, la tinta #eeeeee, divisores #3f3f3f y los bitmaps entregados por PackageManager. Es una regla
 // de lista, no de tema: `temaEfectivo` sigue devolviendo blanco/#30323a y no se sintetiza fila
 // alguna. Se falsifica con el lienzo falso para no depender de chromium.
 {
@@ -1471,8 +1471,8 @@ function estiloAntes(llamadas, indice, propiedad) {
       { tipo: "ListView", id: "id/apps", rect: { x: 0, y: 64, ancho: 360, alto: 336 },
         hijos: nombresRealesApkShare.map((nombre, i) => ({
           tipo: "LinearLayout", rect: { x: 0, y: 64 + i * 56, ancho: 360, alto: 56 }, hijos: [
-            { tipo: "ImageView", id: "id/app_icon", rect: { x: 8, y: 72 + i * 56,
-              ancho: 40, alto: 40 } },
+            { tipo: "ImageView", id: "id/app_icon", imagen: { width: 40, height: 40, fuentePrueba: i },
+              rect: { x: 8, y: 72 + i * 56, ancho: 40, alto: 40 } },
             { tipo: "TextView", id: "id/app_package", textoDinamico: nombre,
               rect: { x: 48, y: 80 + i * 56, ancho: 240, alto: 24 } },
           ],
@@ -1500,11 +1500,10 @@ function estiloAntes(llamadas, indice, propiedad) {
     mal("los divisores de la lista real no caen entre las seis filas: " +
       JSON.stringify(divisores.map((c) => c.args)));
   }
-  const cuadricula = llamadas.filter((c) => c.nombre === "fillRect" &&
-    estiloAntes(llamadas, llamadas.indexOf(c), "fillStyle") === "#505f81");
-  if (cuadricula.length !== 6 || cuadricula.some((c) => c.args[1] >= 400)) {
-    mal("el robot del tema no se compone solo en los seis id/app_icon de las filas: " +
-      JSON.stringify(cuadricula.map((c) => c.args)));
+  const iconos = llamadas.filter((c) => c.nombre === "drawImage");
+  if (iconos.length !== 6 || iconos.some((c) => c.args[1] >= 400)) {
+    mal("las seis filas deben pintar el bitmap que entregó PackageManager: " +
+      JSON.stringify(iconos.map((c) => c.args.slice(1))));
   }
   const textosFila = llamadas.filter((c) => c.nombre === "fillText" &&
     nombresRealesApkShare.includes(c.args[0]));
@@ -1548,8 +1547,15 @@ function estiloAntes(llamadas, indice, propiedad) {
   if (!primeraFila || estiloAntes(llamadas, llamadas.indexOf(primeraFila), "fillStyle") === "#eeeeee") {
     mal("la franja de búsqueda cambió con la paleta de la lista");
   }
+  const lienzoSinIcono = lienzoFalso(120, 60);
+  vistaPrevia.pintarModelo(lienzoSinIcono.canvas, { pantalla: { x: 0, y: 0, ancho: 120, alto: 60 },
+    raiz: { tipo: "ImageView", id: "id/app_icon", rect: { x: 0, y: 0, ancho: 40, alto: 40 } } },
+  { ancho: 120, alto: 60 });
+  if (lienzoSinIcono.llamadas.some((c) => c.nombre === "drawImage")) {
+    mal("el lienzo inventó un icono cuando no recibió imagen de PackageManager");
+  }
   console.log("pintura de lista real (ApkShare): " + JSON.stringify({ lista: pintadoLista.lista,
-    fondo: llamadas[fondoLista].args, divisores: divisores.length, robots: cuadricula.length }));
+    fondo: llamadas[fondoLista].args, divisores: divisores.length, iconos: iconos.length }));
 
   // Los modelos sin filas icono+etiqueta no pueden entrar en esta regla: Notas y Termux tienen un
   // ListView vacío, Contador y el Gestor no tienen lista; el fondo y la tinta medidos se conservan.

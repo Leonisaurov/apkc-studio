@@ -39,9 +39,8 @@ const ACENTO_MARCA = "#4e5c7f";
 // REALES con icono y etiqueta; no sintetiza ninguna fila.
 const LISTA_FONDO = "#333333";
 const LISTA_TINTA = "#eeeeee";
-// Limitación documentada: `apkc preview` no publica el bitmap del drawable del adaptador, solo el
-// id del ImageView. Para `id/app_icon` sin `imagen`/`recurso` se dibuja el glifo de robot del tema
-// como aproximación; no es el PNG real de la app.
+// The emulator supplies the rasterized icon from the installed APK or its framework fallback.
+// A missing image is left empty rather than replaced with artwork invented by this canvas.
 const ID_APP_ICON = /(?:^|\/)app_icon$/i;
 const TIPOS_LISTA_REAL = /(?:ListView|AdapterView|RecyclerView|GridView)/i;
 // En un tema oscuro el campo de texto no es blanco: en la captura del Gestor, el cubo
@@ -2000,49 +1999,6 @@ function listaDeFilasReales(modelo) {
   return null;
 }
 
-// El glifo de robot que el drawable del tema pinta en `id/app_icon`. El JSON no trae los píxeles
-// del recurso, así que dentro del rect se compone una cuadrícula y un robot con la tinta de la
-// lista. No se usa para ningún otro id ni cuando el nodo ya trae imagen o recurso declarado.
-function pintarRobotDeLista(ctx, x, y, ancho, alto) {
-  ctx.save();
-  ctx.fillStyle = "#505f81";
-  ctx.fillRect(x, y, ancho, alto);
-  ctx.strokeStyle = "#647096";
-  ctx.lineWidth = Math.max(0.5, Math.min(ancho, alto) / 32);
-  for (let i = 1; i < 8; i++) {
-    ctx.beginPath();
-    ctx.moveTo(x + ancho * i / 8, y);
-    ctx.lineTo(x + ancho * i / 8, y + alto);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x, y + alto * i / 8);
-    ctx.lineTo(x + ancho, y + alto * i / 8);
-    ctx.stroke();
-  }
-  const cx = x + ancho / 2, cy = y + alto * 0.38, radio = Math.min(ancho, alto) * 0.22;
-  ctx.strokeStyle = LISTA_TINTA;
-  ctx.lineWidth = Math.max(1, Math.min(ancho, alto) / 12);
-  ctx.beginPath();
-  ctx.moveTo(cx - radio * 0.7, y + alto * 0.14);
-  ctx.lineTo(cx - radio * 0.7, cy - radio * 0.8);
-  ctx.moveTo(cx + radio * 0.7, y + alto * 0.14);
-  ctx.lineTo(cx + radio * 0.7, cy - radio * 0.8);
-  ctx.stroke();
-  ctx.fillStyle = LISTA_TINTA;
-  ctx.beginPath();
-  ctx.arc(cx, cy, radio, Math.PI, Math.PI * 2);
-  ctx.fill();
-  ctx.fillRect(cx - radio, cy, radio * 2, alto * 0.3);
-  ctx.fillStyle = LISTA_FONDO;
-  ctx.beginPath();
-  ctx.arc(cx - radio * 0.42, cy - radio * 0.45, radio * 0.16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(cx + radio * 0.42, cy - radio * 0.45, radio * 0.16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
 // El fondo del botón del tema medido: un rectángulo redondeado de 4dp, como el que se mide en la
 // captura de ART. No toca el rect del modelo ni la escala; el recorte a la pantalla lo pone quien
 // llama, antes de pintar cualquier nodo.
@@ -2577,11 +2533,6 @@ export function pintarModelo(canvas, modelo, medir) {
     // OPFS del proyecto; las dos formas se pintan aquí, sin URL ni ruta fija.
     const enLinea = esImagenEnLinea(r.imagen);
     const bitmap = enLinea ? imagenDePixeles(r.imagen) : null;
-    // El icono del adaptador no viaja en el JSON: sin drawable declarado se compone el robot del
-    // tema (limitación documentada en `pintarRobotDeLista`). Ningún otro ImageView se inventa.
-    if (enListaPintada(r) && ID_APP_ICON.test(r.id) && !r.imagen && !r.recurso) {
-      pintarRobotDeLista(ctx, r.x, r.y, r.ancho, r.alto);
-    }
     let xTextoFinal = xTexto;
     if (bitmap && typeof ctx.drawImage === "function") {
       const iw = bitmap.width || 1, ih = bitmap.height || 1;
