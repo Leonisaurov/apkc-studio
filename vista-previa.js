@@ -1371,10 +1371,12 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
   // la x del nodo. El título del Gestor lo declara así y necesita su ancho completo para que la
   // ruta del cell quepa en una línea (la fuente no se toca).
   const anchosLibres = new Map();
+  const cajasPadres = new Map();
   const medirPadres = (nodo, padre) => {
     if (!nodo || typeof nodo !== "object") return;
     const anchoPadre = padre && padre.rect ? aNumeroOFinito(padre.rect.ancho) : null;
     const x = nodo.rect ? aNumeroOFinito(nodo.rect.x) : null;
+    if (padre?.rect) cajasPadres.set(nodo,padre.rect);
     if (anchoPadre !== null && anchoPadre > 0 && x !== null) {
       anchosLibres.set(nodo, Math.max(0, anchoPadre - x));
     }
@@ -1400,12 +1402,14 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     if (!medidor || !copia.rect || nodo.visible === false ||
         nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") return copia;
     const apariencia = aparienciaDe(nodo);
-    // Los botones ya los mide `modeloConMinimos` y sus símbolos se dibujan con trazos: medirlos
-    // aquí también los haría crecer dos veces y cambiaría la caja de 88×40dp ya verificada.
-    if (apariencia.boton) return copia;
-    const visibleTexto = textoDeNodo(nodo) ||
+    const textoOriginal = textoDeNodo(nodo) ||
       (typeof nodo.pista === "string" ? nodo.pista : "");
+    const visibleTexto = apariencia.mayusculas ? textoOriginal.toUpperCase() : textoOriginal;
     if (!visibleTexto) return copia;
+    // El mínimo ART no garantiza que una etiqueta larga quepa a la fuente real del lienzo.
+    // Solo ajustamos botones ordinarios wrap_content; cajas fijas y símbolos mantienen su contrato.
+    const botonFlexible = apariencia.boton && creceEnAncho(nodo) && !simbolosDeBoton(visibleTexto);
+    if (apariencia.boton && !botonFlexible) return copia;
     const x = aNumeroOFinito(copia.rect.x), y = aNumeroOFinito(copia.rect.y);
     const anchoDp = aNumeroOFinito(copia.rect.ancho), altoDp = aNumeroOFinito(copia.rect.alto);
     if ([x, y, anchoDp, altoDp].some((v) => v === null)) return copia;
@@ -1432,8 +1436,12 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const hueco = Number.isFinite(huecoBase) ? Math.max(0, huecoBase - huecoMarca) : huecoBase;
     const medida = partirTextoEnLineas(medidor, visibleTexto,
       apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
-      { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
+      { ...opcionesDeTexto(nodo), boton: botonFlexible || filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
         minPx: esItemDeMenu(nodo.id) ? 8 : PX_APARATO_LEGIBLES / dpr });
+    // Preserve measured ART button geometry when the glyphs already fit the clip.
+    // Only an actual text overflow requires expanding this wrap_content box.
+    if (botonFlexible && (!medida.medido || medida.ancho === null ||
+        medida.ancho + 2 <= anchoDp * unidad)) return copia;
     copia.lineas = medida.lineas;
     copia.interlineado = medida.interlineado;
     copia.medidaTexto = medida;
@@ -1445,18 +1453,30 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
       // rect estrecho que estima `apkc preview`, la pista se dibuja encima de la etiqueta y el
       // único sitio libre era recortar «Wi-Fi». Crecer la caja reserva la pista sin mover la tinta.
       const anchoNatural = (medida.ancho + huecoMarca +
-        (relleno.izq + relleno.der) * unidad) / unidad;
+        (relleno.izq + relleno.der) * unidad + (botonFlexible ? 2 : 0)) / unidad;
       const tope = disponibleDp !== undefined && disponibleDp !== null && disponibleDp > 0
         ? disponibleDp : Infinity;
       if (anchoNatural > anchoDp + 0.001) {
-        copia.rect.ancho = Math.min(tope, anchoNatural);
-        cambios.add(copia);
+        if (botonFlexible) {
+          const padre = cajasPadres.get(nodo);
+          const px = aNumeroOFinito(padre?.x), pw = aNumeroOFinito(padre?.ancho);
+          const centro = x + anchoDp / 2;
+          const centrado = px !== null && pw !== null && Math.abs(centro-(px+pw/2)) <= 1.5;
+          const limite = px !== null && pw !== null ? (centrado ? pw : Math.max(anchoDp,px+pw-x)) : Infinity;
+          const nuevo = Math.max(anchoDp,Math.min(limite,anchoNatural));
+          copia.rect.ancho = nuevo;
+          if (centrado) copia.rect.x = centro - nuevo / 2;
+          if (nuevo > anchoDp + 0.001) cambios.add(copia);
+        } else {
+          copia.rect.ancho = Math.min(tope, anchoNatural);
+          cambios.add(copia);
+        }
       }
     }
 
     const creceAlto = /wrap_content/i.test(String(
       nodo.alto || atributoDeTexto(nodo, "layout_height") || ""));
-    if (creceAlto && medida.medido && medida.lineas.length > 0) {
+    if (!botonFlexible && creceAlto && medida.medido && medida.lineas.length > 0) {
       const altoLineas = medida.lineas.length * medida.interlineado +
         (apariencia.relleno.arr + apariencia.relleno.aba) * caja.escala;
       const altoNecesario = altoLineas / escalaY;

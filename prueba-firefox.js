@@ -345,6 +345,140 @@ async function wd(method, ruta, cuerpo) {
     compilado.bytes > 5000 && /v1 \(JAR signing\): ok/.test(compilado.veredicto),
     JSON.stringify(compilado).slice(0, 240));
 
+  // HotSwap de código y recursos sobre un contador nuevo. Cada edición entra por el editor,
+  // cada build por el botón real y cada incremento por un click W3C sobre el canvas visible.
+  // No se llama a PREVIA_PANEL.intercambiar* ni a compilarDebug como atajo de prueba.
+  await js(`return (()=>{window.__hsOrders=[];const original=Worker.prototype.postMessage;
+    Worker.prototype.postMessage=function(m,...rest){if(m?.tipo==='ejecutar'&&m.argv?.[0]==='preview')
+      window.__hsOrders.push(m.argv.filter(x=>typeof x==='string'&&(x.startsWith('--')||x.startsWith('previa-'))));
+      return original.call(this,m,...rest)};return true})()`);
+  await js(`return document.querySelector('.pestana-vista[data-vista="crear"]')?.click()`);
+  const abrirHotSwap = await js(`return (()=>{
+    const f=document.querySelector('#form [name="name"]');
+    const p=document.querySelector('#form [name="package"]');
+    const t=document.getElementById('plantilla');
+    const b=document.getElementById('crear-proyecto');
+    if(!f||!p||!t||!b)return false;
+    f.value='HotSwap Firefox';p.value='com.clayton.hotswap';t.value='contador';b.click();return true;
+  })()`);
+  let creada=false;
+  for(let i=0;i<100;i++){
+    creada=await js(`return document.body.dataset.vista==='pestana'&&!!document.getElementById('codigo')`);
+    if(creada)break;await esperar(100);
+  }
+  comprueba("Firefox creates the HotSwap counter through the project form",!!abrirHotSwap&&creada);
+  const javaHot="/proyecto/src/com/clayton/hotswap/MainActivity.java";
+  const xmlHot="/proyecto/res/layout/main.xml";
+  const abrirEditor=async ruta=>{
+    await js(`return (async p=>{await window.abrir(p);return true})()`,[ruta]);
+    for(let i=0;i<100;i++){
+      const visible=await js(`return document.getElementById('codigo')?.offsetParent!==null`);
+      if(visible)break;await esperar(100);
+    }
+    const value=await js(`return document.getElementById('codigo')?.value||''`);
+    return value;
+  };
+  const editarYGuardar=async(ruta,antes,despues)=>{
+    const old=await abrirEditor(ruta);
+    if(!old.includes(antes))return {ok:false,old};
+    const nuevo=old.replace(antes,despues);
+    await js(`return (s=>{const e=document.getElementById('codigo');e.value=s;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));document.getElementById('guardar-fichero').click();return true})()`,[nuevo]);
+    await esperar(250);
+    const guardado=await js(`return document.getElementById('codigo')?.value||''`);
+    return {ok:guardado===nuevo,old,nuevo};
+  };
+  const stateHot=()=>js(`return ({sesion:PREVIA_PANEL.idSesion(),instancias:PREVIA_PANEL.estado().instanciasSesion,
+    wasm:PREVIA_PANEL.estado().instanciasWasm,guion:PREVIA_PANEL.estado().guion})`);
+  const waitHotText=async n=>{
+    let result=null;
+    for(let i=0;i<160;i++){
+      result=await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let hit=false;const go=x=>{if(!x||hit)return;if(x.id==='id/total'&&(x.textoDinamico??x.texto)==='Pulsos: ${n}')hit=true;for(const h of x.hijos||[])go(h)};go(m?.raiz);return {hit,package:m?.paquete||''}})()`);
+      if(result.hit&&result.package==='com.clayton.hotswap')return result;
+      await esperar(100);
+    }
+    return result;
+  };
+  const actualCanvasClick=async expected=>{
+    await js(`return document.querySelector('.pestana-vista[data-vista="vista"]')?.click()`);
+    await js(`return document.getElementById('vista-modo-emulador')?.click()`);
+    let pos=null;
+    for(let i=0;i<100;i++){
+      pos=await js(`return (async()=>{const c=document.getElementById('vista-previa');if(!c?.__espacio)return null;
+        const b=c.getBoundingClientRect(),e=c.__espacio,v=await import('./vista-previa.js');
+        const r=v.rectsEscalados(c.__modeloPintado||PREVIA_PANEL.modeloCrudo(),e.ancho,e.alto).find(x=>x.id==='id/pulsar');
+        return r?{x:b.left+(r.x+r.ancho/2)*b.width/e.ancho,y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto}:null})()`);
+      if(pos)break;await esperar(100);
+    }
+    if(!pos)return false;
+    await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+      {type:"move",x:Math.round(pos.x),y:Math.round(pos.y),duration:0},{type:"down",button:0},{type:"up",button:0}]}]});
+    const got=await waitHotText(expected);
+    return got?.hit===true;
+  };
+  const compilarHot=async(hot,recursos=false)=>{
+    await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
+    const panelAbierto=await js(`return !!document.getElementById('panel-tab-compilar')?.offsetParent`);
+    if(!panelAbierto)await js(`return document.getElementById('alternar-panel')?.click()`);
+    await js(`return document.getElementById('panel-tab-compilar')?.click()`);
+    const selected=await js(`return (()=>{const c=document.getElementById('hotswap-compilar');if(!c)return false;c.checked=${hot?'true':'false'};c.dispatchEvent(new Event('change',{bubbles:true}));return c.checked})()`);
+    const before=await stateHot();
+    await js(`return document.getElementById('compilar-debug')?.click()`);
+    let done=false,reason="timeout";
+    for(let i=0;i<180;i++){
+      const now=await stateHot();
+      const swapped=now.guion.filter(x=>String(x).startsWith('intercambiar:')).length>
+        before.guion.filter(x=>String(x).startsWith('intercambiar:')).length;
+      const model=await js(`return PREVIA_PANEL.modeloCrudo()?.paquete||''`);
+      const xmlReady=recursos&&await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let hit=false;const go=x=>{if(!x||hit)return;if(x.id==='id/pulsar'&&(x.textoDinamico??x.texto)==='HOTSWAP XML')hit=true;for(const h of x.hijos||[])go(h)};go(m?.raiz);return hit})()`);
+      if((hot&&swapped)||(recursos&&xmlReady)||(!hot&&model==='com.clayton.hotswap')){done=true;reason=recursos?'resource-swap':hot?'code-swap':'full';break;}
+      const error=await js(`return document.getElementById('ultimo-codigo')?.textContent||''`);
+      if(error&&error!=='0'&&/compilaci[oó]n fall[oó]|fall[oó]/i.test(await js(`return document.getElementById('estado-pestana')?.textContent||''`))){reason=error;break;}
+      await esperar(250);
+    }
+    return {selected,done,reason,before,after:await stateHot(),code:await js(`return document.getElementById('ultimo-codigo')?.textContent||''`)};
+  };
+  const hotInitial=await compilarHot(false);
+  const hotZero=await waitHotText(0);
+  let clicksOk=true;
+  for(let i=1;i<=5;i++)clicksOk=await actualCanvasClick(i)&&clicksOk;
+  const hotBase=await stateHot();
+  comprueba("Firefox first full counter build and five real canvas clicks",hotInitial.done&&hotZero?.hit&&clicksOk&&hotBase.instancias===1,
+    JSON.stringify({build:hotInitial.done,zero:hotZero,clicksOk,state:hotBase}));
+  const editTwo=await editarYGuardar(javaHot,"pulsos + 1;","pulsos + 2;");
+  const swapTwo=await compilarHot(true);
+  const fiveStill=await waitHotText(5);
+  const seven=await actualCanvasClick(7);
+  const stateTwo=await stateHot();
+  comprueba("Firefox actual UI source +2 HotSwap preserves count 5, instance, then click reaches 7",
+    editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias,
+    JSON.stringify({edit:editTwo.ok,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo}));
+  const editSeven=await editarYGuardar(javaHot,"pulsos + 2;","pulsos + 7;");
+  const swapSeven=await compilarHot(true);
+  const sevenStill=await waitHotText(7);
+  const fourteen=await actualCanvasClick(14);
+  const stateSeven=await stateHot();
+  comprueba("Firefox actual UI source +7 HotSwap preserves count 7, instance, then click reaches 14",
+    editSeven.ok&&swapSeven.done&&sevenStill?.hit&&fourteen&&stateSeven.sesion===hotBase.sesion&&stateSeven.instancias===hotBase.instancias,
+    JSON.stringify({edit:editSeven.ok,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven}));
+  const editXml=await editarYGuardar(xmlHot,'android:text="Pulsar"','android:text="HOTSWAP XML"');
+  const swapXml=await compilarHot(true,true);
+  const fourteenStill=await waitHotText(14);
+  const twentyOne=await actualCanvasClick(21);
+  const finalHot=await stateHot();
+  const paintedHotButton=await js(`return (()=>{const c=document.getElementById('vista-previa'),m=c?.__modeloPintado;let found=null;
+    const go=n=>{if(!n||found)return;if(n.id==='id/pulsar')found=n;for(const h of n.hijos||[])go(h)};go(m?.raiz);
+    return found?{text:found.textoDinamico??found.texto,rect:found.rect,lines:found.lineas||[],measure:found.medidaTexto||null}:null})()`);
+  const hotOrders=await js(`return window.__hsOrders||[]`);
+  comprueba("Firefox actual UI XML HotSwap changes label, preserves count 14 and same guest, then click reaches 21",
+    editXml.ok&&swapXml.done&&fourteenStill?.hit&&twentyOne&&finalHot.sesion===hotBase.sesion&&finalHot.instancias===hotBase.instancias&&
+      paintedHotButton?.text==='HOTSWAP XML',
+    JSON.stringify({edit:editXml.ok,build:swapXml.done,priorCount:fourteenStill,click:twentyOne,state:finalHot,button:paintedHotButton}));
+  const hotswapOrdersValid=Array.isArray(hotOrders)&&hotOrders.length>=4&&
+    hotOrders.filter(row=>row.some(x=>x==='--intercambiar')).length===3&&
+    hotOrders.filter(row=>row.some(x=>x==='--intercambiar-recursos')).length===1;
+  comprueba("Firefox HotSwap dispatches one code swap per source edit and one resource swap for XML",
+    hotswapOrdersValid,JSON.stringify(hotOrders));
+
   // `__redAjena` ve los sockets y los fetch que hicimos en las acciones anteriores; Resource
   // Timing cubre las peticiones HTTP de la carga inicial, que ocurrieron antes de inyectar.
   const red = await js(`return {
