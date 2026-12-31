@@ -372,18 +372,19 @@ async function wd(method, ruta, cuerpo) {
   const abrirEditor=async ruta=>{
     // El clic del emulador cambia la pestaña visible a Vista. Volver a Editor por su control
     // real antes de abrir el fichero evita leer el buffer oculto/anterior de `#codigo`.
-    await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
-    await js(`return (async p=>{await window.abrir(p);return true})(arguments[0])`,[ruta]);
+    const editor=await js(`return (()=>{const b=document.querySelector('.pestana-vista[data-vista="pestana"]');if(!b)return null;b.click();return {vista:document.body.dataset.vista,visible:!!document.getElementById('codigo')?.offsetParent}})()`);
+    const opened=await js(`return (async p=>({abierto:await window.abrir(p),ruta:window.DOCUMENTOS?.activa||'',vista:document.body.dataset.vista}))(arguments[0])`,[ruta]);
     for(let i=0;i<100;i++){
       const visible=await js(`return document.getElementById('codigo')?.offsetParent!==null`);
       if(visible)break;await esperar(100);
     }
     const value=await js(`return document.getElementById('codigo')?.value||''`);
-    return value;
+    return {value,editor,opened,visible:await js(`return !!document.getElementById('codigo')?.offsetParent`),
+      docs:await js(`return window.DOCUMENTOS?.lista?.map(d=>({ruta:d.ruta,sucio:d.sucio,soloLectura:d.soloLectura}))||[]`)};
   };
   const editarYGuardar=async(ruta,antes,despues)=>{
-    const old=await abrirEditor(ruta);
-    if(!old.includes(antes))return {ok:false,old};
+    const opened=await abrirEditor(ruta),old=opened.value;
+    if(!old.includes(antes))return {ok:false,old:old.slice(0,240),opened};
     const nuevo=old.replace(antes,despues);
     await js(`return (s=>{const e=document.getElementById('codigo');e.value=s;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));document.getElementById('guardar-fichero').click();return true})()`,[nuevo]);
     let guardado="",persistido=false;
@@ -392,7 +393,7 @@ async function wd(method, ruta, cuerpo) {
       persistido=await js(`return (async p=>{const b=await window.hospedador.bytes(p);return !!b&&new TextDecoder().decode(b)===arguments[1]})(arguments[0])`,[ruta,nuevo]);
       if(persistido)break;await esperar(100);
     }
-    return {ok:guardado===nuevo&&persistido,old,nuevo,persistido};
+    return {ok:guardado===nuevo&&persistido,old:old.slice(0,240),nuevo:nuevo.slice(0,240),persistido,opened};
   };
   const stateHot=()=>js(`return ({sesion:PREVIA_PANEL.idSesion(),instancias:PREVIA_PANEL.estado().instanciasSesion,
     wasm:PREVIA_PANEL.estado().instanciasWasm,guion:PREVIA_PANEL.estado().guion})`);
