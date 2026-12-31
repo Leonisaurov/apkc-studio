@@ -882,7 +882,7 @@ const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24, referencia: 64
 // `maxDesplazamiento` pueda contar la banda inferior con la MISMA regla que el pintor, sin necesitar
 // el canvas. No es una medición nueva: solo consulta el árbol que el propio JSON publica.
 function modeloConDecor(modelo) {
-  if (!modelo || !modelo.raiz) return false;
+  if (!modelo || !modelo.raiz || modelo.decorSistema === false) return false;
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
   const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
   if (!(altoPantalla > 0)) return false;
@@ -906,6 +906,7 @@ function decorDelSistema(modelo, caja, altoLienzo) {
     DECORO_SISTEMA.referencia;
   return {
     color: DECORO_SISTEMA.color,
+    colorEstado: colorOpacoDe(modelo.barraEstado) || DECORO_SISTEMA.color,
     arriba: Math.max(1, Math.round(DECORO_SISTEMA.arriba * factor)),
     abajo: Math.max(1, Math.round(DECORO_SISTEMA.abajo * factor)),
   };
@@ -1720,6 +1721,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen,
+      imagenAjuste: nodo.imagenAjuste,
       // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
       // se usa en el marcador cuando el recurso no se pudo decodificar, nunca como una ruta
       nombreImagen: imagen && typeof imagen.nombre === "string" ? imagen.nombre : "",
@@ -2602,7 +2604,9 @@ export function pintarModelo(canvas, modelo, medir) {
       const dp = medidaDp(r.imagen, modelo.icono && modelo.icono.densidad);
       const topeW = dp ? dp.ancho * marcoRect.escala : r.ancho;
       const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
-      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
+      const escalaImagen = esImagenPura && r.imagenAjuste === "fitCenter"
+        ? Math.min(iwCaja / iw, ihCaja / ih)
+        : Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
       // Un renglón con imagen y texto es un `ImageView` junto a un `TextView` (las filas del
       // Gestor): el icono va a la izquierda y la etiqueta detrás, no al revés. Ningún píxel se
@@ -2751,8 +2755,9 @@ export function pintarModelo(canvas, modelo, medir) {
   // Las bandas del sistema se pintan al final, como la franja de la cabecera: son decoración del
   // framebuffer, no contenido de la app. El color y las medidas vienen de `decorDelSistema`.
   if (decor) {
-    ctx.fillStyle = decor.color;
+    ctx.fillStyle = decor.colorEstado;
     ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, decor.arriba);
+    ctx.fillStyle = decor.color;
     // La banda inferior se ancla al lienzo, no al marco escalado: con 960/360 el marco mide
     // 1707px de alto y una banda pegada a su borde caería fuera del canvas de 640px.
     ctx.fillRect(marcoRect.x, alto - decor.abajo, marcoRect.ancho, decor.abajo);
