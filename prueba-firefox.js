@@ -459,7 +459,7 @@ async function wd(method, ruta, cuerpo) {
   const stateTwo=await stateHot();
   comprueba("Firefox actual UI source +2 HotSwap preserves count 5, instance, then click reaches 7",
     editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias,
-    JSON.stringify({edit:editTwo.ok,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo}));
+    JSON.stringify({edit:editTwo,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo}));
   const editSeven=await editarYGuardar(javaHot,"pulsos + 2;","pulsos + 7;");
   const swapSeven=await compilarHot(true);
   const sevenStill=await waitHotText(7);
@@ -467,7 +467,7 @@ async function wd(method, ruta, cuerpo) {
   const stateSeven=await stateHot();
   comprueba("Firefox actual UI source +7 HotSwap preserves count 7, instance, then click reaches 14",
     editSeven.ok&&swapSeven.done&&sevenStill?.hit&&fourteen&&stateSeven.sesion===hotBase.sesion&&stateSeven.instancias===hotBase.instancias,
-    JSON.stringify({edit:editSeven.ok,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven}));
+    JSON.stringify({edit:editSeven,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven}));
   const editXml=await editarYGuardar(xmlHot,'android:text="Pulsar"','android:text="HOTSWAP XML"');
   const swapXml=await compilarHot(true,true);
   const fourteenStill=await waitHotText(14);
@@ -480,7 +480,7 @@ async function wd(method, ruta, cuerpo) {
   comprueba("Firefox actual UI XML HotSwap changes label, preserves count 14 and same guest, then click reaches 21",
     editXml.ok&&swapXml.done&&fourteenStill?.hit&&twentyOne&&finalHot.sesion===hotBase.sesion&&finalHot.instancias===hotBase.instancias&&
       paintedHotButton?.text==='HOTSWAP XML',
-    JSON.stringify({edit:editXml.ok,build:swapXml.done,priorCount:fourteenStill,click:twentyOne,state:finalHot,button:paintedHotButton}));
+    JSON.stringify({edit:editXml,build:swapXml.done,priorCount:fourteenStill,click:twentyOne,state:finalHot,button:paintedHotButton}));
   const hotswapOrdersValid=Array.isArray(hotOrders)&&hotOrders.length>=4&&
     hotOrders.filter(row=>row.some(x=>x==='--intercambiar')).length===3&&
     hotOrders.filter(row=>row.some(x=>x==='--intercambiar-recursos')).length===1;
