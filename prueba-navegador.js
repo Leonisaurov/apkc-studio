@@ -2194,6 +2194,22 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     awaitPromise: true, returnByValue: true,
   });
   const marcasDos = dosSembradas.result && dosSembradas.result.result && dosSembradas.result.result.value;
+  // `unregister()` no quita el controlador del documento que ya estaba abierto. Salir de ese
+  // documento antes de volver al origen hace que el caso arranque realmente sin controlador,
+  // en vez de depender de cuánto tarde Chromium en soltar el worker anterior.
+  await exec("Page.navigate", { url: "about:blank" });
+  let enBlanco = false;
+  for (let i = 0; i < 20; i++) {
+    try {
+      const actual = await exec("Runtime.evaluate", { expression: "location.href", returnByValue: true });
+      if (actual.result && actual.result.result && actual.result.result.value === "about:blank") {
+        enBlanco = true;
+        break;
+      }
+    } catch (e) { /* el contexto anterior puede seguir cerrándose */ }
+    await esperar(50);
+  }
+  comprueba(enBlanco, "el documento controlado no salió al descargar su service worker");
   const documentosDosAntes = documentosReintento.length;
   await exec("Page.navigate", { url: URL_PAGINA });
   await esperar(700);
@@ -2204,6 +2220,8 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       expression: `JSON.stringify({
         aislada: crossOriginIsolated,
         aviso: (document.body && document.body.textContent || "").indexOf("no consiguió aislar") >= 0,
+        vieja: sessionStorage.getItem("apkc-coi-reintento"),
+        version: sessionStorage.getItem(${JSON.stringify("apkc-coi-reintento-2-" + (marcasDos && marcasDos.v2))}),
         marca3: sessionStorage.getItem(${JSON.stringify("apkc-coi-reintento-3-" + (marcasDos && marcasDos.v3))})
       })`,
       returnByValue: true,
@@ -2212,8 +2230,11 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     if (estadoDos && estadoDos.aislada) break;
   }
   const documentosDos = documentosReintento.slice(documentosDosAntes);
+  const recargaAislada = documentosDos.length === 2 &&
+    !documentosDos[0].coop && !documentosDos[0].coep &&
+    documentosDos[1].coop === "same-origin" && documentosDos[1].coep === "require-corp";
   comprueba(!!estadoDos && estadoDos.aislada === true && estadoDos.aviso === false &&
-    estadoDos.marca3 === "1" && documentosDos.length === 2,
+    estadoDos.vieja === "1" && estadoDos.version === "1" && estadoDos.marca3 === "1" && recargaAislada,
     "marcas 1+2 sin 3: no hubo una sola recarga normal hasta aislar: " +
       JSON.stringify({ estado: estadoDos, documentos: documentosDos }));
   // Antes se capturaban `coop`/`coep` de cada navegación pero nunca se asertaban: el SW podía
