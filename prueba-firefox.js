@@ -115,7 +115,11 @@ async function wd(method, ruta, cuerpo) {
   for (let i = 0; i < 80; i++) {
     try {
       estado = await js(`return {
-        listo: !!document.getElementById("codigo") && typeof correr === "function",
+        // WebDriver ejecuta el cuerpo en su propio wrapper. Firefox no siempre resuelve las
+        // propiedades de Window como identificadores léxicos (correr, hospedador); usa
+        // explícitamente la superficie pública que pestana.js instala en window.
+        listo: !!document.getElementById("codigo") && typeof window.correr === "function" &&
+          !!window.hospedador,
         aislada: crossOriginIsolated,
         controlado: !!navigator.serviceWorker.controller,
         recarga: sessionStorage.getItem("apkc-coi-reintento")
@@ -130,10 +134,12 @@ async function wd(method, ruta, cuerpo) {
   comprueba("el arnés instrumenta WebSocket y fetch en Firefox", await js(INSTRUMENTAR_RED) === true);
 
   const opfs = await js(`return (async () => {
+    const h = window.hospedador;
+    if (!h) throw new Error("window.hospedador aún no está disponible");
     const a = new Uint8Array([7, 8, 9]);
-    const r = await hospedador.escribir("/sdk/prueba-firefox.bin", a);
-    const leido = await hospedador.leer("/sdk/prueba-firefox.bin");
-    await hospedador.limpiar("/sdk/prueba-firefox.bin");
+    const r = await h.escribir("/sdk/prueba-firefox.bin", a);
+    const leido = await h.leer("/sdk/prueba-firefox.bin");
+    await h.limpiar("/sdk/prueba-firefox.bin");
     return { escrito: r.tipo, bytes: leido.bytes ? leido.bytes.length : 0 };
   })()`);
   comprueba("el worker escribe y lee OPFS en Firefox", opfs.bytes === 3, JSON.stringify(opfs));
@@ -141,22 +147,23 @@ async function wd(method, ruta, cuerpo) {
   // El servidor de desarrollo sirve el jar en /android-jar del mismo origen; así no hay que
   // meter 26 MB en base64 por el protocolo de WebDriver, que se ahoga con ese cuerpo.
   const Jur = await js(`return (async () => {
-    await ponerJarDeUrl("/android-jar");
+    await window.ponerJarDeUrl("/android-jar");
     const aviso = document.getElementById("estado-jar");
     for (let i = 0; i < 120; i++) {
       if (/android\\.jar listo/.test(aviso.textContent)) break;
       await new Promise((r) => setTimeout(r, 500));
     }
-    const bytes = await hospedador.bytes("/sdk/android.jar");
+    const bytes = await window.hospedador.bytes("/sdk/android.jar");
     return { bytes: bytes ? bytes.length : 0 };
   })()`);
   comprueba("el android.jar entra en OPFS en Firefox", Jur.bytes > 1000000, JSON.stringify(Jur));
 
   const compilado = await js(`return (async () => {
-    await hospedador.limpiar("/proyecto");
-    await correr(["create", "/proyecto"]);
-    await compilarDebug();
-    const apk = await hospedador.bytes("/proyecto/build/app.apk");
+    const h = window.hospedador;
+    await h.limpiar("/proyecto");
+    await window.correr(["create", "/proyecto"]);
+    await window.compilarDebug();
+    const apk = await h.bytes("/proyecto/build/app.apk");
     return { bytes: apk ? apk.length : 0,
       veredicto: document.getElementById("estado-verificacion").textContent };
   })()`);
