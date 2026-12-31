@@ -370,6 +370,9 @@ async function wd(method, ruta, cuerpo) {
   const javaHot="/proyecto/src/com/clayton/hotswap/MainActivity.java";
   const xmlHot="/proyecto/res/layout/main.xml";
   const abrirEditor=async ruta=>{
+    // El clic del emulador cambia la pestaña visible a Vista. Volver a Editor por su control
+    // real antes de abrir el fichero evita leer el buffer oculto/anterior de `#codigo`.
+    await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
     await js(`return (async p=>{await window.abrir(p);return true})(arguments[0])`,[ruta]);
     for(let i=0;i<100;i++){
       const visible=await js(`return document.getElementById('codigo')?.offsetParent!==null`);
