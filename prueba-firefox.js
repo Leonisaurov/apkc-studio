@@ -415,7 +415,7 @@ async function wd(method, ruta, cuerpo) {
     }
     if(!pos)return false;
     await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
-      {type:"move",x:Math.round(pos.x),y:Math.round(pos.y),duration:0},{type:"down",button:0},{type:"up",button:0}]}]});
+      {type:"pointerMove",x:Math.round(pos.x),y:Math.round(pos.y),duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
     const got=await waitHotText(expected);
     return got?.hit===true;
   };
