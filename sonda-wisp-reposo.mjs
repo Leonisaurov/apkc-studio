@@ -174,24 +174,45 @@ async function target() {
     const pem = ${JSON.stringify(pem)};
     const preparado = await m.prepararCAS({ nombre: "sonda-ca.pem", bytes: new TextEncoder().encode(pem) });
     const salida = { huellaCalculada: preparado.huella };
+    const relay = "wss://wisp.mercurywork.shop/wisp/";
+    const peticion = {
+      relay, coordenada: "com:artefacto:1.0",
+      hospedador: { escribir: async () => ({ tipo: "escrito" }) },
+      cas: { pem, huella: "0".repeat(64) },
+    };
+    // El contrato actual exige consentimiento antes de llegar al núcleo.
+    // Comprobar primero el rechazo y después pasar por el aviso real del panel.
+    try { await m.resolverPorWisp(peticion); }
+    catch (e) { salida.sinConsentimiento = String((e && e.message) || e); }
+    const panel = m.crearPanelWisp({
+      hospedador: peticion.hospedador,
+      almacen: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    const decision = panel.asegurarDecision("maven");
+    const dialogo = document.getElementById("wisp-aviso");
+    if (!dialogo.open) throw new Error("el aviso de consentimiento no se abrió");
+    document.getElementById("wisp-aviso-activar").click();
+    if (!(await decision)) throw new Error("no se registró el consentimiento");
+    document.getElementById("wisp-url").value = relay;
     let motivo = "";
-    try {
-      await m.resolverPorWisp({
-        relay: "wss://wisp.mercurywork.shop/wisp/", coordenada: "com:artefacto:1.0",
-        hospedador: { escribir: async () => ({ tipo: "escrito" }) },
-        cas: { pem, huella: "0".repeat(64) },
-      });
-    } catch (e) { motivo = String((e && e.message) || e); }
+    try { await m.resolverPorWisp({ ...peticion, wisp: panel }); }
+    catch (e) { motivo = String((e && e.message) || e); }
     salida.motivo = motivo.slice(0, 400);
+    await panel.desactivar();
     salida.consola = String((document.getElementById("consola-pestana") || {}).textContent || "").slice(0, 600);
     return salida;
   })()`;
+  let temporizador;
   const resultado = await Promise.race([
     evaluar(expresion),
-    esperar(120000).then(() => { throw new Error("plazo agotado esperando al reposo"); }),
-  ]);
+    new Promise((_, rechazar) => {
+      temporizador = setTimeout(() => rechazar(new Error("plazo agotado esperando al reposo")), 120000);
+    }),
+  ]).finally(() => clearTimeout(temporizador));
   comprueba("las CAs del dispositivo se aceptan y producen su sha256",
     resultado.huellaCalculada === huellaReal, resultado.huellaCalculada);
+  comprueba("sin consentimiento se rechaza antes de tocar el núcleo",
+    /no autorizado sin consentimiento/i.test(resultado.sinConsentimiento), resultado.sinConsentimiento);
   comprueba("la huella inválida falla dentro de wisp-get, antes del relay",
     /huella/i.test(resultado.motivo), resultado.motivo.slice(0, 200));
   comprueba("el error del núcleo llega a la página sin línea de marca en la consola",
