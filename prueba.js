@@ -8348,11 +8348,19 @@ public final class R {
     const jarUrl = entreFuente(pestana, "async function ponerJarDeUrl(", "async function traerJarDelSdk(");
     const jarElegido = entreFuente(pestana, "async function usarJarElegido(", "function actualizarEstadoSdk(");
     for (const [que, cuerpo] of [["ponerJarDeUrl", jarUrl], ["usarJarElegido", jarElegido]]) {
-      if (!/conBloqueo\(\(\) => hospedador\.escribir\(RUTA_JAR/.test(cuerpo)) {
+      const bloque = cuerpo.indexOf("await conBloqueo(async () => {");
+      const escribir = cuerpo.indexOf("await guardarJarIdentidadEnBloqueo(");
+      if (bloque < 0 || escribir < bloque) {
         mal(que + " escribe RUTA_JAR sin conBloqueo: dos ventanas pueden pisarse el jar");
       }
     }
 
+    const persistirSdk=entreFuente(pestana,"async function guardarJarIdentidadEnBloqueo(","async function ponerJarDeUrl(");
+    if(!persistirSdk.includes("await hospedador.escribir(RUTA_JAR,") ||
+       !persistirSdk.includes("await hospedador.escribir(RUTA_JAR_META,") ||
+       jarUrl.indexOf("await leerIdentidadJar()") < jarUrl.indexOf("await conBloqueo(async () => {")) {
+      mal("la identidad del SDK debe revalidarse y escribirse con su JAR bajo el mismo bloqueo");
+    }
     // la imagen del drawable: elegir nombre libre y escribir van bajo el mismo bloqueo
     if (!/export function crearPreviaPanel\(\{[^}]*conBloqueo/.test(fuentePrevia)) {
       mal("crearPreviaPanel no recibe conBloqueo: la importación de imágenes no coordina ventanas");
