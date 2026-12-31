@@ -111,9 +111,9 @@ async function wd(method, ruta, cuerpo) {
   const js = async (expresion, args = []) =>
     wd("POST", S + "/execute/sync", { script: expresion, args });
 
-  // WebDriver BiDi conserva las excepciones de módulos que ocurren durante la carga inicial,
-  // antes de que el arnés pueda ejecutar window.onerror. Son diagnósticos del navegador; no
-  // cambian la página ni convierten una carga rota en una aprobación.
+  // WebDriver BiDi conserva los errores de consola de módulos durante la carga inicial, antes de
+  // que el arnés pueda ejecutar window.onerror. Son diagnósticos; no cambian la página ni
+  // convierten una carga rota en una aprobación.
   const logsFirefox = [];
   const bidiUrl = sesion.capabilities && sesion.capabilities.webSocketUrl;
   let bidi = null;
@@ -140,14 +140,14 @@ async function wd(method, ruta, cuerpo) {
     bidi.addEventListener("message", (evento) => {
       let mensaje;
       try { mensaje = JSON.parse(evento.data); } catch (e) { return; }
-      if (mensaje.method === "log.entryAdded" || mensaje.method === "script.exceptionThrown") {
+      if (mensaje.method === "log.entryAdded") {
         const detalle = mensaje.params || {};
         logsFirefox.push({ method: mensaje.method, text: detalle.text || detalle.exception?.text || "",
           level: detalle.level || "", source: detalle.source?.realm || detalle.source?.context || "" });
       }
     });
     bidi.send(JSON.stringify({ id: 1, method: "session.subscribe",
-      params: { events: ["log.entryAdded", "script.exceptionThrown"] } }));
+      params: { events: ["log.entryAdded"] } }));
     respuestaSuscripcion = await recibida;
     void respuestaSuscripcion;
   }
