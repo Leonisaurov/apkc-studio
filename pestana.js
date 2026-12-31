@@ -208,6 +208,19 @@ const hospedador = (() => {
     rango: async (ruta, desde, largo) => { await bajarRaiz(); return pedir({ tipo: "rango", ruta, desde, largo }); },
     escribir: async (ruta, datos) => { await bajarRaiz(); return pedir({ tipo: "montar", ruta, datos }); },
     ejecutar: async (argv, env) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env }); },
+    identidadWorker: () => worker,
+    async ejecutarParaArchivoCompartido(argv, env) {
+      await bajarRaiz();
+      const titular = worker;
+      const respuesta = await pedir({tipo:"ejecutar", argv, env});
+      return {respuesta, worker: worker === titular ? titular : null};
+    },
+    async pedirArchivoCompartido(titular, mensaje) {
+      if (!titular || titular !== worker || !["share-leer", "share-retirar"].includes(mensaje?.tipo))
+        return fallo("La sesión Android terminó.");
+      const respuesta = await pedir(mensaje);
+      return titular === worker ? respuesta : fallo("La sesión Android cambió.");
+    },
     limpiar: async (ruta) => { await bajarRaiz(); return pedir({ tipo: "limpiar", ruta }); },
     refrescar: async (ruta) => { await bajarRaiz(); return pedir({ tipo: "refrescar", ruta }); },
     renombrar: async (de, a) => { await bajarRaiz(); return pedir({ tipo: "renombrar", de, a }); },

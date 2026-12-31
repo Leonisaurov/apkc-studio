@@ -35,6 +35,7 @@
 // `indiceDiagnosticosPorAviso`, `oyentesDeModelo` y `nodoEnPunto`. El modelo en vivo se prueba en
 // `vista-xml.js`. La carpeta de OPFS y el documento activo llegan por el objeto de dependencias: no
 // importa `pestana.js`.
+import { crearPuenteArchivoStudio } from "./archivo-compartido-studio.mjs";
 import {
   pintarModelo, modeloActual, EVENTO_PREVIA, modeloDeSalida, pintarVistaPrevia, nodosAplanados,
   textoDeNodo, rectsEscalados, escalaPara, MENSAJE_SIN_MODELO, textoDelModelo,
@@ -1611,6 +1612,9 @@ export function crearPreviaPanel({
   // negro y evita ejecutar; encender vuelve a pedir `apkc preview` sobre la copia estable.
   let apagado = leerClave(CLAVE_ENERGIA, "encendido") === "apagado";
   let pantalla = leerPantalla();
+  const puenteArchivo = crearPuenteArchivoStudio({
+    hospedador, sesion: () => idSesion, activo: () => !apagado,
+  });
   // El reloj lógico no avanza solo: esta pestaña lo bombea con `--avanzar` mientras el modelo diga
   // que el cronómetro corre. Es un temporizador SOLO de esta ruta viva: el comando `apkc preview`
   // y las pruebas de node siguen siendo deterministas porque nadie más lo enciende. La sesión, el
@@ -1627,13 +1631,14 @@ export function crearPreviaPanel({
     puedeAvanzar: () => !pulsando && !apagado && (typeof document === "undefined" || !document.hidden),
     ejecutar: async (argv) => {
       await hospedador.cwd(carpeta);
-      const r = await hospedador.ejecutar(argv);
+      const r = await puenteArchivo.ejecutar(argv);
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
         mensajeVistaPreviaRender("el reloj no pudo avanzar: la orden no devolvió un modelo");
         return false;
       }
+      puenteArchivo.actualizar(modelo, r);
       // es el MISMO modelo de la MISMA sesión: no reinicia `pulsos` ni el id al repintar
       modeloDeClics = modelo;
       pintarVistaPrevia(modelo);
@@ -2919,7 +2924,7 @@ export function crearPreviaPanel({
       await hospedador.cwd(carpeta);
       // Solo el arranque lleva `--rom`: en una sesión viva el intérprete ya nació con ella.
       const rom = (!sesionViva() || !guion.length) ? await rutaRomDePrevia() : "";
-      const r = await hospedador.ejecutar(argvDelGuion(rom));
+      const r = await puenteArchivo.ejecutar(argvDelGuion(rom));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) {
@@ -2931,6 +2936,7 @@ export function crearPreviaPanel({
         if (typeof alFallar === "function") alFallar(motivo);
         return null;
       }
+      puenteArchivo.actualizar(modelo, r);
       // `pintarVistaPrevia` avisa por el evento; el panel se repinta con el modelo nuevo. La
       // identidad se guarda ANTES de avisar: el listener del evento ya puede reconocerlo como
       // «modelo de un clic» y no reiniciar `pulsos`, ni siquiera si el repintado llega más tarde.
@@ -3637,10 +3643,11 @@ export function crearPreviaPanel({
     mensajeVistaPreviaRender("Avanzando el reloj " + delta + " ms…");
     try {
       await hospedador.cwd(carpeta);
-      const r = await hospedador.ejecutar(argvDeAvance(idSesion, delta));
+      const r = await puenteArchivo.ejecutar(argvDeAvance(idSesion, delta));
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
       if (!modelo) return null;
+      puenteArchivo.actualizar(modelo, r);
       modeloDeClics = modelo;
       const pintado = pintarVistaPrevia(modelo);
       bombeoReloj.arrancar();

@@ -9,6 +9,7 @@
 // wasm_exec.js viene del GOROOT de quien construyó el binario y lo sirve servidor.js desde
 // /wasm_exec.js: no se copia ni se versiona (regla 2 del repo).
 import { crearFs } from "./fs-fragmento.js";
+import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-compartido.mjs";
 import { evaluarIntegridadWasm } from "./integridad-wasm.js";
 
 let sistema = null;            // { fs, montar, extraer, lista, ... } — se asigna AL FINAL del init
@@ -32,6 +33,17 @@ let instanciasWasm = 0;
 let instanciasSesion = 0;
 let cerradaAProposito = null; // id de la sesión cerrada por la falsación, no por cambio de build
 let sesion = null;            // { id, go, corriendo, codigo }
+const puenteArchivos = crearPuenteArchivosInvitado({
+  sesionActiva: () => sesion,
+  ejecutarInterno: async (viva, args) => {
+    if (viva !== sesion) throw new Error("La sesión del archivo terminó.");
+    const silencioso = silenciarSalida;
+    silenciarSalida = true;
+    sistema.consola.volcar();
+    try { return await usarSesion(viva.id, ["preview", "--sesion", viva.id, ...args]); }
+    finally { silenciarSalida = silencioso; }
+  },
+});
 let ordenes = [];             // órdenes nuevas para el bucle Go, una por invocación
 const finOrdenes = new Map(); // id de orden → { resuelve }; lo llena `ejecutar`, lo vacía `fin-orden`
 let siguienteOrden = 0;
@@ -267,6 +279,7 @@ async function usarSesion(id, argv) {
 // Cierre explícito: es el ÚNICO sitio que resuelve `_exitPromise` de la sesión. Devuelve si había
 // una sesión viva; `forzarNuevaInstancia` se apoya en él para falsar el contador.
 async function cerrarSesion({ forzar = false } = {}) {
+  puenteArchivos.retirar();
   const viva = sesion;
   if (!viva) return false;
   // La falsación cierra la sesión sin cambiar de build: se recuerda el id para NO reiniciar el
@@ -426,7 +439,7 @@ async function ejecutar(argv, env, idSesion) {
   }
   // Con id de sesión NO se crea una instancia nueva por orden: se reutiliza la viva y solo se
   // entrega el paso nuevo. Los bytes ya están cargados aquí arriba.
-  if (idSesion) return usarSesion(idSesion, argv);
+  if (idSesion) return usarSesion(idSesion, argv).then(r => puenteArchivos.registrar(r, sesion));
 
   // Sin sesión, la instancia se crea CADA VEZ: un binario de Go en wasm no puede volver a correrse
   // sobre la misma instancia después de salir, así que lo que se guarda son los bytes.
@@ -639,12 +652,21 @@ self.onmessage = async (evento) => {
       return void postMessage({ id: m.id, tipo: "instancia-forzada", cerrada, instanciasWasm, instanciasSesion });
     }
     if (m.tipo === "ejecutar") {
+      if (ordenDeArchivoReservada(m.argv))
+        return void postMessage({ id:m.id, tipo:"error", error:"Usa la oferta de archivo del anfitrión." });
       const idSesion = argumentoDe(m.argv, "--sesion");
       const r = await enCola(() => ejecutar(m.argv, m.env, idSesion));
       // el resultado de la cola puede ser {ok:false,error}: eso es terminación con fallo, no
       // un fallo del hospedador; codigo=-1 lo deja claro para quien lea la consola
       const conCodigo = r && r.ok === false ? { ...r, codigo: -1 } : r;
       return void postMessage({ id: m.id, tipo: "terminado", ...conCodigo });
+    }
+    if (m.tipo === "share-leer" || m.tipo === "share-retirar") {
+      const tarea = m.tipo === "share-retirar" ? puenteArchivos.prepararRetiro(m)
+        : () => puenteArchivos.operar(m);
+      const r = await enCola(tarea);
+      const transferencia = r?.datos instanceof ArrayBuffer ? [r.datos] : [];
+      return void postMessage({ id:m.id, ...r }, transferencia);
     }
     if (m.tipo === "wisp-get") {
       // La página en reposo pide un artefacto con un comando de un solo disparo.
