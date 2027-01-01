@@ -261,3 +261,24 @@ export function conectarBotonRedGeneral({ documento, wisp, nucleo, hospedador } 
   boton.addEventListener("click", () => { void pedir(); });
   return { pedir };
 }
+
+// Atajo desde el emulador integrado. No pide red ni abre WISP: lleva a la persona al control
+// existente de Pantalla, que conserva su propia URL, aviso general y llamada al núcleo.
+export function conectarAtajoWispEmulador({ documento } = {}) {
+  const doc = documento || (typeof document === "undefined" ? null : document);
+  if (!doc || typeof doc.getElementById !== "function") return null;
+  const boton = doc.getElementById("previa-abrir-wisp");
+  if (!boton || typeof boton.addEventListener !== "function") return null;
+  const abrir = () => {
+    const pantalla = doc.querySelector && doc.querySelector('button[data-vista="vista"]');
+    if (pantalla && typeof pantalla.click === "function") pantalla.click();
+    const campo = doc.getElementById("vista-red-url");
+    if (campo && typeof campo.focus === "function") {
+      try { campo.focus({ preventScroll: true }); }
+      catch (e) { campo.focus(); }
+    }
+    return !!campo;
+  };
+  boton.addEventListener("click", abrir);
+  return { abrir };
+}

@@ -12,7 +12,7 @@ import { modeloDeSalida, pintarVistaPrevia, mensajeVistaPrevia, modeloActual } f
 import { analizarXml } from "./vista-xml.js";
 import { crearPreviaPanel, claseOyenteDe } from "./previa-panel.js";
 import { crearPanelDeps } from "./deps.js";
-import { crearNucleoGeneral, conectarBotonRedGeneral } from "./red-general.js";
+import { crearNucleoGeneral, conectarBotonRedGeneral, conectarAtajoWispEmulador } from "./red-general.js";
 import { guardarUltimaApk, EVENTO_ULTIMA_APK } from "./ultima-apk.js";
 import { SESION_INSTALADAS } from "./instaladas-sesion.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
@@ -4759,6 +4759,7 @@ if (typeof document !== "undefined") {
     // La importación local escribe en OPFS; después hay que refrescar el árbol y avisar a las
     // demás ventanas, o la de al lado seguiría con el espejo viejo.
     try {
+      conectarAtajoWispEmulador({ documento: document });
       const panelDeps = crearPanelDeps({
         hospedador, conBloqueo,
         alImportar: async (rutas) => {
