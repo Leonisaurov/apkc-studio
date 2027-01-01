@@ -377,7 +377,7 @@ try {
   console.log(`PASS real FileProvider chooser A→B→A exact-byte downloads: A=${alphaAgainDownload.sha256} B=${betaDownload.sha256}`);
 
   const stableBefore = await stable();
-  if (stableBefore.sha !== twinSha || stableBefore.meta?.sha256 !== twinSha || stableBefore.bytes !== twinBytes.length) throw new Error(`latest APK digest mismatch: ${JSON.stringify(stableBefore)}`);
+  if (stableBefore.sha !== shareBSha || stableBefore.meta?.sha256 !== shareBSha || stableBefore.bytes !== shareBBytes.length) throw new Error(`latest APK digest mismatch after beta import: ${JSON.stringify(stableBefore)}`);
 
   const badImport = await importApk(Uint8Array.from([0x50, 0x4b, 0x03, 0x04]), "invalid.apk");
   let invalidStatus = "";
@@ -387,11 +387,13 @@ try {
     await sleep(100);
   }
   const afterBad = await manifest();
-  if (!badImport.dispatched || !/no se (?:cargó|registró) invalid\.apk/.test(invalidStatus) || afterBad?.apps?.length !== 2 ||
-      afterBad.apps.find((x) => x.paquete === "com.hola.apkcstudio")?.sha256 !== twinSha) {
+  const afterBadDigests = new Map((afterBad?.apps || []).map(x=>[x.paquete,x.sha256]));
+  if (!badImport.dispatched || !/no se (?:cargó|registró) invalid\.apk/.test(invalidStatus) || afterBad?.apps?.length !== 4 ||
+      afterBadDigests.get("com.ejemplo.notas") !== selfSha || afterBadDigests.get("com.hola.apkcstudio") !== twinSha ||
+      afterBadDigests.get("org.apkc.synthetic.alpha") !== shareASha || afterBadDigests.get("org.apkc.synthetic.beta") !== shareBSha) {
     throw new Error(`invalid import mutated installed inventory or was not rejected in UI: ${JSON.stringify({ badImport, invalidStatus, apps: afterBad?.apps })}`);
   }
-  console.log("PASS invalid APK import rejected without changing either registered package");
+  console.log("PASS invalid APK import rejected without changing any of four registered package digests");
 
   const storageControls = await cdp.eval(`(async()=>{const ruta=${JSON.stringify(secondFicha.ruta)};
     const raw=await window.hospedador.bytes(ruta);if(!raw)return {present:false};
@@ -409,7 +411,7 @@ try {
 
   const beforeUse = await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`);
   await cdp.eval(`document.getElementById("previa-usar-ultima")?.click()`);
-  let lastModel = await modelPackage("com.hola.apkcstudio");
+  let lastModel = await modelPackage("org.apkc.synthetic.beta");
   let afterUse = await waitWasmInstancesAfter(beforeUse, "Use last");
   await cdp.eval(`document.getElementById("previa-energia")?.click()`);
   const off = await cdp.eval(`document.getElementById("previa-energia")?.getAttribute("aria-pressed")`);
@@ -417,13 +419,13 @@ try {
   await sleep(100);
   const beforePowerOn = await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`);
   await cdp.eval(`document.getElementById("previa-energia")?.click()`);
-  lastModel = await modelPackage("com.hola.apkcstudio");
+  lastModel = await modelPackage("org.apkc.synthetic.beta");
   const afterPowerOn = await waitWasmInstancesAfter(beforePowerOn, "power on");
   const beforeRestart = afterPowerOn;
   await cdp.eval(`document.getElementById("previa-reiniciar")?.click()`);
-  lastModel = await modelPackage("com.hola.apkcstudio");
+  lastModel = await modelPackage("org.apkc.synthetic.beta");
   const afterRestart = await waitWasmInstancesAfter(beforeRestart, "restart");
-  console.log(`PASS exact imported latest APK reused for Use last/power/restart; WASM instances ${beforeUse} -> ${afterUse} -> ${afterPowerOn} -> ${afterRestart}: ${lastModel.package}`);
+  console.log(`PASS exact latest imported beta APK reused for Use last/power/restart; WASM instances ${beforeUse} -> ${afterUse} -> ${afterPowerOn} -> ${afterRestart}: ${lastModel.package}`);
 
   await cdp.eval(`setTimeout(()=>location.reload(),0)`);
   cdp.close();
@@ -431,14 +433,15 @@ try {
   await connectPage();
   const reloaded = await waitReady("reload");
   const afterReload = await stable();
-  if (afterReload.sha !== twinSha || afterReload.meta?.sha256 !== twinSha || afterReload.bytes !== twinBytes.length || !reloaded.controlled) {
+  if (afterReload.sha !== shareBSha || afterReload.meta?.sha256 !== shareBSha || afterReload.bytes !== shareBBytes.length || !reloaded.controlled) {
     throw new Error(`reload lost service worker or exact last APK: ${JSON.stringify({ afterReload, reloaded })}`);
   }
   await cdp.eval(`document.getElementById("previa-usar-ultima")?.click()`);
-  const reloadedModel = await modelPackage("com.hola.apkcstudio");
-  const reloadRows = await waitRows(["com.ejemplo.notas", "com.hola.apkcstudio"]);
+  const reloadedModel = await modelPackage("org.apkc.synthetic.beta");
+  const reloadRows = await waitRows(["com.ejemplo.notas", "com.hola.apkcstudio", "org.apkc.synthetic.alpha", "org.apkc.synthetic.beta"]);
   const reloadInstances = await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`);
-  if (!reloadInstances || [reloadRows.editor, reloadRows.pantalla].some((actual) => JSON.stringify(actual) !== JSON.stringify(["com.ejemplo.notas", "com.hola.apkcstudio"]))) {
+  const expectedReloadRows=["com.ejemplo.notas", "com.hola.apkcstudio", "org.apkc.synthetic.alpha", "org.apkc.synthetic.beta"];
+  if (!reloadInstances || [reloadRows.editor, reloadRows.pantalla, reloadRows.apps].some((actual) => JSON.stringify(actual) !== JSON.stringify(expectedReloadRows))) {
     throw new Error(`reload lost package rows or did not instantiate WASM: ${JSON.stringify({ reloadRows, reloadInstances })}`);
   }
   console.log(`PASS controlled cold reload + Use last: sha256=${afterReload.sha}, preview=${reloadedModel.package}, Editor/Pantalla=${JSON.stringify(reloadRows)}`);
