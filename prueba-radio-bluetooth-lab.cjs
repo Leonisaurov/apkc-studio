@@ -35,9 +35,9 @@ try{
  await page.waitForFunction(()=>!document.querySelector("#preparar").disabled,{},{timeout:30000});
  assert.equal(await page.locator("#preparar").isEnabled(),true);
  console.log("SW aislado bajo subruta",await page.evaluate(()=>navigator.serviceWorker.controller.scriptURL));
- async function preparar(p,roles=["server","client"],conectar=true){
+ async function preparar(p,roles=["server","client"],conectar=true,fixtureRoot=fixtures){
   for(const [i,k] of ["a","b"].entries()){
-   await p.locator("#apk-"+k).setInputFiles(resolve(fixtures,roles[i],"build/app.apk"));
+   await p.locator("#apk-"+k).setInputFiles(resolve(fixtureRoot,roles[i],"build/app.apk"));
    assert.equal(await p.locator("#equipo-"+k+" input[name=radio]").isChecked(),false);
    for(const n of ["radio","visible","scan","advertise",...(conectar?["connect"]:[])])await p.locator("#equipo-"+k+" input[name="+n+"]").check();
   }
@@ -47,6 +47,7 @@ try{
  async function abrir(p,k){await p.locator("#superficie-"+k).getByRole("button",{name:"Abrir APK "+k.toUpperCase()}).click();await p.locator("#superficie-"+k+" canvas").waitFor({state:"visible",timeout:120000});}
  async function lectura(p,k,regex){await p.waitForFunction(([k,re])=>new RegExp(re).test(document.querySelector("#lectura-"+k).textContent),[k,regex.source],{timeout:30000});return await p.locator("#lectura-"+k).innerText();}
  async function pulsar(p,k){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(50/640)}});}
+ async function tocar(p,k,yDp){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(yDp/640)}});}
  async function cerrar(p){await p.locator("#finalizar").click();await p.locator("#laboratorio").waitFor({state:"hidden"});assert.match(await p.locator("#estado-lab").innerText(),/Archivos temporales eliminados/);
    assert.equal(await p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("laboratorio-bluetooth-temporal-v1");let n=0;for await(const _ of d.entries())n++;return n;}),0);}
  // Discovery from a real APK before any pairing: exactly one visible peer.
@@ -121,6 +122,48 @@ try{
    assert.equal(await page.locator("#modo-gatt").isEnabled(),true);
    assert.equal(await page.locator("#reloj-gatt").isVisible(),false);
    console.log("PASS actual BLE lab opt-in, keyboard/manual clock, real automatic callbacks, pause and cleanup",motor);
+ }
+ if(process.env.APKC_LAMP_FIXTURES){
+   // Two separately signed Android APKs. The controller can confirm only after the
+   // virtual GATT server acknowledges a write and a subsequent read returns the bytes.
+   const lampFixtures=await realpath(process.env.APKC_LAMP_FIXTURES);
+   await page.locator("#modo-gatt").check();
+   await preparar(page,["lamp","controller"],true,lampFixtures);await listo(page);
+   await page.locator("#vincular").click();
+   await abrir(page,"a");await abrir(page,"b");
+   await page.locator("#activar-gatt").click();
+   await page.waitForFunction(()=>document.querySelector("#estado-reloj").textContent!=="Reloj pausado.");
+
+   // Controller's visible Android button starts real guest scanning/connection.
+   await tocar(page,"b",56);
+   console.log("lamp connected:",await lectura(page,"b",/Conectado con la lámpara/));
+   await tocar(page,"b",104);
+   console.log("lamp write + fresh read:",await lectura(page,"b",/Confirmado: Azul · 50% · encendida/));
+   console.log("server after acknowledged write:",await lectura(page,"a",/Lámpara encendida · azul · 50%/));
+
+   // Toggle the lamp from the server APK itself, then ask the client to read again.
+   await tocar(page,"a",24);
+   console.log("lamp local switch:",await lectura(page,"a",/Lámpara apagada · azul · 50%/));
+   await tocar(page,"b",152);
+   console.log("fresh state read:",await lectura(page,"b",/Leído: apagada · azul · 50%/));
+
+   // A disconnected write must not retain or display a previous success claim.
+   await tocar(page,"b",200);
+   await lectura(page,"b",/Desconectado/);
+   await tocar(page,"b",104);
+   const offline=await lectura(page,"b",/Sin conexión: no se envió el cambio/);
+   assert.doesNotMatch(offline,/Confirmado/);
+
+   // Reconnect through Android scan/GATT and read the lamp's own surviving state.
+   await tocar(page,"b",56);
+   await lectura(page,"b",/Conectado con la lámpara/);
+   await tocar(page,"b",152);
+   console.log("state after reconnect:",await lectura(page,"b",/Leído: apagada · azul · 50%/));
+   if(process.env.APKC_LAB_SCREENSHOT)await page.screenshot({path:process.env.APKC_LAB_SCREENSHOT+".lamp.png",fullPage:true});
+   await page.locator("#pausar-gatt").click();
+   await page.waitForFunction(()=>document.querySelector("#estado-reloj").textContent==="Reloj pausado.");
+   await cerrar(page);
+   console.log("PASS actual lamp/controller APK UI, acknowledged GATT write, independent switch/readback, disconnect and reconnect",motor);
  }
  assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
  console.log("PASS two real Android surfaces, explicit consent, denial/revocation, inter-tab isolation, teardown",motor);
