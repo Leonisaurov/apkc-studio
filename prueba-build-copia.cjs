@@ -209,9 +209,10 @@ const prefijo="/apkc-studio/";
     },inicial);
     assert.equal(despues.legacy,inicial.legacy);
     assert.deepEqual(despues.result.map(x=>x.fuente),inicial.fuentes);
-    assert.deepEqual(despues.result.map(x=>x.apk),res.map(x=>x.referencia.sha256));
+    // compilarCopiaDebug devuelve la referencia verificada directamente.
+    assert.deepEqual(despues.result.map(x=>x.apk),res.map(x=>x.sha256));
     assert.notEqual(despues.result[0].key,despues.result[1].key);
-    assert.notEqual(res[0].referencia.sha256,res[1].referencia.sha256);
+    assert.notEqual(res[0].sha256,res[1].sha256);
     assert.ok(despues.limpios && despues.result.every(x=>!x.buildDentro));
     for(const [ruta,texto] of Object.entries(despues.centinelas))assert.equal(texto,"CENTINELA "+ruta);
 
@@ -291,17 +292,17 @@ const prefijo="/apkc-studio/";
       await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java",valida);
     },uno);
     const despuesFuenteValida=await build(a,uno.id);
-    assert.notEqual(despuesFuenteValida.referencia.sha256,antesFuenteInvalida.sha256);
+    assert.notEqual(despuesFuenteValida.sha256,antesFuenteInvalida.sha256);
     assert.deepEqual(await a.evaluate(async x=>({publicacion:(await registroApk(x.id)).publicacion,
-      sha256:await huellaApk(x.id)}),uno),{publicacion:despuesFuenteValida.referencia.publicacion,sha256:despuesFuenteValida.referencia.sha256});
-    assert.deepEqual(await leerPublicacion(uno.id),{bytes:despuesFuenteValida.referencia.bytes,sha256:despuesFuenteValida.referencia.sha256},
+      sha256:await huellaApk(x.id)}),uno),{publicacion:despuesFuenteValida.publicacion,sha256:despuesFuenteValida.sha256});
+    assert.deepEqual(await leerPublicacion(uno.id),{bytes:despuesFuenteValida.bytes,sha256:despuesFuenteValida.sha256},
       "valid replacement is not readable through the same verified APK path used for download");
     res[0]=despuesFuenteValida;
     console.log("PASS: fuente válida posterior publica un APK nuevo tras conservar íntegro el firmado anterior");
     await a.evaluate(async()=>{ const {sdk,jar}=fixtureJar; const copia=jar.slice(0);new Uint8Array(copia)[100]^=1;await archivo(sdk,copia); });
     await assert.rejects(build(a,dos.id),/JAR no coincide/);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]),
-      res.map(x=>x.referencia.sha256));
+      res.map(x=>x.sha256));
     console.log("PASS: una compilación fallida y un SDK alterado no reemplazan ninguna última APK");
     await a.evaluate(async x=>{
       const {sdk,jar}=fixtureJar; await archivo(sdk,jar);
@@ -312,14 +313,14 @@ const prefijo="/apkc-studio/";
       await archivo(ruta,cambio);
     },dos);
     const [rehecho,otraPestana]=await Promise.all([build(a,dos.id),build(b,dos.id)]);
-    assert.notEqual(rehecho.referencia.sha256,res[1].referencia.sha256);
-    assert.notEqual(rehecho.referencia.solicitud,res[1].referencia.solicitud);
-    assert.equal(otraPestana.referencia.solicitud,rehecho.referencia.solicitud);
+    assert.notEqual(rehecho.sha256,res[1].sha256);
+    assert.notEqual(rehecho.solicitud,res[1].solicitud);
+    assert.equal(otraPestana.solicitud,rehecho.solicitud);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>digest(x.llave))),[uno,dos]),
       despues.result.map(x=>x.key));
     const apks=await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]);
-    assert.equal(apks[0],res[0].referencia.sha256);
-    assert.ok([rehecho.referencia.sha256,otraPestana.referencia.sha256].includes(apks[1]));
+    assert.equal(apks[0],res[0].sha256);
+    assert.ok([rehecho.sha256,otraPestana.sha256].includes(apks[1]));
     console.log("Prueba del editor real: abriendo enlace directo antes del Service Worker.");
     const editor=await context.newPage();
     const errores=[],prematuros=[];
