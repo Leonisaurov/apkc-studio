@@ -1,0 +1,83 @@
+// Real browser UI qualification, no host isolation headers and no SW bypass.
+// The only APKs used here are the signed synthetic fixture sources in this repository.
+const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile,realpath}=require("node:fs/promises"),{resolve,extname,sep}=require("node:path");
+const {firefox,chromium,webkit}=require("playwright");
+const motor=process.env.APKC_BROWSER||"firefox",browserType={firefox,chromium,webkit}[motor];
+(async()=>{
+const root=await realpath(process.env.APKC_SITE),fixtures=await realpath(process.env.APKC_GUEST_FIXTURES),base="/apkc-web/";
+const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",".html":"text/html",".css":"text/css",".gz":"application/gzip",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".jar":"application/java-archive"};
+const servidor=createServer(async(q,r)=>{
+ const u=new URL(q.url,"http://localhost");if(!u.pathname.startsWith(base))return r.writeHead(404).end();
+ const f=resolve(root,u.pathname.slice(base.length)||"index.html");if(!f.startsWith(root+sep))return r.writeHead(403).end();
+ try{const b=await readFile(f);r.writeHead(200,{"Content-Type":mime[extname(f)]||"application/octet-stream","Cache-Control":"no-cache"}).end(b);}catch{r.writeHead(404).end();}
+});
+await new Promise(ok=>servidor.listen(0,"127.0.0.1",ok));
+const url="http://127.0.0.1:"+servidor.address().port+base;let navegador;
+try{
+ navegador=await browserType.launch({headless:true,...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})});
+ const contexto=await navegador.newContext({viewport:{width:1280,height:900}});
+ const page=await contexto.newPage(),errores=[],externas=[];
+ contexto.on("request",r=>{if(!r.url().startsWith(url)&&!r.url().startsWith("data:")&&!r.url().startsWith("blob:"))externas.push(r.url());});
+ page.on("pageerror",e=>errores.push(e.message));
+ await page.goto(url,{waitUntil:"domcontentloaded"});
+ await page.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker?.controller,{},{timeout:120000});
+ await page.getByRole("link",{name:"Abrir laboratorio Bluetooth"}).click();
+ await page.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker?.controller);
+ await page.waitForFunction(()=>!document.querySelector("#preparar").disabled,{},{timeout:30000});
+ assert.equal(await page.locator("#preparar").isEnabled(),true);
+ console.log("SW aislado bajo subruta",await page.evaluate(()=>navigator.serviceWorker.controller.scriptURL));
+ async function preparar(p,roles=["server","client"],conectar=true){
+  for(const [i,k] of ["a","b"].entries()){
+   await p.locator("#apk-"+k).setInputFiles(resolve(fixtures,roles[i],"build/app.apk"));
+   assert.equal(await p.locator("#equipo-"+k+" input[name=radio]").isChecked(),false);
+   for(const n of ["radio","visible","scan","advertise",...(conectar?["connect"]:[])])await p.locator("#equipo-"+k+" input[name="+n+"]").check();
+  }
+  await p.locator("#preparar").click();
+ }
+ async function listo(p){await p.locator("#laboratorio").waitFor({state:"visible",timeout:120000});assert.match(await p.locator("#estado-vinculo").innerText(),/Sin vincular/);}
+ async function abrir(p,k){await p.locator("#superficie-"+k).getByRole("button",{name:"Abrir APK "+k.toUpperCase()}).click();await p.locator("#superficie-"+k+" canvas").waitFor({state:"visible",timeout:120000});}
+ async function lectura(p,k,regex){await p.waitForFunction(([k,re])=>new RegExp(re).test(document.querySelector("#lectura-"+k).textContent),[k,regex.source],{timeout:30000});return await p.locator("#lectura-"+k).innerText();}
+ async function pulsar(p,k){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(50/640)}});}
+ async function cerrar(p){await p.locator("#finalizar").click();await p.locator("#laboratorio").waitFor({state:"hidden"});assert.match(await p.locator("#estado-lab").innerText(),/Archivos temporales eliminados/);
+   assert.equal(await p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("laboratorio-bluetooth-temporal-v1");let n=0;for await(const _ of d.entries())n++;return n;}),0);}
+ // Discovery from a real APK before any pairing: exactly one visible peer.
+ await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),f=await root.getFileHandle("laboratorio-test-sentinel",{create:true}),w=await f.createWritable();await w.write(new Uint8Array([91,17,255]));await w.close();});
+ await preparar(page,["scanner","server"]);await listo(page);await abrir(page,"a");console.log("unpaired:",await lectura(page,"a",/SCAN 1 1 1 Dispositivo B ACTIVE 0 WAS 1/));
+ // A second tab cannot acquire the active lab's lock or delete its APKs.
+ const otra=await contexto.newPage();await otra.goto(url+"laboratorio-bluetooth.html");await otra.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker?.controller);
+ await preparar(otra);await otra.waitForFunction(()=>document.querySelector("#estado-lab").textContent.includes("otro laboratorio"));console.log("exclusive second tab rejected");await otra.close();
+ await cerrar(page);
+ // Positive: exact explicit pairing and actual buttons on the two rendered Android canvases.
+ await preparar(page);await listo(page);await page.locator("#vincular").click();assert.match(await page.locator("#estado-vinculo").innerText(),/vinculados por consentimiento/);
+ await abrir(page,"a");console.log("server:",await lectura(page,"a",/SERVER LISTEN 1/));
+ await abrir(page,"b");console.log("client:",await lectura(page,"b",/CLIENT SENT 1/));
+ if(process.env.APKC_LAB_SCREENSHOT)await page.locator("#superficie-a canvas").screenshot({path:process.env.APKC_LAB_SCREENSHOT+".server.png"});
+ await pulsar(page,"a");console.log("server receive:",await lectura(page,"a",/SERVER RX 3 0 127 255/));
+ await pulsar(page,"b");console.log("client receive:",await lectura(page,"b",/CLIENT RX 3 13 0 254 EOF -1 AVAILABLE 3/));
+ if(process.env.APKC_LAB_SCREENSHOT)await page.screenshot({path:process.env.APKC_LAB_SCREENSHOT,fullPage:true});
+ await cerrar(page);
+ // Live revocation invalidates pairing and prevents remaining buffered data from being read.
+ await preparar(page);await listo(page);await page.locator("#vincular").click();await abrir(page,"a");await abrir(page,"b");
+ await pulsar(page,"a");await lectura(page,"a",/SERVER RX 3 0 127 255/);
+ await page.locator("#equipo-b input[name=connect]").uncheck();
+ assert.match(await page.locator("#estado-vinculo").innerText(),/Sin vincular/);
+ assert.equal(await page.locator("#vincular").isDisabled(),true);
+ await pulsar(page,"b");console.log("revoked:",await lectura(page,"b",/CLIENT ERROR Bluetooth virtual: permiso denegado/));
+ await cerrar(page);
+ // No host permission: pairing action remains disabled even when radio is visible.
+ await preparar(page,["server","client"],false);await listo(page);assert.equal(await page.locator("#vincular").isDisabled(),true);await abrir(page,"a");console.log("denied:",await lectura(page,"a",/SERVER ERROR Bluetooth CONNECT no concedido/));await cerrar(page);
+ // Navigate away while an actual Android guest is running; the next lab must
+ // acquire the released lock and own only its own fresh temporary directory.
+ await preparar(page,["scanner","server"]);await listo(page);await abrir(page,"a");await lectura(page,"a",/SCAN 1 1 1/);
+ await page.goto(url);await page.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker?.controller);
+ await page.getByRole("link",{name:"Abrir laboratorio Bluetooth"}).click();
+ await page.waitForFunction(()=>!document.querySelector("#preparar").disabled);
+ await preparar(page);await listo(page);
+ assert.equal(await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("laboratorio-bluetooth-temporal-v1");let n=0;for await(const _ of d.entries())n++;return n;}),1);
+ await cerrar(page);
+ assert.deepEqual(await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),f=await(await root.getFileHandle("laboratorio-test-sentinel")).getFile();return Array.from(new Uint8Array(await f.arrayBuffer()));}),[91,17,255]);
+ console.log("pagehide, fresh lock and unrelated OPFS sentinel preserved");
+ assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
+ console.log("PASS two real Android surfaces, explicit consent, denial/revocation, inter-tab isolation, teardown",motor);
+}finally{await navegador?.close();await new Promise(r=>servidor.close(r));}
+})().catch(e=>{console.error(e);process.exitCode=1;});

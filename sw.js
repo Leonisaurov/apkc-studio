@@ -134,6 +134,7 @@ const SHELL = [
   "./documentos-pestana.mjs", "./consulta-copia.html", "./consulta-copia.mjs",
   "./consulta-copia.css", "./zip-fuentes.mjs", "./build-copia-opfs.mjs",
   "./hospedador-copia.mjs", "./apk-copia-registro.mjs", "./servicio-build.mjs",
+  "./laboratorio-bluetooth.html", "./laboratorio-bluetooth.css", "./laboratorio-bluetooth.mjs", "./bluetooth-radio-virtual.mjs",
   "./exportar-copia-opfs.mjs", "./emulador-copia.mjs", "./android-superficie.mjs",
   "./android-transporte-studio.mjs", "./android-session.mjs", "./shared-emulator.mjs",
   "./android-diseno/vista-xml.mjs", "./android-diseno/index.mjs",
@@ -221,6 +222,7 @@ self.addEventListener("fetch", (evento) => {
       ["/", "./index.html"], ["/index.html", "./index.html"],
       ["/editor-copia.html", "./editor-copia.html"],
       ["/consulta-copia.html", "./consulta-copia.html"],
+      ["/laboratorio-bluetooth.html", "./laboratorio-bluetooth.html"],
     ]);
     const nombre = navegacion ? documentos.get(rutaRelativa) : null;
     const clave = navegacion ? (nombre ? new URL(nombre, self.registration.scope).href : null) : peticion;

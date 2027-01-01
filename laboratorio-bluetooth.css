@@ -1,0 +1,16 @@
+:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif;accent-color:#387ec0}
+body{margin:0;background:Canvas;color:CanvasText}
+main{max-inline-size:78rem;margin-inline:auto;padding:clamp(1rem,3vw,2rem)}
+h1{line-height:1.2}p{overflow-wrap:anywhere}
+.pares{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+@media(max-width:690px){.pares{grid-template-columns:minmax(0,1fr)}}
+fieldset,#panel-a,#panel-b{min-inline-size:0;border:1px solid ButtonBorder;border-radius:.65rem;padding:1rem}
+label{display:block;padding-block:.35rem}
+input[type="file"]{max-inline-size:100%;font:inherit;min-block-size:48px}
+input[type="checkbox"]{inline-size:1.25rem;block-size:1.25rem;vertical-align:middle}
+button{min-block-size:48px;font:inherit;padding:.4rem .85rem;margin-block:.4rem}
+:focus-visible{outline:3px solid Highlight;outline-offset:3px}
+.acciones,#superficie-a section>div,#superficie-b section>div{display:flex;gap:.5rem;flex-wrap:wrap}
+canvas:not([hidden]){display:block;inline-size:min(100%,360px);aspect-ratio:9/16;block-size:auto;margin:.5rem auto;border:1px solid ButtonBorder}
+.lectura{white-space:pre-wrap;font-size:.9rem;border-block-start:1px solid ButtonBorder;padding-block-start:.5rem}
+[hidden]{display:none!important}

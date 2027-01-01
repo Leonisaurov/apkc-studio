@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types apkc-studio apkc-sw">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laboratorio Bluetooth virtual · APKC Studio</title>
+<link rel="stylesheet" href="./laboratorio-bluetooth.css">
+<script type="module" src="./laboratorio-bluetooth.mjs"></script>
+</head>
+<body>
+<main>
+  <a href="./">← APKC Studio</a>
+  <h1>Laboratorio Bluetooth virtual</h1>
+  <p>Prueba dos APK en dispositivos independientes. La radio es clásica RFCOMM y solo conecta las dos instancias de este laboratorio; no usa Bluetooth físico ni BLE/GATT.</p>
+  <p id="ayuda">Elige una APK local por dispositivo (máximo 64 MiB). Los archivos no se envían. Se guardan temporalmente en el almacenamiento del navegador. Cierra el laboratorio para borrarlos. La visibilidad no implica vinculación ni permisos.</p>
+  <form id="configuracion" aria-labelledby="configuracion-titulo" method="post" action="./laboratorio-bluetooth.html">
+    <h2 id="configuracion-titulo">1. Preparar dispositivos</h2>
+    <div class="pares">
+      <fieldset id="equipo-a">
+        <legend>Dispositivo A</legend>
+        <label for="apk-a">APK A (obligatoria)</label>
+        <input id="apk-a" name="apk-a" type="file" accept=".apk,application/vnd.android.package-archive" required aria-describedby="ayuda">
+        <label><input type="checkbox" name="radio"> Encender radio virtual A</label>
+        <label><input type="checkbox" name="visible"> Hacer visible A</label>
+        <label><input type="checkbox" name="scan"> Conceder SCAN a A</label>
+        <label><input type="checkbox" name="connect"> Conceder CONNECT a A</label>
+        <label><input type="checkbox" name="advertise"> Conceder ADVERTISE a A</label>
+      </fieldset>
+      <fieldset id="equipo-b">
+        <legend>Dispositivo B</legend>
+        <label for="apk-b">APK B (obligatoria)</label>
+        <input id="apk-b" name="apk-b" type="file" accept=".apk,application/vnd.android.package-archive" required aria-describedby="ayuda">
+        <label><input type="checkbox" name="radio"> Encender radio virtual B</label>
+        <label><input type="checkbox" name="visible"> Hacer visible B</label>
+        <label><input type="checkbox" name="scan"> Conceder SCAN a B</label>
+        <label><input type="checkbox" name="connect"> Conceder CONNECT a B</label>
+        <label><input type="checkbox" name="advertise"> Conceder ADVERTISE a B</label>
+      </fieldset>
+    </div>
+    <button id="preparar" type="submit" disabled>Preparar ambos dispositivos</button>
+    <button id="cancelar-preparacion" type="button" disabled>Cancelar preparación</button>
+  </form>
+  <p id="estado-lab" role="status">Comprobando disponibilidad…</p>
+  <section id="laboratorio" hidden>
+    <h2>2. Conectar y ejecutar</h2>
+    <p>Para una conexión RFCOMM segura, vincula los dos dispositivos explícitamente antes de abrir las APK. Las apps que necesitan descubrimiento pueden abrirse sin vincular. Los permisos declarados en cada manifiesto siguen siendo obligatorios. Para añadir un permiso no concedido al arrancar, cierra y prepara de nuevo.</p>
+    <div class="acciones">
+      <button id="vincular" type="button">Vincular A y B</button>
+      <button id="desvincular" type="button" disabled>Desvincular</button>
+      <button id="finalizar" type="button">Cerrar laboratorio</button>
+    </div>
+    <p id="estado-vinculo" role="status">Sin vincular.</p>
+    <div class="pares">
+      <section id="panel-a"><h3>Dispositivo A</h3><p id="direccion-a"></p><div id="superficie-a"></div><p id="lectura-a" class="lectura"></p></section>
+      <section id="panel-b"><h3>Dispositivo B</h3><p id="direccion-b"></p><div id="superficie-b"></div><p id="lectura-b" class="lectura"></p></section>
+    </div>
+  </section>
+  <noscript>El laboratorio necesita JavaScript y almacenamiento aislado.</noscript>
+</main>
+</body>
+</html>
