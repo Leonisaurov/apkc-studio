@@ -33,6 +33,11 @@ let instanciasWasm = 0;
 let instanciasSesion = 0;
 let cerradaAProposito = null; // id de la sesión cerrada por la falsación, no por cambio de build
 let sesion = null;            // { id, go, corriendo, codigo }
+// El contrato Android v1 no entrega una concesión entre Workers. Esta época
+// identifica este Worker y evita que una respuesta tardía se use tras su
+// reemplazo. Cada montaje de emulador de copia tiene un Worker propio.
+const epocaAndroid = globalThis.crypto?.randomUUID?.() ||
+  Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
 const puenteArchivos = crearPuenteArchivosInvitado({
   sesionActiva: () => sesion,
   ejecutarInterno: async (viva, args) => {
@@ -569,6 +574,62 @@ self.onmessage = async (evento) => {
       return void postMessage({ id: m.id, tipo: "raiz-recibida" });
     }
     await iniciar();
+    if (m.tipo === "android-sesion-capacidad") {
+      return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:true,version:1,epoca:epocaAndroid});
+    }
+    if (m.tipo === "android-sesion-abrir") {
+      const sesionId = typeof m.sesion === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(m.sesion)
+        ? m.sesion : "";
+      const apk = typeof m.apk === "string" && m.apk.startsWith("/") && m.apk.length <= 1024 &&
+        !m.apk.includes("\\") && !m.apk.split("/").some(p => p === "." || p === "..") ? m.apk : "";
+      if (m.epoca !== epocaAndroid || !sesionId || !apk || sesion) {
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"apertura-invalida"});
+      }
+      const respuesta = await enCola(async () => {
+        // Cargar WASM y validar la ficha sin ejecutar onCreate. Esto pasa por
+        // la misma comprobación de manifiesto/SHA-256 que el resto del worker.
+        const ficha = await ejecutar(["preview","--sin-ejecutar",apk],{},null);
+        if (ficha?.ok !== true || ficha.codigo !== 0) return ficha;
+        // Esta ruta pertenece al Worker aislado de la copia. La instancia
+        // persistente arranca después desde exactamente los bytes ya leídos.
+        ultimoPreview = ["preview",apk];
+        localeArranque = "";
+        return usarSesion(sesionId,["preview","--sesion",sesionId]);
+      });
+      if (respuesta?.ok !== true || respuesta.codigo !== 0) {
+        await enCola(() => cerrarSesion());
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"apk-rechazada",
+          consola:String(respuesta?.consola || respuesta?.error || "preview sin éxito")});
+      }
+      return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
+        lease:{epoca:epocaAndroid,sesion:sesionId,instancia:instanciasSesion}});
+    }
+    if (m.tipo === "android-sesion-orden") {
+      const lease=m.lease;
+      if (!lease || lease.epoca !== epocaAndroid ||
+          !sesion || lease.sesion !== sesion.id || lease.instancia !== instanciasSesion) {
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"sesion-obsoleta"});
+      }
+      let paso;
+      if (m.accion === "pulsar" && typeof m.vista === "string" && m.vista.length > 0 && m.vista.length <= 512)
+        paso=["--pulsar",m.vista];
+      else if (m.accion === "atras") paso=["--atras"];
+      else if (m.accion === "modelo") paso=[];
+      else return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"orden-invalida"});
+      const respuesta=await enCola(()=>usarSesion(lease.sesion,["preview","--sesion",lease.sesion,...paso]));
+      return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
+        lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
+    }
+    if (m.tipo === "android-sesion-cerrar") {
+      const lease=m.lease;
+      if (!lease || lease.epoca !== epocaAndroid) {
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"sesion-obsoleta"});
+      }
+      if (!sesion || lease.sesion !== sesion.id || lease.instancia !== instanciasSesion)
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"sesion-obsoleta"});
+      const cerrada=await enCola(()=>cerrarSesion());
+      return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:true,cerrada,lease});
+    }
     if (m.tipo === "montar") {
       const r = await enCola(() => sistema.montar(m.ruta, new Uint8Array(m.datos)));
       // un fallo de la cola NO son bytes: entregarlo como si lo fuera convierte un error del
