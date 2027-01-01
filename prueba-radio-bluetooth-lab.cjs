@@ -1,6 +1,7 @@
 // Real browser UI qualification, no host isolation headers and no SW bypass.
 // The only APKs used here are the signed synthetic fixture sources in this repository.
-const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile,realpath}=require("node:fs/promises"),{resolve,extname,sep}=require("node:path");
+const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile,realpath,mkdtemp,rm}=require("node:fs/promises"),{resolve,extname,sep,join}=require("node:path");
+const {tmpdir}=require("node:os");
 const {firefox,chromium,webkit}=require("playwright");
 const motor=process.env.APKC_BROWSER||"firefox",browserType={firefox,chromium,webkit}[motor];
 (async()=>{
@@ -12,10 +13,18 @@ const servidor=createServer(async(q,r)=>{
  try{const b=await readFile(f);r.writeHead(200,{"Content-Type":mime[extname(f)]||"application/octet-stream","Cache-Control":"no-cache"}).end(b);}catch{r.writeHead(404).end();}
 });
 await new Promise(ok=>servidor.listen(0,"127.0.0.1",ok));
-const url="http://127.0.0.1:"+servidor.address().port+base;let navegador;
+const url="http://127.0.0.1:"+servidor.address().port+base;let navegador,contexto,perfil;
 try{
- navegador=await browserType.launch({headless:true,...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})});
- const contexto=await navegador.newContext({viewport:{width:1280,height:900}});
+ const opciones={headless:true,...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})};
+ // WebKit's ephemeral context can expose OPFS but reject actual filesystem
+ // operations. Use an empty, disposable normal profile, as in the copy gate.
+ if(motor==="webkit"){
+  perfil=await mkdtemp(join(tmpdir(),"apkc-radio-webkit-"));
+  contexto=await browserType.launchPersistentContext(perfil,{...opciones,viewport:{width:1280,height:900}});
+ }else{
+  navegador=await browserType.launch(opciones);
+  contexto=await navegador.newContext({viewport:{width:1280,height:900}});
+ }
  const page=await contexto.newPage(),errores=[],externas=[];
  contexto.on("request",r=>{if(!r.url().startsWith(url)&&!r.url().startsWith("data:")&&!r.url().startsWith("blob:"))externas.push(r.url());});
  page.on("pageerror",e=>errores.push(e.message));
@@ -41,7 +50,12 @@ try{
  async function cerrar(p){await p.locator("#finalizar").click();await p.locator("#laboratorio").waitFor({state:"hidden"});assert.match(await p.locator("#estado-lab").innerText(),/Archivos temporales eliminados/);
    assert.equal(await p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("laboratorio-bluetooth-temporal-v1");let n=0;for await(const _ of d.entries())n++;return n;}),0);}
  // Discovery from a real APK before any pairing: exactly one visible peer.
- await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),f=await root.getFileHandle("laboratorio-test-sentinel",{create:true}),w=await f.createWritable();await w.write(new Uint8Array([91,17,255]));await w.close();});
+ await page.evaluate(async()=>{let paso="getDirectory";try{
+ const root=await navigator.storage.getDirectory();paso="getFileHandle";
+ const f=await root.getFileHandle("laboratorio-test-sentinel",{create:true});paso="createWritable";
+ const w=await f.createWritable();paso="write";await w.write(new Uint8Array([91,17,255]));paso="close";await w.close();
+ paso="read";if(String(new Uint8Array(await(await f.getFile()).arrayBuffer()))!=="91,17,255")throw Error("bytes inesperados");
+ }catch(e){throw Error("OPFS "+paso+": "+e.name+": "+e.message);}});
  await preparar(page,["scanner","server"]);await listo(page);await abrir(page,"a");console.log("unpaired:",await lectura(page,"a",/SCAN 1 1 1 Dispositivo B ACTIVE 0 WAS 1/));
  // A second tab cannot acquire the active lab's lock or delete its APKs.
  const otra=await contexto.newPage();await otra.goto(url+"laboratorio-bluetooth.html");await otra.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker?.controller);
@@ -79,5 +93,5 @@ try{
  console.log("pagehide, fresh lock and unrelated OPFS sentinel preserved");
  assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
  console.log("PASS two real Android surfaces, explicit consent, denial/revocation, inter-tab isolation, teardown",motor);
-}finally{await navegador?.close();await new Promise(r=>servidor.close(r));}
+}finally{try{await contexto?.close();await navegador?.close();}finally{await new Promise(r=>servidor.close(r));if(perfil)await rm(perfil,{recursive:true,force:true});}}
 })().catch(e=>{console.error(e);process.exitCode=1;});

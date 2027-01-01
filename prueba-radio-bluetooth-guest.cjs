@@ -1,4 +1,5 @@
-const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile,realpath}=require("node:fs/promises"),{resolve,extname,sep}=require("node:path");
+const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile,realpath,mkdtemp,rm}=require("node:fs/promises"),{resolve,extname,sep,join}=require("node:path");
+const {tmpdir}=require("node:os");
 const playwright=require("playwright");
 const motor=process.env.APKC_BROWSER||"firefox";
 (async()=>{
@@ -17,9 +18,16 @@ const server=createServer(async(req,res)=>{
  try{const b=await readFile(f);res.writeHead(200,{...headers,"Content-Type":mime[extname(f)]||"application/octet-stream"}).end(b);}catch{res.writeHead(404).end();}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
-let browser;
+let browser,context,perfil;
 try{
- console.log("launch");browser=await playwright[motor].launch({headless:true});console.log("launched");const p=await browser.newPage();const errores=[];
+ console.log("launch");
+ if(motor==="webkit"){
+  perfil=await mkdtemp(join(tmpdir(),"apkc-radio-guest-webkit-"));
+  context=await playwright.webkit.launchPersistentContext(perfil,{headless:true});
+ }else{
+  browser=await playwright[motor].launch({headless:true});context=await browser.newContext();
+ }
+ console.log("launched");const p=await context.newPage();const errores=[];
  p.on("pageerror",e=>{errores.push(e.message);console.error("pageerror",e.message)});
  p.on("console",m=>console.log("browser:",m.text().slice(0,800)));
  console.log("goto");await p.goto("http://127.0.0.1:"+server.address().port+"/");
@@ -91,5 +99,5 @@ try{
  assert.match(result.hostScanDenied,/SCAN DENIED 0/);
  assert.equal(result.before.enlaces,0);assert.equal(result.radio.enlaces,0);
  assert.deepEqual(errores,[]);console.log("PASS guest actual signed APK pair RFCOMM both directions, EOF",motor);
-}finally{await browser?.close();await new Promise(r=>server.close(r));}
+}finally{try{await context?.close();await browser?.close();}finally{await new Promise(r=>server.close(r));if(perfil)await rm(perfil,{recursive:true,force:true});}}
 })().catch(e=>{console.error(e);process.exitCode=1;});
