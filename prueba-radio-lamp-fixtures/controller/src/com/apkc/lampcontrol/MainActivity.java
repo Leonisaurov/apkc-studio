@@ -116,16 +116,20 @@ public class MainActivity extends Activity {
     super.onCreate(saved);
     setContentView(R.layout.main);
     status = (TextView) findViewById(R.id.status);
-    ((Button) findViewById(R.id.connect)).setOnClickListener(new View.OnClickListener() {
+    Button connectButton = (Button) findViewById(R.id.connect);
+    connectButton.setOnClickListener(new View.OnClickListener() {
       public void onClick(View view) { connect(); }
     });
-    ((Button) findViewById(R.id.blue50)).setOnClickListener(new View.OnClickListener() {
+    Button blueButton = (Button) findViewById(R.id.blue50);
+    blueButton.setOnClickListener(new View.OnClickListener() {
       public void onClick(View view) { sendBlue50(); }
     });
-    ((Button) findViewById(R.id.read)).setOnClickListener(new View.OnClickListener() {
+    Button readButton = (Button) findViewById(R.id.read);
+    readButton.setOnClickListener(new View.OnClickListener() {
       public void onClick(View view) { readState(); }
     });
-    ((Button) findViewById(R.id.disconnect)).setOnClickListener(new View.OnClickListener() {
+    Button disconnectButton = (Button) findViewById(R.id.disconnect);
+    disconnectButton.setOnClickListener(new View.OnClickListener() {
       public void onClick(View view) {
         if (gatt == null) { status.setText("Desconectado"); return; }
         status.setText("Desconectando…");
