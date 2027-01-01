@@ -123,6 +123,19 @@ export function iniciarMultiEmulador(){
     s.surface=montarSuperficieAndroid(mount,{clave:s.id,transporte:s.transport,radioCooperativa:control.modo()===true,
       avisoRadioDisponible:()=>{if(!s.retirado){s.radioAvisada=true;programarRadio();}},obtenerReferencia:()=>({ruta:"/app.apk"}),
       pintar:(canvas,model,t)=>{const lines=Array.isArray(model?.ejecucion?.consola)?model.ejecucion.consola:[];const output=lines.map(l=>`${String(l.origen||"app")}: ${String(l.texto||"")}`).join("\n");log.textContent=output.slice(-12000)||"La aplicación no publicó texto de consola.";screenText.textContent=render.nodosAplanados(model).map(({nodo})=>render.textoDeNodo(nodo)).filter(Boolean).slice(0,32).join("\n").slice(0,4096);return render.pintarModelo(canvas,render.modeloConMinimos(model),t);},
+      identidadPulsable:(d,idRef)=>{
+        if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto||
+           !/^(?:0x[0-9a-fA-F]{8}|id\/[A-Za-z0-9_]{1,128})$/.test(idRef))return null;
+        const rects=render.rectsEscalados(d.modelo,d.ancho,d.alto).filter(r=>r.idRef===idRef);
+        if(rects.length!==1)return null;
+        const r=rects[0],arriba=d.decor?.arriba||0,abajo=d.decor?.abajo||0;
+        if(!r.oyente||r.ancho<=0||r.alto<=0||r.y+arriba<0||r.y+arriba+r.alto>d.alto-abajo||
+           oyenteEnPunto(d.modelo,d.ancho,d.alto,r.x+r.ancho/2,r.y+r.alto/2)?.idRef!==idRef)return null;
+        const nodos=render.nodosAplanados(d.modelo).filter(({nodo})=>nodo.idRef===idRef);
+        if(nodos.length!==1)return null;
+        const {nodo,profundidad}=nodos[0];
+        return JSON.stringify([d.modelo.paquete,d.modelo.actividad,nodo.id,nodo.tipo,profundidad,render.textoDeNodo(nodo)]);
+      },
       vistaEnPunto:(d,x,y)=>{if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto)return null;const top=d.decor?.arriba||0,bottom=d.decor?.abajo||0;if(y<top||y>=d.alto-bottom)return null;return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-top)?.idRef??null;}});
   }
   async function addDevice(){
