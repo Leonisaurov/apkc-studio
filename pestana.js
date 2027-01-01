@@ -3093,6 +3093,12 @@ function mostrarPanel(nombre) {
   actualizarEstadoConsolaEmulador();
 }
 
+function abrirConsolaCompilacion() {
+  const editor = document.querySelector('[data-vista="pestana"]');
+  if (editor && document.body.dataset.vista !== "pestana") editor.click();
+  mostrarPanel("salida");
+}
+
 function actualizarEstadoConsolaEmulador() {
   const panel = document.getElementById("panel-inferior");
   for (const id of ["previa-hotswap-consola-toggle", "vista-hotswap-consola-toggle"]) {
@@ -3104,11 +3110,8 @@ function actualizarEstadoConsolaEmulador() {
 function alternarConsolaDesdeEmulador() {
   const panel = document.getElementById("panel-inferior");
   if (!panel) return false;
-  if (panel.hidden) {
-    const editor = document.querySelector('[data-vista="pestana"]');
-    if (editor && document.body.dataset.vista !== "pestana") editor.click();
-    mostrarPanel("salida");
-  } else cerrarPanel();
+  if (panel.hidden) abrirConsolaCompilacion();
+  else cerrarPanel();
   actualizarEstadoConsolaEmulador();
   return !panel.hidden;
 }
@@ -3208,10 +3211,8 @@ async function correr(argv, opciones = {}) {
     ULTIMO.build = opciones.build || null;
   }
   // la salida vive en el panel del editor: un atajo lanzado desde Inicio no puede dejarla oculta
-  const vistaEditor = document.querySelector('[data-vista="pestana"]');
-  if (!politicaConsolaHotswap && vistaEditor && document.body.dataset.vista !== "pestana") vistaEditor.click();
   if (!politicaConsolaHotswap || mostrarConsolaHotSwapAlInicio(politicaConsolaHotswap)) {
-    mostrarPanel("salida");
+    abrirConsolaCompilacion();
   }
   CONSOLA.escribir("$ apkc " + redactarArgv(argv).join(" ") + "\n");
   const ocupado = document.getElementById("ocupado");
@@ -3252,7 +3253,7 @@ async function correr(argv, opciones = {}) {
   const falloVisible = !r || (r.tipo !== "terminado" || r.codigo !== 0);
   if (politicaConsolaHotswap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap,
       falloVisible && !ejecucion.canceladaPorUsuario)) {
-    mostrarPanel("salida");
+    abrirConsolaCompilacion();
   }
   await refrescarArbol();
   return r;
@@ -4458,7 +4459,7 @@ async function compilarCon(k, tipo, opciones = {}) {
     if (politicaConsolaHotswap) {
       const falloHotSwap = !compilacionCorrecta || resultadoIntercambioHotswap === false;
       if (falloHotSwap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
-        mostrarPanel("salida");
+        abrirConsolaCompilacion();
       }
       estadoHotswap(!compilacionCorrecta
         ? "HotSwap no completado; el último APK se conserva."
@@ -4532,7 +4533,7 @@ async function compilarDebug() {
       const correcto = !!(resultado && resultado.tipo === "terminado" && resultado.codigo === 0);
       const intercambioRechazado = correcto && resultado.hotswapAplicado === false;
       if ((!correcto || intercambioRechazado) && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
-        mostrarPanel("salida");
+        abrirConsolaCompilacion();
       }
       estadoHotswap(!correcto
         ? "HotSwap no completado; el último APK se conserva."
