@@ -438,7 +438,7 @@ export function crearRadioBluetoothVirtual({
     for(const g of [...conexionesGatt])if((g.cliente===da&&g.servidor===db)||(g.cliente===db&&g.servidor===da))cerrarGatt(g);
   }
   return Object.freeze({registrar,vincular,desvincular,
-    estado:()=>({dispositivos:dispositivos.size,enlaces:enlaces.size}),
+    estado:()=>({dispositivos:dispositivos.size,enlaces:enlaces.size,...(gatt?{enlacesGatt:conexionesGatt.size,pendientesGatt:[...conexionesGatt].filter(g=>g.solicitud!==null).length}:{})}),
     cerrar(){if(cerrado)return;cerrado=true;for(const d of [...dispositivos.values()])quitar(d);},
   });
 }

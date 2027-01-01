@@ -38,13 +38,16 @@ try{
   const {modeloDeSalida}=await import("/vista-previa.js");
   if(!crossOriginIsolated||typeof navigator.storage?.getDirectory!=="function")throw Error("OPFS/aislamiento no disponible");
   const radio=crearRadioBluetoothVirtual({gatt:true}),root=await navigator.storage.getDirectory();
-  const permisos={scan:true,connect:true,advertise:true},creados=[];
+  const permisos={scan:true,connect:true,advertise:true},creados=[],rpc=[];
   async function preparar(role,fixture=role,grants=permisos,visible=true){ console.log("prepare "+role);
     const dir=await root.getDirectoryHandle(role,{create:true});
     const file=await dir.getFileHandle("app.apk",{create:true});
     const data=await(await fetch("/"+fixture+".apk")).arrayBuffer(),w=await file.createWritable();
     await w.write(data);await w.close();
     const h=abrirHospedadorCopia({android:true}),{port1,port2}=new MessageChannel();
+    port1.addEventListener("message",({data})=>{
+      if(data?.op?.startsWith("gatt")&&rpc.length<512)rpc.push([role,data.op,data.tipo??null]);
+    });
     const titular=radio.registrar({port:port1,nombre:role,radio:true,visible,permisos:grants});
     const t=crearTransporteAndroidStudio({enviar:h.enviar,modeloDeSalida,relojGatt:true});
     const signal=new AbortController().signal;
@@ -66,13 +69,16 @@ try{
      const step=[get(ma),get(mb)];if(JSON.stringify(step)!==JSON.stringify(trace.at(-1))){trace.push(step);console.log("GATT trace",JSON.stringify(step));}
      if(step[1].includes("GATT CLIENT FINAL 7 0 255"))break;
    }
-   const estado=radio.estado();return {a:JSON.stringify(ma),b:JSON.stringify(mb),trace,estado};
+   const estado=radio.estado();return {a:JSON.stringify(ma),b:JSON.stringify(mb),trace,estado,rpc};
   }finally{for(const x of creados)x.h.cerrar();radio.cerrar();}
  });
  console.log("FINAL",JSON.stringify(result.trace));
+ if(!result.b.includes("GATT CLIENT FINAL 7 0 255"))console.log("GATT diagnostics",JSON.stringify({server:JSON.parse(result.a).ejecucion,client:JSON.parse(result.b).ejecucion,rpc:result.rpc,estado:result.estado}));
  assert.match(result.a,/GATT SERVER READ 1/);
  assert.match(result.b,/GATT CLIENT FINAL 7 0 255/);
- assert.ok(result.trace.some(([a,b])=>a.includes("GATT SERVER WRITE 1 7 0 255")||b.includes("GATT CLIENT SECOND READ 1")),JSON.stringify(result.trace));
+ assert.match(result.a,/GATT SERVER WRITE 1 7 0 255/);
+ assert.equal(result.estado.enlacesGatt,0,"client close did not release GATT link");
+ assert.equal(result.estado.pendientesGatt,0,"GATT request leaked");
  assert.deepEqual(errores,[]);console.log("PASS real signed BLE guest pair read/write/reread",motor);
 }finally{try{await context?.close();await browser?.close();}finally{await new Promise(r=>server.close(r));if(perfil)await rm(perfil,{recursive:true,force:true});}}
 })().catch(e=>{console.error(e);process.exitCode=1;});
