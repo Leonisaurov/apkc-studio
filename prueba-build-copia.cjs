@@ -275,7 +275,12 @@ const prefijo="/apkc-studio/";
       const m=await import("./build-copia-opfs.mjs");
       const ref=await paso("localizar publicación inicial",()=>m.localizarUltimoApkDeCopia(x.id));
       const blob=await paso("leer Blob verificado",()=>m.leerApkCompiladoDeCopia(x.id,ref));
-      const original=await paso("leer fila IDB original",()=>registroApk(x.id));
+      const filaOriginal=await paso("leer fila IDB original",()=>registroApk(x.id));
+      // Restaurar después de la sustitución exige una copia independiente: Firefox
+      // invalida el Blob de la fila anterior incluso si se conserva el objeto JS.
+      const original={...filaOriginal,blob:new Blob([await paso("copiar Blob original",()=>filaOriginal.blob.arrayBuffer())],{type:filaOriginal.blob.type})};
+      const publicacionOriginal=original.publicacion;
+      const huellaOriginal=await paso("huella original",async()=>crypto.subtle.digest("SHA-256",await original.blob.arrayBuffer()));
       try{
         // Un reemplazo posterior no altera el Blob ya verificado y exportado.
         await paso("escribir publicación de reemplazo",()=>registroApk(x.id,{...original,publicacion:crypto.randomUUID()}));
@@ -284,7 +289,14 @@ const prefijo="/apkc-studio/";
         catch(e){stale=/reemplazó/.test(e.message);}
         const hash=await paso("calcular SHA-256 del Blob",async()=>crypto.subtle.digest("SHA-256",await blob.arrayBuffer()));
         return {stale,digest:Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("")};
-      }finally{await paso("restaurar fila IDB original",()=>registroApk(x.id,original));}
+      }finally{
+        await paso("restaurar fila IDB original",()=>registroApk(x.id,original));
+        const restaurada=await paso("releer fila restaurada",()=>registroApk(x.id));
+        const huellaRestaurada=await paso("huella restaurada",async()=>crypto.subtle.digest("SHA-256",await restaurada.blob.arrayBuffer()));
+        if(restaurada.publicacion!==publicacionOriginal ||
+           new Uint8Array(huellaOriginal).some((v,i)=>v!==new Uint8Array(huellaRestaurada)[i]))
+          throw Error("La restauración no conservó publicación y bytes.");
+      }
     },dos);
     assert.deepEqual(verificadas,{stale:true,digest});
     console.log("PASS: la descarga conserva los bytes verificados aunque se publique otro APK");

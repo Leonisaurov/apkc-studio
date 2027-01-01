@@ -48,9 +48,11 @@ function validar(contexto, fila) {
 }
 
 async function verificarBytes(fila) {
-  const h=await crypto.subtle.digest("SHA-256",await fila.blob.arrayBuffer());
+  const datos=await fila.blob.arrayBuffer();
+  const h=await crypto.subtle.digest("SHA-256",datos);
   const sha=Array.from(new Uint8Array(h),n=>n.toString(16).padStart(2,"0")).join("");
   if(sha!==fila.sha256) throw new Error("El APK guardado está dañado. No se ofreció para descargar.");
+  return datos;
 }
 
 export async function publicarApkVerificado(contexto,solicitud,artefacto,datos) {
@@ -79,7 +81,8 @@ export async function recuperarApkVerificado(contexto,esperado) {
       esperado?.publicacion!==fila.publicacion || esperado?.sha256!==fila.sha256))
     throw new Error("Otra compilación reemplazó este APK. Vuelve a abrir el panel.");
   const referencia=validar(contexto,fila);
-  await verificarBytes(fila);
-  // El Blob de IndexedDB es una instantánea, no un archivo OPFS que cambie al compilar.
-  return {referencia,blob:fila.blob};
+  const datos=await verificarBytes(fila);
+  // Firefox puede invalidar un Blob respaldado por IndexedDB al reemplazar la fila.
+  // La descarga conserva exactamente los bytes ya verificados, independientes de la BD.
+  return {referencia,blob:new Blob([datos],{type:TIPO})};
 }
