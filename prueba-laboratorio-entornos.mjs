@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {crearEntornosMultidispositivo} from "./laboratorio-entornos.mjs";
+import {crearEntornosMultidispositivo,crearControlInstancias} from "./laboratorio-entornos.mjs";
 
 function fabrica(registros) {
   return config => {
@@ -50,6 +50,34 @@ test("retirar cierra inmediatamente solo el entorno privado que pertenece al dis
   const radio=compartido.obtener("a");compartido.retirar("a");
   assert.equal(compartido.obtener("b"),radio);assert.equal(common[0].cerrado,false);
   compartido.cerrar();assert.equal(common[0].cerrado,true);
+});
+
+test("serializa altas, reserva el cuarto cupo y congela el modo hasta commit o cancel", () => {
+  const c=crearControlInstancias(4), first=c.reservar("a",true);
+  assert.equal(c.ocupado(),true);assert.equal(c.cantidad(),1);assert.equal(c.modo(),true);
+  assert.throws(()=>c.reservar("b",false),/alta en curso/);
+  first.confirmar();c.reservar("b",true).confirmar();c.reservar("c",true).confirmar();
+  const fourth=c.reservar("d",true);
+  assert.equal(c.cantidad(),4);fourth.confirmar();assert.throws(()=>c.reservar("e",true),/límite/);
+  assert.equal(c.cantidad(),4);assert.equal(c.modo(),true);
+  c.retirar("a");assert.throws(()=>c.reservar("e",false),/modo compartido/);
+  c.retirar("b");c.retirar("c");c.retirar("d");assert.equal(c.modo(),null);
+});
+
+test("cancelar un alta fallida libera su cupo y permite elegir otro modo", () => {
+  const c=crearControlInstancias(2), pending=c.reservar("broken",true);
+  pending.cancelar();
+  assert.equal(c.ocupado(),false);assert.equal(c.cantidad(),0);assert.equal(c.modo(),null);
+  const next=c.reservar("next",false);next.confirmar();
+  assert.equal(c.modo(),false);assert.equal(c.activos(),1);
+});
+
+test("retirar un dispositivo durante otro alta conserva la reserva pendiente", () => {
+  const c=crearControlInstancias(2), active=c.reservar("old",true);active.confirmar();
+  const pending=c.reservar("new",true);
+  assert.equal(c.retirar("old"),true);assert.equal(c.ocupado(),true);assert.equal(c.modo(),true);
+  pending.confirmar();assert.equal(c.cantidad(),1);assert.equal(c.activos(),1);
+  c.retirar("new");assert.equal(c.modo(),null);
 });
 
 test("rechaza alias de dispositivo y adaptadores incompletos", () => {

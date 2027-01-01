@@ -47,3 +47,35 @@ export function crearEntornosMultidispositivo(dispositivos, {compartido=false, c
   }
   return Object.freeze({compartido, obtener, agregar, retirar, cerrar});
 }
+
+// Serializes UI creation without relying on a disabled button as the lock. The
+// reservation counts against the four-device limit before asynchronous OPFS or
+// Worker work begins, and pins the sharing choice until commit/cancel.
+export function crearControlInstancias(max=4) {
+  if(!Number.isSafeInteger(max)||max<1||max>32)throw new TypeError("límite de instancias inválido");
+  const activos=new Set(), pendientes=new Map(); let modo=null;
+  function reservar(id,compartido=false) {
+    if(typeof id!=="string"||!/^[a-z0-9_-]{1,40}$/i.test(id)||typeof compartido!=="boolean"||
+       activos.has(id)||pendientes.has(id))throw new Error("reserva de instancia inválida");
+    if(pendientes.size)throw new Error("ya hay un alta en curso");
+    if(activos.size+pendientes.size>=max)throw new Error("límite de instancias alcanzado");
+    if(modo!==null&&modo!==compartido)throw new Error("el modo compartido no se puede cambiar con instancias activas");
+    modo=compartido;
+    const marca={id,compartido,estado:"pendiente"};pendientes.set(id,marca);
+    function cerrar(confirmar) {
+      if(marca.estado!=="pendiente"||pendientes.get(id)!==marca)return false;
+      pendientes.delete(id);
+      if(confirmar){activos.add(id);marca.estado="activo";}else marca.estado="cancelado";
+      if(!activos.size&&!pendientes.size)modo=null;
+      return true;
+    }
+    return Object.freeze({id,compartido,confirmar:()=>cerrar(true),cancelar:()=>cerrar(false)});
+  }
+  function retirar(id) {
+    if(!activos.delete(id))return false;
+    if(!activos.size&&!pendientes.size)modo=null;
+    return true;
+  }
+  return Object.freeze({reservar,retirar,cantidad:()=>activos.size+pendientes.size,
+    ocupado:()=>pendientes.size>0,modo:()=>modo,activos:()=>activos.size});
+}
