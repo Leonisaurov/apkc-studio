@@ -1,16 +1,19 @@
-let politicaWorker;
+const CLAVE_POLITICA_WORKER=Symbol.for("apkc-studio.politica-worker.v1");
 export function abrirHospedadorCopia({android=false}={}) {
   const ruta = new URL("./hospedador.js",import.meta.url).href;
   if (globalThis.trustedTypes) {
     // Nombre que permiten tanto el editor como la CSP del Service Worker. Este
     // documento independiente no monta tt.js ni expone esta política a otros módulos.
-    politicaWorker ??= trustedTypes.createPolicy("apkc-studio",{
+    globalThis[CLAVE_POLITICA_WORKER] ??= trustedTypes.createPolicy("apkc-worker",{
       createScriptURL(entrada) {
-        if (entrada!==ruta) throw new TypeError("Trabajador ajeno a esta aplicación.");
-        return ruta;
+        const url=new URL(String(entrada),location.href);
+        if(url.origin!==location.origin||url.pathname!==new URL(ruta).pathname||url.search||url.hash)
+          throw new TypeError("Trabajador ajeno a esta aplicación.");
+        return url.href;
       },
     });
   }
+  const politicaWorker=globalThis[CLAVE_POLITICA_WORKER];
   const worker = new Worker(politicaWorker ? politicaWorker.createScriptURL(ruta) : ruta,{type:"module"});
   let id=0, pendiente=null, cerrado=false, retirarRadio=null, radioMontada=false;
   function resolver(error,m) {

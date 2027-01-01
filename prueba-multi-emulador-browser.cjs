@@ -10,7 +10,7 @@ const {chromium}=require("playwright");
 const root=await realpath(process.env.APKC_SITE);
 const fixtures=await realpath(process.env.APKC_GUEST_FIXTURES);
 const server=createServer(async(req,res)=>{
-  const u=new URL(req.url,"http://localhost"),file=resolve(root,"."+decodeURIComponent(u.pathname));
+  const u=new URL(req.url,"http://localhost"),pathname=decodeURIComponent(u.pathname),file=resolve(root,"."+(pathname==="/"?"/index.html":pathname));
   if(file!==root&&!file.startsWith(root+sep)){res.writeHead(403).end();return;}
   const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",".html":"text/html",".css":"text/css",".gz":"application/gzip",".svg":"image/svg+xml",".webmanifest":"application/manifest+json"};
   try{const bytes=await readFile(file);res.writeHead(200,{"Content-Type":mime[extname(file)]||"application/octet-stream","Cache-Control":"no-cache","Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp","Cross-Origin-Resource-Policy":"same-origin"}).end(bytes);}
@@ -38,8 +38,8 @@ try{
     await page.locator("#multi-emulador-nombre").fill(name);
     await page.locator("#multi-emulador-apk").setInputFiles(path);
     await page.locator("#multi-emulador-anadir").click();
-    const card=page.locator(".multi-emulador-dispositivo").filter({hasText:name}).filter({has:page.locator("h3",{hasText:name})});
-    await card.waitFor({state:"visible",timeout:30000});
+    const card=page.locator(".multi-emulador-dispositivo").filter({has:page.locator("h3").filter({hasText:name})});
+    try{await card.waitFor({state:"visible",timeout:30000});}catch(e){throw Error(`${e.message}; status=${await page.locator("#multi-emulador-estado").innerText()}; errors=${JSON.stringify(pageErrors)}`);}
     return card;
   }
   async function open(card){
@@ -93,7 +93,7 @@ try{
   assert.equal(await page.locator("#multi-emulador-anadir").isDisabled(),true);
   await page.evaluate(()=>window.__releaseDirectory());
   await page.evaluate(()=>window.__restoreDirectory());
-  const isolatedClient=page.locator(".multi-emulador-dispositivo").filter({has:page.locator("h3",{hasText:"Aislado client"})});
+  const isolatedClient=page.locator(".multi-emulador-dispositivo").filter({has:page.locator("h3").filter({hasText:"Aislado client"})});
   await isolatedClient.waitFor({state:"visible"});
   assert.equal(await count(),1,"duplicate synthetic Add during an in-flight create must be ignored");
   const isolatedServer=await add("Aislado server",file("server"));
