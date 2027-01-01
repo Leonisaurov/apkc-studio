@@ -8,17 +8,26 @@ import { setTimeout as sleep } from "node:timers/promises";
 const site = process.env.SITIO_DIR;
 const fixtureSelf = process.env.APK_FIXTURE_INSTALLED_SELF;
 const fixtureTwin = process.env.APK_FIXTURE_DUPLICATE_LABEL;
+const fixtureShareA = process.env.APK_FIXTURE_SHARE_A;
+const fixtureShareB = process.env.APK_FIXTURE_SHARE_B;
 const chromeBin = process.env.CHROME_BIN || "chromium";
-if (!site || !fixtureSelf || !fixtureTwin) throw new Error("SITIO_DIR, APK_FIXTURE_INSTALLED_SELF y APK_FIXTURE_DUPLICATE_LABEL son obligatorios");
+if (!site || !fixtureSelf || !fixtureTwin || !fixtureShareA || !fixtureShareB)
+  throw new Error("SITIO_DIR, APK_FIXTURE_INSTALLED_SELF, APK_FIXTURE_DUPLICATE_LABEL y ambos APK_FIXTURE_SHARE_* son obligatorios");
 
-const [selfBytes, twinBytes] = await Promise.all([readFile(fixtureSelf), readFile(fixtureTwin)]);
+const [selfBytes, twinBytes, shareABytes, shareBBytes] = await Promise.all([
+  readFile(fixtureSelf), readFile(fixtureTwin), readFile(fixtureShareA), readFile(fixtureShareB),
+]);
 const selfSha = createHash("sha256").update(selfBytes).digest("hex");
 const twinSha = createHash("sha256").update(twinBytes).digest("hex");
+const shareASha = createHash("sha256").update(shareABytes).digest("hex");
+const shareBSha = createHash("sha256").update(shareBBytes).digest("hex");
 const work = await mkdtemp(path.join(tmpdir(), "apkc-inventory-lifecycle-"));
 const port = 24000 + (process.pid % 15000);
 const cdpPort = port + 1;
 const origin = `http://127.0.0.1:${port}`;
 const profile = path.join(work, "chrome-profile");
+const downloads = path.join(work, "downloads");
+await import("node:fs/promises").then(({mkdir})=>mkdir(downloads,{recursive:true}));
 const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
   ".gz": "application/gzip", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json" };
@@ -30,7 +39,7 @@ const chrome = spawn(chromeBin, ["--headless=new", "--no-sandbox", "--disable-gp
   `--remote-debugging-port=${cdpPort}`, `${origin}/index.html`], { stdio: "ignore" });
 
 class Cdp {
-  constructor(url) { this.url = url; this.id = 0; this.pending = new Map(); }
+  constructor(url) { this.url = url; this.id = 0; this.pending = new Map(); this.events = new Map(); }
   async connect() {
     this.ws = new WebSocket(this.url);
     await new Promise((resolve, reject) => {
@@ -39,10 +48,16 @@ class Cdp {
     });
     this.ws.addEventListener("message", ({ data }) => {
       const m = JSON.parse(data);
+      if (m.method) for (const fn of this.events.get(m.method) || []) fn(m.params || {});
       if (!m.id || !this.pending.has(m.id)) return;
       const p = this.pending.get(m.id); this.pending.delete(m.id); clearTimeout(p.timer); p.resolve(m);
     });
     return this;
+  }
+  on(method, fn) {
+    const listeners = this.events.get(method) || new Set();
+    listeners.add(fn); this.events.set(method, listeners);
+    return () => { listeners.delete(fn); if (!listeners.size) this.events.delete(method); };
   }
   send(method, params = {}, timeout = 5000) {
     const id = ++this.id;
@@ -124,6 +139,78 @@ async function importApk(bytes, name) {
     input.files=files.files;input.dispatchEvent(new Event("change",{bubbles:true}));
     return {dispatched:true,via:"#abrir-paquete-emulador change"}})()`);
 }
+async function trustedClick(selector) {
+  const box = await cdp.eval(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n||n.hidden||!n.getClientRects().length)return null;
+    const r=n.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  if (!box) throw new Error(`no visible trusted-click target: ${selector}`);
+  await cdp.send("Input.dispatchMouseEvent", {type:"mouseMoved",x:box.x,y:box.y,button:"none"});
+  await cdp.send("Input.dispatchMouseEvent", {type:"mousePressed",x:box.x,y:box.y,button:"left",clickCount:1});
+  await cdp.send("Input.dispatchMouseEvent", {type:"mouseReleased",x:box.x,y:box.y,button:"left",clickCount:1});
+}
+async function waitBrowserValue(label, expression, predicate) {
+  let last;
+  for (let i=0;i<120;i++) {
+    last=await cdp.eval(expression);
+    if(predicate(last))return last;
+    await sleep(100);
+  }
+  throw new Error(`${label}: ${JSON.stringify(last)}`);
+}
+async function openInstalledPackage(packageName) {
+  await cdp.eval(`document.querySelector('.actividad [data-vista="apps"]')?.click()`);
+  const opened=await cdp.eval(`(()=>{const b=Array.from(document.querySelectorAll('#apps-lista button[data-paquete]'))
+    .find(x=>x.dataset.paquete===${JSON.stringify(packageName)});if(!b)return false;b.click();return true})()`);
+  if(!opened)throw new Error(`installed package row missing: ${packageName}`);
+  await waitBrowserValue(`launch ${packageName}`,
+    `(()=>({package:PREVIA_PANEL.modeloCrudo()?.paquete||'',status:document.getElementById('vista-previa-estado')?.textContent||''}))()`,
+    x=>x.package===packageName);
+}
+async function tapGuestButton(label) {
+  const point=await waitBrowserValue(`guest button ${label}`,
+    `(async()=>{const c=document.getElementById('vista-previa'),e=c?.__espacio,m=PREVIA_PANEL.modeloCrudo();if(!c||!e||!m)return null;
+      const v=await import('./vista-previa.js');let target=null;const seen=new Set();const walk=n=>{if(!n||seen.has(n))return;seen.add(n);
+        if((n.textoDinamico??n.texto)===${JSON.stringify(label)})target=n;for(const h of n.hijos||[])walk(h)};walk(m.raiz);
+      if(!target)return null;const r=v.rectsEscalados(c.__modeloPintado||m,e.ancho,e.alto).find(x=>x.id===target.id);if(!r)return null;
+      const b=c.getBoundingClientRect();return {x:b.left+(r.x+r.ancho/2)*b.width/e.ancho,
+        y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto}})()`,x=>!!x);
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:point.x,y:point.y,button:"none"});
+  await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:point.x,y:point.y,button:"left",clickCount:1});
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:point.x,y:point.y,button:"left",clickCount:1});
+}
+async function waitChooser(label) {
+  return waitBrowserValue(label,`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden
+    ?{name:p.querySelector('bdi')?.textContent||'',status:p.querySelector('[role=status]')?.textContent||'',buttons:[...p.querySelectorAll('button')].map(x=>x.textContent)}:null})()`,x=>!!x);
+}
+async function downloadOfferedApk(expectedName, expectedSha, expectedBytes) {
+  const panel='[data-apkc-archivo-compartido]';
+  await trustedClick(`${panel} button`);
+  await waitBrowserValue("prepare offered APK",`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden
+    ?{status:p.querySelector('[role=status]')?.textContent||'',buttons:[...p.querySelectorAll('button')].map(x=>x.textContent)}:null})()`,
+    x=>x?.buttons.includes('Guardar archivo'));
+  await import('node:fs/promises').then(({readdir,rm})=>readdir(downloads).then(xs=>Promise.all(xs.map(x=>rm(path.join(downloads,x),{force:true})))));
+  const events=[];
+  const offStart=cdp.on('Page.downloadWillBegin',p=>events.push({kind:'start',...p}));
+  const offDone=cdp.on('Page.downloadProgress',p=>events.push({kind:'progress',...p}));
+  await trustedClick(`${panel} button`);
+  let finished;
+  for(let i=0;i<200;i++){
+    finished=events.find(x=>x.kind==='progress'&&x.state==='completed');
+    if(finished)break;await sleep(100);
+  }
+  offStart();offDone();
+  if(!finished)throw new Error(`browser download did not complete: ${JSON.stringify(events)}`);
+  const starts=events.find(x=>x.kind==='start');
+  const filename=starts?.suggestedFilename||expectedName;
+  if(filename!==expectedName)throw new Error(`offered filename crossed packages: expected=${expectedName} got=${filename}`);
+  const file=finished.filePath||path.join(downloads,filename);
+  const bytes=await readFile(file);
+  const sha=createHash('sha256').update(bytes).digest('hex');
+  if(bytes.length!==expectedBytes||sha!==expectedSha)
+    throw new Error(`cross-package or truncated chooser result: expected=${expectedName}/${expectedBytes}/${expectedSha} got=${path.basename(file)}/${bytes.length}/${sha}`);
+  await trustedClick(`${panel} button:last-of-type`);
+  await waitBrowserValue("close completed chooser",`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return !p||p.hidden})()`,Boolean);
+  return {filename:path.basename(file),bytes:bytes.length,sha256:sha};
+}
 async function modelPackage(packageName) {
   let last;
   for (let i = 0; i < 60; i++) {
@@ -164,6 +251,8 @@ async function stop(child) {
 
 try {
   await connectPage();
+  await cdp.send("Page.enable");
+  await cdp.send("Page.setDownloadBehavior", {behavior:"allow", downloadPath:downloads, eventsEnabled:true});
   const sw = await waitReady("initial");
   const before = await manifest();
   if (before && before.apps?.length) throw new Error(`fresh origin was not empty: ${JSON.stringify(before.apps)}`);
@@ -214,6 +303,47 @@ try {
     throw new Error(`duplicate-label rows were collapsed or fabricated: ${JSON.stringify({ firstOpen, rows, two, twoRows })}`);
   }
   console.log(`PASS PackageManager two-row/duplicate-label case, one row per package in Editor/Pantalla: ${JSON.stringify({ rows, twoRows })}`);
+
+  const shareA = await importApk(shareABytes, "synthetic-share-alpha.apk");
+  const shareB = await importApk(shareBBytes, "synthetic-share-beta.apk");
+  const shareManifest = await waitBrowserValue("two synthetic APK-share packages persisted",
+    `(async()=>{const b=await window.hospedador.bytes('/sdk/instaladas/compartido/manifiesto.json');return b?JSON.parse(new TextDecoder().decode(b)):null})()`, x=>x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.alpha")&&
+      x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.beta"));
+  const shareRows = await waitRows(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"]);
+  const fichaA=shareManifest.apps.find(a=>a.paquete==="org.apkc.synthetic.alpha");
+  const fichaB=shareManifest.apps.find(a=>a.paquete==="org.apkc.synthetic.beta");
+  if(!shareA.dispatched||!shareB.dispatched||fichaA.sha256!==shareASha||fichaB.sha256!==shareBSha||
+      fichaA.etiqueta!=="Synthetic APK Share"||fichaB.etiqueta!=="Synthetic APK Share"||shareASha===shareBSha||
+      [shareRows.editor,shareRows.pantalla,shareRows.apps].some(actual=>
+        JSON.stringify(actual)!==JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"])))
+    throw new Error(`same-label synthetic APKs were not installed as distinct exact bytes: ${JSON.stringify({shareManifest,shareRows})}`);
+  console.log(`PASS duplicate-label synthetic APK imports: alpha=${shareASha} beta=${shareBSha}; separate package rows`);
+
+  await openInstalledPackage("org.apkc.synthetic.alpha");
+  await tapGuestButton("Share installed APK");
+  const cancelled=await waitChooser("alpha chooser first offer");
+  if(cancelled.name!=="alpha.apk")throw new Error(`alpha offered unexpected name: ${JSON.stringify(cancelled)}`);
+  await trustedClick('[data-apkc-archivo-compartido] button:last-of-type');
+  await waitBrowserValue("cancel closes alpha chooser",`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return !p||p.hidden})()`,Boolean);
+  await tapGuestButton("Share installed APK");
+  const alphaReopened=await waitChooser("alpha chooser after cancel/reopen");
+  const alphaDownload=await downloadOfferedApk("alpha.apk",shareASha,shareABytes.length);
+  if(alphaReopened.name!=="alpha.apk")throw new Error(`reopened alpha chooser changed source: ${JSON.stringify(alphaReopened)}`);
+  console.log(`PASS real FileProvider chooser cancel/reopen A download: ${JSON.stringify(alphaDownload)}`);
+
+  await openInstalledPackage("org.apkc.synthetic.beta");
+  await tapGuestButton("Share installed APK");
+  const betaOffer=await waitChooser("beta chooser");
+  const betaDownload=await downloadOfferedApk("beta.apk",shareBSha,shareBBytes.length);
+  if(betaOffer.name!=="beta.apk")throw new Error(`beta chooser changed source: ${JSON.stringify(betaOffer)}`);
+  console.log(`PASS real FileProvider chooser B download, no alpha bytes: ${JSON.stringify(betaDownload)}`);
+
+  await openInstalledPackage("org.apkc.synthetic.alpha");
+  await tapGuestButton("Share installed APK");
+  const alphaAgain=await waitChooser("alpha chooser after beta");
+  const alphaAgainDownload=await downloadOfferedApk("alpha.apk",shareASha,shareABytes.length);
+  if(alphaAgain.name!=="alpha.apk")throw new Error(`A→B→A chooser order was crossed: ${JSON.stringify(alphaAgain)}`);
+  console.log(`PASS real FileProvider chooser A→B→A exact-byte downloads: A=${alphaAgainDownload.sha256} B=${betaDownload.sha256}`);
 
   const stableBefore = await stable();
   if (stableBefore.sha !== twinSha || stableBefore.meta?.sha256 !== twinSha || stableBefore.bytes !== twinBytes.length) throw new Error(`latest APK digest mismatch: ${JSON.stringify(stableBefore)}`);
