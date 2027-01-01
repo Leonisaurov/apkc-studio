@@ -14,3 +14,11 @@ button{min-block-size:48px;font:inherit;padding:.4rem .85rem;margin-block:.4rem}
 canvas:not([hidden]){display:block;inline-size:min(100%,360px);aspect-ratio:9/16;block-size:auto;margin:.5rem auto;border:1px solid ButtonBorder}
 .lectura{white-space:pre-wrap;font-size:.9rem;border-block-start:1px solid ButtonBorder;padding-block-start:.5rem}
 [hidden]{display:none!important}
+
+.apkc-campo-texto-compartido {
+  position:fixed;z-index:20;box-sizing:border-box;appearance:none;
+  min-width:0;min-height:0;margin:0;border:0;border-radius:0;
+  font-family:Roboto,'Noto Sans',system-ui,sans-serif;line-height:1.2;
+  background-repeat:no-repeat;background-position:center bottom;
+}
+.apkc-campo-texto-compartido::placeholder {color:var(--android-pista,#777);opacity:1}

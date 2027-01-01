@@ -7,7 +7,7 @@ import * as render from "./vista-previa.js";
 const el=id=>document.getElementById(id);
 const formulario=el("configuracion"), estado=el("estado-lab"), panel=el("laboratorio");
 const claves=["a","b"], limite=64*1024*1024, espacio="laboratorio-bluetooth-temporal-v1";
-const {oyenteEnPunto}=crearDisenoAndroid(render,{pantalla:{x:0,y:0,ancho:360,alto:640}});
+const {oyenteEnPunto,esEditableTexto}=crearDisenoAndroid(render,{pantalla:{x:0,y:0,ancho:360,alto:640}});
 let actual=null, preparacion=false,cancelada=false;
 const bloquearConfiguracion=valor=>{for(const k of claves)for(const n of ["radio","visible","scan","connect","advertise"])control(k,n).disabled=valor;};
 const mensaje=t=>{estado.textContent=t;};
@@ -142,6 +142,31 @@ async function prepararSlot(l,k,dir,archivo){
       const texto=render.nodosAplanados(modelo).map(({nodo})=>render.textoDeNodo(nodo)).filter(Boolean).slice(0,32).join("\n").slice(0,4096);
       if(el("lectura-"+k).textContent!==texto)el("lectura-"+k).textContent=texto;
       return render.pintarModelo(c,modelo,t);
+    },
+    camposTexto:d=>{
+      if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto)return [];
+      const arriba=d.decor?.arriba||0,abajo=d.decor?.abajo||0;
+      const escala=render.escalaPara(d.modelo,d.ancho,d.alto).escala||1;
+      const nodos=render.nodosAplanados(d.modelo);
+      return render.rectsEscalados(d.modelo,d.ancho,d.alto).filter(r=>r.idRef&&esEditableTexto(r.tipo)&&r.y>=0&&r.y+arriba+r.alto<=d.alto-abajo).flatMap(r=>{
+        const n=nodos.find(({nodo})=>nodo.idRef===r.idRef&&nodo.tipo===r.tipo&&nodo.id===r.id)?.nodo;
+        if(!n)return [];
+        const texto=typeof n.textoDinamico==="string"?n.textoDinamico:typeof n.texto==="string"?n.texto:"";
+        return [{...r,y:r.y+arriba,escala,texto}];
+      });
+    },
+    identidadPulsable:(d,idRef)=>{
+      if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto||
+         !/^(?:0x[0-9a-fA-F]{8}|id\/[A-Za-z0-9_]{1,128})$/.test(idRef))return null;
+      const rects=render.rectsEscalados(d.modelo,d.ancho,d.alto).filter(r=>r.idRef===idRef);
+      if(rects.length!==1)return null;
+      const r=rects[0],arriba=d.decor?.arriba||0,abajo=d.decor?.abajo||0;
+      if(!r.oyente||r.ancho<=0||r.alto<=0||r.y+arriba<0||r.y+arriba+r.alto>d.alto-abajo||
+         oyenteEnPunto(d.modelo,d.ancho,d.alto,r.x+r.ancho/2,r.y+r.alto/2)?.idRef!==idRef)return null;
+      const nodos=render.nodosAplanados(d.modelo).filter(({nodo})=>nodo.idRef===idRef);
+      if(nodos.length!==1)return null;
+      const {nodo,profundidad}=nodos[0];
+      return JSON.stringify([d.modelo.paquete,d.modelo.actividad,nodo.id,nodo.tipo,profundidad,render.textoDeNodo(nodo)]);
     },
     vistaEnPunto:(d,x,y)=>{
       if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto)return null;

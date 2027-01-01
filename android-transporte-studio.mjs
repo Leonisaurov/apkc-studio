@@ -58,6 +58,13 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida, relojGatt=
       if (!f?.lease || f.cierre) throw Error("La sesión Android ya no está activa.");
       const peticion = {lease: f.lease, accion};
       if (accion === "pulsar") peticion.vista = datos?.vista;
+      else if (accion === "escribir") {
+        const {vista,texto}=datos??{};
+        if (typeof vista!=="string" || !/^(?:0x[0-9a-fA-F]{8}|id\/[A-Za-z0-9_]{1,128})$/.test(vista) ||
+            typeof texto!=="string" || texto.length>4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\ud800-\udfff]/u.test(texto))
+          throw new TypeError("Entrada de texto Android inválida.");
+        peticion.vista=vista;peticion.texto=texto;
+      }
       else if (accion === "intercambiar") {
         if (typeof datos?.firma !== "string" || !datos.firma || datos.firma.length>1600 ||
             !(datos.dex instanceof Uint8Array) || datos.dex.length<112 || datos.dex.length>2*1024*1024 ||

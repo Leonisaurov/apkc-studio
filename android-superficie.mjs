@@ -1,9 +1,47 @@
 import {crearSesionAndroid} from "./android-session.mjs";
 import {mountEmulatorControls} from "./shared-emulator.mjs";
 
+// Caret placement recovered from previa-panel.js (its grapheme-safe initial click).
+function posicionCaretPorX(texto, x, medir) {
+  const total = texto.length;
+  if (!Number.isFinite(x) || total > 4096 || typeof medir !== 'function') return total;
+  if (x <= 0) return 0;
+  if (typeof Intl.Segmenter !== 'function') return total;
+  // No hacer una resta de avances LTR en texto de dirección mixta. La
+  // siguiente pulsación sobre el input nativo sí tiene su hit-test propio.
+  if (/[\u0590-\u08ff\ufb1d-\ufeff]/u.test(texto)) return total;
+  const limites = [0, ...Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(texto),
+    s => s.index + s.segment.length)];
+  const ancho = medir(texto);
+  if (!Number.isFinite(ancho) || ancho < 0 || x >= ancho) return total;
+  let izq = 0, der = limites.length - 1;
+  while (der - izq > 1) {
+    const mitad = (izq + der) >>> 1, avance = medir(texto.slice(0,limites[mitad]));
+    if (!Number.isFinite(avance)) return total;
+    if (avance < x) izq = mitad;
+    else der = mitad;
+  }
+  const a = medir(texto.slice(0,limites[izq])), b = medir(texto.slice(0,limites[der]));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return total;
+  return limites[x - a < b - x ? izq : der];
+}
+
+function caretInicial(input, origenX) {
+  if (!Number.isFinite(origenX)) return input.value.length;
+  const caja = input.getBoundingClientRect();
+  if (!(caja.width > 0)) return input.value.length;
+  const s = input.ownerDocument.defaultView?.getComputedStyle(input);
+  if (!s || s.direction !== 'ltr') return input.value.length;
+  const contexto = input.ownerDocument.createElement('canvas').getContext('2d');
+  if (!contexto) return input.value.length;
+  contexto.font = [s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].join(' ');
+  const inicio = caja.left + (parseFloat(s.borderLeftWidth)||0) + (parseFloat(s.paddingLeft)||0);
+  return posicionCaretPorX(input.value,origenX-inicio,t=>contexto.measureText(t).width);
+}
+
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false, camposTexto, identidadPulsable} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -64,11 +102,98 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   dom.append(botones);
   if(listaMenu)dom.append(listaMenu);
   if(grupoIntercambio)dom.append(grupoIntercambio);
+  const campo=typeof camposTexto==="function"?doc.createElement("input"):null;
+  if(campo) {
+    campo.type="text";campo.maxLength=4096;campo.autocomplete="off";campo.spellcheck=false;
+    campo.className="apkc-campo-texto-compartido";campo.hidden=true;
+  }
   dom.append(canvas,estado);
+  if(campo)dom.append(campo);
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
   let disposing=null, referenciaActiva=null;
+  let focoTexto=null, escritura=null, timerTexto=0, componiendo=false, toqueTexto=false;
+  function cerrarTexto() {
+    clearTimeout(timerTexto);timerTexto=0;focoTexto=null;componiendo=false;
+    if(campo)campo.hidden=true;
+  }
+  function rectTexto(id) {
+    const rects=dibujo&&camposTexto?.(dibujo).filter(r=>r.idRef===id);
+    return rects?.length===1?rects[0]:null;
+  }
+  function colocarTexto() {
+    if(!focoTexto||!campo||campo.hidden)return;
+    const r=rectTexto(focoTexto.id),c=canvas.getBoundingClientRect();
+    if(!r||!c.width||!c.height){cerrarTexto();return;}
+    const sx=c.width/dibujo.ancho,sy=c.height/dibujo.alto;
+    const raw={x:c.left+r.x*sx,y:c.top+r.y*sy,w:r.ancho*sx,h:r.alto*sy};
+    const x=Math.max(c.left,raw.x),y=Math.max(c.top,raw.y);
+    const w=Math.min(c.right,raw.x+raw.w)-x,h=Math.min(c.bottom,raw.y+raw.h)-y;
+    if(w<=0||h<=0){cerrarTexto();return;}
+    const px=(Number(r.medidaTexto?.px)||r.tamanoDp*r.escala||14*r.escala)*sy;
+    const padding=(lado,factor,recorte)=>Math.max(0,(Number(r.relleno?.[lado])||0)*r.escala*factor-recorte);
+    const izq=Math.min(w-1,padding("izq",sx,x-raw.x));
+    const der=Math.min(w-1-izq,padding("der",sx,raw.x+raw.w-x-w));
+    const arr=Math.min(h-1,padding("arr",sy,y-raw.y));
+    const aba=Math.min(h-1-arr,padding("aba",sy,raw.y+raw.h-y-h));
+    Object.assign(campo.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px",
+      fontSize:px+"px",fontWeight:String(r.peso||400),paddingLeft:izq+"px",paddingRight:der+"px",
+      paddingTop:arr+"px",paddingBottom:aba+"px",color:r.colorTexto,caretColor:r.colorTexto,
+      backgroundColor:r.campoFondo,backgroundImage:!r.fondo?"linear-gradient("+r.colorTexto+","+r.colorTexto+")":"none",
+      backgroundSize:"100% "+Math.max(1,r.escala*sy)+"px"});
+    campo.style.setProperty("--android-pista",r.colorPista||r.colorTexto);
+  }
+  function programarTexto() {
+    clearTimeout(timerTexto);
+    if(!focoTexto||componiendo||!campo||toqueTexto)return;
+    timerTexto=setTimeout(()=>{
+      timerTexto=0;
+      if(controller.estado().ocupada||pending){programarTexto();return;}
+      void entregarTexto();
+    },180);
+  }
+  async function entregarTexto() {
+    clearTimeout(timerTexto);timerTexto=0;
+    const f=focoTexto;
+    if(!f||componiendo)return !componiendo;
+    while(escritura){await escritura;if(f!==focoTexto||componiendo)return false;}
+    if(f!==focoTexto||controller.estado().sesion!==f.sesion||!controller.estado().visible)return false;
+    if(f.confirmado===campo.value)return true;
+    if(controller.estado().ocupada||pending){programarTexto();return false;}
+    const valor=campo.value;
+    const turno=(async()=>{
+      try{
+        await controller.ordenar(f.sesion,"escribir",{vista:f.id,texto:valor});
+        f.confirmado=valor;return true;
+      }catch{error="Android no aceptó el texto.";actualizar();return false;}
+    })();
+    escritura=turno;
+    let ok;
+    try{ok=await turno;}finally{if(escritura===turno)escritura=null;}
+    if(!ok||f!==focoTexto||componiendo)return false;
+    // Input can change while the guest processes the preceding value. A tap
+    // must not close the editor until the newest draft has been delivered.
+    if(f.confirmado!==campo.value) {
+      if(toqueTexto||doc.activeElement!==campo)return entregarTexto();
+      programarTexto();
+    }
+    return true;
+  }
+  if(campo) {
+    campo.addEventListener("compositionstart",()=>{componiendo=true;clearTimeout(timerTexto);timerTexto=0;},{signal:listeners.signal});
+    campo.addEventListener("compositionend",()=>{componiendo=false;programarTexto();},{signal:listeners.signal});
+    campo.addEventListener("input",e=>{if(!e.isComposing)programarTexto();},{signal:listeners.signal});
+    campo.addEventListener("keydown",e=>{
+      if(e.key!=="Enter")return;
+      if(e.isComposing||componiendo||e.keyCode===229)return;
+      e.preventDefault();void entregarTexto();
+    },{signal:listeners.signal});
+    campo.addEventListener("blur",()=>{const f=focoTexto;void entregarTexto().then(ok=>{if(ok&&f===focoTexto&&doc.activeElement!==campo)cerrarTexto();});},{signal:listeners.signal});
+    doc.addEventListener("scroll",colocarTexto,{capture:true,passive:true,signal:listeners.signal});
+    doc.defaultView.addEventListener("resize",colocarTexto,{signal:listeners.signal});
+    canvas.addEventListener("pointerdown",e=>{if(focoTexto&&e.isTrusted)e.preventDefault();},{signal:listeners.signal});
+  }
   const menu=botonMenu?adaptarMenu(botonMenu,listaMenu,{
     abrir:()=>pedirMenu("menu"),
     cerrar:()=>pedirMenu("atras"),
@@ -164,7 +289,9 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       cargarMetodos.disabled=pending||!listo;
       aplicarMetodo.disabled=pending||!listo||sesionMetodos!==s.sesion||!revisionMetodos||!metodos.value;
     }
+    if(focoTexto&&(s.sesion!==focoTexto.sesion||!s.visible||s.fase!=="lista"))cerrarTexto();
     pintarAhora(s);
+    colocarTexto();
   }
   const unsub=controller.suscribir(actualizar);
   metodos?.addEventListener("change",()=>actualizar(),{signal:listeners.signal});
@@ -260,19 +387,56 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     referenciaActiva=null;
     await controller.cerrar();
   },"No se confirmó el cierre."),{signal:listeners.signal});
-  canvas.addEventListener("click",event=>{
-    const s=controller.estado();
-    if(!event.isTrusted||s.ocupada||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo)return;
+  canvas.addEventListener("click",async event=>{
+    let s=controller.estado();
+    if(!event.isTrusted||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo||toqueTexto)return;
+    const sesion=s.sesion, clientX=event.clientX, clientY=event.clientY;
     const bounds=canvas.getBoundingClientRect();
     if(!bounds.width||!bounds.height)return;
-    const x=(event.clientX-bounds.left)*dibujo.ancho/bounds.width;
-    const y=(event.clientY-bounds.top)*dibujo.alto/bounds.height;
-    const vista=vistaEnPunto(dibujo,x,y);
+    const x=(clientX-bounds.left)*dibujo.ancho/bounds.width;
+    const y=(clientY-bounds.top)*dibujo.alto/bounds.height;
+    const antes=dibujo;
+    let rect=campo&&camposTexto(antes).filter(r=>x>=r.x&&y>=r.y&&x<r.x+r.ancho&&y<r.y+r.alto).at(-1);
+    const vista=rect?null:vistaEnPunto(antes,x,y);
+    const identidad=vista&&identidadPulsable?.(antes,vista);
+    // Snapshot the actual painted target BEFORE flushing a text edit. A
+    // reflow may move a button under a different coordinate. Never retarget
+    // the gesture to a different widget or recycled list index.
+    if(focoTexto) {
+      if(componiendo)return;
+      toqueTexto=true;
+      try {
+        if(!await entregarTexto())return;
+        cerrarTexto();s=controller.estado();
+      } finally {
+        toqueTexto=false;
+        if(focoTexto&&(controller.estado().ocupada||pending))programarTexto();
+      }
+    }
+    if(s.sesion!==sesion||!s.visible||s.ocupada||pending||!dibujo||modeloDibujado!==s.modelo)return;
+    if(antes!==dibujo) {
+      if(antes.modelo?.paquete!==dibujo.modelo?.paquete||antes.modelo?.actividad!==dibujo.modelo?.actividad)return;
+      if(rect) {
+        const actuales=camposTexto(dibujo).filter(r=>r.idRef===rect.idRef&&r.id===rect.id&&r.tipo===rect.tipo);
+        if(actuales.length!==1)return;
+        rect=actuales[0];
+      } else if(!identidad||identidad!==identidadPulsable?.(dibujo,vista))return;
+    }
+    if(rect) {
+      if(!rectTexto(rect.idRef))return;
+      focoTexto={sesion,id:rect.idRef,confirmado:rect.texto};
+      campo.value=rect.texto;campo.placeholder=rect.pista||"";
+      campo.setAttribute("aria-label",rect.pista||"Texto Android "+rect.idRef);
+      campo.hidden=false;colocarTexto();
+      const caret=caretInicial(campo,clientX);
+      campo.focus({preventScroll:true});campo.setSelectionRange(caret,caret);
+      return;
+    }
     if(typeof vista==="string"&&vista)
       void operar(()=>controller.ordenar(s.sesion,"pulsar",{vista}),"Android no respondió al toque.");
   },{signal:listeners.signal});
   const Resize=doc.defaultView.ResizeObserver;
-  const observe=Resize?new Resize(()=>{if(!disposing)pintarAhora();}):null;
+  const observe=Resize?new Resize(()=>{if(!disposing){pintarAhora();colocarTexto();}}):null;
   observe?.observe(canvas);
   actualizar();
   return Object.freeze({
@@ -287,7 +451,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     }}:{}),
     dispose(){
       if(disposing)return disposing;
-      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();
+      cerrarTexto();listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();
       if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
       dom.remove();
       disposing=controller.destruir();

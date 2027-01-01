@@ -1029,6 +1029,48 @@ function refluyeFilaBotones(nodo) {
 // toca al padre que tiene el hijo crecido como directo: la raíz `match_parent` no se agranda por un
 // nieto, y una fila de botones ya se resolvió en `refluyeFilaBotones` (§336). `cambios` trae los
 // nodos ya preparados por `modeloConMinimos` o por `modeloConLineas`.
+// A measured text field in an originally horizontal LinearLayout must not
+// cover the next control. Keep the original ordering/gaps and reserve sibling
+// width before giving the field more room. Large single-line text scrolls
+// inside its field instead of moving buttons outside the parent.
+function refluyeFilaEditable(nodo, hijos, originales) {
+  if(nodo.tipo!=="LinearLayout"||hijos.length<2||
+     !hijos.some(h=>TIPOS_CON_TECLADO.has(h.tipo))||
+     hijos.some(h=>h.visible===false||h.visibilidad==="gone"||h.visibilidad==="invisible"))return false;
+  const fila=hijos.map(h=>({h,o:originales.get(h)}));
+  if(fila.some(x=>!x.o))return false;
+  fila.sort((a,b)=>a.o.x-b.o.x);
+  const top=Math.max(...fila.map(({o})=>o.y)),bottom=Math.min(...fila.map(({o})=>o.y+o.alto));
+  if(!(top<bottom)||fila.some(({o},i)=>i>0&&fila[i-1].o.x+fila[i-1].o.ancho>o.x+0.001))return false;
+  const inicio=fila[0].o.x;
+  const pad=aNumeroOFinito(nodo.padding?.der)??0;
+  const limite=nodo.rect.x+nodo.rect.ancho-pad;
+  const huecos=fila.map(({o},i)=>i===0?0:Math.max(0,o.x-fila[i-1].o.x-fila[i-1].o.ancho));
+  if(inicio<nodo.rect.x||limite<=inicio)return false;
+  let exceso=fila.reduce((sum,{h},i)=>sum+h.rect.ancho+huecos[i],inicio)-limite;
+  const reducciones=new Map();
+  for(const {h} of fila) {
+    if(exceso<=0)break;
+    if(!TIPOS_CON_TECLADO.has(h.tipo)||!creceEnAncho(h))continue;
+    const d=Math.min(exceso,Math.max(0,h.rect.ancho-1));
+    reducciones.set(h,d);exceso-=d;
+  }
+  if(exceso>0.001)return false;
+  let x=inicio;
+  for(const [{h},i] of fila.map((v,i)=>[v,i])) {
+    x+=huecos[i];
+    const delta=x-h.rect.x;
+    const desplazar=n=>{
+      if(n.rect)n.rect.x+=delta;
+      for(const child of n.hijos||[])desplazar(child);
+    };
+    desplazar(h);
+    h.rect.ancho-=reducciones.get(h)||0;
+    x+=h.rect.ancho;
+  }
+  return true;
+}
+
 function propagaMinimos(nodo, cambios, originales) {
   if (!nodo || typeof nodo !== "object") return;
   if (Array.isArray(nodo.hijos)) for (const hijo of nodo.hijos) propagaMinimos(hijo, cambios, originales);
@@ -1044,7 +1086,7 @@ function propagaMinimos(nodo, cambios, originales) {
   // el producto cruzado cuando partían todos los textos de una fila.
   const apariencias = new Map();
   for (const h of buenos) apariencias.set(h, aparienciaDe(h));
-  for (const crecido of crecidos) {
+  if (!refluyeFilaEditable(nodo,buenos,originales)) for (const crecido of crecidos) {
     const textoCrecido = !apariencias.get(crecido).boton;
     // Solo pueden ceder los hermanos cuya caja toca la del crecido: el texto crecido exige
     // solape en los dos ejes y el botón, en al menos uno. Se comprueba con los rects vigentes

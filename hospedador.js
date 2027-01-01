@@ -639,6 +639,11 @@ self.onmessage = async (evento) => {
       let paso;
       if (m.accion === "pulsar" && typeof m.vista === "string" && m.vista.length > 0 && m.vista.length <= 512)
         paso=["--pulsar",m.vista];
+      else if (m.accion === "escribir" &&
+        typeof m.vista==="string" && /^(?:0x[0-9a-fA-F]{8}|id\/[A-Za-z0-9_]{1,128})$/.test(m.vista) &&
+        typeof m.texto==="string" && m.texto.length<=4096 &&
+        !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\ud800-\udfff]/u.test(m.texto))
+        paso=["--escribir",m.vista+"/"+m.texto];
       else if (m.accion === "atras") paso=["--atras"];
       else if (m.accion === "modelo") paso=[];
       else if (m.accion === "avanzar-gatt" && radioVirtual &&
@@ -681,7 +686,11 @@ self.onmessage = async (evento) => {
           lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
       }
       else return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"orden-invalida"});
-      const respuesta=await enCola(()=>usarSesion(lease.sesion,["preview","--sesion",lease.sesion,...paso]));
+      const respuesta=await enCola(()=>{
+        if (!sesion || lease.sesion!==sesion.id || lease.instancia!==instanciasSesion || lease.epoca!==epocaAndroid)
+          return {ok:false,codigo:1,motivo:"sesion-obsoleta"};
+        return usarSesion(lease.sesion,["preview","--sesion",lease.sesion,...paso]);
+      });
       return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
         lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
     }
