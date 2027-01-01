@@ -1,6 +1,6 @@
 # Copias UUID: evidencia de OPFS y UI
 
-Candidato de revisión: `clayton/uuid-project-copies-ui-20270101`, con base `9ea5ad3dd3664b25660760cd4a57a7341c8cf35f`, oráculos `f514e13c503bf8cbbe3302a7e094d54f5881ce86` y el protocolo del emulador de copias en `db7ca39aa6dfe0fa1b3b98023bd6cdcc6d957adc`. No se publica ni se integra a `main`.
+Candidato de revisión: `clayton/uuid-project-copies-ui-20270101`, base `9ea5ad3dd3664b25660760cd4a57a7341c8cf35f`, oráculo `f514e13c503bf8cbbe3302a7e094d54f5881ce86`, protocolo `db7ca39aa6dfe0fa1b3b98023bd6cdcc6d957adc` y HotSwap `fa6254bb4653a12a92a02d3571bc32bc3e17d9ac`. No se integra a `main` ni se despliega.
 
 ## Intercalación y reserva pública
 
@@ -95,14 +95,19 @@ APKC_VERIFICADOR_LOCAL="$APKC_NATIVE" \
 node prueba-build-copia.cjs "$SITE"
 ```
 
-Salida final: todos los controles `PASS`, incluido
-`el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real,
-cancelación durante apertura y limpieza`. El comando terminó con código 0.
-Esta prueba acredita compilación, apertura y ejecución de las dos copias; no ejercita una
-operación HotSwap dentro de una copia.
+Salida final: todos los controles `PASS`, incluido el editor de ambas copias, cancelación
+de apertura, limpieza del Worker, compilación/firma y equivalencia de bytes. El caso de
+HotSwap abre una copia, pulsa cinco veces, guarda y compila el cambio desde otra pestaña,
+carga el listener real `MainActivity$1.onClick(View)` del último APK verificado y lo aplica
+en la misma sesión: `5 → 7 → 14`. El clic inicial también pasa `0 → 1`. El comando terminó
+con código 0. Se genera un keystore debug desechable para el fixture; no se versiona.
 
 La puerta Chromium completa `prueba-pestana.js` se ejecutó con ese WASM, el JAR Google
 verificado, una llave de depuración desechable y la fixture Compose fijada:
+
+El host publicó el stub AOSP API 34 medido de 3,089,587 bytes con SHA-256
+`520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1`. El JAR Google
+completo que selecciona Studio permaneció separado y sin sustituirse.
 
 ```bash
 HOME="$TEST_HOME" PREFIX="$PREFIX" \
@@ -115,16 +120,16 @@ node prueba-pestana.js
 ```
 
 Resultado:
-`278 comprobaciones bien, 0 mal`, código 0. Entre los controles que pasaron están la carga
+`282 comprobaciones bien, 0 mal`, código 0. Entre los controles que pasaron están la carga
 del WASM por el Service Worker desde el mismo origen con manifiesto SHA válido, build,
 firma y verificación, navegación real Compose `Pulsos: 0 → 1 → Detalle 7 → Volver` en la
 misma sesión, idiomas es/es-MX y conservación del APK/resolver tras recarga desde OPFS.
 El oráculo de Compose usó SHA-256
 `bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2`.
 
-`node --check hospedador.js && node prueba.js` terminó con `prueba: todo en orden`; la
-prueba rápida señaló 13 omisiones declaradas por fixtures/repos externos ausentes. Esto no
-se presenta como una calificación de esos casos omitidos.
+`node --check` para los seis archivos modificados y `node prueba.js` terminaron bien;
+`prueba: todo en orden`. La prueba rápida señaló 13 omisiones declaradas por fixtures/repos
+externos ausentes. Esto no se presenta como calificación de esos casos omitidos.
 
 ## Límites restantes
 
@@ -134,7 +139,6 @@ closed`; el log muestra procesos de contenido terminados con señal 11 después 
 `Sandbox: writing /proc/self/uid_map: EROFS`. WebKit no arrancó porque faltan
 `libgtk-4.so.1`, `libgraphene-1.0.so.0`,
 `libharfbuzz-icu.so.0`, `libmanette-0.2.so.0`, `libhyphen.so.0` y `libGLESv2.so.2`.
-Por tanto, solo Chromium está calificado aquí. No se ejecutó la prueba Firefox HotSwap
-(`prueba-firefox.js`), porque este workspace no tiene `geckodriver`; tampoco se ejecutó un
-HotSwap en la copia UUID. Tampoco se corrió el gate hosted con estos cambios locales. No
-se cambió GitHub Pages, `main`, la rama de preview ni Surge.
+Por tanto, solo Chromium está calificado aquí. Firefox/WebKit quedan pendientes de un
+runner disponible. El workflow hosted de Studio es Node y navegador DOM-only; su éxito no
+reemplaza el gate WASM/HotSwap. No se cambió GitHub Pages, `main`, la rama de preview ni Surge.
