@@ -167,19 +167,35 @@ async function openInstalledPackage(packageName) {
 }
 async function tapGuestButton(label) {
   const click=await waitBrowserValue(`guest button ${label}`,
-    `(async()=>{const c=document.getElementById('vista-previa'),e=c?.__espacio,m=PREVIA_PANEL.modeloCrudo();if(!c||!e||!m)return null;
+    `(async()=>{const m=PREVIA_PANEL.modeloCrudo();if(!m)return null;
       const v=await import('./vista-previa.js');let target=null;const seen=new Set();const walk=n=>{if(!n||seen.has(n))return;seen.add(n);
         if((n.textoDinamico??n.texto)===${JSON.stringify(label)})target=n;for(const h of n.hijos||[])walk(h)};walk(m.raiz);
-      if(!target)return null;const r=v.rectsEscalados(c.__modeloPintado||m,e.ancho,e.alto).find(x=>x.id===target.id);if(!r)return null;
-      const b=c.getBoundingClientRect();return {x:b.left+(r.x+r.ancho/2)*b.width/e.ancho,
-        y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto,
-        before:PREVIA_PANEL.estado().pulsos.length,package:m.paquete,id:target.id}})()`,x=>!!x);
+      if(!target)return null;
+      const candidates=[];
+      for(const id of ['vista-previa','previa-lateral-canvas']){
+        const c=document.getElementById(id),e=c?.__espacio,b=c?.getBoundingClientRect();
+        if(!c||!e||!b||!c.getClientRects().length||!(b.width>0&&b.height>0)||getComputedStyle(c).visibility==='hidden'||getComputedStyle(c).pointerEvents==='none')continue;
+        const painted=c.__modeloPintado||m;
+        const r=v.rectsEscalados(painted,e.ancho,e.alto).find(x=>x.id===target.id);
+        if(!r)continue;
+        const x=b.left+(r.x+r.ancho/2)*b.width/e.ancho;
+        const y=b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto;
+        const top=document.elementFromPoint(x,y);
+        candidates.push({x,y,
+          before:PREVIA_PANEL.estado().pulsos.length,package:m.paquete,id:target.id,canvas:id,
+          rect:{x:r.x,y:r.y,width:r.ancho,height:r.alto},box:{x:b.left,y:b.top,width:b.width,height:b.height},
+          hit:top?.id||top?.className||top?.tagName||null,topmost:top===c});
+      }
+      return candidates.find(x=>x.topmost)||candidates[0]||null})()`,x=>!!x);
   await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:click.x,y:click.y,button:"none"});
   await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:click.x,y:click.y,button:"left",clickCount:1});
   await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:click.x,y:click.y,button:"left",clickCount:1});
-  const after=await waitBrowserValue(`guest click ${label} accepted`,
-    `(()=>{const s=PREVIA_PANEL.estado();return {pulsos:s.pulsos.length,guion:s.guion,modelo:PREVIA_PANEL.modeloCrudo()?.ejecucion||null,
-      estado:document.getElementById('vista-previa-estado')?.textContent||''}})()`,x=>x.pulsos>click.before);
+  let after;
+  try {
+    after=await waitBrowserValue(`guest click ${label} accepted`,
+      `(()=>{const s=PREVIA_PANEL.estado();return {pulsos:s.pulsos.length,guion:s.guion,modelo:PREVIA_PANEL.modeloCrudo()?.ejecucion||null,
+        estado:document.getElementById('vista-previa-estado')?.textContent||''}})()`,x=>x.pulsos>click.before);
+  } catch(error) { throw new Error(`${error.message}; trusted click target: ${JSON.stringify(click)}`); }
   return {before:click.before,after,package:click.package,id:click.id};
 }
 async function waitChooser(label) {
