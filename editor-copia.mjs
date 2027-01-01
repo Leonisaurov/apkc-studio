@@ -207,8 +207,9 @@ try {
     apkAnterior=!!apk;
     estadoUI();
   });
-  compilar.addEventListener("click",async()=>{
-    if(compilar.disabled) return;
+  async function compilarGuardadoParaEmulador() {
+    if(trabajando||sucio()||conflicto()||!crossOriginIsolated||estadoSdk!=="listo"||!sdk.value)
+      throw new Error("Guarda el código y elige el SDK antes de compilar el HotSwap.");
     const elegido=sdk.value;
     ++versionRecibo;
     trabajando=true; compilando=true; estadoBuild.textContent="Compilando y verificando…";estadoUI();
@@ -217,11 +218,17 @@ try {
       apk=await m.compilarCopiaDebug(id,elegido);
       apkAnterior=false; descarga.hidden=false; estadoApk.hidden=true;
       estadoBuild.textContent="APK de prueba verificado.";
+      return apk;
     } catch(e) {
       apkAnterior=!!apk;
       estadoBuild.textContent=e?.message || "No se pudo compilar.";
+      throw e;
     }
     finally { compilando=false; trabajando=false; estadoUI(); }
+  }
+  compilar.addEventListener("click",()=>{
+    if(compilar.disabled)return;
+    void compilarGuardadoParaEmulador().catch(()=>{});
   });
   let montaje=null, revisionAndroid=0;
   function cerrarEmulador() {
@@ -243,7 +250,8 @@ try {
     try {
       const {montarEmuladorCopia}=await import("./emulador-copia.mjs");
       if(turno!==revisionAndroid || !ventanaAndroid.open)return;
-      montaje=montarEmuladorCopia(el("montaje-emulador"),id,archivos.contexto.identidad.package,()=>referencia);
+      montaje=montarEmuladorCopia(el("montaje-emulador"),id,archivos.contexto.identidad.package,
+        ()=>apk,()=>compilarGuardadoParaEmulador());
       montaje.visible(!document.hidden);
       aviso.textContent="Se probará el APK guardado, no los cambios posteriores.";
     } catch {

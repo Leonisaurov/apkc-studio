@@ -58,6 +58,13 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
       if (!f?.lease || f.cierre) throw Error("La sesión Android ya no está activa.");
       const peticion = {lease: f.lease, accion};
       if (accion === "pulsar") peticion.vista = datos?.vista;
+      else if (accion === "intercambiar") {
+        if (typeof datos?.firma !== "string" || !datos.firma || datos.firma.length>1600 ||
+            !(datos.dex instanceof Uint8Array) || datos.dex.length<112 || datos.dex.length>2*1024*1024 ||
+            !(datos.apk instanceof Uint8Array) || !datos.apk.length || datos.apk.length>64*1024*1024)
+          throw new TypeError("El DEX o APK para HotSwap no es válido.");
+        peticion.firma=datos.firma;peticion.dex=datos.dex;peticion.apk=datos.apk;
+      }
       else if (accion !== "atras" && accion !== "modelo") throw TypeError("Acción Android no admitida por Studio.");
       return modelo(await rpc("android-sesion-orden", peticion));
     },

@@ -184,6 +184,14 @@ const prefijo="/apkc-studio/";
       await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java","ESTO NO ES JAVA");
     },uno);
     await assert.rejects(build(a,uno.id),/no compiló/);
+    await a.evaluate(async x=>{
+      const {buildProject}=await import("./app.js");
+      const fuente=buildProject({name:"Copia uno",package:x.pkg,template:"contador",minsdk:String(x.minSdk),
+        targetsdk:String(x.targetSdk),button:true}).files["src/com/copia/uno/MainActivity.java"];
+      if(typeof fuente!=="string"||!fuente.includes("pulsos = pulsos + 1;"))
+        throw Error("No se pudo restaurar la fuente válida del fixture.");
+      await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java",fuente);
+    },uno);
     await a.evaluate(async()=>{ const {sdk,jar}=fixtureJar; const copia=jar.slice(0);new Uint8Array(copia)[100]^=1;await archivo(sdk,copia); });
     await assert.rejects(build(a,dos.id),/JAR no coincide/);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]),
@@ -346,6 +354,7 @@ const prefijo="/apkc-studio/";
       await e.addInitScript(()=>{
         const Original=window.Worker;
         globalThis.modelosPrueba=[];
+        globalThis.leasesPrueba=[];
         globalThis.demorado=false;
         globalThis.demorando=false;
         window.Worker=class extends Original {
@@ -359,8 +368,10 @@ const prefijo="/apkc-studio/";
           constructor(...args) {
             super(...args);
             this.addEventListener("message",({data})=>{
-              if(data.tipo==="android-sesion-v1" && typeof data.consola==="string")
+              if(data.tipo==="android-sesion-v1" && typeof data.consola==="string") {
                 globalThis.modelosPrueba.push(data.consola);
+                if(data.lease)globalThis.leasesPrueba.push(data.lease);
+              }
             });
           }
         };
@@ -391,6 +402,61 @@ const prefijo="/apkc-studio/";
       const caja=await lienzo.boundingBox();
       await lienzo.click({position:{x:caja.width/2,y:caja.height*332/640}});
       await e.waitForFunction(()=>/Pulsos: 1/.test(globalThis.modelosPrueba.at(-1)||""),null,{timeout:20000});
+      if(copia===uno){
+        for(let n=2;n<=5;n++) {
+          await lienzo.click({position:{x:caja.width/2,y:caja.height*332/640}});
+          await e.waitForFunction(valor=>(globalThis.modelosPrueba.at(-1)||"").includes("Pulsos: "+valor),n,{timeout:20000});
+        }
+        const sesionInicial=await e.evaluate(()=>globalThis.leasesPrueba.at(-1));
+        const fuentePage=await context.newPage();
+        await fuentePage.goto(url+"editor-copia.html#"+uno.id);
+        await fuentePage.locator("#archivos").selectOption("src/com/copia/uno/MainActivity.java");
+        try {
+          await fuentePage.waitForFunction(()=>document.getElementById("texto")?.value.includes("pulsos = pulsos + 1;"),null,{timeout:15000});
+        } catch(error) {
+          const diagnostico=await fuentePage.evaluate(()=>({url:location.href,
+            archivo:document.getElementById("archivos")?.value,
+            estado:document.getElementById("estado")?.textContent,
+            texto:document.getElementById("texto")?.value?.slice(0,1200),
+            error:document.getElementById("error")?.textContent,
+          }));
+          throw new Error("La fuente del contador no se cargó en la copia: "+JSON.stringify(diagnostico),{cause:error});
+        }
+        const cajaFuente=fuentePage.locator("#texto");
+        const cambiarFuente=async(incrementoAnterior,incrementoNuevo)=>{
+          const antes=await cajaFuente.inputValue();
+          assert.ok(antes.includes("pulsos = pulsos + "+incrementoAnterior+";"));
+          await cajaFuente.fill(antes.replace("pulsos = pulsos + "+incrementoAnterior+";",
+            "pulsos = pulsos + "+incrementoNuevo+";"));
+          await fuentePage.locator("#guardar").click();
+          await fuentePage.locator("#estado").getByText("Guardado.",{exact:true}).waitFor();
+        };
+        const hotSwap=async(incrementoAnterior,incrementoNuevo,esperadoAntes,esperadoDespues)=>{
+          await cambiarFuente(incrementoAnterior,incrementoNuevo);
+          await dialogo.getByRole("button",{name:"Compilar cambios guardados",exact:true}).click();
+          await e.locator("#estado-compilar").getByText("APK de prueba verificado.",{exact:true}).waitFor({timeout:120000});
+          await dialogo.getByRole("button",{name:"Cargar métodos del último APK",exact:true}).click();
+          const selector=dialogo.getByLabel("Firma del método para HotSwap");
+          await selector.locator("option").nth(1).waitFor({state:"attached"});
+          const firmas=await selector.locator("option").evaluateAll(opciones=>opciones.map(x=>x.value).filter(Boolean));
+          const firma=firmas.find(x=>x.endsWith("MainActivity$1;/onClick(Landroid/view/View;)V"));
+          assert.ok(firma,"No se encontró el listener real de MainActivity en el DEX: "+JSON.stringify(firmas));
+          await selector.selectOption(firma);
+          await dialogo.getByRole("button",{name:"Intercambiar método en ejecución",exact:true}).click();
+          await dialogo.getByText("HotSwap aplicado en la sesión abierta.",{exact:true}).waitFor({timeout:30000});
+          const durante=await e.evaluate(()=>({lease:globalThis.leasesPrueba.at(-1),texto:globalThis.modelosPrueba.at(-1)||""}));
+          assert.equal(durante.lease?.sesion,sesionInicial?.sesion);
+          assert.equal(durante.lease?.instancia,sesionInicial?.instancia);
+          assert.ok(durante.texto.includes("Pulsos: "+esperadoAntes),durante.texto);
+          const cajaVigente=await lienzo.boundingBox();
+          await lienzo.click({position:{x:cajaVigente.width/2,y:cajaVigente.height*332/640}});
+          await e.waitForFunction(valor=>(globalThis.modelosPrueba.at(-1)||"").includes("Pulsos: "+valor),
+            esperadoDespues,{timeout:30000});
+        };
+        await hotSwap(1,2,5,7);
+        await hotSwap(2,7,7,14);
+        await fuentePage.close();
+      }
       await dialogo.getByRole("button",{name:"Volver al editor",exact:true}).click();
       await dialogo.waitFor({state:"hidden"});
       await e.waitForFunction(async()=>{
@@ -403,6 +469,6 @@ const prefijo="/apkc-studio/";
       await e.close();
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
-    console.log("PASS: el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real, cancelación durante apertura y limpieza");
+    console.log("PASS: el editor abre ambas APK de copia; HotSwap real conserva estado 5 → 7 → 14, además del clic 0 → 1, cancelación y limpieza");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

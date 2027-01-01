@@ -3,7 +3,7 @@ import {mountEmulatorControls} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -42,8 +42,28 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     recargar.textContent="Actualizar recursos sin reiniciar";
     botones.insertBefore(recargar,cerrar);
   }
+  const grupoIntercambio=typeof obtenerMetodosIntercambio==="function" ? doc.createElement("fieldset") : null;
+  const compilarMetodo=grupoIntercambio&&typeof compilarIntercambio==="function"?doc.createElement("button"):null;
+  const cargarMetodos=grupoIntercambio?doc.createElement("button"):null;
+  const metodos=grupoIntercambio?doc.createElement("select"):null;
+  const aplicarMetodo=grupoIntercambio?doc.createElement("button"):null;
+  const estadoIntercambio=grupoIntercambio?doc.createElement("p"):null;
+  let revisionMetodos="", sesionMetodos="";
+  if(grupoIntercambio) {
+    const leyenda=doc.createElement("legend");leyenda.textContent="HotSwap de un método";
+    const etiqueta=doc.createElement("label");etiqueta.textContent="Firma del método";
+    metodos.setAttribute("aria-label","Firma del método para HotSwap");
+    if(compilarMetodo) {compilarMetodo.type="button";compilarMetodo.textContent="Compilar cambios guardados";}
+    cargarMetodos.type="button";cargarMetodos.textContent="Cargar métodos del último APK";
+    aplicarMetodo.type="button";aplicarMetodo.textContent="Intercambiar método en ejecución";
+    estadoIntercambio.setAttribute("role","status");
+    grupoIntercambio.append(leyenda);
+    if(compilarMetodo)grupoIntercambio.append(compilarMetodo);
+    grupoIntercambio.append(etiqueta,metodos,cargarMetodos,aplicarMetodo,estadoIntercambio);
+  }
   dom.append(botones);
   if(listaMenu)dom.append(listaMenu);
+  if(grupoIntercambio)dom.append(grupoIntercambio);
   dom.append(canvas,estado);
   root.append(dom);
   const listeners=new AbortController();
@@ -133,9 +153,20 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
+    if(grupoIntercambio) {
+      if(sesionMetodos&&sesionMetodos!==s.sesion) {
+        revisionMetodos="";sesionMetodos="";metodos.replaceChildren();
+        estadoIntercambio.textContent="La sesión cambió; vuelve a cargar los métodos.";
+      }
+      const listo=s.visible&&s.fase==="lista"&&!!s.modelo&&!s.ocupada;
+      if(compilarMetodo)compilarMetodo.disabled=pending||!listo;
+      cargarMetodos.disabled=pending||!listo;
+      aplicarMetodo.disabled=pending||!listo||sesionMetodos!==s.sesion||!revisionMetodos||!metodos.value;
+    }
     pintarAhora(s);
   }
   const unsub=controller.suscribir(actualizar);
+  metodos?.addEventListener("change",()=>actualizar(),{signal:listeners.signal});
   const toolbar=mountEmulatorControls(botones,{
     state:{
       read:()=>{
@@ -154,6 +185,50 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     catch {error=fallo;}
     finally {pending=false;if(!disposing)actualizar();}
   }
+  compilarMetodo?.addEventListener("click",()=>{
+    const s=controller.estado();
+    if(pending||!s.visible||s.fase!=="lista"||!s.modelo)return;
+    void operar(async()=>{
+      await compilarIntercambio({sesion:s.sesion,paquete:s.modelo.paquete});
+      const actual=controller.estado();
+      if(!actual.visible||actual.fase!=="lista"||actual.sesion!==s.sesion||actual.modelo?.paquete!==s.modelo.paquete)
+        throw Error("La sesión cambió mientras se compilaba.");
+      revisionMetodos="";sesionMetodos="";metodos.replaceChildren();
+      estadoIntercambio.textContent="Build verificado. Carga sus métodos para elegir el intercambio.";
+    },"No se pudo compilar la copia; la sesión anterior sigue abierta.");
+  },{signal:listeners.signal});
+  cargarMetodos?.addEventListener("click",()=>{
+    const s=controller.estado();
+    if(pending||!s.visible||s.fase!=="lista"||!s.modelo)return;
+    void operar(async()=>{
+      const r=await obtenerMetodosIntercambio({sesion:s.sesion,paquete:s.modelo.paquete});
+      const actual=controller.estado();
+      if(!actual.visible||actual.fase!=="lista"||actual.sesion!==s.sesion||actual.modelo?.paquete!==s.modelo.paquete)
+        throw Error("La sesión cambió mientras se cargaban los métodos.");
+      if(!r||typeof r.revision!=="string"||!r.revision||!Array.isArray(r.metodos))
+        throw Error("No se pudo verificar el último APK.");
+      const opciones=[new Option("Elige un método declarado en este APK","")];
+      for(const firma of r.metodos) {
+        if(typeof firma!=="string"||!firma) continue;
+        opciones.push(new Option(firma,firma));
+      }
+      metodos.replaceChildren(...opciones);revisionMetodos=r.revision;sesionMetodos=s.sesion;
+      estadoIntercambio.textContent=r.metodos.length
+        ? "Elige un método del último APK verificado; el intérprete volverá a validar compatibilidad."
+        : "El APK no contiene métodos intercambiables de esta aplicación.";
+    },"No se pudieron leer los métodos del último APK.");
+  },{signal:listeners.signal});
+  aplicarMetodo?.addEventListener("click",()=>{
+    const s=controller.estado(),firma=metodos.value,revision=revisionMetodos;
+    if(pending||!s.visible||s.fase!=="lista"||sesionMetodos!==s.sesion||!firma||!revision)return;
+    void operar(async()=>{
+      await controller.ordenar(s.sesion,"intercambiar",{firma,revision});
+      const actual=controller.estado();
+      if(!actual.visible||actual.fase!=="lista"||actual.sesion!==s.sesion||actual.modelo?.paquete!==s.modelo.paquete)
+        throw Error("La sesión cambió mientras se aplicaba el HotSwap.");
+      estadoIntercambio.textContent="HotSwap aplicado en la sesión abierta.";
+    },"No se pudo aplicar el HotSwap; la sesión anterior sigue abierta.");
+  },{signal:listeners.signal});
   async function pedirRecursos() {
     const s=controller.estado(), archivo=await elegirRecursos();
     if(!archivo)return;

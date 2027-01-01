@@ -31,6 +31,7 @@ let instanciasWasm = 0;
 // Instancias creadas para el id de sesión actual. Se pone a cero solo cuando cambia el build/apk;
 // cerrar a propósito (falsación) conserva la cuenta para que la segunda instancia se vea como 2.
 let instanciasSesion = 0;
+let siguienteIntercambioCopia = 0;
 let cerradaAProposito = null; // id de la sesión cerrada por la falsación, no por cambio de build
 let sesion = null;            // { id, go, corriendo, codigo }
 // El contrato Android v1 no entrega una concesión entre Workers. Esta época
@@ -615,6 +616,31 @@ self.onmessage = async (evento) => {
         paso=["--pulsar",m.vista];
       else if (m.accion === "atras") paso=["--atras"];
       else if (m.accion === "modelo") paso=[];
+      else if (m.accion === "intercambiar") {
+        const firma = typeof m.firma === "string" && m.firma.length <= 1600 &&
+          /^L[^=\s\u0000-\u001f\u007f]+$/.test(m.firma) ? m.firma : "";
+        const dex = m.dex instanceof Uint8Array ? m.dex :
+          (m.dex instanceof ArrayBuffer ? new Uint8Array(m.dex) : null);
+        const apk = m.apk instanceof Uint8Array ? m.apk :
+          (m.apk instanceof ArrayBuffer ? new Uint8Array(m.apk) : null);
+        if (!firma || !dex || dex.length < 112 || dex.length > 2*1024*1024 ||
+            !apk || !apk.length || apk.length > 64*1024*1024) {
+          return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"intercambio-invalido"});
+        }
+        const numero=++siguienteIntercambioCopia;
+        const rutaDex="/apkc-copia-intercambio-"+numero+".dex";
+        const rutaApk="/apkc-copia-intercambio-"+numero+".apk";
+        const respuesta=await enCola(async()=>{
+          const escritoDex=await sistema.montar(rutaDex,dex);
+          if (escritoDex && escritoDex.ok===false) return {ok:false,codigo:1,consola:escritoDex.error};
+          const escritoApk=await sistema.montar(rutaApk,apk);
+          if (escritoApk && escritoApk.ok===false) return {ok:false,codigo:1,consola:escritoApk.error};
+          return usarSesion(lease.sesion,["preview","--sesion",lease.sesion,"--intercambiar",
+            firma+"="+rutaDex,"--intercambiar-recursos",rutaApk]);
+        });
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
+          lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
+      }
       else return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"orden-invalida"});
       const respuesta=await enCola(()=>usarSesion(lease.sesion,["preview","--sesion",lease.sesion,...paso]));
       return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
