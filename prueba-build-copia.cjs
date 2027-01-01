@@ -340,7 +340,9 @@ const prefijo="/apkc-studio/";
     const portada=await context.newPage();
     try {
       await portada.goto(url+"index.html");
-      assert.match(await portada.title(),/^apkc studio/);
+      await portada.locator("#titulo-proyecto").waitFor();
+      assert.match(await portada.title(),/apkc studio/i);
+      assert.doesNotMatch(await portada.title(),/^(Proyecto editable|Copia guardada)/);
       assert.equal(await portada.evaluate(()=>crossOriginIsolated&&!!navigator.serviceWorker.controller),true);
       assert.ok(conexionesSinRed>0,"se cortaron peticiones reales al origen");
     } finally { await portada.close(); origenSinRed=false; }
