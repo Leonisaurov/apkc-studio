@@ -1,0 +1,77 @@
+const assert=require("node:assert/strict"),{createServer}=require("node:http"),{readFile,realpath}=require("node:fs/promises"),{resolve,extname,sep}=require("node:path");
+const playwright=require("playwright");
+const motor=process.env.APKC_BROWSER||"firefox";
+(async()=>{
+const root=await realpath(process.env.APKC_SITE),fixtures={};
+const fixtureDir=await realpath(process.env.APKC_GUEST_FIXTURES);
+for(const p of ["server","client","denied"])fixtures[p]=await readFile(resolve(fixtureDir,p,"build/app.apk"));
+const headers={"Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
+"Content-Security-Policy":"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self'"};
+const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",".html":"text/html",".css":"text/css",".apk":"application/vnd.android.package-archive",".gz":"application/gzip"};
+const server=createServer(async(req,res)=>{
+ const u=new URL(req.url,"http://localhost"); const p=u.pathname.slice(1);
+ if(!p)return res.writeHead(200,{...headers,"Content-Type":"text/html"}).end("<!doctype html><title>Two Android guests, radio virtual</title>");
+ const m=/^(server|client|denied)\.apk$/.exec(p);
+ if(m)return res.writeHead(200,{...headers,"Content-Type":mime[".apk"]}).end(fixtures[m[1]]);
+ const f=resolve(root,p);if(!f.startsWith(root+sep))return res.writeHead(403).end();
+ try{const b=await readFile(f);res.writeHead(200,{...headers,"Content-Type":mime[extname(f)]||"application/octet-stream"}).end(b);}catch{res.writeHead(404).end();}
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+let browser;
+try{
+ browser=await playwright[motor].launch({headless:true});const p=await browser.newPage();const errores=[];
+ p.on("pageerror",e=>{errores.push(e.message);console.error("pageerror",e.message)});
+ p.on("console",m=>console.log("browser:",m.text().slice(0,800)));
+ await p.goto("http://127.0.0.1:"+server.address().port+"/");
+ const result=await p.evaluate(async()=>{
+  const {crearRadioBluetoothVirtual}=await import("/bluetooth-radio-virtual.mjs");
+  const {abrirHospedadorCopia}=await import("/hospedador-copia.mjs");
+  const {crearTransporteAndroidStudio}=await import("/android-transporte-studio.mjs");
+  const {modeloDeSalida}=await import("/vista-previa.js");
+  if(!crossOriginIsolated||typeof navigator.storage?.getDirectory!=="function")throw Error("OPFS/aislamiento no disponible");
+  const radio=crearRadioBluetoothVirtual(),root=await navigator.storage.getDirectory();
+  const permisos={scan:true,connect:true,advertise:true},creados=[];
+  async function preparar(role,fixture=role,grants=permisos){
+    const dir=await root.getDirectoryHandle(role,{create:true});
+    const file=await dir.getFileHandle("app.apk",{create:true});
+    const data=await(await fetch("/"+fixture+".apk")).arrayBuffer(),w=await file.createWritable();
+    await w.write(data);await w.close();
+    const h=abrirHospedadorCopia({android:true}),{port1,port2}=new MessageChannel();
+    const titular=radio.registrar({port:port1,nombre:role,radio:true,visible:true,permisos:grants});
+    const t=crearTransporteAndroidStudio({enviar:h.enviar,modeloDeSalida});
+    const signal=new AbortController().signal;
+    creados.push({h,t,role,titular,signal});
+    await h.montarRadio(port2,()=>titular.cerrar());
+    await h.enviar({tipo:"raiz",raiz:dir});
+    return creados.at(-1);
+  }
+  try{
+   const a=await preparar("server"),b=await preparar("client");
+   radio.vincular(a.titular,b.titular);
+   const abrir=x=>x.t.abrir({sesion:x.role,referencia:{ruta:"/app.apk"},signal:x.signal});
+   const modeloA=await abrir(a);
+   const modeloB=await abrir(b);
+   const pulsar=x=>x.t.orden({sesion:x.role,accion:"pulsar",datos:{vista:"id/action"},signal:x.signal});
+   const a2=await pulsar(a);
+   const b2=await pulsar(b);
+   const den=await preparar("denied"),hostDen=await preparar("host-denied","server",{scan:true,connect:false,advertise:true});
+   const d=await abrir(den),hd=await abrir(hostDen);
+   const before=radio.estado();
+   const a3=await preparar("revoked-server","server"),b3=await preparar("revoked-client","client");
+   radio.vincular(a3.titular,b3.titular);
+   await abrir(a3);await abrir(b3);await pulsar(a3);
+   b3.titular.configurar({radio:true,visible:true,permisos:{scan:true,connect:false,advertise:true}});
+   const revoked=await pulsar(b3);
+   return {a:JSON.stringify(modeloA),b:JSON.stringify(modeloB),a2:JSON.stringify(a2),b2:JSON.stringify(b2),den:JSON.stringify(d),hostDen:JSON.stringify(hd),before,revoked:JSON.stringify(revoked),radio:radio.estado()};
+  }finally{for(const x of creados)x.h.cerrar();radio.cerrar();}
+ });
+ const resumen={};for(const k of ["a","b","a2","b2","den","hostDen","revoked"])resumen[k]=result[k].match(/(?:SERVER|CLIENT) (?:LISTEN|SENT|RX|ERROR)[^"\\]*/)?.[0]; console.log("FINAL",JSON.stringify(resumen));
+ assert.match(result.a,/SERVER LISTEN 1/);assert.match(result.b,/CLIENT SENT 1/);
+ assert.match(result.a2,/SERVER RX 3 0 127 255/);assert.match(result.b2,/CLIENT RX 3 13 0 254 EOF -1 AVAILABLE 3/);
+ assert.match(result.den,/SERVER ERROR Bluetooth CONNECT no concedido/);
+ assert.match(result.hostDen,/SERVER ERROR Bluetooth CONNECT no concedido/);
+ assert.match(result.revoked,/CLIENT ERROR Bluetooth virtual: permiso denegado/);
+ assert.equal(result.before.enlaces,0);assert.equal(result.radio.enlaces,0);
+ assert.deepEqual(errores,[]);console.log("PASS guest actual signed APK pair RFCOMM both directions, EOF",motor);
+}finally{await browser?.close();await new Promise(r=>server.close(r));}
+})().catch(e=>{console.error(e);process.exitCode=1;});

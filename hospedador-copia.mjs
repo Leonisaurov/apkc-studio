@@ -12,7 +12,7 @@ export function abrirHospedadorCopia({android=false}={}) {
     });
   }
   const worker = new Worker(politicaWorker ? politicaWorker.createScriptURL(ruta) : ruta,{type:"module"});
-  let id=0, pendiente=null, cerrado=false;
+  let id=0, pendiente=null, cerrado=false, retirarRadio=null, radioMontada=false;
   function resolver(error,m) {
     if (!pendiente) return;
     const tarea=pendiente;
@@ -20,8 +20,10 @@ export function abrirHospedadorCopia({android=false}={}) {
     clearTimeout(tarea.timer);
     if (error) tarea.reject(error); else tarea.resolve(m);
   }
+  function quitarRadio(){const retirar=retirarRadio;retirarRadio=null;retirar?.();}
   const errorWorker=()=>new Error(android ? "Falló el hospedador Android." : "Falló el trabajador de compilación.");
   worker.onmessage=({data:m})=>{
+    if(android&&m?.tipo==="radio-virtual-cerrada"){quitarRadio();return;}
     if (android && m?.tipo==="apkc:fin-orden" && Number.isSafeInteger(m.id) &&
         m.id>0 && Number.isInteger(m.codigo)) {
       try { worker.postMessage({tipo:"fin-orden",id:m.id,codigo:m.codigo}); }
@@ -31,19 +33,33 @@ export function abrirHospedadorCopia({android=false}={}) {
     if (m?.tipo==="fin-orden-recibido" || !pendiente || m?.id!==pendiente.id || m.tipo==="salida") return;
     resolver(m.tipo==="error" ? errorWorker() : null,m);
   };
-  worker.onerror=()=>resolver(errorWorker());
-  worker.onmessageerror=()=>resolver(new Error("No se pudo leer la respuesta del trabajador."));
-  return {
-    enviar(m) {
+  worker.onerror=()=>{try{quitarRadio();}finally{resolver(errorWorker());}};
+  worker.onmessageerror=()=>{try{quitarRadio();}finally{resolver(new Error("No se pudo leer la respuesta del trabajador."));}};
+  function enviarInterno(m,transferencia=[]) {
       if (cerrado) throw new Error("El hospedador está cerrado.");
       if (pendiente) throw new Error("Ya hay un comando en curso.");
       return new Promise((resolve,reject)=>{
         const actual=++id;
-        pendiente={id:actual,resolve,reject,timer:setTimeout(()=>
-          resolver(new Error("El hospedador excedió el tiempo de espera.")),120000)};
-        try { worker.postMessage({...m,id:actual}); } catch(e) { resolver(e); }
+        pendiente={id:actual,resolve,reject,timer:setTimeout(()=>{
+          try{quitarRadio();}finally{resolver(new Error("El hospedador excedió el tiempo de espera."));}
+        },120000)};
+        try { worker.postMessage({...m,id:actual},transferencia); } catch(e) { resolver(e); }
       });
+  }
+  return {
+    enviar(m){return enviarInterno(m);},
+    async montarRadio(port,retirar) {
+      if(!android||cerrado||radioMontada||!(port instanceof MessagePort)||typeof retirar!=="function")
+        throw new Error("Montaje de radio virtual inválido.");
+      radioMontada=true;retirarRadio=retirar;
+      try{
+        const r=await enviarInterno({tipo:"radio-virtual-montar",port},[port]);
+        if(r.tipo!=="radio-virtual-montada")throw new Error("No se montó la radio virtual.");
+      }catch(e){quitarRadio();throw e;}
     },
-    cerrar() { cerrado=true; worker.terminate(); resolver(new Error("Sesión cerrada.")); },
+    cerrar() {
+      cerrado=true;
+      try{quitarRadio();}finally{worker.terminate();resolver(new Error("Sesión cerrada."));}
+    },
   };
 }

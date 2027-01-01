@@ -185,6 +185,10 @@ export function crearRadioBluetoothVirtual({
         a.par.cola.escribir(datos);
         return {escritos:datos.length};
       }
+      case "disponibles": {
+        exigir(d,"connect");const a=ladoDe(d,m.enlace);
+        return {disponibles:a.cola.largo};
+      }
       case "leer": {
         exigir(d,"connect");const a=ladoDe(d,m.enlace);
         const maximo=entero(m.maximo,1,maxBloqueBytes);

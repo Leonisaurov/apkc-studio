@@ -126,7 +126,7 @@ const SHELL = [
   "./catalogo-sdk.mjs", "./compile-sdk-proyecto.mjs", "./sdk-instalado.mjs", "./sesion-vista-editor.mjs",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js", "./integridad-wasm.js",
-  "./fusion.js", "./historial.js", "./hospedador.js", "./idioma.js",
+  "./fusion.js", "./historial.js", "./hospedador.js", "./bluetooth-radio-cliente.mjs", "./idioma.js",
   "./copia-proyecto-legacy.mjs", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
   "./documentos-proyecto.mjs",
   "./panel-copias-proyecto.mjs", "./editor-copia.html", "./editor-copia.mjs",

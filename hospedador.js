@@ -11,6 +11,8 @@
 import { crearFs } from "./fs-fragmento.js";
 import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-compartido.mjs";
 import { evaluarIntegridadWasm } from "./integridad-wasm.js";
+import { crearClienteRadioBluetoothVirtual } from "./bluetooth-radio-cliente.mjs";
+let radioVirtual=null, radioVirtualMontada=false;
 
 let sistema = null;            // { fs, montar, extraer, lista, ... } — se asigna AL FINAL del init
 let arranque = null;           // la promesa del init en curso: ver iniciar()
@@ -574,6 +576,18 @@ self.onmessage = async (evento) => {
       entregarRaiz(m.raiz);
       return void postMessage({ id: m.id, tipo: "raiz-recibida" });
     }
+    if (m.tipo === "radio-virtual-montar") {
+      // Sólo antes del primer arranque del Worker, en el laboratorio opt-in.
+      if(radioVirtualMontada||arranque||sesion||!(m.port instanceof MessagePort))
+        return void postMessage({id:m.id,tipo:"error",error:"radio-virtual-montaje-invalido"});
+      radioVirtualMontada=true;
+      radioVirtual=crearClienteRadioBluetoothVirtual(m.port,{alCerrar:motivo=>{
+        // Mantener la capacidad cerrada: el invitado no debe volver al stub sin radio.
+        postMessage({tipo:"radio-virtual-cerrada",motivo});
+      }});
+      globalThis.apkcRadioVirtual=Object.freeze({rpc:radioVirtual.rpc});
+      return void postMessage({id:m.id,tipo:"radio-virtual-montada"});
+    }
     await iniciar();
     if (m.tipo === "android-sesion-capacidad") {
       return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:true,version:1,epoca:epocaAndroid});
@@ -594,10 +608,21 @@ self.onmessage = async (evento) => {
         // Esta ruta pertenece al Worker aislado de la copia. La instancia
         // persistente arranca después desde exactamente los bytes ya leídos.
         ultimoPreview = ["preview",apk];
+        if(radioVirtual){
+          const estado=await radioVirtual.llamar("estado").catch(e=>{radioVirtual.cerrar();throw e;});
+          // Son las concesiones explícitas del anfitrión registradas en el
+          // laboratorio. El invitado exige además que consten en su manifiesto.
+          const permisos=[];
+          if(estado.permisos.connect)permisos.push("android.permission.BLUETOOTH_CONNECT","android.permission.BLUETOOTH");
+          if(estado.permisos.scan)permisos.push("android.permission.BLUETOOTH_SCAN","android.permission.BLUETOOTH_ADMIN");
+          if(estado.permisos.advertise)permisos.push("android.permission.BLUETOOTH_ADVERTISE","android.permission.BLUETOOTH_ADMIN");
+          ultimoPreview=["preview",...[...new Set(permisos)].flatMap(p=>["--permiso",p]),apk];
+        }
         localeArranque = "";
         return usarSesion(sesionId,["preview","--sesion",sesionId]);
       });
       if (respuesta?.ok !== true || respuesta.codigo !== 0) {
+        radioVirtual?.cerrar();
         await enCola(() => cerrarSesion());
         return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"apk-rechazada",
           consola:String(respuesta?.consola || respuesta?.error || "preview sin éxito")});
@@ -654,6 +679,7 @@ self.onmessage = async (evento) => {
       if (!sesion || lease.sesion !== sesion.id || lease.instancia !== instanciasSesion)
         return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"sesion-obsoleta"});
       const cerrada=await enCola(()=>cerrarSesion());
+      radioVirtual?.cerrar();
       return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:true,cerrada,lease});
     }
     if (m.tipo === "montar") {
