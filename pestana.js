@@ -3121,8 +3121,10 @@ function estadoHotswap(texto, trabajando = false) {
     const estado = document.getElementById(id + "-estado");
     const progreso = document.getElementById(id + "-progreso");
     const modo = document.getElementById(id + "-consola");
+    const cancelar = document.getElementById(id + "-cancelar");
     if (estado) estado.textContent = texto;
     if (progreso) progreso.hidden = !trabajando;
+    if (cancelar) cancelar.hidden = !trabajando;
     if (modo) modo.disabled = trabajando;
   }
 }
@@ -3250,6 +3252,7 @@ async function correr(argv, opciones = {}) {
   const completa = String(r.consola || "");
   CONSOLA.escribir(completa.slice(recibido) + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
   if (recordar && r.tipo === "terminado") codigoUltimo(r.codigo);
+  if (r && typeof r === "object") r.canceladaPorUsuario = ejecucion.canceladaPorUsuario;
   const falloVisible = !r || (r.tipo !== "terminado" || r.codigo !== 0);
   if (politicaConsolaHotswap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap,
       falloVisible && !ejecucion.canceladaPorUsuario)) {
@@ -4457,12 +4460,15 @@ async function compilarCon(k, tipo, opciones = {}) {
     return r;
   } finally {
     if (politicaConsolaHotswap) {
-      const falloHotSwap = !compilacionCorrecta || resultadoIntercambioHotswap === false;
+      const cancelada = !!(typeof r === "object" && r && r.canceladaPorUsuario);
+      const falloHotSwap = (!compilacionCorrecta && !cancelada) || resultadoIntercambioHotswap === false;
       if (falloHotSwap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
         abrirConsolaCompilacion();
       }
-      estadoHotswap(!compilacionCorrecta
-        ? "HotSwap no completado; el último APK se conserva."
+      estadoHotswap(cancelada
+        ? "HotSwap cancelado; se conserva el último APK."
+        : !compilacionCorrecta
+          ? "HotSwap no completado; el último APK se conserva."
         : resultadoIntercambioHotswap === false
           ? "APK compilada, pero el intercambio fue rechazado; revisa el registro del emulador."
           : resultadoIntercambioHotswap === null
@@ -4532,11 +4538,15 @@ async function compilarDebug() {
     if (hotswap) {
       const correcto = !!(resultado && resultado.tipo === "terminado" && resultado.codigo === 0);
       const intercambioRechazado = correcto && resultado.hotswapAplicado === false;
-      if ((!correcto || intercambioRechazado) && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
+      const cancelada = !!(resultado && resultado.canceladaPorUsuario);
+      if (((!correcto && !cancelada) || intercambioRechazado) &&
+          mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
         abrirConsolaCompilacion();
       }
-      estadoHotswap(!correcto
-        ? "HotSwap no completado; el último APK se conserva."
+      estadoHotswap(cancelada
+        ? "HotSwap cancelado; se conserva el último APK."
+        : !correcto
+          ? "HotSwap no completado; el último APK se conserva."
         : intercambioRechazado
           ? "APK compilada, pero el intercambio fue rechazado; revisa el registro del emulador."
           : resultado.hotswapAplicado === undefined
@@ -4973,6 +4983,10 @@ if (typeof document !== "undefined") {
     for (const id of ["previa-hotswap-consola-toggle", "vista-hotswap-consola-toggle"]) {
       const boton = document.getElementById(id);
       if (boton) boton.addEventListener("click", alternarConsolaDesdeEmulador);
+    }
+    for (const id of ["previa-hotswap-cancelar", "vista-hotswap-cancelar"]) {
+      const boton = document.getElementById(id);
+      if (boton) boton.addEventListener("click", detener);
     }
     actualizarEstadoConsolaEmulador();
     en("verificar-apk", () => verificarLoCompilado());
