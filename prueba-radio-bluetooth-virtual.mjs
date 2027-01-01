@@ -67,7 +67,7 @@ test("dos workers independientes descubren únicamente pares reales y requieren 
 });
 
 test("proximidad Bluetooth es por arista, separada del vínculo, y limpia conexiones al alejar",async t=>{
-  const {r,crear}=await laboratorio(t,{maxDispositivos:4});
+  const {r,crear}=await laboratorio(t,{maxDispositivos:4,gatt:true});
   const a=crear("A"),b=crear("B"),c=crear("C"),d=crear("D");
   const {r:otra,crear:crearOtro}=await laboratorio(t);
   const externo=crearOtro("Externo");
@@ -77,10 +77,17 @@ test("proximidad Bluetooth es por arista, separada del vínculo, y limpia conexi
   r.establecerProximidad(a.host,c.host);r.vincular(a.host,c.host);
   r.retirarProximidad(a.host,c.host);
   r.establecerProximidad(a.host,b.host);r.establecerProximidad(b.host,c.host);
+  const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
+  const anuncio={servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(7)}]};
+  for(const peer of [a,b,c]){await peer.ok("gattPublicar",anuncio);await peer.ok("gattAnunciar",{activo:true});}
   assert.deepEqual((await a.ok("descubrir")).map(x=>x.nombre),["B"]);
   assert.deepEqual((await b.ok("descubrir")).map(x=>x.nombre),["A","C"]);
   assert.deepEqual((await c.ok("descubrir")).map(x=>x.nombre),["B"]);
   assert.deepEqual(await d.ok("descubrir"),[]);
+  assert.deepEqual((await a.ok("gattDescubrir")).map(x=>x.nombre),["B"]);
+  assert.deepEqual((await b.ok("gattDescubrir")).map(x=>x.nombre),["A","C"]);
+  assert.deepEqual((await c.ok("gattDescubrir")).map(x=>x.nombre),["B"]);
+  await a.rechaza("gattConectar",{destino:c.host.direccion},"destino-no-cercano");
   await a.rechaza("conectar",{destino:c.host.direccion,servicio:uuid},"destino-no-cercano");
   assert.throws(()=>r.establecerProximidad(a.host,externo.host),/dispositivo-invalido/);
   assert.deepEqual(await a.ok("descubrir"),[{direccion:b.host.direccion,nombre:"B",virtual:true}]);
@@ -88,6 +95,7 @@ test("proximidad Bluetooth es por arista, separada del vínculo, y limpia conexi
   await b.ok("escuchar",{servicio:uuid});
   await a.rechaza("conectar",{destino:b.host.direccion,servicio:uuid},"destino-no-vinculado");
   r.vincular(a.host,b.host);r.vincular(b.host,c.host);
+  const gatt=(await c.ok("gattConectar",{destino:b.host.direccion})).enlace;
   async function exchange(client,bytes){
     const x=(await client.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
     const y=(await b.ok("aceptar",{servicio:uuid})).enlace;
@@ -100,6 +108,7 @@ test("proximidad Bluetooth es por arista, separada del vínculo, y limpia conexi
   let [cx,cy]=await exchange(c,[16,4,1,128,66]);
   r.retirarProximidad(b.host,c.host);
   assert.equal(r.estado().enlaces,0);
+  await c.rechaza("gattServicios",{enlace:gatt},"gatt-invalido");
   await c.rechaza("leer",{enlace:cx,maximo:8},"enlace-invalido");
   await b.rechaza("leer",{enlace:cy,maximo:8},"enlace-invalido");
   assert.deepEqual((await c.ok("descubrir")).map(x=>x.nombre),[]);
