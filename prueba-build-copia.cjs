@@ -4,7 +4,11 @@ const {readFile,realpath,writeFile,mkdtemp,rm}=require("node:fs/promises");
 const {tmpdir}=require("node:os");
 const {resolve,extname,sep,join}=require("node:path");
 const {execFileSync}=require("node:child_process");
-const {chromium}=require("playwright");
+const playwright=require("playwright");
+const motor=process.env.APKC_BROWSER||"chromium";
+const tipoNavegador=playwright[motor];
+if(!["chromium","firefox","webkit"].includes(motor)||typeof tipoNavegador?.launch!=="function")
+  throw new Error("APKC_BROWSER debe ser chromium, firefox o webkit; recibido: "+motor);
 const prefijo="/apkc-studio/";
 
 (async()=>{
@@ -38,7 +42,7 @@ const prefijo="/apkc-studio/";
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   let browser;
   try{
-    browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
+    browser=await tipoNavegador.launch({executablePath:motor==="chromium"?(process.env.CHROME||undefined):undefined});
     const context=await browser.newContext();
     const url="http://127.0.0.1:"+server.address().port+prefijo;
     await context.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
@@ -469,6 +473,6 @@ const prefijo="/apkc-studio/";
       await e.close();
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
-    console.log("PASS: el editor abre ambas APK de copia; HotSwap real conserva estado 5 → 7 → 14, además del clic 0 → 1, cancelación y limpieza");
+    console.log("PASS: "+motor+" abre ambas APK de copia; HotSwap real conserva estado 5 → 7 → 14, además del clic 0 → 1, cancelación y limpieza");
   }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
