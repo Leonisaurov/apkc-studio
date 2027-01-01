@@ -2,7 +2,8 @@
 // Caracteriza el build actual (debug/release, --inc, v4) y prepara la extracción de
 // `compilarCon` sin cambiar el flujo visible. La contraseña del keystore no forma parte
 // de la instantánea ni de su identidad; solo llega a `argvDeSolicitud` en memoria.
-import { capturarSdkParaBuild, CATALOGO_SDK } from "./catalogo-sdk.mjs";
+import { capturarSdkParaBuild } from "./catalogo-sdk.mjs";
+import { CATALOGO_SDK_RECUPERADO as CATALOGO_SDK } from "./sdk-instalado.mjs";
 export const TIPOS_BUILD = Object.freeze(["debug", "release"]);
 export const FASES_BUILD = Object.freeze([
   "preparando", "guardando", "compilando", "verificando", "publicando",

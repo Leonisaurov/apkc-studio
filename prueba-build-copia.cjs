@@ -54,7 +54,16 @@ const prefijo="/apkc-studio/";
       context=await browser.newContext();
     }
     const url="http://127.0.0.1:"+server.address().port+prefijo;
-    await context.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
+    // Los Object URL del propio origen no son peticiones de red. WebKit puede
+    // presentar la descarga blob al interceptor: permitir solo ese origen
+    // sin abrir ninguna ruta HTTP ajena al sitio.
+    const origen=new URL(url).origin;
+    await context.route("**/*",r=>{
+      const direccion=r.request().url();
+      const u=new URL(direccion);
+      return direccion.startsWith(url)||(u.protocol==="blob:"&&u.origin===origen)
+        ?r.continue():r.abort();
+    });
     const a=await context.newPage(), b=await context.newPage();
     await Promise.all([a.goto(url+"fixture.html"),b.goto(url+"fixture.html")]);
     const capacidad=await a.evaluate(()=>({seguro:isSecureContext,aislado:crossOriginIsolated,
@@ -264,7 +273,11 @@ const prefijo="/apkc-studio/";
     console.log("Prueba del editor real: abriendo enlace directo antes del Service Worker.");
     const editor=await context.newPage();
     const errores=[];
-    editor.on("pageerror",e=>errores.push(e.message));
+    editor.on("pageerror",e=>{errores.push(e.message);console.error("editor pageerror:",e.message);});
+    editor.on("requestfailed",r=>{
+      const u=new URL(r.url());
+      if(u.origin===origen)console.error("editor requestfailed:",u.protocol,u.pathname,r.failure()?.errorText);
+    });
     const rutaEditor=url+"editor-copia.html#"+dos.id;
     await editor.goto(rutaEditor);
     await editor.getByText("Compilar APK de prueba",{exact:true}).click();

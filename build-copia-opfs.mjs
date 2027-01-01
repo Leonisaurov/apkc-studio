@@ -1,7 +1,9 @@
 import { abrirHospedadorCopia } from "./hospedador-copia.mjs";
 // Compilación debug de una copia registrada. El worker recibe solo el mango de
 // una carpeta de trabajo, nunca el OPFS del origen ni el del proyecto original.
-import { CATALOGO_SDK, crearSeleccionSdk } from "./catalogo-sdk.mjs";
+import { crearSeleccionSdk } from "./catalogo-sdk.mjs";
+import { CATALOGO_SDK_RECUPERADO as CATALOGO_SDK, SDK_PAGES_ANTERIOR } from "./sdk-instalado.mjs";
+import { CANDADO_COPIA_LEGACY } from "./copia-proyecto-legacy.mjs";
 import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
 import { analizarXml } from "./android-diseno/vista-xml.mjs";
 import { existeApkPublicado, publicarApkVerificado, recuperarApkVerificado } from "./apk-copia-registro.mjs";
@@ -40,6 +42,56 @@ async function sha256(bytes) {
     x=>x.toString(16).padStart(2,"0")).join("");
 }
 
+// La instalación desde el gestor clásico guarda /sdk/android.jar. Una
+// copia puede utilizar esos bytes, pero nunca modifica ni migra el alias del
+// proyecto original. Lee una instantánea y verifica tamaño Y SHA-256.
+const noExiste=e=>{if(e?.name==="NotFoundError")return null;throw e;};
+async function jarOpcional(opfs,ruta) {
+  return fichero(opfs,ruta).catch(noExiste);
+}
+async function datosSdk(jar) {
+  const bytes=await jar.arrayBuffer();
+  return {bytes,sha256:await sha256(bytes)};
+}
+function correspondeSdk(datos,ficha) {
+  return datos?.bytes.byteLength===ficha.bytes && datos.sha256===ficha.sha256;
+}
+async function leerLegacyVerificado(opfs,fichas) {
+  if(!fichas.length)return new Map();
+  return navigator.locks.request(CANDADO_COPIA_LEGACY,{mode:"shared"},async()=>{
+    const rutas=new Set(["/sdk/android.jar",...fichas.map(f=>CATALOGO_SDK.rutaLegacy(f))]);
+    const encontrados=new Map();
+    for(const ruta of rutas) {
+      const jar=await jarOpcional(opfs,ruta);
+      // Evita leer un archivo arbitrariamente grande que no es ningún SDK solicitado.
+      if(!jar || !fichas.some(f=>f.bytes===jar.size))continue;
+      const datos=await datosSdk(jar);
+      const ficha=fichas.find(f=>correspondeSdk(datos,f));
+      if(ficha)encontrados.set(ficha.id,datos.bytes);
+    }
+    return encontrados;
+  });
+}
+function sdkAptoParaCopia(ficha) {
+  // El descriptor histórico permanece disponible en el catálogo de migración,
+  // pero no se vuelve a elegir la revisión publicada que perdió genéricos.
+  return ficha.id!==SDK_PAGES_ANTERIOR.id;
+}
+async function leerSdkVerificado(opfs,ficha) {
+  const jar=await jarOpcional(opfs,CATALOGO_SDK.rutaCanonica(ficha));
+  if(jar) {
+    // Si existe la ruta exacta del descriptor pero está alterada, no ocultar
+    // el problema usando otra copia del mismo archivo.
+    if(jar.size!==ficha.bytes)throw new Error("El JAR no coincide con el SDK seleccionado.");
+    const datos=await datosSdk(jar);
+    if(!correspondeSdk(datos,ficha))throw new Error("El JAR no coincide con el SDK seleccionado.");
+    return datos.bytes;
+  }
+  const legado=await leerLegacyVerificado(opfs,[ficha]);
+  if(!legado.has(ficha.id))throw new Error("El JAR no coincide con el SDK seleccionado.");
+  return legado.get(ficha.id);
+}
+
 async function copiarFuentes(origen,destino) {
   let suma=0, nodos=0;
   const pendientes=[[origen,destino,""]];
@@ -74,17 +126,14 @@ export async function compilarCopiaDebug(id, descriptorId) {
   if (!contexto) throw new Error("El proyecto editable no está listo.");
   const {identidad,rutas}=contexto;
   const ficha=CATALOGO_SDK.porId(descriptorId);
-  if (!ficha || ficha.api!==identidad.build.compileSdk)
+  if (!ficha || !sdkAptoParaCopia(ficha) || ficha.api!==identidad.build.compileSdk)
     throw new Error("Selecciona un SDK del catálogo para la API de este proyecto.");
   const rutaSdk=CATALOGO_SDK.rutaCanonica(ficha);
   const rutaJks=rutas.llavesPrivadas+"/"+JKS;
   const rutaApk=rutas.raiz+"/build/app.apk";
   return navigator.locks.request(contexto.candado,async()=>{
     const opfs=await navigator.storage.getDirectory();
-    const jar=await fichero(opfs,rutaSdk);
-    if (jar.size!==ficha.bytes) throw new Error("El JAR no coincide con el SDK seleccionado.");
-    const bytesJar=await jar.arrayBuffer();
-    if (await sha256(bytesJar)!==ficha.sha256) throw new Error("El JAR no coincide con el SDK seleccionado.");
+    const bytesJar=await leerSdkVerificado(opfs,ficha);
 
     const temporales=await opfs.getDirectoryHandle("compilaciones-temporales",{create:true});
     const nombre=crypto.randomUUID();
@@ -115,7 +164,7 @@ export async function compilarCopiaDebug(id, descriptorId) {
           minSdk<1 || targetSdk<minSdk || targetSdk>ficha.api)
         throw new Error("El manifiesto necesita versiones mínima y objetivo válidas para este SDK.");
       const seleccionSdk=crearSeleccionSdk({
-        proyectoId:rutas.raiz,descriptorId,compileSdk:ficha.api,minSdk,targetSdk,
+        proyectoId:rutas.raiz,descriptorId,compileSdk:ficha.api,minSdk,targetSdk,catalogo:CATALOGO_SDK,
       });
       const solicitud=crearSolicitudBuild({
         proyecto:rutas.raiz,revisionProyecto,tipo:"debug",incremental:false,v4:false,
@@ -170,14 +219,15 @@ export async function sdkInstaladosParaCopia(id) {
   const contexto=await leerContextoProyectoEditable(id);
   if (!contexto) return [];
   const opfs=await navigator.storage.getDirectory();
-  const compatibles=CATALOGO_SDK.porApi(contexto.identidad.build.compileSdk);
-  const instalados=[];
+  const compatibles=CATALOGO_SDK.porApi(contexto.identidad.build.compileSdk).filter(sdkAptoParaCopia);
+  const instalados=[], sinCanonica=[];
   for (const ficha of compatibles) {
-    try {
-      const jar=await fichero(opfs,CATALOGO_SDK.rutaCanonica(ficha));
-      if (jar.size===ficha.bytes) instalados.push(ficha);
-    } catch(e) { if (e.name!=="NotFoundError") throw e; }
+    const jar=await jarOpcional(opfs,CATALOGO_SDK.rutaCanonica(ficha));
+    if(!jar) { sinCanonica.push(ficha); continue; }
+    if(jar.size===ficha.bytes && correspondeSdk(await datosSdk(jar),ficha))instalados.push(ficha);
   }
+  const legado=await leerLegacyVerificado(opfs,sinCanonica);
+  instalados.push(...sinCanonica.filter(f=>legado.has(f.id)));
   return instalados;
 }
 

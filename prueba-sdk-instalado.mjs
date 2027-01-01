@@ -37,3 +37,20 @@ test("strict saved manifest preflight does not change the manifest",()=>{
   assert.throws(()=>validarSdkParaCompilar(m,"34.0"),/válida/);
   assert.throws(()=>validarSdkParaCompilar(m+m,"34"),/único/);
 });
+
+
+test("the recovered published SDK is valid in frozen build requests without changing the historical catalog", async()=>{
+  const {crearSeleccionSdk,CATALOGO_SDK}=await import("./catalogo-sdk.mjs");
+  const {crearSolicitudBuild,argvDeSolicitud}=await import("./servicio-build.mjs");
+  assert.equal(CATALOGO_SDK.porId(nuevo.id),null);
+  const proyecto="/proyectos/fixture";
+  const seleccionSdk=crearSeleccionSdk({proyectoId:proyecto,descriptorId:nuevo.id,
+    compileSdk:34,minSdk:21,targetSdk:34,catalogo:CATALOGO_SDK_RECUPERADO});
+  const ruta=CATALOGO_SDK_RECUPERADO.rutaCanonica(nuevo);
+  const entrada={proyecto,tipo:"debug",sdk:{api:34,codename:"14",ruta,seleccionSdk},
+    keystore:{ruta:"/llaves/debug.jks",alias:"androiddebugkey"}};
+  const solicitud=crearSolicitudBuild(entrada);
+  assert.equal(solicitud.sdk.seleccionSdk.sha256,nuevo.sha256);
+  assert.ok(argvDeSolicitud(solicitud,{storepass:"android"}).includes(ruta));
+  assert.throws(()=>crearSolicitudBuild({...entrada,sdk:{...entrada.sdk,seleccionSdk:{...seleccionSdk,sha256:"0".repeat(64)}}}),/no coincide/);
+});
