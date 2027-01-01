@@ -58,6 +58,16 @@ public class MainActivity extends Activity {
         paintState();
       }
     });
+    // The browser preview delivers the same explicit view click as other guest actions. Handle it
+    // through the Android view listener, then reconcile the widget and GATT-owned state together.
+    power.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View view) {
+        if (state[0] == 1) state[0] = (byte) 0;
+        else state[0] = (byte) 1;
+        power.setChecked(state[0] == 1);
+        paintState();
+      }
+    });
 
     AdvertiseCallback advertisement = new AdvertiseCallback() {
       public void onStartFailure(int code) { status.setText("No se pudo anunciar la lámpara (" + code + ")"); }
