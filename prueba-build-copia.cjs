@@ -57,6 +57,40 @@ const prefijo="/apkc-studio/";
     await context.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
     const a=await context.newPage(), b=await context.newPage();
     await Promise.all([a.goto(url+"fixture.html"),b.goto(url+"fixture.html")]);
+    const capacidad=await a.evaluate(()=>({seguro:isSecureContext,aislado:crossOriginIsolated,
+      opfs:typeof navigator.storage?.getDirectory,bloqueos:typeof navigator.locks?.request,
+      idb:typeof indexedDB}));
+    if(capacidad.opfs!=="function" || capacidad.bloqueos!=="function" || capacidad.idb==="undefined"){
+      assert.equal(capacidad.seguro,true,"fixture de capacidad requiere origen seguro");
+      assert.equal(capacidad.aislado,true,"fixture de capacidad requiere COOP/COEP");
+      assert.equal(motor,"webkit","Chromium/Firefox deben ofrecer las primitivas de copia");
+      const p=await context.newPage();
+      await p.addInitScript(()=>{
+        globalThis.registrosCopiasAbiertos=[];
+        if(typeof IDBFactory==="undefined")return;
+        const abrir=IDBFactory.prototype.open;
+        IDBFactory.prototype.open=function(nombre,...args){
+          if(String(nombre).includes("copias-proyecto")||String(nombre).includes("proyectos-editables"))
+            globalThis.registrosCopiasAbiertos.push(nombre);
+          return abrir.call(this,nombre,...args);
+        };
+      });
+      await p.goto(url+"index.html").catch(()=>{});
+      await p.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker.controller,null,{timeout:60000});
+      await p.getByRole("button",{name:"Copias guardadas…",exact:true}).click();
+      await p.getByText("Este navegador no ofrece el almacenamiento local (OPFS)",{exact:false}).waitFor();
+      assert.equal(await p.locator("#copias-revisar").isDisabled(),true);
+      assert.equal(await p.locator("#copias-confirmar").isDisabled(),true);
+      assert.deepEqual(await p.evaluate(()=>globalThis.registrosCopiasAbiertos),[]);
+      await p.goto(url+"editor-copia.html#abcdefde-abcd-4abc-8abc-000000000012");
+      await p.getByText("Este navegador no ofrece el almacenamiento local (OPFS) o IndexedDB",{exact:false}).waitFor();
+      assert.equal(await p.locator("#vista").isHidden(),true);
+      assert.deepEqual(await p.evaluate(()=>globalThis.registrosCopiasAbiertos),[]);
+      console.log("WEBKIT_COPY_FEATURE=UNSUPPORTED "+JSON.stringify(capacidad));
+      console.log("PASS: el guard de capacidad impide publicar o abrir copias; NO se calificó compilar/HotSwap.");
+      process.exitCode=77;
+      return;
+    }
     const inicial=await a.evaluate(async()=>{
       const root=await navigator.storage.getDirectory();
       async function archivo(ruta,datos){
@@ -377,7 +411,13 @@ const prefijo="/apkc-studio/";
     console.log("PASS: una solicitud ajena o unos bytes sin su huella no sustituyen el APK existente");
     const casos=await a.evaluate(async ({uno,dos})=>{
       const m=await import("./build-copia-opfs.mjs");
-      const original=await registroApk(dos.id), otro=await registroApk(uno.id);
+      // Los dos registros se usan como fixtures después de reemplazar una fila.
+      // Conserva sus bytes fuera de IndexedDB antes de inyectar la corrupción.
+      const instantanea=async id=>{
+        const fila=await registroApk(id);
+        return {...fila,blob:new Blob([await fila.blob.arrayBuffer()],{type:fila.blob.type})};
+      };
+      const original=await instantanea(dos.id), otro=await instantanea(uno.id);
       const datos=new Uint8Array(await original.blob.arrayBuffer());datos[0]^=1;
       await registroApk(dos.id,{...original,blob:new Blob([datos],{type:original.blob.type})});
       let alterado=false, cruzado=false, ajeno=false;
@@ -386,7 +426,13 @@ const prefijo="/apkc-studio/";
         await registroApk(dos.id,{...otro,proyecto:dos.id});
         try{await m.localizarUltimoApkDeCopia(dos.id);}catch(e){cruzado=/no se puede verificar/i.test(e.message);}
         try{await m.localizarUltimoApkDeCopia(dos.fuente);}catch(e){ajeno=/no está listo/.test(e.message);}
-      }finally{await registroApk(dos.id,original);}
+      }finally{
+        await registroApk(dos.id,original);
+        const restaurada=await registroApk(dos.id);
+        if(restaurada.publicacion!==original.publicacion ||
+           await globalThis.huellaApk(dos.id)!==original.sha256)
+          throw Error("No se restauró el APK original tras las pruebas de corrupción.");
+      }
       return {alterado,cruzado,ajeno};
     },{uno,dos});
     assert.deepEqual(casos,{alterado:true,cruzado:true,ajeno:true});
@@ -476,8 +522,29 @@ const prefijo="/apkc-studio/";
         const cambiarFuente=async(incrementoAnterior,incrementoNuevo)=>{
           const antes=await cajaFuente.inputValue();
           assert.ok(antes.includes("pulsos = pulsos + "+incrementoAnterior+";"));
-          await cajaFuente.fill(antes.replace("pulsos = pulsos + "+incrementoAnterior+";",
-            "pulsos = pulsos + "+incrementoNuevo+";"));
+          const nuevo=antes.replace("pulsos = pulsos + "+incrementoAnterior+";",
+            "pulsos = pulsos + "+incrementoNuevo+";");
+          await fuentePage.evaluate(()=>{
+            globalThis.eventosFuente=[];
+            const texto=document.getElementById("texto");
+            for(const tipo of ["beforeinput","input","change"]) {
+              texto.addEventListener(tipo,e=>globalThis.eventosFuente.push({tipo,confiable:e.isTrusted,valor:texto.value.slice(-180)}),{once:true});
+            }
+          });
+          await fuentePage.bringToFront();
+          await cajaFuente.fill(nuevo);
+          try {
+            await fuentePage.locator("#guardar:not([disabled])").waitFor({timeout:10000});
+          } catch(error) {
+            const diagnostico=await fuentePage.evaluate(()=>({estado:document.getElementById("estado")?.textContent,
+              readOnly:document.getElementById("texto")?.readOnly,
+              texto:document.getElementById("texto")?.value?.slice(-200),
+              archivo:document.getElementById("archivos")?.value,
+              eventos:globalThis.eventosFuente,
+              guardar:document.getElementById("guardar")?.disabled,
+              foco:document.activeElement?.id,visible:document.visibilityState}));
+            throw new Error("No se habilitó guardar al cambiar fuente: "+JSON.stringify(diagnostico),{cause:error});
+          }
           await fuentePage.locator("#guardar").click();
           await fuentePage.locator("#estado").getByText("Guardado.",{exact:true}).waitFor();
         };

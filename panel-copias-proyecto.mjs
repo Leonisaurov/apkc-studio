@@ -112,6 +112,12 @@ export function conectarPanelCopias({ fs, generacionActual, datosGuardados, desc
     el("copias-proyecto-titulo")?.setAttribute("tabindex", "-1");
     el("copias-proyecto-titulo")?.focus();
     void conEstado("Leyendo copias guardadas…", async () => {
+      if (typeof globalThis.navigator?.storage?.getDirectory !== "function" ||
+          typeof globalThis.navigator?.locks?.request !== "function" || !globalThis.indexedDB) {
+        // No abrir ni reservar nada si el navegador no ofrece almacenamiento aislado.
+        estado.textContent = "Este navegador no ofrece el almacenamiento local (OPFS), IndexedDB o los bloqueos necesarios para copias independientes. No se modificó ningún proyecto.";
+        return;
+      }
       registro = await abrirRegistroCopias();
       servicio = crearCopiaProyectoLegacy({ fs, registro, generacionActual });
       await dibujarLista();

@@ -30,6 +30,8 @@ export function formatoTexto(texto) {
 export async function abrirArchivosEditables(id, {
   storage=globalThis.navigator?.storage, locks=globalThis.navigator?.locks,
 }={}) {
+  if (typeof storage?.getDirectory !== "function" || !globalThis.indexedDB)
+    throw new Error("Este navegador no ofrece el almacenamiento local (OPFS) o IndexedDB para abrir una copia editable.");
   if (!locks?.request) throw new Error("Este navegador no puede coordinar guardados entre pestañas.");
   const contexto = await leerContextoProyectoEditable(id, {storage});
   if (!contexto) throw new Error("No hay un proyecto editable listo con ese identificador.");
