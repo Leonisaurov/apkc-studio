@@ -17,6 +17,8 @@ const FIREFOX = process.env.FIREFOX_BIN || process.env.CHROME_BIN || "firefox";
 const JAR = process.env.ANDROID_JAR || "";
 const FIXTURE_SELF = process.env.APK_FIXTURE_INSTALLED_SELF || "";
 const FIXTURE_TWIN = process.env.APK_FIXTURE_DUPLICATE_LABEL || "";
+const FIXTURE_SHARE_A = process.env.APK_FIXTURE_SHARE_A || "";
+const FIXTURE_SHARE_B = process.env.APK_FIXTURE_SHARE_B || "";
 const PUERTO = Number(process.env.SITIO_SERVIDOR_PORT || 8796);
 const DRIVER_PORT = Number(process.env.GECKODRIVER_PORT || 4455);
 const BASE = `http://127.0.0.1:${DRIVER_PORT}`;
@@ -25,6 +27,7 @@ const URL_PAGINA = `http://127.0.0.1:${PUERTO}/index.html`;
 const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
   : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "firefox");
 fs.mkdirSync(TMP, { recursive: true });
+const DOWNLOADS=path.join(TMP,"firefox-downloads");fs.mkdirSync(DOWNLOADS,{recursive:true});
 
 let hechos = 0, fallos = 0;
 function comprueba(nombre, cond, detalle) {
@@ -40,6 +43,8 @@ if (!JAR) falta("ANDROID_JAR con la ruta al android.jar del SDK");
 if (!fs.existsSync(JAR)) falta("ANDROID_JAR: no existe " + JAR);
 if (!FIXTURE_SELF || !fs.existsSync(FIXTURE_SELF)) falta("APK_FIXTURE_INSTALLED_SELF con la APK sintética PackageManager");
 if (!FIXTURE_TWIN || !fs.existsSync(FIXTURE_TWIN)) falta("APK_FIXTURE_DUPLICATE_LABEL con la segunda APK sintética");
+if (!FIXTURE_SHARE_A || !fs.existsSync(FIXTURE_SHARE_A)) falta("APK_FIXTURE_SHARE_A con la APK sintética alpha FileProvider");
+if (!FIXTURE_SHARE_B || !fs.existsSync(FIXTURE_SHARE_B)) falta("APK_FIXTURE_SHARE_B con la APK sintética beta FileProvider");
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Este arnés jura la compilación completa, así que el jar es requisito y no un aviso que deja
@@ -105,7 +110,11 @@ async function wd(method, ruta, cuerpo) {
       alwaysMatch: {
         browserName: "firefox",
         webSocketUrl: true,
-        "moz:firefoxOptions": { binary: FIREFOX, args: ["-headless"] },
+        "moz:firefoxOptions": { binary: FIREFOX, args: ["-headless"], prefs: {
+          "browser.download.folderList":2,"browser.download.dir":DOWNLOADS,
+          "browser.helperApps.neverAsk.saveToDisk":"application/vnd.android.package-archive,application/octet-stream",
+          "browser.download.manager.showWhenStarting":false,"browser.download.alwaysOpenPanel":false,
+        } },
       },
     },
   });
@@ -243,11 +252,12 @@ async function wd(method, ruta, cuerpo) {
   // selector normal (FileList + change); no llama al helper de registro ni a refrescos manuales.
   const selfBytes = fs.readFileSync(FIXTURE_SELF);
   const twinBytes = fs.readFileSync(FIXTURE_TWIN);
+  const shareABytes=fs.readFileSync(FIXTURE_SHARE_A),shareBBytes=fs.readFileSync(FIXTURE_SHARE_B);
   const sha = (b) => {
     const h = createHash("sha256").update(b).digest("hex");
     return h;
   };
-  const selfSha = sha(selfBytes), twinSha = sha(twinBytes);
+  const selfSha = sha(selfBytes), twinSha = sha(twinBytes),shareASha=sha(shareABytes),shareBSha=sha(shareBBytes);
   const readGuest = () => js(`return (()=>{const m=window.PREVIA_PANEL.modeloCrudo();const texts=[],seen=new Set();
     const walk=n=>{if(!n||seen.has(n))return;seen.add(n);for(const t of [n.texto,n.textoDinamico])if(typeof t==="string"&&t)texts.push(t);
     for(const h of n.hijos||[])walk(h)};walk(m?.raiz);return {package:m?.paquete||"",texts}})()`);
@@ -318,6 +328,82 @@ async function wd(method, ruta, cuerpo) {
     [bothRows.editor,bothRows.pantalla,bothRows.apps].every(x=>JSON.stringify(x)===JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio"]));
   comprueba("Firefox two-package inventory preserves equal labels and one row per package",
     !!bothAccepted,JSON.stringify({ twinSha,packageManagerRows,model:twinModel,rows:bothRows,apps:bothInventory?.apps?.map(x=>x.paquete) }));
+
+  const importedShareA=await importThroughSelector(shareABytes,"synthetic-share-alpha.apk");
+  const importedShareB=await importThroughSelector(shareBBytes,"synthetic-share-beta.apk");
+  let shareInventory=await readInventory();
+  for(let i=0;i<120&&!(shareInventory?.apps?.some(x=>x.paquete==="org.apkc.synthetic.alpha")&&
+      shareInventory?.apps?.some(x=>x.paquete==="org.apkc.synthetic.beta"));i++){await esperar(100);shareInventory=await readInventory()}
+  const shareRows=await waitRows(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"]);
+  const shareRecordA=shareInventory?.apps?.find(x=>x.paquete==="org.apkc.synthetic.alpha");
+  const shareRecordB=shareInventory?.apps?.find(x=>x.paquete==="org.apkc.synthetic.beta");
+  const sharesInstalled=importedShareA&&importedShareB&&shareRecordA?.sha256===shareASha&&shareRecordB?.sha256===shareBSha&&
+    shareRecordA?.etiqueta==="Synthetic APK Share"&&shareRecordB?.etiqueta==="Synthetic APK Share"&&shareASha!==shareBSha&&
+    [shareRows.editor,shareRows.pantalla,shareRows.apps].every(x=>JSON.stringify(x)===JSON.stringify([
+      "com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"].sort()));
+  comprueba("Firefox imports two equal-label FileProvider APKs as distinct exact package bytes",!!sharesInstalled,
+    JSON.stringify({shareASha,shareBSha,shareRecordA,shareRecordB,rows:shareRows}));
+
+  const waitPackage=async p=>{let m;for(let i=0;i<120;i++){m=await js("return PREVIA_PANEL.modeloCrudo()?.paquete||''");if(m===p)return true;await esperar(100)}return false};
+  const openPackage=async p=>{
+    await js(`return document.querySelector('.actividad [data-vista="apps"]')?.click()`);
+    const opened=await js(`return (()=>{const b=[...document.querySelectorAll('#apps-lista button[data-paquete]')].find(x=>x.dataset.paquete===arguments[0]);if(!b)return false;b.click();return true})()`,[p]);
+    return !!opened&&await waitPackage(p);
+  };
+  const clickGuestText=async text=>{
+    const position=await js(`return (async s=>{const c=document.getElementById('vista-previa'),e=c?.__espacio,m=PREVIA_PANEL.modeloCrudo();if(!c||!e||!m)return null;
+      const seen=new Set();let target=null;const walk=n=>{if(!n||seen.has(n))return;seen.add(n);if((n.textoDinamico??n.texto)===s)target=n;for(const h of n.hijos||[])walk(h)};walk(m.raiz);
+      if(!target)return null;const v=await import('./vista-previa.js'),r=v.rectsEscalados(c.__modeloPintado||m,e.ancho,e.alto).find(x=>x.id===target.id);
+      if(!r)return null;const b=c.getBoundingClientRect();return {x:Math.round(b.left+(r.x+r.ancho/2)*b.width/e.ancho),
+        y:Math.round(b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto)}})(arguments[0])`,[text]);
+    if(!position)return false;
+    await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"share-pointer",parameters:{pointerType:"mouse"},actions:[
+      {type:"pointerMove",x:position.x,y:position.y,duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
+    return true;
+  };
+  const waitSharePanel=async name=>{let panel;for(let i=0;i<120;i++){
+    panel=await js(`return (()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden?
+      {name:p.querySelector('bdi')?.textContent||'',status:p.querySelector('[role=status]')?.textContent||'',buttons:[...p.querySelectorAll('button')].map(b=>b.textContent)}:null})()`);
+    if(panel)return panel;await esperar(100)}return panel};
+  const clickCss=async selector=>{const el=await wd("POST",S+"/element",{using:"css selector",value:selector});
+    await wd("POST",S+"/element/"+el["element-6066-11e4-a52e-4f735466cecf"]+"/click",{});};
+  const waitPanelClosed=async()=>{for(let i=0;i<100;i++){const closed=await js(`return (()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return !p||p.hidden})()`);if(closed)return true;await esperar(100)}return false};
+  const downloadShare=async(expectedName,expectedHash,expectedSize)=>{
+    await clickCss('[data-apkc-archivo-compartido] button:first-of-type');
+    let prepared=null;for(let i=0;i<100;i++){prepared=await js(`return (()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden?
+      {buttons:[...p.querySelectorAll('button')].map(b=>b.textContent),status:p.querySelector('[role=status]')?.textContent||''}:null})()`);
+      if(prepared?.buttons.includes('Guardar archivo'))break;await esperar(100)}
+    if(!prepared?.buttons.includes('Guardar archivo'))return {ok:false,stage:"prepare",prepared};
+    for(const f of fs.readdirSync(DOWNLOADS))fs.rmSync(path.join(DOWNLOADS,f),{recursive:true,force:true});
+    await clickCss('[data-apkc-archivo-compartido] button:first-of-type');
+    let files=[];for(let i=0;i<150;i++){files=fs.readdirSync(DOWNLOADS).filter(x=>!x.endsWith('.part')&&!x.endsWith('.tmp'));
+      if(files.length)break;await esperar(100)}
+    if(files.length!==1)return {ok:false,stage:"download",files};
+    const filename=files[0],bytes=fs.readFileSync(path.join(DOWNLOADS,filename)),actualHash=sha(bytes);
+    const exact=filename===expectedName&&bytes.length===expectedSize&&actualHash===expectedHash;
+    await clickCss('[data-apkc-archivo-compartido] button:last-of-type');await waitPanelClosed();
+    return {ok:exact,filename,bytes:bytes.length,sha256:actualHash};
+  };
+  let openedA=await openPackage("org.apkc.synthetic.alpha");
+  let tappedA=openedA&&await clickGuestText("Share installed APK");
+  let cancelledOffer=await waitSharePanel("alpha offer before cancel");
+  const cancelReady=cancelledOffer?.name==="alpha.apk";
+  if(cancelReady){await clickCss('[data-apkc-archivo-compartido] button:last-of-type');await waitPanelClosed();}
+  const reopened=tappedA&&await clickGuestText("Share installed APK");
+  const reopenedOffer=await waitSharePanel("alpha offer after cancel/reopen");
+  const alphaDownload=reopenedOffer?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",reopenedOffer};
+  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes",!!sharesInstalled&&openedA&&tappedA&&cancelReady&&reopened&&alphaDownload.ok,
+    JSON.stringify({openedA,tappedA,cancelReady,reopenedOffer,alphaDownload}));
+  const openedB=await openPackage("org.apkc.synthetic.beta"),tappedB=openedB&&await clickGuestText("Share installed APK");
+  const offerB=tappedB&&await waitSharePanel("beta offer");
+  const betaDownload=offerB?.name==="beta.apk"?await downloadShare("beta.apk",shareBSha,shareBBytes.length):{ok:false,stage:"offer",offerB};
+  comprueba("Firefox A→B chooser transition downloads exact B bytes without cross-package data",!!openedB&&!!tappedB&&
+    offerB?.name==="beta.apk"&&betaDownload.ok,JSON.stringify({openedB,tappedB,offerB,betaDownload}));
+  const reopenedA=await openPackage("org.apkc.synthetic.alpha"),tappedAgain=reopenedA&&await clickGuestText("Share installed APK");
+  const offerAgain=tappedAgain&&await waitSharePanel("alpha after beta");
+  const alphaAgain=offerAgain?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",offerAgain};
+  comprueba("Firefox A→B→A chooser order preserves each package's exact signed bytes",!!reopenedA&&!!tappedAgain&&
+    offerAgain?.name==="alpha.apk"&&alphaAgain.ok,JSON.stringify({reopenedA,tappedAgain,offerAgain,alphaAgain}));
 
   const stableHash = await js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");
     const h=b&&await crypto.subtle.digest("SHA-256",b);return {sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m)),bytes:b?.byteLength||b?.length||0}})()`);
