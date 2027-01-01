@@ -305,10 +305,13 @@ try {
   console.log(`PASS PackageManager two-row/duplicate-label case, one row per package in Editor/Pantalla: ${JSON.stringify({ rows, twoRows })}`);
 
   const shareA = await importApk(shareABytes, "synthetic-share-alpha.apk");
+  const readShareManifest=`(async()=>{const b=await window.hospedador.bytes('/sdk/instaladas/compartido/manifiesto.json');return b?JSON.parse(new TextDecoder().decode(b)):null})()`;
+  const shareManifestA=await waitBrowserValue("synthetic alpha exact APK persisted before next import",readShareManifest,
+    x=>x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.alpha"&&a.sha256===shareASha));
   const shareB = await importApk(shareBBytes, "synthetic-share-beta.apk");
-  const shareManifest = await waitBrowserValue("two synthetic APK-share packages persisted",
-    `(async()=>{const b=await window.hospedador.bytes('/sdk/instaladas/compartido/manifiesto.json');return b?JSON.parse(new TextDecoder().decode(b)):null})()`, x=>x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.alpha")&&
-      x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.beta"));
+  const shareManifest = await waitBrowserValue("two synthetic APK-share packages persisted",readShareManifest,
+    x=>x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.alpha"&&a.sha256===shareASha)&&
+      x?.apps?.some(a=>a.paquete==="org.apkc.synthetic.beta"&&a.sha256===shareBSha));
   const shareRows = await waitRows(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"]);
   const fichaA=shareManifest.apps.find(a=>a.paquete==="org.apkc.synthetic.alpha");
   const fichaB=shareManifest.apps.find(a=>a.paquete==="org.apkc.synthetic.beta");
@@ -316,7 +319,7 @@ try {
       fichaA.nombre!=="Synthetic APK Share"||fichaB.nombre!=="Synthetic APK Share"||shareASha===shareBSha||
       [shareRows.editor,shareRows.pantalla,shareRows.apps].some(actual=>
         JSON.stringify(actual)!==JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"])))
-    throw new Error(`same-label synthetic APKs were not installed as distinct exact bytes: ${JSON.stringify({shareManifest,shareRows})}`);
+    throw new Error(`same-label synthetic APKs were not installed as distinct exact bytes: ${JSON.stringify({shareManifestA,shareManifest,shareRows})}`);
   console.log(`PASS duplicate-label synthetic APK imports: alpha=${shareASha} beta=${shareBSha}; separate package rows`);
 
   await openInstalledPackage("org.apkc.synthetic.alpha");

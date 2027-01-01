@@ -287,10 +287,14 @@ async function wd(method, ruta, cuerpo) {
     !!bothAccepted,JSON.stringify({ twinSha,packageManagerRows,model:twinModel,rows:bothRows,apps:bothInventory?.apps?.map(x=>x.paquete) }));
 
   const importedShareA=await importThroughSelector(shareABytes,"synthetic-share-alpha.apk");
+  let shareManifestA=await readInventory();
+  for(let i=0;i<120&&!shareManifestA?.apps?.some(x=>x.paquete==="org.apkc.synthetic.alpha"&&x.sha256===shareASha);i++){
+    await esperar(100);shareManifestA=await readInventory();
+  }
   const importedShareB=await importThroughSelector(shareBBytes,"synthetic-share-beta.apk");
   let shareInventory=await readInventory();
-  for(let i=0;i<120&&!(shareInventory?.apps?.some(x=>x.paquete==="org.apkc.synthetic.alpha")&&
-      shareInventory?.apps?.some(x=>x.paquete==="org.apkc.synthetic.beta"));i++){await esperar(100);shareInventory=await readInventory()}
+  for(let i=0;i<120&&!(shareInventory?.apps?.some(x=>x.paquete==="org.apkc.synthetic.alpha"&&x.sha256===shareASha)&&
+      shareInventory?.apps?.some(x=>x.paquete==="org.apkc.synthetic.beta"&&x.sha256===shareBSha));i++){await esperar(100);shareInventory=await readInventory()}
   const shareRows=await waitRows(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"]);
   const shareRecordA=shareInventory?.apps?.find(x=>x.paquete==="org.apkc.synthetic.alpha");
   const shareRecordB=shareInventory?.apps?.find(x=>x.paquete==="org.apkc.synthetic.beta");
@@ -298,8 +302,9 @@ async function wd(method, ruta, cuerpo) {
     shareRecordA?.nombre==="Synthetic APK Share"&&shareRecordB?.nombre==="Synthetic APK Share"&&shareASha!==shareBSha&&
     [shareRows.editor,shareRows.pantalla,shareRows.apps].every(x=>JSON.stringify(x)===JSON.stringify([
       "com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"].sort()));
-  comprueba("Firefox imports two equal-label FileProvider APKs as distinct exact package bytes",!!sharesInstalled,
-    JSON.stringify({shareASha,shareBSha,shareRecordA,shareRecordB,rows:shareRows}));
+  comprueba("Firefox imports two equal-label FileProvider APKs sequentially as distinct exact package bytes",
+    !!sharesInstalled&&shareManifestA?.apps?.some(x=>x.paquete==="org.apkc.synthetic.alpha"&&x.sha256===shareASha),
+    JSON.stringify({shareASha,shareBSha,shareManifestA,shareRecordA,shareRecordB,rows:shareRows}));
 
   const waitPackage=async p=>{let m;for(let i=0;i<120;i++){m=await js("return PREVIA_PANEL.modeloCrudo()?.paquete||''");if(m===p)return true;await esperar(100)}return false};
   const openPackage=async p=>{
