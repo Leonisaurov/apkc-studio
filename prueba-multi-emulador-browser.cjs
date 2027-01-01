@@ -124,6 +124,7 @@ try{
   for(const c of [client,peer]){await check(c,"Radio Bluetooth");await check(c,"Visible");await check(c,"Permiso de búsqueda");await check(c,"Permiso de conexión");await check(c,"Permiso de anuncio");}
   await page.locator("#multi-emulador-par-a").selectOption({label:"Cliente"});
   await page.locator("#multi-emulador-par-b").selectOption({label:"Servidor"});
+  if(await page.locator("#multi-emulador-vincular").isDisabled())throw Error(`vincular disabled after selection: ${JSON.stringify(await page.evaluate(()=>({count:document.querySelectorAll(".multi-emulador-dispositivo").length,shared:document.querySelector("#multi-emulador-entorno").checked,locked:document.querySelector("#multi-emulador-entorno").disabled,addDisabled:document.querySelector("#multi-emulador-anadir").disabled,a:document.querySelector("#multi-emulador-par-a").value,b:document.querySelector("#multi-emulador-par-b").value,status:document.querySelector("#multi-emulador-estado").textContent})))}`);
   await page.locator("#multi-emulador-vincular").click();
   await open(client);await open(peer);
   assert.match(await text(peer,/PEER LISTEN 1/),/PEER LISTEN 1/);

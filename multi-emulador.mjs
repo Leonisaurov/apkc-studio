@@ -157,6 +157,7 @@ export function iniciarMultiEmulador(){
   add.addEventListener("click",()=>void addDevice());
   shared.addEventListener("change",()=>{if(control.modo()!==null){shared.checked=control.modo()===true;say("El entorno se eligió antes del primer alta y no se cambia mientras haya una instancia activa.");}rebuildPairs();});
   pair.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).vincular(x.owner,y.owner);say(`${x.name} y ${y.name} vinculados con consentimiento explícito del anfitrión.`);}catch(e){say(`No se pudo vincular: ${e.message}`);}});
+  a.addEventListener("change",rebuildPairs);b.addEventListener("change",rebuildPairs);
   unpair.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).desvincular(x.owner,y.owner);say(`${x.name} y ${y.name} desvinculados.`);}catch(e){say(`No se pudo desvincular: ${e.message}`);}});
   radioButton?.addEventListener("click",()=>configurarRadioAutomatico(!radioAutomatico));
   document.addEventListener("visibilitychange",()=>{if(document.hidden){if(radioTimer!==null)clearTimeout(radioTimer);radioTimer=null;}else programarRadio();});
