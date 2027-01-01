@@ -7,6 +7,7 @@ import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.graphics.Color;
 import android.widget.*;
+import android.view.View;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
