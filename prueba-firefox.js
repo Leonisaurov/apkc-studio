@@ -356,15 +356,21 @@ async function wd(method, ruta, cuerpo) {
     return !!opened&&await waitPackage(p);
   };
   const clickGuestText=async text=>{
-    const position=await js(`return (async s=>{const c=document.getElementById('vista-previa'),e=c?.__espacio,m=PREVIA_PANEL.modeloCrudo();if(!c||!e||!m)return null;
+    const position=await js(`return (async s=>{const m=PREVIA_PANEL.modeloCrudo();if(!m)return null;
       const seen=new Set();let target=null;const walk=n=>{if(!n||seen.has(n))return;seen.add(n);if((n.textoDinamico??n.texto)===s)target=n;for(const h of n.hijos||[])walk(h)};walk(m.raiz);
-      if(!target)return null;const v=await import('./vista-previa.js'),r=v.rectsEscalados(c.__modeloPintado||m,e.ancho,e.alto).find(x=>x.id===target.id);
-      if(!r)return null;const b=c.getBoundingClientRect();return {x:Math.round(b.left+(r.x+r.ancho/2)*b.width/e.ancho),
-        y:Math.round(b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto)}})(arguments[0])`,[text]);
+      if(!target)return null;const v=await import('./vista-previa.js'),candidates=[];
+      for(const id of ['vista-previa','previa-lateral-canvas']){const c=document.getElementById(id),e=c?.__espacio,b=c?.getBoundingClientRect();
+        if(!c||!e||!b||!c.getClientRects().length||!(b.width>0&&b.height>0)||getComputedStyle(c).visibility==='hidden'||getComputedStyle(c).pointerEvents==='none')continue;
+        const r=v.rectsEscalados(c.__modeloPintado||m,e.ancho,e.alto).find(x=>x.id===target.id);if(!r)continue;
+        const x=b.left+(r.x+r.ancho/2)*b.width/e.ancho,y=b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto,top=document.elementFromPoint(x,y);
+        candidates.push({x:Math.round(x),y:Math.round(y),canvas:id,topmost:top===c,hit:top?.id||top?.className||top?.tagName||null});}
+      return candidates.find(x=>x.topmost)||candidates[0]||null})(arguments[0])`,[text]);
     if(!position)return false;
+    const before=await js(`return PREVIA_PANEL.estado().pulsos.length`);
     await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"share-pointer",parameters:{pointerType:"mouse"},actions:[
       {type:"pointerMove",x:position.x,y:position.y,duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
-    return true;
+    let after=before;for(let i=0;i<40;i++){after=await js(`return PREVIA_PANEL.estado().pulsos.length`);if(after>before)break;await esperar(100)}
+    return {accepted:after>before,position,before,after,package:await js(`return PREVIA_PANEL.modeloCrudo()?.paquete||''`)};
   };
   const waitSharePanel=async name=>{let panel;for(let i=0;i<120;i++){
     panel=await js(`return (()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden?
@@ -398,30 +404,30 @@ async function wd(method, ruta, cuerpo) {
   const cancelReady=cancelledOffer?.name==="alpha.apk";
   const noAutoTransfer=fs.readdirSync(DOWNLOADS).length===0;
   if(cancelReady){await clickCss('[data-apkc-archivo-compartido] button:last-of-type');await waitPanelClosed();}
-  const reopened=tappedA&&await clickGuestText("Share installed APK");
+  const reopened=tappedA?.accepted&&await clickGuestText("Share installed APK");
   const reopenedOffer=await waitSharePanel("alpha offer after cancel/reopen");
   const alphaDownload=reopenedOffer?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",reopenedOffer};
-  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes only after consent",!!sharesInstalled&&openedA&&tappedA&&cancelReady&&
-    noAutoTransfer&&reopened&&alphaDownload.ok,JSON.stringify({openedA,tappedA,cancelReady,noAutoTransfer,reopenedOffer,alphaDownload}));
+  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes only after consent",!!sharesInstalled&&openedA&&tappedA?.accepted&&cancelReady&&
+    noAutoTransfer&&reopened?.accepted&&alphaDownload.ok,JSON.stringify({openedA,tappedA,cancelReady,noAutoTransfer,reopened,reopenedOffer,alphaDownload}));
   const openedB=await openPackage("org.apkc.synthetic.beta"),tappedB=openedB&&await clickGuestText("Share installed APK");
-  const offerB=tappedB&&await waitSharePanel("beta offer");
+  const offerB=tappedB?.accepted&&await waitSharePanel("beta offer");
   const betaDownload=offerB?.name==="beta.apk"?await downloadShare("beta.apk",shareBSha,shareBBytes.length):{ok:false,stage:"offer",offerB};
-  comprueba("Firefox A→B chooser transition downloads exact B bytes without cross-package data",!!openedB&&!!tappedB&&
+  comprueba("Firefox A→B chooser transition downloads exact B bytes without cross-package data",!!openedB&&tappedB?.accepted&&
     offerB?.name==="beta.apk"&&betaDownload.ok,JSON.stringify({openedB,tappedB,offerB,betaDownload}));
   const reopenedA=await openPackage("org.apkc.synthetic.alpha"),tappedAgain=reopenedA&&await clickGuestText("Share installed APK");
-  const offerAgain=tappedAgain&&await waitSharePanel("alpha after beta");
+  const offerAgain=tappedAgain?.accepted&&await waitSharePanel("alpha after beta");
   const alphaAgain=offerAgain?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",offerAgain};
-  comprueba("Firefox A→B→A chooser order preserves each package's exact signed bytes",!!reopenedA&&!!tappedAgain&&
+  comprueba("Firefox A→B→A chooser order preserves each package's exact signed bytes",!!reopenedA&&tappedAgain?.accepted&&
     offerAgain?.name==="alpha.apk"&&alphaAgain.ok,JSON.stringify({reopenedA,tappedAgain,offerAgain,alphaAgain}));
 
   const stableHash = await js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");
     const h=b&&await crypto.subtle.digest("SHA-256",b);return {sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m)),bytes:b?.byteLength||b?.length||0}})()`);
-  comprueba("Firefox last APK is the exact imported twin",stableHash.sha===twinSha&&stableHash.meta?.sha256===twinSha&&stableHash.bytes===twinBytes.length,
+  comprueba("Firefox last APK is the exact imported beta share APK",stableHash.sha===shareBSha&&stableHash.meta?.sha256===shareBSha&&stableHash.bytes===shareBBytes.length,
     JSON.stringify(stableHash));
 
   const beforeUse=await js(`return window.PREVIA_PANEL.estado().instanciasWasm`);
   await js(`return document.getElementById("previa-usar-ultima")?.click()`);
-  await waitGuest("com.hola.apkcstudio",2);
+  await waitGuest("org.apkc.synthetic.beta");
   const waitInstances=async previous=>{let n=Number(await js(`return window.PREVIA_PANEL.estado().instanciasWasm`))||0;
     for(let i=0;i<80&&n<=previous;i++){await esperar(100);n=Number(await js(`return window.PREVIA_PANEL.estado().instanciasWasm`))||0}return n};
   const afterUse=await waitInstances(beforeUse);
@@ -430,11 +436,11 @@ async function wd(method, ruta, cuerpo) {
   await esperar(100);
   const beforePowerOn=Number(await js(`return window.PREVIA_PANEL.estado().instanciasWasm`))||0;
   await js(`return document.getElementById("previa-energia")?.click()`);
-  await waitGuest("com.hola.apkcstudio",2);
+  await waitGuest("org.apkc.synthetic.beta");
   const afterPowerOn=await waitInstances(beforePowerOn);
   const beforeRestart=afterPowerOn;
   await js(`return document.getElementById("previa-reiniciar")?.click()`);
-  await waitGuest("com.hola.apkcstudio",2);
+  await waitGuest("org.apkc.synthetic.beta");
   const afterRestart=await waitInstances(beforeRestart);
   comprueba("Firefox Use last/power/restart each instantiate the exact imported latest APK",
     poweredOff==="false"&&afterUse>beforeUse&&afterPowerOn>beforePowerOn&&afterRestart>beforeRestart,
@@ -450,10 +456,11 @@ async function wd(method, ruta, cuerpo) {
   await js(`return document.getElementById("previa-usar-ultima")?.click()`);
   const afterReloadModel=await waitGuest("com.hola.apkcstudio",2);
   const rowsAfterReload=await waitRows(["com.ejemplo.notas","com.hola.apkcstudio"]);
-  comprueba("Firefox reload keeps exact bytes, rows and normal service worker, then Use last works",
-    readyAfterReload?.controlled&&afterReloadStable.sha===twinSha&&afterReloadStable.meta?.sha256===twinSha&&
-      afterReloadStable.bytes===twinBytes.length&&afterReloadModel?.package==="com.hola.apkcstudio"&&
-      [rowsAfterReload.editor,rowsAfterReload.pantalla].every(x=>JSON.stringify(x)===JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio"])),
+  comprueba("Firefox reload keeps exact bytes, four rows and normal service worker, then Use last works",
+    readyAfterReload?.controlled&&afterReloadStable.sha===shareBSha&&afterReloadStable.meta?.sha256===shareBSha&&
+      afterReloadStable.bytes===shareBBytes.length&&afterReloadModel?.package==="org.apkc.synthetic.beta"&&
+      [rowsAfterReload.editor,rowsAfterReload.pantalla,rowsAfterReload.apps].every(x=>JSON.stringify(x)===JSON.stringify([
+        "com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"].sort())),
     JSON.stringify({readyAfterReload,afterReloadStable,model:afterReloadModel,rows:rowsAfterReload}));
 
   // El servidor de desarrollo sirve el jar en /android-jar del mismo origen; así no hay que
