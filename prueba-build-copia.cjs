@@ -587,5 +587,57 @@ const prefijo="/apkc-studio/";
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
     console.log("PASS: "+motor+" abre ambas APK de copia; HotSwap real conserva estado 5 → 7 → 14, además del clic 0 → 1, cancelación y limpieza");
+    // Regresión del editor clásico: el módulo puede exponer abrir() antes de
+    // restaurar la lista de pestañas. Solicitar el fichero inmediatamente,
+    // sin esperar el árbol ni volver a abrirlo si falla. Usa OPFS y SW reales.
+    const notaLegacy="/proyecto/res/nota-arranque.txt";
+    await a.evaluate(ruta=>archivo(ruta.slice(1),"inicio\n"),notaLegacy);
+    const legacyA=await context.newPage(), legacyB=await context.newPage();
+    try{
+      const abrirAlArrancar=async p=>{
+        await p.goto(url+"index.html",{waitUntil:"commit"});
+        await p.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker.controller&&
+          typeof abrir==="function"&&!!document.getElementById("codigo"),null,{polling:10,timeout:60000});
+        return p.evaluate(async ruta=>{
+          const antes={aislacion:document.getElementById("aislacion").textContent,
+            activa:DOCUMENTOS.activa};
+          const abierta=await abrir(ruta);
+          return {antes,abierta,activa:DOCUMENTOS.activa,texto:document.getElementById("codigo").value};
+        },notaLegacy);
+      };
+      for(const p of [legacyA,legacyB]){
+        const r=await abrirAlArrancar(p);
+        assert.equal(r.abierta,true,JSON.stringify(r));
+        assert.equal(r.activa,notaLegacy,JSON.stringify(r));
+        assert.equal(r.texto,"inicio\n",JSON.stringify(r));
+        console.log("Apertura en arranque "+motor+": "+JSON.stringify(r));
+      }
+      const teclear=async(p,texto,guardarAhora=true)=>{
+        await p.bringToFront();
+        await p.evaluate(async({texto,guardarAhora})=>{
+          const area=document.getElementById("codigo");
+          area.value=texto;
+          area.dispatchEvent(new Event("input",{bubbles:true}));
+          if(guardarAhora)await guardar();
+        },{texto,guardarAhora});
+      };
+      const esperarTexto=(p,texto)=>p.waitForFunction(esperado=>
+        document.getElementById("codigo").value===esperado, texto);
+      await teclear(legacyA,"desde A\n");
+      await esperarTexto(legacyB,"desde A\n");
+      await teclear(legacyB,"desde B\n");
+      await esperarTexto(legacyA,"desde B\n");
+      await teclear(legacyA,"local A\n",false);
+      await teclear(legacyB,"remoto B\n");
+      await legacyA.waitForFunction(()=>!document.getElementById("conflicto-aviso").hidden);
+      await legacyA.bringToFront();
+      await legacyA.locator("#conflicto-remoto").click();
+      await esperarTexto(legacyA,"remoto B\n");
+      assert.equal(await legacyA.locator("#conflicto-aviso").isHidden(),true);
+      const disco=await a.evaluate(async ruta=>new TextDecoder().decode(await archivo(ruta.slice(1))),notaLegacy);
+      assert.equal(disco,"remoto B\n");
+      assert.equal(await a.evaluate(()=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
+      console.log("PASS: "+motor+" arranque clásico sin perder apertura; edición A → B → A, conflicto y elección remota verificados en OPFS");
+    }finally{await legacyA.close();await legacyB.close();}
   }finally{await context?.close();await browser?.close();if(perfil)await rm(perfil,{recursive:true,force:true});await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

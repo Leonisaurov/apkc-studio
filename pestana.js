@@ -1852,6 +1852,7 @@ async function cargarDocumentoEnEditor(doc, ruta, turno) {
 }
 
 async function cerrarDocumento(ruta) {
+  await arranqueEditor.promise;
   const doc = documentoDe(ruta);
   if (!doc) return;
   if (doc.ruta === DOCUMENTOS.activa) {
@@ -2325,6 +2326,12 @@ async function refrescarArbol() {
 // Abrir ya no descarta nada: cada fichero tiene su pestaña y su texto vive en ella. El contenido
 // de una pestaña limpia no se lee hasta que se activa, así restaurar diez ficheros no lee diez.
 async function abrir(ruta, yaConfirmado) {
+  // El árbol y el estado de las pestañas se restauran de forma asíncrona.
+  // No admitir una apertura que esa restauración podría borrar después.
+  await arranqueEditor.promise;
+  return abrirDocumentoRestaurado(ruta);
+}
+async function abrirDocumentoRestaurado(ruta) {
   if (!ruta) return false;
   if (documentoDe(ruta)) return activarDocumento(ruta);
   cierreExplicitoVista=false;
@@ -4488,12 +4495,21 @@ const { leerAjustes, guardarAjustes } = crearAjustes({
 });
 
 // --- arranque ----------------------------------------------------------------------------
-let listo = false;
+// Una sola barrera por documento. El arranque abre su propia pestaña sin
+// esperarse a sí mismo; las acciones del usuario esperan también la lectura
+// y la pintura iniciales, no solo que existan los módulos de JavaScript.
+const arranqueEditor = (() => {
+  if (typeof Promise.withResolvers === "function") return Promise.withResolvers();
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+})();
+if (typeof document === "undefined") arranqueEditor.resolve();
 async function iniciarPestana() {
   try {
     montarModulosBasicos();
     const r = await hospedador.arbol();
-    listo = true;
+    if (r?.tipo === "error") throw new Error(r.error || "no se pudo leer el proyecto");
     const nodos = r.nodos || [];
     const guardado = leerPersistencia();
     const aislacion = document.getElementById("aislacion");
@@ -4524,7 +4540,7 @@ async function iniciarPestana() {
       const editor = document.querySelector('[data-vista="pestana"]');
       if (editor) editor.click();
     } else if (manifest && !cierreExplicitoVista) {
-      await abrir(PROYECTO + "/AndroidManifest.xml");
+      await abrirDocumentoRestaurado(PROYECTO + "/AndroidManifest.xml");
       // si ya había proyecto en OPFS, se entra directamente al editor en vez de dejar a la
       // persona en Inicio mirando una pantalla que ya no le toca
       const editor = document.querySelector('[data-vista="pestana"]');
@@ -4549,6 +4565,8 @@ async function iniciarPestana() {
     const codigo = document.getElementById("codigo");
     if (codigo) codigo.placeholder = "Abre un fichero del explorador o crea un proyecto en Inicio.";
     nota("sin OPFS: " + (e && e.message ? e.message : e));
+  } finally {
+    arranqueEditor.resolve();
   }
 }
 
@@ -4913,8 +4931,13 @@ if (typeof document !== "undefined") {
     decirEstadoClave();
     decirEstadoDepuracion();
     consultarJarDelSdk();
-    iniciarPestana();
   });
+  // Separar la restauración de los demás listeners evita que una excepción
+  // de cableado deje las aperturas pendientes para siempre.
+  document.addEventListener("DOMContentLoaded", () => {
+    if (document.getElementById("codigo")) iniciarPestana();
+    else arranqueEditor.resolve();
+  }, { once: true });
 }
 
 export {
