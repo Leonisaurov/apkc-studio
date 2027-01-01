@@ -91,8 +91,16 @@ onmessage=({data})=>{
         await a.ok("gattEscribir",{...ref,datos:Uint8Array.of(13,0,254)});
         const gattDatos=[...(await b.ok("gattValorPropio",ref)).datos];
         comprobar(String(gattDatos)==="13,0,254","valor del servidor");
+        const q=await a.ok("gattSolicitar",{...ref,tipo:"leer"});
+        comprobar((await a.ok("gattResultado",{enlace:g,...q})).estado==="espera","sin respuesta inventada");
+        const pedido=await b.ok("gattSolicitud");
+        comprobar(pedido.tipo==="leer"&&pedido.remoto.direccion===a.host.direccion&&pedido.solicitud!==q.solicitud,"solicitud al servidor");
+        await c.no("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(1)},"gatt-solicitud-invalida");
+        await b.ok("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(7,255)});
+        const respuesta=await a.ok("gattResultado",{enlace:g,...q});
+        comprobar(respuesta.estado==="respuesta"&&respuesta.estadoGatt===0&&String(respuesta.datos)==="7,255","respuesta real");
         r.desvincular(a.host,b.host);await a.no("gattLeer",ref,"gatt-invalido");
-        return {workers:3,aislado:crossOriginIsolated,descubiertos:encontrados.length,bytes:datos,fin:true,gattDatos,gattRevocado:true,
+        return {workers:3,aislado:crossOriginIsolated,descubiertos:encontrados.length,bytes:datos,fin:true,gattDatos,gattRevocado:true,gattRespuesta:[...respuesta.datos],
           enlaceAjenoRechazado:true,consentimiento:true,colaLimitada:true,repeticionRechazada:true};
       }finally{r.cerrar();for(const {worker} of creados)worker.terminate();}
     });

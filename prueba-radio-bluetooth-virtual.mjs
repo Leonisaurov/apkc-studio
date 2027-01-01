@@ -287,3 +287,58 @@ test("GATT: valores binarios, límites atómicos, aislamiento y revocación",asy
   assert.deepEqual((await c.ok("gattLeer",{...ref2,enlace:nuevo})).datos,Uint8Array.of(17));
   console.log("oráculo GATT: semilla 0x3a9c1f71, operaciones=100, bytes="+bytes);
 });
+
+test("GATT: solicitudes asíncronas requieren respuesta del servidor, no eco del coordinador",async t=>{
+  const {r,crear}=await laboratorio(t,{gatt:true,plazoGattMs:2000});
+  const a=crear("cliente"),b=crear("servidor"),c=crear("ajeno");
+  const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
+  await b.ok("gattPublicar",{servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(1)}]});
+  await b.ok("gattAnunciar",{activo:true});r.vincular(a.host,b.host);
+  const enlace=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,ref={enlace,servicio:le,caracteristica:ch};
+  let q=await a.ok("gattSolicitar",{...ref,tipo:"leer"}),resultado={enlace,...q};
+  assert.deepEqual(await a.ok("gattResultado",resultado),{estado:"espera"});
+  await a.rechaza("gattLeer",ref,"gatt-pendiente");
+  await a.rechaza("gattSolicitar",{...ref,tipo:"leer"},"gatt-pendiente");
+  assert.deepEqual(await c.ok("gattSolicitud"),{estado:"espera"});
+  let pedido=await b.ok("gattSolicitud");
+  assert.equal(pedido.tipo,"leer");assert.equal(pedido.remoto.direccion,a.host.direccion);
+  assert.notEqual(q.solicitud,pedido.solicitud);
+  assert.deepEqual(await b.ok("gattSolicitud"),{estado:"espera"});
+  await c.rechaza("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(9)},"gatt-solicitud-invalida");
+  await b.rechaza("gattResponder",{solicitud:q.solicitud,estado:0,datos:Uint8Array.of(9)},"gatt-solicitud-invalida");
+  await b.ok("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(0,255,127)});
+  await b.rechaza("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(9)},"gatt-solicitud-invalida");
+  assert.deepEqual(await a.ok("gattResultado",resultado),{estado:"respuesta",estadoGatt:0,datos:Uint8Array.of(0,255,127)});
+  await a.rechaza("gattResultado",resultado,"gatt-solicitud-invalida");
+  q=await a.ok("gattSolicitar",{...ref,tipo:"escribir",datos:Uint8Array.of(13,0,254)});resultado={enlace,...q};
+  pedido=await b.ok("gattSolicitud");
+  assert.equal(pedido.tipo,"escribir");assert.deepEqual(pedido.datos,Uint8Array.of(13,0,254));
+  // El servidor rechaza; ni la solicitud ni la respuesta cambian su valor.
+  await b.ok("gattResponder",{solicitud:pedido.solicitud,estado:3});
+  assert.deepEqual(await a.ok("gattResultado",resultado),{estado:"respuesta",estadoGatt:3});
+  assert.deepEqual((await b.ok("gattValorPropio",ref)).datos,Uint8Array.of(1));
+  q=await a.ok("gattSolicitar",{...ref,tipo:"escribir",datos:Uint8Array.of(9)});resultado={enlace,...q};
+  pedido=await b.ok("gattSolicitud");await a.ok("gattCancelar",resultado);
+  await b.rechaza("gattResponder",{solicitud:pedido.solicitud,estado:0},"gatt-solicitud-invalida");
+  await a.rechaza("gattResultado",resultado,"gatt-solicitud-invalida");
+  q=await a.ok("gattSolicitar",{...ref,tipo:"leer"});pedido=await b.ok("gattSolicitud");
+  r.desvincular(a.host,b.host);
+  await b.rechaza("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(8)},"gatt-solicitud-invalida");
+  await a.rechaza("gattResultado",{enlace,...q},"gatt-invalido");
+});
+
+test("GATT: vencimiento invalida respuesta tardía y permite nueva solicitud",async t=>{
+  const {r,crear}=await laboratorio(t,{gatt:true,plazoGattMs:500});
+  const a=crear("cliente"),b=crear("servidor");
+  const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
+  await b.ok("gattPublicar",{servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:false,datos:Uint8Array.of(1)}]});
+  await b.ok("gattAnunciar",{activo:true});r.vincular(a.host,b.host);
+  const enlace=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,ref={enlace,servicio:le,caracteristica:ch};
+  const q=await a.ok("gattSolicitar",{...ref,tipo:"leer"}),pedido=await b.ok("gattSolicitud");
+  await new Promise(r=>setTimeout(r,650));
+  await b.rechaza("gattResponder",{solicitud:pedido.solicitud,estado:0,datos:Uint8Array.of(8)},"gatt-solicitud-invalida");
+  assert.deepEqual(await a.ok("gattResultado",{enlace,...q}),{estado:"vencida"});
+  const nuevo=await a.ok("gattSolicitar",{...ref,tipo:"leer"}),p2=await b.ok("gattSolicitud");
+  await b.ok("gattResponder",{solicitud:p2.solicitud,estado:0,datos:Uint8Array.of(31)});
+  assert.deepEqual(await a.ok("gattResultado",{enlace,...nuevo}),{estado:"respuesta",estadoGatt:0,datos:Uint8Array.of(31)});
+});

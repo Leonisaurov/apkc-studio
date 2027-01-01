@@ -47,12 +47,13 @@ function cola(capacidad) {
 // El anfitrión debe cancelar el puerto al cerrar o reemplazar la sesión del
 // emulador. No hay BroadcastChannel, red, almacenamiento, ni pares globales.
 export function crearRadioBluetoothVirtual({
-  maxDispositivos=8,maxEnlaces=16,maxServicios=8,maxColaBytes=65536,maxBloqueBytes=16384,maxRegistros=4096,maxCaracteristicas=16,gatt=false,
+  maxDispositivos=8,maxEnlaces=16,maxServicios=8,maxColaBytes=65536,maxBloqueBytes=16384,maxRegistros=4096,maxCaracteristicas=16,gatt=false,plazoGattMs=5000,
 }={}) {
   entero(maxDispositivos,2,32);entero(maxEnlaces,1,64);
   entero(maxServicios,1,32);entero(maxColaBytes,1,1024*1024);
   entero(maxBloqueBytes,1,maxColaBytes);entero(maxRegistros,maxDispositivos,65536);
   entero(maxCaracteristicas,1,32);
+  entero(plazoGattMs,50,30000);
   if(typeof gatt!=="boolean")throw fallo("argumento-invalido");
   const dispositivos=new Map(),enlaces=new Set(),puertos=new WeakSet(),titulares=new WeakMap();
   const conexionesGatt=new Set();
@@ -109,7 +110,14 @@ export function crearRadioBluetoothVirtual({
   }
   // El identificador GATT es una capacidad privada del cliente. El servidor sólo
   // manipula su propio registro y no necesita conocer capacidades ajenas.
+  function liberarSolicitudGatt(g){
+    if(!g.solicitud)return;
+    g.solicitud.datos?.fill(0);
+    g.solicitud.respuesta?.datos?.fill(0);
+    g.solicitud=null;
+  }
   function cerrarGatt(g){
+    liberarSolicitudGatt(g);
     g.cliente.gattClientes.delete(g.id);
     conexionesGatt.delete(g);
   }
@@ -131,6 +139,15 @@ export function crearRadioBluetoothVirtual({
     entero(datos.length,0,Math.min(512,maxBloqueBytes));
     // Copiar únicamente el rango presentado: no conservar el buffer completo.
     return new Uint8Array(datos);
+  }
+  function vencerSolicitudGatt(g){
+    const q=g.solicitud;
+    if(!q||performance.now()<q.vence)return;
+    // El cliente puede consumir un fallo explícito; se libera cualquier dato
+    // sensible. La capacidad de respuesta del servidor queda invalidada.
+    q.datos?.fill(0);q.datos=null;
+    q.respuesta?.datos?.fill(0);q.respuesta=null;
+    q.vencida=true;
   }
   function caracteristicaGatt(d,m){
     const registro=d.serviciosGatt.get(servicio(m.servicio));
@@ -225,7 +242,7 @@ export function crearRadioBluetoothVirtual({
         if(!p.publicidadGatt||!p.visible||!p.permisos.advertise||!p.serviciosGatt.size)throw fallo("servicio-inactivo");
         if(enlaces.size+conexionesGatt.size>=maxEnlaces)throw fallo("limite-enlaces");
         if([...d.gattClientes.values()].some(g=>g.servidor===p))throw fallo("gatt-ocupado");
-        const g={id:crypto.randomUUID(),cliente:d,servidor:p};
+        const g={id:crypto.randomUUID(),cliente:d,servidor:p,solicitud:null};
         conexionesGatt.add(g);d.gattClientes.set(g.id,g);
         return {enlace:g.id,remoto:descripcion(p)};
       }
@@ -233,13 +250,73 @@ export function crearRadioBluetoothVirtual({
         exigir(d,"connect");const g=conexionGatt(d,m.enlace);
         return [...g.servidor.serviciosGatt].map(([uuid,cs])=>({uuid,caracteristicas:[...cs].map(([uuid,c])=>({uuid,lectura:c.lectura,escritura:c.escritura}))}));
       }
+      // Camino asíncrono destinado al posterior BluetoothGattServer. No
+      // simula una respuesta Android a partir del valor guardado.
+      case "gattSolicitar": {
+        exigir(d,"connect");const g=conexionGatt(d,m.enlace),c=caracteristicaGatt(g.servidor,m);
+        if(g.solicitud)throw fallo("gatt-pendiente");
+        if(m.tipo!=="leer"&&m.tipo!=="escribir")throw fallo("argumento-invalido");
+        if(m.tipo==="leer"&&!c.lectura)throw fallo("gatt-lectura-denegada");
+        if(m.tipo==="escribir"&&!c.escritura)throw fallo("gatt-escritura-denegada");
+        if(m.tipo==="leer"&&m.datos!==undefined)throw fallo("argumento-invalido");
+        const q={clienteId:crypto.randomUUID(),servidorId:crypto.randomUUID(),tipo:m.tipo,
+          servicio:servicio(m.servicio),caracteristica:servicio(m.caracteristica),
+          datos:m.tipo==="escribir"?datosGatt(m.datos):null,entregada:false,
+          vence:performance.now()+plazoGattMs,respuesta:null,vencida:false};
+        g.solicitud=q;return {solicitud:q.clienteId};
+      }
+      case "gattSolicitud": {
+        exigir(d,"connect");
+        for(const g of conexionesGatt){
+          if(g.servidor!==d)continue;
+          vencerSolicitudGatt(g);const q=g.solicitud;
+          if(!q||q.vencida||q.entregada||q.respuesta)continue;
+          q.entregada=true;
+          return {estado:"solicitud",solicitud:q.servidorId,remoto:descripcion(g.cliente),tipo:q.tipo,
+            servicio:q.servicio,caracteristica:q.caracteristica,...(q.datos?{datos:new Uint8Array(q.datos)}:{})};
+        }
+        return {estado:"espera"};
+      }
+      case "gattResponder": {
+        exigir(d,"connect");
+        if(typeof m.solicitud!=="string"||m.solicitud.length!==36)throw fallo("gatt-solicitud-invalida");
+        const g=[...conexionesGatt].find(g=>g.servidor===d&&g.solicitud?.servidorId===m.solicitud);
+        if(!g)throw fallo("gatt-solicitud-invalida");
+        vencerSolicitudGatt(g);const q=g.solicitud;
+        if(q.vencida||!q.entregada||q.respuesta)throw fallo("gatt-solicitud-invalida");
+        const estado=entero(m.estado,0,255);
+        let datos=null;
+        if(estado===0&&q.tipo==="leer")datos=datosGatt(m.datos);
+        else if(m.datos!==undefined)throw fallo("argumento-invalido");
+        q.datos?.fill(0);q.datos=null;
+        q.respuesta={estadoGatt:estado,...(datos?{datos}:{})};
+        q.vence=performance.now()+plazoGattMs;
+        return {respondida:true};
+      }
+      case "gattResultado": {
+        exigir(d,"connect");const g=conexionGatt(d,m.enlace),q=g.solicitud;
+        if(!q||q.clienteId!==m.solicitud)throw fallo("gatt-solicitud-invalida");
+        vencerSolicitudGatt(g);
+        if(q.vencida){liberarSolicitudGatt(g);return {estado:"vencida"};}
+        if(!q.respuesta)return {estado:"espera"};
+        const {estadoGatt,datos}=q.respuesta;
+        const r={estado:"respuesta",estadoGatt,...(datos?{datos:new Uint8Array(datos)}:{})};
+        liberarSolicitudGatt(g);return r;
+      }
+      case "gattCancelar": {
+        exigir(d,"connect");const g=conexionGatt(d,m.enlace);
+        if(!g.solicitud||g.solicitud.clienteId!==m.solicitud)throw fallo("gatt-solicitud-invalida");
+        liberarSolicitudGatt(g);return {cancelada:true};
+      }
       case "gattLeer": {
         exigir(d,"connect");const g=conexionGatt(d,m.enlace),c=caracteristicaGatt(g.servidor,m);
+        if(g.solicitud)throw fallo("gatt-pendiente");
         if(!c.lectura)throw fallo("gatt-lectura-denegada");
         return {datos:new Uint8Array(c.datos)};
       }
       case "gattEscribir": {
         exigir(d,"connect");const g=conexionGatt(d,m.enlace),c=caracteristicaGatt(g.servidor,m);
+        if(g.solicitud)throw fallo("gatt-pendiente");
         if(!c.escritura)throw fallo("gatt-escritura-denegada");
         const datos=datosGatt(m.datos);c.datos.fill(0);c.datos=datos;
         return {escritos:datos.length};

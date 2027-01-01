@@ -26,21 +26,25 @@ atributos duplicados por instancia, MTU ni descriptores en esta fase.
 node --test prueba-radio-bluetooth-virtual.mjs
 ```
 
-Ocho pruebas aprobadas, cero omitidas; cinco de RFCOMM, tres del coordinador
+Diez pruebas aprobadas, cero omitidas; cinco de RFCOMM, cinco del coordinador
 GATT. Oráculo clásico: 1000 operaciones, 2900 bytes, 119 bloqueos por presión de
 cola. Oráculo GATT: semilla 0x3a9c1f71, 100 valores y 1559 bytes; verifica el
 valor real en el propietario y en otro cliente autorizado, el rechazo de
 escrituras excesivas sin mutar el valor, permisos, alta/baja, capacidades ajenas,
-consentimiento y aislamiento entre coordinadores. Prueba navegador:
+consentimiento y aislamiento entre coordinadores. Las dos pruebas nuevas cubren solicitudes asíncronas, respuesta real del servidor, correlación privada, no duplicación, cancelación, respuesta tardía y revocación. Prueba navegador:
 `APKC_BROWSER=firefox node prueba-radio-bluetooth-navegador.cjs` (también
 chromium/webkit); añade dos workers con GATT explícito, no un invitado Android.
 
 ## Siguiente frontera
 
 El registro guarda valores en memoria; **no equivale al servidor GATT de
-Android**. Antes de exponer BluetoothGatt/BluetoothGattServer hay que modelar
-solicitudes asíncronas dirigidas al servidor y respuestas correlacionadas,
-callbacks, errores y expiración, sin inventar respuestas de éxito ni dejar
-peticiones colgadas al revocar. Luego añadir los adaptadores exactos API 34
+Android**. El camino asíncrono ya admite una solicitud pendiente por enlace,
+identificadores distintos para cliente y servidor, entrega una sola vez,
+respuesta explícita, error, cancelación y plazo (5 s por omisión). Nunca
+responde con un valor inventado: la escritura no modifica el valor guardado
+sin acción del propietario. Los plazos se comprueban al observar/operar y
+la limpieza elimina datos y capacidades. Antes de exponer BluetoothGatt/
+BluetoothGattServer se debe conectar este protocolo al scheduler real de
+callbacks y errores. Añadir los adaptadores exactos API 34
 y dos APK sintéticas reales con permisos y callbacks; validar nativo/WASM,
 sin publicar hasta aprobar el gate. La ruta clásica permanece intacta.
