@@ -18,8 +18,9 @@ public final class MainActivity extends Activity {
         try {
             FileInputStream input = new FileInputStream(source);
             FileOutputStream output = new FileOutputStream(copy);
-            int value;
-            while ((value = input.read()) != -1) output.write(value);
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             input.close();
             output.close();
             Uri uri = FileProvider.getUriForFile(this, AUTHORITY, copy);
