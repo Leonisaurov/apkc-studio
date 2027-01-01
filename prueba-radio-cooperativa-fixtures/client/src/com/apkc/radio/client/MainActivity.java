@@ -53,6 +53,6 @@ public class MainActivity extends Activity {
   Button data=(Button)findViewById(R.id.send);data.setOnClickListener(new View.OnClickListener(){public void onClick(View v){send(new byte[]{0,127,(byte)255});}});
  }
  void send(byte[] bytes){
-  try{socket.getOutputStream().write(bytes);}catch(Exception e){status.setText("ERROR "+e.getMessage());}
+  try{socket.getOutputStream().write(bytes);status.setText("SENT "+bytes.length);}catch(Exception e){status.setText("ERROR "+e.getMessage());}
  }
 }

@@ -43,12 +43,13 @@ try{
     return card;
   }
   async function open(card){
-    await card.getByRole("button",{name:"Abrir APK"}).click();
+    const button=card.getByRole("button",{name:"Abrir APK"});
+    try{await button.click({timeout:10000});}catch(e){throw Error(`${e.message}; buttons=${JSON.stringify(await card.locator("button").evaluateAll(xs=>xs.map(x=>({text:x.textContent,disabled:x.disabled})) ))}; screen=${await card.locator(".multi-emulador-texto-pantalla").innerText()}; output=${await card.locator(".multi-emulador-salida").innerText()}`);}
     await card.locator(".multi-emulador-texto-pantalla").waitFor({state:"visible",timeout:120000});
   }
   async function text(card,re){
     const screen=card.locator(".multi-emulador-texto-pantalla"),handle=await screen.elementHandle();
-    try{await page.waitForFunction(([node,pattern])=>new RegExp(pattern).test(node?.textContent||""),[handle,re.source],{timeout:30000});}catch(e){throw Error(`${e.message}; screen=${await screen.innerText()}; canvas=${JSON.stringify(await card.locator("canvas").boundingBox())}`);}
+    try{await page.waitForFunction(([node,pattern])=>new RegExp(pattern).test(node?.textContent||""),[handle,re.source],{timeout:30000});}catch(e){await page.screenshot({path:"/tmp/apkc-multidevice-review/failure.png"});throw Error(`${e.message}; screen=${await screen.innerText()}; cards=${JSON.stringify(await page.locator(".multi-emulador-texto-pantalla").allInnerTexts())}; radio=${await page.locator("#multi-emulador-radio-estado").innerText()}; canvas=${JSON.stringify(await card.locator("canvas").boundingBox())}`);}
     return screen.innerText();
   }
   async function tap(card,y){
@@ -131,11 +132,11 @@ try{
   await tap(client,50);await tap(peer,50);
   assert.match(await text(client,/CONNECTED/),/CONNECTED/);
   assert.match(await text(peer,/PEER CONNECTED/),/PEER CONNECTED/);
-  await tap(client,98);await tap(peer,50);
+  await tap(client,120);assert.match(await text(client,/SENT 3/),/SENT 3/);await tap(peer,50);
   assert.match(await text(peer,/PEER RX 3 16 4 1/),/PEER RX 3 16 4 1/);
   await tap(peer,50);
   assert.match(await text(client,/RX 3 320 65 0 255/),/RX 3 320 65 0 255/);
-  await tap(client,146);await tap(peer,50);
+  await tap(client,168);await tap(peer,50);
   assert.match(await text(peer,/PEER RX 3 0 127 255/),/PEER RX 3 0 127 255/);
   await tap(peer,50);await text(client,/RX 5 514 65 0 255 128 66/);
   await tap(peer,50);await text(client,/RX 8 835 65 0 255 128 66 67 0 254/);
