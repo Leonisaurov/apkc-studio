@@ -19,8 +19,11 @@ public class MainActivity extends Activity {
 
   private String describe(byte[] value) {
     if (value == null || value.length != 3) return "respuesta inválida";
-    return (value[0] == 1 ? "encendida" : "apagada") + " · " +
-      (value[1] == 1 ? "azul" : "blanca") + " · " + (value[2] & 255) + "%";
+    String powerText = "apagada";
+    String colorText = "blanca";
+    if (value[0] == 1) powerText = "encendida";
+    if (value[1] == 1) colorText = "azul";
+    return powerText + " · " + colorText + " · " + (value[2] & 255) + "%";
   }
 
   private void connect() {
@@ -69,7 +72,8 @@ public class MainActivity extends Activity {
     public void onServicesDiscovered(BluetoothGatt source, int code) {
       if (code != 0) { status.setText("Error al descubrir servicios " + code); return; }
       BluetoothGattService service = source.getService(SERVICE);
-      characteristic = service == null ? null : service.getCharacteristic(CHARACTERISTIC);
+      characteristic = null;
+      if (service != null) characteristic = service.getCharacteristic(CHARACTERISTIC);
       if (characteristic == null) { status.setText("La lámpara no ofrece el servicio esperado"); return; }
       status.setText("Conectado con la lámpara");
     }
