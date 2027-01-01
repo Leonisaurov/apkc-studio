@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { buildProject, makeZip, analyze, RULES, crc32, DESCRIPCIONES } from "./app.js";
 import * as pestanaMod from "./pestana.js";
@@ -9137,8 +9137,27 @@ public final class R {
       const explorar = (nombre) => {
         if (visitados.has(nombre)) return;
         visitados.add(nombre);
-        const ruta = path.join(__dirname, nombre);
-        if (!fs.existsSync(ruta)) { mal("módulo importado sin fichero: " + nombre); return; }
+        // Go's wasm_exec.js is a real runtime file, but it is deliberately not checked into
+        // Studio and is not part of the ordinary static-file allowlist. CI supplies the exact
+        // Go 1.24.0 GOROOT file through APKC_WASM_EXEC; a local pure test may omit that external
+        // toolchain input while still checking the dedicated server route and service-worker shell.
+        const runtimeWasmExec = nombre === "wasm_exec.js";
+        const ruta = runtimeWasmExec && process.env.APKC_WASM_EXEC
+          ? process.env.APKC_WASM_EXEC : path.join(__dirname, nombre);
+        if (!fs.existsSync(ruta)) {
+          if (runtimeWasmExec && !process.env.APKC_WASM_EXEC) {
+            console.log("wasm_exec.js: runtime externo no suministrado; ruta GOROOT dedicada verificada");
+            return;
+          }
+          mal("módulo importado sin fichero: " + nombre); return;
+        }
+        if (runtimeWasmExec) {
+          const sha = createHash("sha256").update(fs.readFileSync(ruta)).digest("hex");
+          if (sha !== "0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14") {
+            mal("wasm_exec.js no coincide con Go 1.24.0 fijado: " + sha);
+          }
+          return;
+        }
         const fuente = fs.readFileSync(ruta, "utf8");
         for (const coincidencia of fuente.matchAll(/["'](\.\/[\w.-]+\.(?:js|mjs))["']/g)) {
           explorar(coincidencia[1].slice(2));
@@ -9147,6 +9166,19 @@ public final class R {
       explorar("main.js");
       let enPrecache = 0;
       for (const nombre of visitados) {
+        if (nombre === "wasm_exec.js") {
+          if (permitidos.has(nombre)) {
+            mal("wasm_exec.js no debe entrar en la lista blanca estática; debe usar la ruta GOROOT dedicada");
+          }
+          if (!/if\s*\(ruta\s*===\s*["']\/wasm_exec\.js["']\)/.test(servidor) ||
+              !/fichero\s*=\s*EJECUTA/.test(servidor) ||
+              !/const\s+EJECUTA\s*=\s*path\.join\(GOROOT,\s*["']lib["'],\s*["']wasm["'],\s*["']wasm_exec\.js["']\)/.test(servidor)) {
+            mal("wasm_exec.js perdió su ruta dedicada al fichero fijado de GOROOT");
+          }
+          if (precacheados.has(nombre)) enPrecache++;
+          else mal("wasm_exec.js fuera del SHELL precacheado de servidor.js (runtime externo)");
+          continue;
+        }
         if (!permitidos.has(nombre) && !permitidos.has(nombre.replace(/\.mjs$/, ".js"))) {
           mal("módulo " + nombre + " fuera de la lista blanca de servidor.js");
         }
