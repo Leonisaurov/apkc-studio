@@ -313,7 +313,7 @@ try {
   const fichaA=shareManifest.apps.find(a=>a.paquete==="org.apkc.synthetic.alpha");
   const fichaB=shareManifest.apps.find(a=>a.paquete==="org.apkc.synthetic.beta");
   if(!shareA.dispatched||!shareB.dispatched||fichaA.sha256!==shareASha||fichaB.sha256!==shareBSha||
-      fichaA.etiqueta!=="Synthetic APK Share"||fichaB.etiqueta!=="Synthetic APK Share"||shareASha===shareBSha||
+      fichaA.nombre!=="Synthetic APK Share"||fichaB.nombre!=="Synthetic APK Share"||shareASha===shareBSha||
       [shareRows.editor,shareRows.pantalla,shareRows.apps].some(actual=>
         JSON.stringify(actual)!==JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"])))
     throw new Error(`same-label synthetic APKs were not installed as distinct exact bytes: ${JSON.stringify({shareManifest,shareRows})}`);
