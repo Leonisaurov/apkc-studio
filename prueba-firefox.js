@@ -338,7 +338,7 @@ async function wd(method, ruta, cuerpo) {
   const shareRecordA=shareInventory?.apps?.find(x=>x.paquete==="org.apkc.synthetic.alpha");
   const shareRecordB=shareInventory?.apps?.find(x=>x.paquete==="org.apkc.synthetic.beta");
   const sharesInstalled=importedShareA&&importedShareB&&shareRecordA?.sha256===shareASha&&shareRecordB?.sha256===shareBSha&&
-    shareRecordA?.etiqueta==="Synthetic APK Share"&&shareRecordB?.etiqueta==="Synthetic APK Share"&&shareASha!==shareBSha&&
+    shareRecordA?.nombre==="Synthetic APK Share"&&shareRecordB?.nombre==="Synthetic APK Share"&&shareASha!==shareBSha&&
     [shareRows.editor,shareRows.pantalla,shareRows.apps].every(x=>JSON.stringify(x)===JSON.stringify([
       "com.ejemplo.notas","com.hola.apkcstudio","org.apkc.synthetic.alpha","org.apkc.synthetic.beta"].sort()));
   comprueba("Firefox imports two equal-label FileProvider APKs as distinct exact package bytes",!!sharesInstalled,
