@@ -820,6 +820,22 @@
                   <label class="previa-hotswap-modo" title="Con HotSwap, compilar actualiza la sesión existente sin reiniciarla">
                     <input type="checkbox" id="previa-hotswap-compilar"> HotSwap
                   </label>
+                  <label class="previa-control-campo previa-hotswap-consola-campo" for="previa-hotswap-consola">
+                    Consola HotSwap
+                    <select id="previa-hotswap-consola"
+                            title="Esta preferencia solo cambia la consola al compilar con HotSwap">
+                      <option value="solo-errores">Solo errores</option>
+                      <option value="siempre">Siempre visible</option>
+                      <option value="manual">Manual</option>
+                    </select>
+                  </label>
+                  <button id="previa-hotswap-consola-toggle" class="previa-control" type="button"
+                          aria-controls="panel-inferior" aria-expanded="false"
+                          title="Abrir o cerrar el registro completo de compilación">Consola</button>
+                  <progress id="previa-hotswap-progreso" class="previa-hotswap-progreso" hidden
+                            aria-label="Compilación HotSwap en curso"></progress>
+                  <span id="previa-hotswap-estado" class="previa-estado previa-hotswap-estado"
+                        role="status" aria-live="polite">HotSwap listo</span>
                   <button id="previa-compilar-debug" class="previa-control" type="button"
                           title="Compilar el proyecto APK con el modo seleccionado">Compilar debug</button>
                   <button id="previa-energia" class="previa-control" type="button"
@@ -1327,6 +1343,22 @@
                   <label class="previa-hotswap-modo" title="Con HotSwap, compilar actualiza la sesión existente sin reiniciarla">
                     <input type="checkbox" id="vista-hotswap-compilar"> HotSwap
                   </label>
+                  <label class="previa-control-campo previa-hotswap-consola-campo" for="vista-hotswap-consola">
+                    Consola HotSwap
+                    <select id="vista-hotswap-consola"
+                            title="Esta preferencia solo cambia la consola al compilar con HotSwap">
+                      <option value="solo-errores">Solo errores</option>
+                      <option value="siempre">Siempre visible</option>
+                      <option value="manual">Manual</option>
+                    </select>
+                  </label>
+                  <button id="vista-hotswap-consola-toggle" class="previa-control" type="button"
+                          aria-controls="panel-inferior" aria-expanded="false"
+                          title="Abrir o cerrar el registro completo de compilación">Consola</button>
+                  <progress id="vista-hotswap-progreso" class="previa-hotswap-progreso" hidden
+                            aria-label="Compilación HotSwap en curso"></progress>
+                  <span id="vista-hotswap-estado" class="previa-estado previa-hotswap-estado"
+                        role="status" aria-live="polite">HotSwap listo</span>
                   <button id="vista-compilar-debug" class="previa-control" type="button"
                           title="Compilar el proyecto APK con el modo seleccionado">Compilar debug</button>
                   <button id="vista-energia" class="previa-control" type="button"

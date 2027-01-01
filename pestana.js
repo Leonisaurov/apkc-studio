@@ -5,7 +5,8 @@ import { htmlConfiable, urlConfiable, enlaceConfiable } from "./tt.js";
 import { crearBusqueda } from "./busqueda.js";
 import { crearAjustes } from "./ajustes.js";
 import { CONSOLA, pintarConsola, consolaHtml, textoHtml, enlazarSalidas,
-  mostrarCarga, ocultarCarga, conCarga } from "./consola.js";
+  mostrarCarga, ocultarCarga, conCarga, leerModoConsolaHotSwap, guardarModoConsolaHotSwap,
+  mostrarConsolaHotSwapAlInicio, mostrarConsolaHotSwapAlTerminar } from "./consola.js";
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip,
   ajustesDelManifiesto, conAjustes, inflarConTope } from "./proyecto.js";
 import { modeloDeSalida, pintarVistaPrevia, mensajeVistaPrevia, modeloActual } from "./vista-previa.js";
@@ -39,6 +40,8 @@ const PROYECTO = "/proyecto";
 // mataría el worker, así que se protege cualquier build, firma o compilación del usuario que esté
 // en la misma cola: lo que se cancela es el check, no su trabajo.
 let comandosDelUsuario = 0;
+let politicaConsolaHotSwapEnCurso = null;
+let comandoActual = null;
 
 // Un fallo que se deja a propósito sin mensaje visible no puede ser invisible del todo: el `.catch`
 // de las cáscaras de refresco y de historial lo deja por aquí con su contexto, en vez de tragárselo.
@@ -3087,6 +3090,38 @@ function mostrarPanel(nombre) {
   if (nombre === "historial") renderHistorial();
   const alternar = document.getElementById("alternar-panel");
   if (alternar) alternar.setAttribute("aria-expanded", "true");
+  actualizarEstadoConsolaEmulador();
+}
+
+function actualizarEstadoConsolaEmulador() {
+  const panel = document.getElementById("panel-inferior");
+  for (const id of ["previa-hotswap-consola-toggle", "vista-hotswap-consola-toggle"]) {
+    const boton = document.getElementById(id);
+    if (boton) boton.setAttribute("aria-expanded", String(!!(panel && !panel.hidden)));
+  }
+}
+
+function alternarConsolaDesdeEmulador() {
+  const panel = document.getElementById("panel-inferior");
+  if (!panel) return false;
+  if (panel.hidden) {
+    const editor = document.querySelector('[data-vista="pestana"]');
+    if (editor && document.body.dataset.vista !== "pestana") editor.click();
+    mostrarPanel("salida");
+  } else cerrarPanel();
+  actualizarEstadoConsolaEmulador();
+  return !panel.hidden;
+}
+
+function estadoHotswap(texto, trabajando = false) {
+  for (const id of ["previa-hotswap", "vista-hotswap"]) {
+    const estado = document.getElementById(id + "-estado");
+    const progreso = document.getElementById(id + "-progreso");
+    const modo = document.getElementById(id + "-consola");
+    if (estado) estado.textContent = texto;
+    if (progreso) progreso.hidden = !trabajando;
+    if (modo) modo.disabled = trabajando;
+  }
 }
 
 function alternarPanel(nombre) {
@@ -3094,6 +3129,7 @@ function alternarPanel(nombre) {
   if (!panel) return;
   if (nombre) { mostrarPanel(nombre); return; }
   panel.hidden = !panel.hidden;
+  actualizarEstadoConsolaEmulador();
   const alternar = document.getElementById("alternar-panel");
   if (alternar) alternar.setAttribute("aria-expanded", String(!panel.hidden));
   if (!panel.hidden) {
@@ -3105,6 +3141,7 @@ function alternarPanel(nombre) {
 function cerrarPanel() {
   const panel = document.getElementById("panel-inferior");
   if (panel) panel.hidden = true;
+  actualizarEstadoConsolaEmulador();
   const alternar = document.getElementById("alternar-panel");
   if (alternar) alternar.setAttribute("aria-expanded", "false");
 }
@@ -3163,6 +3200,7 @@ function noCompile(motivo) {
 
 async function correr(argv, opciones = {}) {
   const recordar = opciones.recordar !== false;
+  const politicaConsolaHotswap = opciones.consolaHotswap ?? politicaConsolaHotSwapEnCurso;
   if (recordar) {
     // C4: lo que se puede repetir va redactado; `argv` entero sigue yendo al hospedador
     ULTIMO.argv = redactarArgv(argv);
@@ -3171,8 +3209,10 @@ async function correr(argv, opciones = {}) {
   }
   // la salida vive en el panel del editor: un atajo lanzado desde Inicio no puede dejarla oculta
   const vistaEditor = document.querySelector('[data-vista="pestana"]');
-  if (vistaEditor && document.body.dataset.vista !== "pestana") vistaEditor.click();
-  mostrarPanel("salida");
+  if (!politicaConsolaHotswap && vistaEditor && document.body.dataset.vista !== "pestana") vistaEditor.click();
+  if (!politicaConsolaHotswap || mostrarConsolaHotSwapAlInicio(politicaConsolaHotswap)) {
+    mostrarPanel("salida");
+  }
   CONSOLA.escribir("$ apkc " + redactarArgv(argv).join(" ") + "\n");
   const ocupado = document.getElementById("ocupado");
   const botonDetener = document.getElementById("detener-comando");
@@ -3180,6 +3220,8 @@ async function correr(argv, opciones = {}) {
   if (botonDetener) botonDetener.hidden = false;
   let r;
   let recibido = 0;
+  const ejecucion = { canceladaPorUsuario: false };
+  comandoActual = ejecucion;
   // la salida llega trozo a trozo: se pinta ya y la última línea hace de fase en la barra, sin
   // inventar porcentajes que apkc no imprime
   hospedador.escucharSalida((texto) => {
@@ -3199,6 +3241,7 @@ async function correr(argv, opciones = {}) {
     r = { tipo: "error", error: String((e && e.message) || e), consola: "" };
   } finally {
     comandosDelUsuario--;
+    if (comandoActual === ejecucion) comandoActual = null;
     hospedador.escucharSalida(null);
     if (ocupado) ocupado.hidden = true;
     if (botonDetener) botonDetener.hidden = true;
@@ -3206,6 +3249,11 @@ async function correr(argv, opciones = {}) {
   const completa = String(r.consola || "");
   CONSOLA.escribir(completa.slice(recibido) + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
   if (recordar && r.tipo === "terminado") codigoUltimo(r.codigo);
+  const falloVisible = !r || (r.tipo !== "terminado" || r.codigo !== 0);
+  if (politicaConsolaHotswap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap,
+      falloVisible && !ejecucion.canceladaPorUsuario)) {
+    mostrarPanel("salida");
+  }
   await refrescarArbol();
   return r;
 }
@@ -3214,6 +3262,7 @@ async function correr(argv, opciones = {}) {
 // otro. Es honesto avisar de que el build puede quedar a medias.
 function detener() {
   if (!hospedador.cancelar()) return;
+  if (comandoActual) comandoActual.canceladaPorUsuario = true;
   CONSOLA.escribir("\ncomando detenido; el build puede quedar a medias (apkc clean para empezar de cero).\n");
   const codigo = document.getElementById("ultimo-codigo");
   if (codigo) codigo.textContent = "(detenido)";
@@ -4269,6 +4318,9 @@ export function paqueteManifiestoRecursos(texto) {
 }
 
 async function compilarCon(k, tipo, opciones = {}) {
+  let politicaConsolaHotswap = null;
+  let compilacionCorrecta = false;
+  let resultadoIntercambioHotswap = null;
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
@@ -4276,6 +4328,8 @@ async function compilarCon(k, tipo, opciones = {}) {
     const artefacto = tipoArtefactoSeleccionado();
     const esAab = artefacto === "aab";
     const aplicarHotswap = !esAab && (opciones.hotswap ?? !!document.getElementById("hotswap-compilar")?.checked);
+    politicaConsolaHotswap = aplicarHotswap ? leerModoConsolaHotSwap() : null;
+    if (aplicarHotswap) estadoHotswap("Preparando la compilación HotSwap…", true);
     if (opciones.soloRecursos && esAab) { noCompile("Selecciona APK para aplicar recursos en caliente."); return null; }
     const companion = document.getElementById("aab-apk-companion");
     const crearAPKCompanera = esAab && !!(companion && companion.checked);
@@ -4327,7 +4381,8 @@ async function compilarCon(k, tipo, opciones = {}) {
       "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
       "--v4=" + (v4 ? "true" : "false"));
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
-    const r = await correr(argv, { build: tipo });
+    const r = await correr(argv, { build: tipo, consolaHotswap: politicaConsolaHotswap });
+    compilacionCorrecta = !!(r && r.tipo === "terminado" && r.codigo === 0);
     // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
     // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
     // terminó (worker caído, error de arranque) no trae código: C1 exige decir «no compilé» y no
@@ -4392,12 +4447,27 @@ async function compilarCon(k, tipo, opciones = {}) {
           const aplicado = await PREVIA_PANEL.intercambiarRecursosDelBuild(apk, opciones.sesion, opciones.paquete);
           nota(aplicado ? "recursos aplicados a la sesión en vivo" : "recursos no aplicados; se conserva la sesión anterior");
           r.recursosAplicados = !!aplicado;
-        } else if (aplicarHotswap) await intercambiarTrasCompilar();
-        else if (!esAab) await previsualizarLoCompilado();
+        } else if (aplicarHotswap) {
+          resultadoIntercambioHotswap = await intercambiarTrasCompilar();
+          if (resultadoIntercambioHotswap !== null) r.hotswapAplicado = resultadoIntercambioHotswap === true;
+        } else if (!esAab) await previsualizarLoCompilado();
       }
     }
     return r;
   } finally {
+    if (politicaConsolaHotswap) {
+      const falloHotSwap = !compilacionCorrecta || resultadoIntercambioHotswap === false;
+      if (falloHotSwap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
+        mostrarPanel("salida");
+      }
+      estadoHotswap(!compilacionCorrecta
+        ? "HotSwap no completado; el último APK se conserva."
+        : resultadoIntercambioHotswap === false
+          ? "APK compilada, pero el intercambio fue rechazado; revisa el registro del emulador."
+          : resultadoIntercambioHotswap === null
+            ? "APK compilada; la sesión inicial está lista."
+            : "HotSwap terminado; la consola conserva todo el registro.", false);
+    }
     if (tipo !== "debug") {
       const campoPass = document.getElementById(KEYSTORES.compilar.pass);
       if (campoPass) campoPass.value = "";
@@ -4438,6 +4508,13 @@ async function compilarDebug() {
     nota("Espera a que termine la compilación actual."); return null;
   }
   const hotswap = !!document.getElementById("hotswap-compilar")?.checked;
+  const politicaConsolaHotswap = hotswap ? leerModoConsolaHotSwap() : null;
+  const politicaAnterior = politicaConsolaHotSwapEnCurso;
+  let resultado = null;
+  if (hotswap) {
+    politicaConsolaHotSwapEnCurso = politicaConsolaHotswap;
+    estadoHotswap("Preparando la compilación HotSwap…", true);
+  }
   compilandoDebug = true;
   actualizarBotonesDebug(); sincronizarModoHotswap();
   try {
@@ -4446,10 +4523,26 @@ async function compilarDebug() {
     const k = await asegurarDebugKeystore();
     if (!k) { noCompile("no hay clave de depuración"); return null; }
     nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
-    return await compilarCon(k, "debug", { hotswap });
+    resultado = await compilarCon(k, "debug", { hotswap });
+    return resultado;
   } finally {
     compilandoDebug = false;
     actualizarBotonesDebug(); sincronizarModoHotswap();
+    if (hotswap) {
+      const correcto = !!(resultado && resultado.tipo === "terminado" && resultado.codigo === 0);
+      const intercambioRechazado = correcto && resultado.hotswapAplicado === false;
+      if ((!correcto || intercambioRechazado) && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
+        mostrarPanel("salida");
+      }
+      estadoHotswap(!correcto
+        ? "HotSwap no completado; el último APK se conserva."
+        : intercambioRechazado
+          ? "APK compilada, pero el intercambio fue rechazado; revisa el registro del emulador."
+          : resultado.hotswapAplicado === undefined
+            ? "APK compilada; la sesión inicial está lista."
+            : "HotSwap terminado; la consola conserva todo el registro.", false);
+      politicaConsolaHotSwapEnCurso = politicaAnterior;
+    }
   }
 }
 
@@ -4863,6 +4956,24 @@ if (typeof document !== "undefined") {
         if (document.getElementById("hotswap-compilar")?.checked) actualizarFirmaAutomatica();
       });
     }
+    const selectoresConsolaHotswap = ["previa-hotswap-consola", "vista-hotswap-consola"]
+      .map((id) => document.getElementById(id)).filter(Boolean);
+    for (const selector of selectoresConsolaHotswap) {
+      selector.value = leerModoConsolaHotSwap();
+      selector.addEventListener("change", () => {
+        const guardado = guardarModoConsolaHotSwap(selector.value);
+        const modo = leerModoConsolaHotSwap();
+        for (const otro of selectoresConsolaHotswap) otro.value = modo;
+        estadoHotswap(guardado
+          ? "Preferencia de consola HotSwap guardada."
+          : "No se pudo guardar la preferencia; se usará solo errores.", false);
+      });
+    }
+    for (const id of ["previa-hotswap-consola-toggle", "vista-hotswap-consola-toggle"]) {
+      const boton = document.getElementById(id);
+      if (boton) boton.addEventListener("click", alternarConsolaDesdeEmulador);
+    }
+    actualizarEstadoConsolaEmulador();
     en("verificar-apk", () => verificarLoCompilado());
     en("descargar-debug-keystore", () => descargarRuta(DEBUG_KEY.ruta));
     en("leer-ajustes", () => leerAjustes());

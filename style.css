@@ -839,6 +839,12 @@ kbd {
 }
 .previa-hotswap-modo input { accent-color: var(--acento); margin: 0; }
 .previa-hotswap-modo input:disabled { cursor: not-allowed; }
+.previa-hotswap-progreso {
+  inline-size: 4.5rem;
+  accent-color: var(--acento);
+  margin-inline: 3px;
+}
+.previa-hotswap-estado { white-space: nowrap; }
 @media (pointer: coarse) {
   .previa-hotswap-modo { min-block-size: 44px; }
 }
