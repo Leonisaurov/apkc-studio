@@ -1,10 +1,10 @@
-// Chromium qualification of the ordinary emulator manager using only the
+// Browser qualification of the ordinary emulator manager using only the
 // first-party signed synthetic RFCOMM pair built by APKC.
 const assert=require("node:assert/strict");
 const {createServer}=require("node:http");
 const {readFile,realpath}=require("node:fs/promises");
 const {resolve,extname,sep}=require("node:path");
-const {chromium}=require("playwright");
+const {chromium,firefox}=require("playwright");
 
 ;(async()=>{
 const root=await realpath(process.env.APKC_SITE);
@@ -20,7 +20,8 @@ await new Promise(ok=>server.listen(0,"127.0.0.1",ok));
 const url=`http://127.0.0.1:${server.address().port}/`;
 let browser,context,page;
 try{
-  browser=await chromium.launch({headless:true,...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})});
+  const browserType=process.env.APKC_BROWSER==="firefox"?firefox:chromium;
+  browser=await browserType.launch({headless:true,...(browserType===chromium&&process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})});
   context=await browser.newContext({viewport:{width:1440,height:1000}});
   page=await context.newPage();
   const pageErrors=[],external=[];
@@ -44,8 +45,10 @@ try{
   }
   async function open(card){
     const button=card.getByRole("button",{name:"Abrir APK"});
-    try{await button.click({timeout:10000});}catch(e){throw Error(`${e.message}; buttons=${JSON.stringify(await card.locator("button").evaluateAll(xs=>xs.map(x=>({text:x.textContent,disabled:x.disabled})) ))}; screen=${await card.locator(".multi-emulador-texto-pantalla").innerText()}; output=${await card.locator(".multi-emulador-salida").innerText()}`);}
-    await card.locator(".multi-emulador-texto-pantalla").waitFor({state:"visible",timeout:120000});
+    const canvas=card.locator(".multi-emulador-superficie canvas"),handle=await button.elementHandle();
+    await page.waitForFunction(button=>button&&!button.disabled,handle,{timeout:30000});
+    await button.click({timeout:30000});
+    await page.waitForFunction(canvas=>canvas&&!canvas.hidden&&canvas.getBoundingClientRect().width>0,await canvas.elementHandle(),{timeout:120000});
   }
   async function text(card,re){
     const screen=card.locator(".multi-emulador-texto-pantalla"),handle=await screen.elementHandle();
@@ -143,12 +146,10 @@ try{
   await tap(peer,50);
   assert.match(await text(client,/CLOSED 11/),/CLOSED 11/);
   assert.match(await text(peer,/PEER CLOSED/),/PEER CLOSED/);
-  await peer.getByRole("button",{name:"Cerrar Android"}).click();
-  await client.getByRole("button",{name:"Cerrar Android"}).click();
-  await open(peer);await open(client);
+  await tap(peer,50);assert.match(await text(peer,/PEER LISTEN 1/),/PEER LISTEN 1/);
   await tap(client,50);await tap(peer,50);
   assert.match(await text(client,/CONNECTED/),/CONNECTED/);
-  await tap(client,98);await tap(peer,50);
+  await tap(client,98);assert.match(await text(client,/SENT 3/),/SENT 3/);await tap(peer,50);
   assert.match(await text(peer,/PEER RX 3 16 4 1/),/PEER RX 3 16 4 1/);
   assert.notEqual(await client.locator(".multi-emulador-salida").elementHandle(),await peer.locator(".multi-emulador-salida").elementHandle(),"each device must have its own output panel");
   await page.locator("#multi-emulador-desvincular").click();

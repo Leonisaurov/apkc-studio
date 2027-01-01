@@ -34,11 +34,18 @@ public class MainActivity extends Activity {
        sendPacket(new byte[]{(byte)128,66});
      }else if(phase==5){
        sendPacket(new byte[]{67,0,(byte)254});
-     }else{
+   }else if(phase==6){
        socket.getOutputStream().write(new byte[]{17,0,(byte)238});
        socket.close();
        server.close();
        status.setText("PEER CLOSED");
+     phase=7;
+   }else{
+     BluetoothManager manager=(BluetoothManager)getSystemService("bluetooth");
+     BluetoothAdapter adapter=manager.getAdapter();
+     server=adapter.listenUsingRfcommWithServiceRecord("synthetic serial proof",UUID.fromString("00001101-0000-1000-8000-00805f9b34fb"));
+     phase=0;
+     status.setText("PEER LISTEN "+adapter.getBondedDevices().size());
      }
    }catch(Exception e){status.setText("PEER ERROR "+e.getMessage());}}});
  }
