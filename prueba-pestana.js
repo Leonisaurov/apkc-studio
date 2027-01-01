@@ -2312,13 +2312,15 @@ async function conductor() {
       const espacio = canvas.__espacio || { ancho: canvas.clientWidth, alto: canvas.clientHeight };
       const ancho = espacio.ancho, alto = espacio.alto;
       const caja = canvas.getBoundingClientRect();
-      const rect = modelo ? vp.rectsEscalados(modelo, ancho, alto).find((r) => r.id === "id/pulsar") : null;
+      const pintado = canvas.__modeloPintado || modelo;
+      const bajada = Number.isFinite(canvas.__bajada) ? canvas.__bajada : 0;
+      const rect = pintado ? vp.rectsEscalados(pintado, ancho, alto).find((r) => r.id === "id/pulsar") : null;
       // qué elemento hay de verdad en ese punto de la ventana: si no es el canvas, el clic sintético
       // no llegará al manejador por mucho que la geometría sea correcta
       let encima = null;
       if (rect) {
         const px = caja.left + (rect.x + rect.ancho / 2) * (caja.width / ancho);
-        const py = caja.top + (rect.y + rect.alto / 2) * (caja.height / alto);
+        const py = caja.top + (rect.y + rect.alto / 2 + bajada) * (caja.height / alto);
         const el = typeof document.elementFromPoint === "function" ? document.elementFromPoint(px, py) : null;
         encima = el ? (el.id || String(el.className || el.tagName)) : null;
       }
@@ -2330,7 +2332,7 @@ async function conductor() {
         oyentes: modelo && modelo.ejecucion ? (modelo.ejecucion.oyentes || []).map((o) => o.id) : [],
         rect: rect ? { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto, oyente: rect.oyente } : null,
         encima,
-        ancho, alto,
+        ancho, alto, bajada,
         cliente: { ancho: canvas.clientWidth, alto: canvas.clientHeight },
         caja: { left: caja.left, top: caja.top, width: caja.width, height: caja.height },
         caja: { left: caja.left, top: caja.top, width: caja.width, height: caja.height },
@@ -2349,7 +2351,7 @@ async function conductor() {
     const puntoClic = (emulador.rect && emulador.caja && emulador.ancho > 0 && emulador.alto > 0)
       ? {
         x: emulador.caja.left + (emulador.rect.x + emulador.rect.ancho / 2) * (emulador.caja.width / emulador.ancho),
-        y: emulador.caja.top + (emulador.rect.y + emulador.rect.alto / 2) * (emulador.caja.height / emulador.alto),
+        y: emulador.caja.top + (emulador.rect.y + emulador.rect.alto / 2 + emulador.bajada) * (emulador.caja.height / emulador.alto),
       } : null;
     // un puntero de verdad sobre el canvas: el mismo evento que produce un dedo o un ratón
     const pulsarCanvas = async (esperado) => {
@@ -2489,16 +2491,16 @@ async function conductor() {
         const modelo = vp.modeloActual();
         const canvas = document.getElementById("vista-previa");
         const espacio = canvas.__espacio || { ancho: canvas.clientWidth, alto: canvas.clientHeight };
-        const rect = modelo ? vp.rectsEscalados(modelo, espacio.ancho, espacio.alto).find((r) => r.id === "id/pulsar") : null;
+        const rect = modelo ? vp.rectsEscalados(canvas.__modeloPintado || modelo, espacio.ancho, espacio.alto).find((r) => r.id === "id/pulsar") : null;
         const caja = canvas.getBoundingClientRect();
         if (!rect || !(espacio.ancho > 0) || !(caja.width > 0)) return { punto: null, espacio, caja: null };
         return { punto: {
           x: caja.left + (rect.x + rect.ancho / 2) * (caja.width / espacio.ancho),
-          y: caja.top + (rect.y + rect.alto / 2) * (caja.height / espacio.alto),
+          y: caja.top + (rect.y + rect.alto / 2 + (canvas.__bajada || 0)) * (caja.height / espacio.alto),
         }, espacio, caja: { width: caja.width, height: caja.height },
         encima: (() => { const el = document.elementFromPoint(
           caja.left + (rect.x + rect.ancho / 2) * (caja.width / espacio.ancho),
-          caja.top + (rect.y + rect.alto / 2) * (caja.height / espacio.alto));
+          caja.top + (rect.y + rect.alto / 2 + (canvas.__bajada || 0)) * (caja.height / espacio.alto));
           return el ? (el.id || el.tagName) : null; })(),
         secciones: ["vista-pulsos", "vista-log", "vista-consola", "vista-terminal"]
           .map((id) => (document.getElementById(id) ? !document.getElementById(id).hidden : null)) };
@@ -2713,7 +2715,7 @@ async function conductor() {
         abierto.caret === "rgb(48,50,58)");
       comprueba("el EditText no usa el tema del editor: borde " + abierto.borde,
         abierto.borde === "rgba(0,0,0,0)");
-      await exec("Input.insertText", { text: "Ana Peña/Os" });
+      await exec("Input.insertText", { text: "  Ana Peña/Os  " });
       const escrito = await evaluar(`(async () => {
         const vp = await import("/vista-previa.js");
         const nodo = () => {
@@ -2722,7 +2724,7 @@ async function conductor() {
           return (m.raiz.hijos || []).find((h) => h.id === "id/nombre") || null;
         };
         let n = nodo();
-        for (let i = 0; i < 150 && (!n || n.textoDinamico !== "Ana Peña/Os"); i++) {
+        for (let i = 0; i < 150 && (!n || n.textoDinamico !== "  Ana Peña/Os  "); i++) {
           await new Promise((ok) => setTimeout(ok, 100));
           n = nodo();
         }
@@ -2739,9 +2741,9 @@ async function conductor() {
         };
       })()`);
       comprueba("escribir en el campo actualiza el texto dibujado y el modelo de ejecución",
-        escrito.texto === "Ana Peña/Os" && escrito.pintado === "Ana Peña/Os" &&
+        escrito.texto === "  Ana Peña/Os  " && escrito.pintado === "  Ana Peña/Os  " &&
         escrito.capturas.includes("usuario.escribir") &&
-        escrito.guion.some((p) => p === "escribir:" + abierto.idRef + "/Ana Peña/Os"),
+        escrito.guion.some((p) => p === "escribir:" + abierto.idRef + "/  Ana Peña/Os  "),
         JSON.stringify({ texto: escrito.texto, pintado: escrito.pintado,
           capturas: escrito.capturas, guion: escrito.guion }).slice(0, 400));
       comprueba("el tecleo del emulador no cambia el XML del editor",
@@ -2767,7 +2769,7 @@ async function conductor() {
           .find((x) => x.id === "id/apellido");
         if (!r) return null;
         return { x: caja.left + (r.x + r.ancho / 2) * (caja.width / espacio.ancho),
-          y: caja.top + (r.y + r.alto / 2) * (caja.height / espacio.alto) };
+          y: caja.top + (r.y + r.alto / 2 + (canvas.__bajada || 0)) * (caja.height / espacio.alto) };
       })()`);
       const puntoApellido = apellidoTrasEscribir || { x: -1, y: -1 };
       // el segundo EditText conserva el primero: dos pasos `--escribir`, uno por vista
@@ -2796,9 +2798,9 @@ async function conductor() {
       const pasosEscritura = dosCampos.guion.filter((p) => /^escribir:0x/.test(p));
       comprueba("dos EditText conservan cada uno su texto en dos pasos `--escribir`",
         segundoAbierto && segundoAbierto.idRef && segundoAbierto.idRef !== abierto.idRef &&
-        dosCampos.nombre === "Ana Peña/Os" && dosCampos.apellido === "García" &&
+        dosCampos.nombre === "  Ana Peña/Os  " && dosCampos.apellido === "García" &&
         pasosEscritura.length === 2 &&
-        pasosEscritura[0] === "escribir:" + abierto.idRef + "/Ana Peña/Os" &&
+        pasosEscritura[0] === "escribir:" + abierto.idRef + "/  Ana Peña/Os  " &&
         pasosEscritura[1] === "escribir:" + segundoAbierto.idRef + "/García" &&
         dosCampos.xml === xmlAntesTexto,
         JSON.stringify({ segundo: segundoAbierto && segundoAbierto.idRef, dosCampos,
@@ -2887,11 +2889,11 @@ async function conductor() {
       const m = vp.modeloActual();
       const canvas = document.getElementById("previa-lateral-canvas");
       const espacio = (canvas && canvas.__espacio) || { ancho: 0, alto: 0 };
-      const rect = m ? vp.rectsEscalados(m, espacio.ancho, espacio.alto).find((r) => r.id === "id/pulsar") : null;
+      const rect = m ? vp.rectsEscalados(canvas.__modeloPintado || m, espacio.ancho, espacio.alto).find((r) => r.id === "id/pulsar") : null;
       const caja = canvas ? canvas.getBoundingClientRect() : null;
       const punto = rect && caja && caja.width > 0
         ? { x: caja.left + (rect.x + rect.ancho / 2) * (caja.width / espacio.ancho),
-          y: caja.top + (rect.y + rect.alto / 2) * (caja.height / espacio.alto) }
+          y: caja.top + (rect.y + rect.alto / 2 + (canvas.__bajada || 0)) * (caja.height / espacio.alto) }
         : null;
       return {
         modelo: !!m,
@@ -3165,7 +3167,7 @@ async function conductor() {
       const canvas = document.getElementById(${JSON.stringify(canvasId)});
       if (!modelo || !canvas) return { punto: null, motivo: "sin modelo o canvas" };
       const espacio = canvas.__espacio || { ancho: canvas.clientWidth, alto: canvas.clientHeight };
-      const rect = vp.rectsEscalados(modelo, espacio.ancho, espacio.alto)
+      const rect = vp.rectsEscalados(canvas.__modeloPintado || modelo, espacio.ancho, espacio.alto)
         .find((r) => r.id === ${JSON.stringify(id)});
       const caja = canvas.getBoundingClientRect();
       if (!rect || !(espacio.ancho > 0) || !(espacio.alto > 0) || !(caja.width > 0)) {
@@ -3173,7 +3175,7 @@ async function conductor() {
       }
       const punto = {
         x: caja.left + (rect.x + rect.ancho / 2) * (caja.width / espacio.ancho),
-        y: caja.top + (rect.y + rect.alto / 2) * (caja.height / espacio.alto),
+        y: caja.top + (rect.y + rect.alto / 2 + (canvas.__bajada || 0)) * (caja.height / espacio.alto),
       };
       const el = typeof document.elementFromPoint === "function"
         ? document.elementFromPoint(punto.x, punto.y) : null;
