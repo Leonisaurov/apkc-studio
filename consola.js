@@ -152,6 +152,42 @@ const CONSOLA = {
   },
 };
 
+// Preferencia de visibilidad de consola para HotSwap. Las compilaciones normales conservan
+// siempre el comportamiento del panel de compilación.
+const CLAVE_CONSOLA_HOTSWAP = "apkc-studio/hotswap/consola-v1";
+const MODOS_CONSOLA_HOTSWAP = ["solo-errores", "siempre", "manual"];
+const MODO_CONSOLA_HOTSWAP_INICIAL = "solo-errores";
+function normalizarModoConsolaHotSwap(valor) {
+  const texto = String(valor == null ? "" : valor);
+  return MODOS_CONSOLA_HOTSWAP.includes(texto) ? texto : MODO_CONSOLA_HOTSWAP_INICIAL;
+}
+function leerModoConsolaHotSwap(almacen) {
+  try {
+    const storage = almacen || (typeof localStorage === "undefined" ? null : localStorage);
+    return normalizarModoConsolaHotSwap(storage && storage.getItem(CLAVE_CONSOLA_HOTSWAP));
+  } catch (e) {
+    return MODO_CONSOLA_HOTSWAP_INICIAL;
+  }
+}
+function guardarModoConsolaHotSwap(valor, almacen) {
+  const modo = normalizarModoConsolaHotSwap(valor);
+  try {
+    const storage = almacen || (typeof localStorage === "undefined" ? null : localStorage);
+    if (!storage || typeof storage.setItem !== "function") return false;
+    storage.setItem(CLAVE_CONSOLA_HOTSWAP, modo);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function mostrarConsolaHotSwapAlInicio(modo) {
+  return normalizarModoConsolaHotSwap(modo) === "siempre";
+}
+function mostrarConsolaHotSwapAlTerminar(modo, fallo) {
+  const seleccionado = normalizarModoConsolaHotSwap(modo);
+  return seleccionado === "siempre" || (seleccionado === "solo-errores" && !!fallo);
+}
+
 function pintarConsola() {
   const cuadro = document.getElementById("consola-pestana");
   if (!cuadro) return;
@@ -164,4 +200,6 @@ function pintarConsola() {
 }
 
 export { textoHtml, consolaHtml, enlazarSalidas, mostrarCarga, ocultarCarga, conCarga,
-  CONSOLA, pintarConsola };
+  CONSOLA, pintarConsola, CLAVE_CONSOLA_HOTSWAP, leerModoConsolaHotSwap,
+  guardarModoConsolaHotSwap, mostrarConsolaHotSwapAlInicio,
+  mostrarConsolaHotSwapAlTerminar };

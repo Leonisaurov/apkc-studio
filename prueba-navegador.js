@@ -180,6 +180,57 @@ async function target() {
 
 const conductor = `(async () => {
   const r = {};
+  const selectorHotSwap = document.getElementById("previa-hotswap-consola");
+  const selectorHotSwapVista = document.getElementById("vista-hotswap-consola");
+  const botonConsolaHotSwap = document.getElementById("previa-hotswap-consola-toggle");
+  const botonConsolaHotSwapVista = document.getElementById("vista-hotswap-consola-toggle");
+  const progresoHotSwap = document.getElementById("previa-hotswap-progreso");
+  const progresoHotSwapVista = document.getElementById("vista-hotswap-progreso");
+  const estadoHotSwap = document.getElementById("previa-hotswap-estado");
+  const estadoHotSwapVista = document.getElementById("vista-hotswap-estado");
+  const panelConsola = document.getElementById("panel-inferior");
+  const preferenciaAntes = localStorage.getItem("apkc-studio/hotswap/consola-v1");
+  const modoInicial = selectorHotSwap && selectorHotSwap.value;
+  if (selectorHotSwap) {
+    selectorHotSwap.value = "manual";
+    selectorHotSwap.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const preferenciaManualPersistida = localStorage.getItem("apkc-studio/hotswap/consola-v1");
+  const vistaEnManual = !!selectorHotSwapVista && selectorHotSwapVista.value === "manual";
+  if (selectorHotSwap) {
+    selectorHotSwap.value = modoInicial || "solo-errores";
+    selectorHotSwap.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  if (preferenciaAntes === null) localStorage.removeItem("apkc-studio/hotswap/consola-v1");
+  else localStorage.setItem("apkc-studio/hotswap/consola-v1", preferenciaAntes);
+  const panelInicialOculto = !!panelConsola && panelConsola.hidden;
+  if (botonConsolaHotSwap) botonConsolaHotSwap.click();
+  const consolaAbierta = !!panelConsola && !panelConsola.hidden &&
+    botonConsolaHotSwap?.getAttribute("aria-expanded") === "true";
+  if (botonConsolaHotSwap) botonConsolaHotSwap.click();
+  const consolaCerrada = !!panelConsola && panelConsola.hidden &&
+    botonConsolaHotSwap?.getAttribute("aria-expanded") === "false" &&
+    botonConsolaHotSwapVista?.getAttribute("aria-expanded") === "false";
+  if (botonConsolaHotSwapVista) botonConsolaHotSwapVista.click();
+  const consolaVistaAbierta = !!panelConsola && !panelConsola.hidden &&
+    botonConsolaHotSwapVista?.getAttribute("aria-expanded") === "true";
+  if (botonConsolaHotSwapVista) botonConsolaHotSwapVista.click();
+  r.hotswapConsola = {
+    selector: !!selectorHotSwap,
+    modoInicial,
+    manualPersiste: preferenciaManualPersistida === "manual",
+    selectorCompartido: vistaEnManual,
+    progresoIndeterminado: !!progresoHotSwap && progresoHotSwap.tagName === "PROGRESS" && progresoHotSwap.hidden &&
+      !!progresoHotSwapVista && progresoHotSwapVista.tagName === "PROGRESS" && progresoHotSwapVista.hidden,
+    estadoVivo: !!estadoHotSwap && estadoHotSwap.getAttribute("aria-live") === "polite" &&
+      !!estadoHotSwapVista && estadoHotSwapVista.getAttribute("aria-live") === "polite",
+    toggle: !!botonConsolaHotSwap && !!botonConsolaHotSwapVista,
+    panelInicialOculto,
+    consolaAbierta,
+    consolaCerrada,
+    consolaVistaAbierta,
+    preferenciasRestauradas: localStorage.getItem("apkc-studio/hotswap/consola-v1") === preferenciaAntes,
+  };
   const HAY_WASM = ${WASM ? "true" : "false"};
   const AAB_IMPORT = ${JSON.stringify(AAB_IMPORT_B64)};
   const AAB_MULTI_IMPORT = ${JSON.stringify(AAB_MULTI_IMPORT_B64)};
@@ -1603,6 +1654,12 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     comprueba(v.tituloTrasNombre === "Prueba", "el nombre no llegó a la barra de título: " + v.tituloTrasNombre);
     comprueba(v.paqueteLateral === "com.prueba.app", "el package no llegó al explorador: " + v.paqueteLateral);
     comprueba(v.editorVisible, "la pestaña Editor no se abrió");
+    const ch = v.hotswapConsola;
+    comprueba(ch && ch.selector && ch.modoInicial === "solo-errores" && ch.manualPersiste &&
+      ch.selectorCompartido && ch.progresoIndeterminado && ch.estadoVivo && ch.toggle && ch.panelInicialOculto &&
+      ch.consolaAbierta && ch.consolaCerrada && ch.consolaVistaAbierta && ch.preferenciasRestauradas,
+      "la consola HotSwap arranca plegada, expone progreso/estado, persiste Manual y abre/cierra por acción: " +
+      JSON.stringify(ch));
     comprueba(v.estadoBarra === "Editor", "la barra de estado no dijo Editor: " + v.estadoBarra);
     comprueba(v.vistaPreviaVisible && v.estadoPrevia === "Pantalla" && v.canvasPrevia,
       "la vista previa no abre su sección: " + JSON.stringify(v));

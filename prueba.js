@@ -29,6 +29,8 @@ import * as wispMod from "./wisp.js";
 import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
 import { bufferDelManifiesto, crearAjustes } from "./ajustes.js";
 import { crearFs } from "./fs-fragmento.js";
+import { CLAVE_CONSOLA_HOTSWAP, leerModoConsolaHotSwap, guardarModoConsolaHotSwap,
+  mostrarConsolaHotSwapAlInicio, mostrarConsolaHotSwapAlTerminar } from "./consola.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const a = { buildProject, makeZip, analyze, RULES, crc32 };
@@ -42,6 +44,32 @@ if (estado.kotlin) estado.package = "com.hola.apkcstudio.kt";
 
 let fallos = 0, omitidos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
+{
+  const datos = new Map();
+  const almacen = {
+    getItem: (clave) => datos.has(clave) ? datos.get(clave) : null,
+    setItem: (clave, valor) => datos.set(clave, String(valor)),
+  };
+  if (leerModoConsolaHotSwap(almacen) !== "solo-errores" ||
+      mostrarConsolaHotSwapAlInicio("solo-errores") ||
+      !mostrarConsolaHotSwapAlTerminar("solo-errores", true) ||
+      mostrarConsolaHotSwapAlTerminar("solo-errores", false)) {
+    mal("HotSwap no mantiene el emulador quieto al inicio y abre diagnóstico solo en error");
+  }
+  if (!guardarModoConsolaHotSwap("siempre", almacen) || datos.get(CLAVE_CONSOLA_HOTSWAP) !== "siempre" ||
+      !mostrarConsolaHotSwapAlInicio(leerModoConsolaHotSwap(almacen))) {
+    mal("la preferencia Siempre visible no persiste ni abre la consola al iniciar HotSwap");
+  }
+  guardarModoConsolaHotSwap("manual", almacen);
+  if (mostrarConsolaHotSwapAlInicio(leerModoConsolaHotSwap(almacen)) ||
+      mostrarConsolaHotSwapAlTerminar(leerModoConsolaHotSwap(almacen), true)) {
+    mal("la preferencia Manual abre la consola sin una acción explícita");
+  }
+  const bloqueado = { getItem() { throw new Error("storage bloqueado"); }, setItem() { throw new Error("storage bloqueado"); } };
+  if (leerModoConsolaHotSwap(bloqueado) !== "solo-errores" || guardarModoConsolaHotSwap("siempre", bloqueado)) {
+    mal("la preferencia HotSwap falla de forma segura si el almacenamiento no está disponible");
+  }
+}
 const historialDireccion=Historial.crear("direccion","original");
 const idDireccion=Historial.agregar(historialDireccion,"nuevo",{seleccion:[1,3],direccion:"backward",scroll:[12,4]});
 if(historialDireccion.nodos[idDireccion]?.dir!=="backward")
@@ -2885,7 +2913,8 @@ if (!fs.existsSync(rutaGate)) {
 // heredadas o arrays falsos deben caer al respaldo seguro.
 {
   const fuentePestana = fs.readFileSync(path.join(__dirname, "pestana.js"), "utf8");
-  const inicioCompilar = fuentePestana.indexOf("const r = await correr(argv, { build: tipo });");
+  const inicioCompilar = fuentePestana.indexOf(
+    "const r = await correr(argv, { build: tipo, consolaHotswap: politicaConsolaHotswap });");
   const bloqueCompilar = fuentePestana.slice(
     inicioCompilar,
     fuentePestana.indexOf("if (r && r.codigo === 0)", inicioCompilar));
