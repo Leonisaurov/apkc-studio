@@ -641,6 +641,20 @@ self.onmessage = async (evento) => {
         paso=["--pulsar",m.vista];
       else if (m.accion === "atras") paso=["--atras"];
       else if (m.accion === "modelo") paso=[];
+      else if (m.accion === "avanzar-gatt" && radioVirtual &&
+        Number.isSafeInteger(m.ms) && m.ms>=1 && m.ms<=250) {
+        // Sólo el laboratorio GATT opt-in puede mover este reloj. Estado del
+        // puerto y lease se comprueban dentro de la cola que ejecuta Go.
+        const respuesta=await enCola(async()=>{
+          if (!sesion || lease.sesion!==sesion.id || lease.instancia!==instanciasSesion ||
+              lease.epoca!==epocaAndroid || !radioVirtual) return {ok:false,codigo:1,motivo:"sesion-obsoleta"};
+          const estado=await radioVirtual.llamar("estado").catch(()=>null);
+          if (estado?.gatt!==true) return {ok:false,codigo:1,motivo:"orden-invalida"};
+          return usarSesion(lease.sesion,["preview","--sesion",lease.sesion,"--avanzar",String(m.ms)]);
+        });
+        return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
+          lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
+      }
       else if (m.accion === "intercambiar") {
         const firma = typeof m.firma === "string" && m.firma.length <= 1600 &&
           /^L[^=\s\u0000-\u001f\u007f]+$/.test(m.firma) ? m.firma : "";

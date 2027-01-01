@@ -4,7 +4,7 @@ const aperturasRechazadas = new Set([
   "epoca-obsoleta", "sesion-ocupada", "apertura-invalida", "apk-rechazada", "sesion-no-lista",
 ]);
 
-export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
+export function crearTransporteAndroidStudio({enviar, modeloDeSalida, relojGatt=false} = {}) {
   if (typeof enviar !== "function" || typeof modeloDeSalida !== "function")
     throw new TypeError("Falta el transporte de Studio o el lector Android.");
   const sesiones = new Map();
@@ -64,6 +64,11 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida} = {}) {
             !(datos.apk instanceof Uint8Array) || !datos.apk.length || datos.apk.length>64*1024*1024)
           throw new TypeError("El DEX o APK para HotSwap no es válido.");
         peticion.firma=datos.firma;peticion.dex=datos.dex;peticion.apk=datos.apk;
+      }
+      else if (accion === "avanzar-gatt" && relojGatt === true) {
+        if (!Number.isSafeInteger(datos?.ms) || datos.ms < 1 || datos.ms > 250)
+          throw new TypeError("Avance de reloj GATT inválido.");
+        peticion.ms=datos.ms;
       }
       else if (accion !== "atras" && accion !== "modelo") throw TypeError("Acción Android no admitida por Studio.");
       return modelo(await rpc("android-sesion-orden", peticion));
