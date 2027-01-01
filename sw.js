@@ -134,7 +134,7 @@ const SHELL = [
   "./documentos-pestana.mjs", "./consulta-copia.html", "./consulta-copia.mjs",
   "./consulta-copia.css", "./zip-fuentes.mjs", "./build-copia-opfs.mjs",
   "./hospedador-copia.mjs", "./apk-copia-registro.mjs", "./servicio-build.mjs",
-  "./laboratorio-bluetooth.html", "./laboratorio-bluetooth.css", "./laboratorio-bluetooth.mjs", "./bluetooth-radio-virtual.mjs",
+  "./laboratorio-bluetooth.html", "./laboratorio-bluetooth.css", "./laboratorio-bluetooth.mjs", "./laboratorio-entornos.mjs", "./multi-emulador.mjs", "./bluetooth-radio-virtual.mjs",
   "./exportar-copia-opfs.mjs", "./emulador-copia.mjs", "./android-superficie.mjs",
   "./android-transporte-studio.mjs", "./android-session.mjs", "./shared-emulator.mjs",
   "./android-diseno/vista-xml.mjs", "./android-diseno/index.mjs",

@@ -15,6 +15,7 @@ import "./idioma.js";
 import { conectarPanelCopias } from "./panel-copias-proyecto.mjs";
 import "./offline.js";
 import "./reparar.js";
+import "./multi-emulador.mjs";
 
 // El launcher lista el registro del origen (la clave `localStorage` lo dice) y usa el mismo
 // candado que el panel para no cruzarse con un borrado. El panel es dueño de leer los bytes, medir

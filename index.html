@@ -347,9 +347,9 @@
           </section>
 
           <section class="copias-proyecto-inicio" aria-labelledby="laboratorio-bluetooth-titulo">
-            <h2 id="laboratorio-bluetooth-titulo">Bluetooth virtual (experimental)</h2>
-            <p>Prueba dos APK locales con dispositivos independientes y vinculación explícita.</p>
-            <a href="./laboratorio-bluetooth.html">Abrir laboratorio Bluetooth</a>
+            <h2 id="laboratorio-bluetooth-titulo">Laboratorio avanzado: Bluetooth virtual</h2>
+            <p>El laboratorio avanzado conserva sus pruebas de RFCOMM/GATT, permisos y emparejamiento entre dos invitados.</p>
+            <a href="./laboratorio-bluetooth.html">Abrir laboratorio avanzado</a>
           </section>
 
           <form id="form" class="crear-minimo">
@@ -1322,6 +1322,27 @@
               </div>
               <div id="vista-emulador" class="previa-modo-vista" role="tabpanel"
                    aria-labelledby="vista-modo-emulador" hidden>
+                <section id="multi-emulador" class="multi-emulador" aria-labelledby="multi-emulador-titulo">
+                  <div class="multi-emulador-cabecera">
+                    <div><h2 id="multi-emulador-titulo">Instancias del emulador</h2>
+                      <p>Agrega y quita dispositivos Android independientes. Cada instancia tiene su propia APK, controles y salida de la app.</p></div>
+                    <label><input id="multi-emulador-entorno" type="checkbox"> Compartir entorno virtual Bluetooth (experimental)</label>
+                  </div>
+                  <p class="nota">El entorno compartido es opcional; sin él, las radios quedan aisladas. USB virtual, Wi-Fi/LAN y Logcat del sistema todavía no están disponibles.</p>
+                  <div class="multi-emulador-form">
+                    <label>Nombre <input id="multi-emulador-nombre" type="text" value="Dispositivo" maxlength="40" autocomplete="off"></label>
+                    <label>APK local <input id="multi-emulador-apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>
+                    <button id="multi-emulador-anadir" type="button">Añadir dispositivo</button>
+                  </div>
+                  <div class="multi-emulador-vinculos">
+                    <label>Vincular <select id="multi-emulador-par-a" aria-label="Primer dispositivo"></select></label>
+                    <label>con <select id="multi-emulador-par-b" aria-label="Segundo dispositivo"></select></label>
+                    <button id="multi-emulador-vincular" type="button" disabled>Vincular</button>
+                    <button id="multi-emulador-desvincular" type="button" disabled>Desvincular</button>
+                  </div>
+                  <p id="multi-emulador-estado" class="nota" role="status" aria-live="polite">Añade una APK para crear la primera instancia.</p>
+                  <div id="multi-emulador-lista" class="multi-emulador-lista"></div>
+                </section>
                 <div id="vista-emulador-controles" class="previa-controles" role="toolbar"
                      aria-label="Controles del emulador">
                   <label class="previa-hotswap-modo" title="Con HotSwap, compilar actualiza la sesión existente sin reiniciarla">

@@ -18,7 +18,7 @@ jobs:
       - name: pruebas puras
         run: |
           node prueba.js
-          node --test prueba-radio-bluetooth-virtual.mjs
+          node --test prueba-laboratorio-entornos.mjs prueba-radio-bluetooth-virtual.mjs
 
   navegador:
     runs-on: ubuntu-latest
