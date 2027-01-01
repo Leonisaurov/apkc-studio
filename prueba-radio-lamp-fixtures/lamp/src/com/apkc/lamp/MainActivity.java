@@ -20,16 +20,27 @@ public class MainActivity extends Activity {
   private BluetoothLeAdvertiser advertiser;
 
   private String summary() {
-    return "Lámpara " + (state[0] == 1 ? "encendida" : "apagada") + " · " +
-      (state[1] == 1 ? "azul" : "blanca") + " · " + (state[2] & 255) + "%";
+    String powerText = "apagada";
+    String colorText = "blanca";
+    if (state[0] == 1) powerText = "encendida";
+    if (state[1] == 1) colorText = "azul";
+    return "Lámpara " + powerText + " · " + colorText + " · " + (state[2] & 255) + "%";
   }
 
   private void paintState() {
     boolean on = state[0] == 1;
-    lamp.setText(on ? "●" : "○");
-    lamp.setTextColor(!on ? 0xff757575 : (state[1] == 1 ? 0xff1976d2 : 0xffffa000));
+    String glyph = "○";
+    int tint = 0xff757575;
+    if (on) {
+      glyph = "●";
+      tint = 0xffffa000;
+      if (state[1] == 1) tint = 0xff1976d2;
+    }
+    lamp.setText(glyph);
+    lamp.setTextColor(tint);
     if (power.isChecked() != on) power.setChecked(on);
-    power.setText(on ? "Encendida" : "Apagada");
+    if (on) power.setText("Encendida");
+    else power.setText("Apagada");
     status.setText(summary());
   }
 
@@ -42,7 +53,8 @@ public class MainActivity extends Activity {
     paintState();
     power.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
       public void onCheckedChanged(CompoundButton button, boolean checked) {
-        state[0] = (byte) (checked ? 1 : 0);
+        state[0] = (byte) 0;
+        if (checked) state[0] = (byte) 1;
         paintState();
       }
     });
