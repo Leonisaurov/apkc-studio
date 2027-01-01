@@ -48,7 +48,7 @@ try{
   }
   async function text(card,re){
     const screen=card.locator(".multi-emulador-texto-pantalla"),handle=await screen.elementHandle();
-    await page.waitForFunction(([node,pattern])=>new RegExp(pattern).test(node?.textContent||""),[handle,re.source],{timeout:30000});
+    try{await page.waitForFunction(([node,pattern])=>new RegExp(pattern).test(node?.textContent||""),[handle,re.source],{timeout:30000});}catch(e){throw Error(`${e.message}; screen=${await screen.innerText()}; canvas=${JSON.stringify(await card.locator("canvas").boundingBox())}`);}
     return screen.innerText();
   }
   async function tap(card,y){
