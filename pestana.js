@@ -4178,6 +4178,32 @@ function ocultarEnlaceDescarga(id) {
   enlace.removeAttribute("download");
 }
 
+// El selector original del panel Compilar sigue siendo la única fuente de verdad.
+const MODOS_HOTSWAP = ["hotswap-compilar", "previa-hotswap-compilar", "vista-hotswap-compilar"];
+const BOTONES_COMPILAR_DEBUG = ["compilar-debug", "previa-compilar-debug", "vista-compilar-debug"];
+let compilandoDebug = false;
+
+function sincronizarModoHotswap(origen = null) {
+  const principal = document.getElementById(MODOS_HOTSWAP[0]);
+  if (!principal) return;
+  if (origen && origen !== principal && !principal.disabled) principal.checked = origen.checked;
+  for (const id of MODOS_HOTSWAP.slice(1)) {
+    const control = document.getElementById(id);
+    if (control) {
+      control.checked = principal.checked;
+      control.disabled = principal.disabled || compilandoDebug;
+    }
+  }
+}
+
+function actualizarBotonesDebug() {
+  const esAab = tipoArtefactoSeleccionado() === "aab";
+  for (const id of BOTONES_COMPILAR_DEBUG) {
+    const boton = document.getElementById(id);
+    if (boton) boton.disabled = compilandoDebug || (esAab && id !== BOTONES_COMPILAR_DEBUG[0]);
+  }
+}
+
 function actualizarModoArtefacto() {
   const esAab = tipoArtefactoSeleccionado() === "aab";
   const v4 = document.getElementById("v4-compilar");
@@ -4194,6 +4220,8 @@ function actualizarModoArtefacto() {
     hotswap.disabled = esAab;
     if (esAab) hotswap.checked = false;
   }
+  sincronizarModoHotswap();
+  actualizarBotonesDebug();
   if (firma) firma.disabled = esAab;
   if (companionOption) companionOption.hidden = !esAab;
   if (!esAab && companion) companion.checked = false;
@@ -4220,6 +4248,7 @@ async function compilarCon(k, tipo, opciones = {}) {
   try {
     const artefacto = tipoArtefactoSeleccionado();
     const esAab = artefacto === "aab";
+    const aplicarHotswap = !esAab && (opciones.hotswap ?? !!document.getElementById("hotswap-compilar")?.checked);
     if (opciones.soloRecursos && esAab) { noCompile("Selecciona APK para aplicar recursos en caliente."); return null; }
     const companion = document.getElementById("aab-apk-companion");
     const crearAPKCompanera = esAab && !!(companion && companion.checked);
@@ -4331,13 +4360,12 @@ async function compilarCon(k, tipo, opciones = {}) {
         // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
         // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
         // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
-        const casillaHotswap = document.getElementById("hotswap-compilar");
         if (opciones.soloRecursos) {
           const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
           const aplicado = await PREVIA_PANEL.intercambiarRecursosDelBuild(apk, opciones.sesion, opciones.paquete);
           nota(aplicado ? "recursos aplicados a la sesión en vivo" : "recursos no aplicados; se conserva la sesión anterior");
           r.recursosAplicados = !!aplicado;
-        } else if (!esAab && casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
+        } else if (aplicarHotswap) await intercambiarTrasCompilar();
         else if (!esAab) await previsualizarLoCompilado();
       }
     }
@@ -4379,19 +4407,30 @@ async function previsualizarLoCompilado(ruta = "build/app.apk") {
 }
 
 async function compilarDebug() {
-  // C1: jar o clave que faltan son «no compilé», no el código del build anterior
-  if (!(await asegurarJarDelProyecto())) { noCompile(motivoSdkNoCompilado || "falta el android.jar"); return null; }
-  const k = await asegurarDebugKeystore();
-  if (!k) { noCompile("no hay clave de depuración"); return null; }
-  nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
-  return compilarCon(k, "debug");
+  if (compilandoDebug || compilandoRecursosVivos || comandosDelUsuario) {
+    nota("Espera a que termine la compilación actual."); return null;
+  }
+  const hotswap = !!document.getElementById("hotswap-compilar")?.checked;
+  compilandoDebug = true;
+  actualizarBotonesDebug(); sincronizarModoHotswap();
+  try {
+    // C1: jar o clave que faltan son «no compilé», no el código del build anterior
+    if (!(await asegurarJarDelProyecto())) { noCompile(motivoSdkNoCompilado || "falta el android.jar"); return null; }
+    const k = await asegurarDebugKeystore();
+    if (!k) { noCompile("no hay clave de depuración"); return null; }
+    nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
+    return await compilarCon(k, "debug", { hotswap });
+  } finally {
+    compilandoDebug = false;
+    actualizarBotonesDebug(); sincronizarModoHotswap();
+  }
 }
 
 // Acción explícita del diseñador: compila un APK, pero el huésped recibe
 // solamente el evento de recursos; no se infiere una firma ni se cambia código.
 let compilandoRecursosVivos = false;
 async function compilarRecursosVivos() {
-  if (compilandoRecursosVivos || comandosDelUsuario) { nota("Espera a que termine la compilación actual."); return null; }
+  if (compilandoDebug || compilandoRecursosVivos || comandosDelUsuario) { nota("Espera a que termine la compilación actual."); return null; }
   const sesion = PREVIA_PANEL.idSesion();
   const paquete = modeloActual()?.paquete;
   if (!PREVIA_PANEL.puedeIntercambiarRecursos(sesion, paquete)) {
@@ -4770,7 +4809,7 @@ if (typeof document !== "undefined") {
     en("olvidar-keystore-compilar", () => olvidarKeystore(KEYSTORES.compilar));
     en("usar-android-jar", async () => { await usarJarElegido(); });
     en("traer-android-jar", () => traerJarDelSdk(false));
-    en("compilar-debug", compilarDebug);
+    for (const id of BOTONES_COMPILAR_DEBUG) en(id, compilarDebug);
     en("hotswap-recursos", compilarRecursosVivos);
     en("previa-aplicar-recursos", compilarRecursosVivos);
     en("compilar-apk", compilarDelTodo);
@@ -4779,10 +4818,13 @@ if (typeof document !== "undefined") {
     const companeraAAB = document.getElementById("aab-apk-companion");
     if (companeraAAB) companeraAAB.addEventListener("change", actualizarModoArtefacto);
     actualizarModoArtefacto();
-    const casillaHotswap = document.getElementById("hotswap-compilar");
-    if (casillaHotswap) casillaHotswap.addEventListener("change", () => {
-      if (casillaHotswap.checked) actualizarFirmaAutomatica();
-    });
+    for (const id of MODOS_HOTSWAP) {
+      const control = document.getElementById(id);
+      if (control) control.addEventListener("change", () => {
+        sincronizarModoHotswap(control);
+        if (document.getElementById("hotswap-compilar")?.checked) actualizarFirmaAutomatica();
+      });
+    }
     en("verificar-apk", () => verificarLoCompilado());
     en("descargar-debug-keystore", () => descargarRuta(DEBUG_KEY.ruta));
     en("leer-ajustes", () => leerAjustes());

@@ -827,6 +827,22 @@ kbd {
   font-size: 11px;
 }
 .previa-control-campo[hidden] { display: none; }
+.previa-hotswap-modo {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .25rem;
+  color: var(--texto-fuerte);
+  white-space: nowrap;
+  cursor: pointer;
+  padding-inline: .25rem;
+}
+.previa-hotswap-modo input { accent-color: var(--acento); margin: 0; }
+.previa-hotswap-modo input:disabled { cursor: not-allowed; }
+@media (pointer: coarse) {
+  .previa-hotswap-modo { min-block-size: 44px; }
+}
+
 .previa-control-campo input,
 .previa-control-campo select {
   background: var(--superficie);

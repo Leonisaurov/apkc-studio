@@ -424,14 +424,29 @@ async function wd(method, ruta, cuerpo) {
     const got=await waitHotText(expected);
     return got?.hit===true;
   };
+  const clickControl = async id => {
+    const el = await wd("POST", S+"/element", {using:"css selector",value:"#"+id});
+    await wd("POST", S+"/element/"+el["element-6066-11e4-a52e-4f735466cecf"]+"/click", {});
+  };
   const compilarHot=async(hot,recursos=false)=>{
     await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
     const panelAbierto=await js(`return !!document.getElementById('panel-tab-compilar')?.offsetParent`);
     if(!panelAbierto)await js(`return document.getElementById('alternar-panel')?.click()`);
     await js(`return document.getElementById('panel-tab-compilar')?.click()`);
-    const selected=await js(`return (()=>{const c=document.getElementById('hotswap-compilar');if(!c)return false;c.checked=${hot?'true':'false'};c.dispatchEvent(new Event('change',{bubbles:true}));return c.checked})()`);
     const before=await stateHot();
-    await js(`return document.getElementById('${recursos ? "hotswap-recursos" : "compilar-debug"}')?.click()`);
+    let selected;
+    if(hot&&!recursos){
+      // Real user-visible controls, not a hidden panel or synthetic value change.
+      await js(`return document.querySelector('.pestana-vista[data-vista="vista"]')?.click()`);
+      await js(`return document.getElementById('vista-modo-emulador')?.click()`);
+      if(!await js(`return document.getElementById('vista-hotswap-compilar').checked`))
+        await clickControl("vista-hotswap-compilar");
+      selected=await js(`return ['hotswap-compilar','previa-hotswap-compilar','vista-hotswap-compilar'].every(id=>document.getElementById(id).checked)`);
+      await clickControl("vista-compilar-debug");
+    }else{
+      selected=await js(`return (()=>{const c=document.getElementById('hotswap-compilar');if(!c)return false;c.checked=${hot?'true':'false'};c.dispatchEvent(new Event('change',{bubbles:true}));return c.checked})()`);
+      await js(`return document.getElementById('${recursos ? "hotswap-recursos" : "compilar-debug"}')?.click()`);
+    }
     let done=false,reason="timeout";
     for(let i=0;i<180;i++){
       const now=await stateHot();
@@ -446,6 +461,8 @@ async function wd(method, ruta, cuerpo) {
     }
     return {selected,done,reason,before,after:await stateHot(),code:await js(`return document.getElementById('ultimo-codigo')?.textContent||''`)};
   };
+  const modos=await js(`return (()=>{const ids=['hotswap-compilar','previa-hotswap-compilar','vista-hotswap-compilar'];const cs=ids.map(id=>document.getElementById(id)); const a=document.getElementById('tipo-artefacto-compilar');const cambio=c=>c.dispatchEvent(new Event('change',{bubbles:true}));cs[1].checked=true;cambio(cs[1]);const desdeEditor=cs.every(c=>c.checked);cs[0].checked=false;cambio(cs[0]);const desdeCompilar=cs.every(c=>!c.checked);cs[2].checked=true;cambio(cs[2]);const desdePantalla=cs.every(c=>c.checked);a.value='aab';cambio(a);const aab=cs.every(c=>c.disabled&&!c.checked)&&document.getElementById('vista-compilar-debug').disabled&&document.getElementById('previa-compilar-debug').disabled;a.value='apk';cambio(a);return {desdeEditor,desdeCompilar,desdePantalla,aab,apk:cs.every(c=>!c.disabled&&!c.checked)};})()`);
+  comprueba("Firefox synchronizes HotSwap controls in both emulator toolbars and build panel, AAB disables them",Object.values(modos).every(Boolean),JSON.stringify(modos));
   const hotInitial=await compilarHot(false);
   const hotZero=await waitHotText(0);
   let clicksOk=true;
@@ -520,9 +537,25 @@ async function wd(method, ruta, cuerpo) {
     JSON.stringify({visualEdited,visualLabel,before:visualBefore,after:visualAfter}));
   const from=await lateralPos("id/pulsar"),to=await lateralPos("id/total");
   if(!from||!to)throw Error("Firefox live editor drag targets missing");
-  await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+  const dragStart=()=>wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
     {type:"pointerMove",x:Math.round(from.x),y:Math.round(from.y),duration:0},{type:"pointerDown",button:0},
-    {type:"pointerMove",x:Math.round(from.x),y:Math.round(to.top-4),duration:350},{type:"pointerUp",button:0}]}]});
+    {type:"pointerMove",x:Math.round(from.x),y:Math.round(to.top-4),duration:350}]}]});
+  const dragEnd=()=>wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[{type:"pointerUp",button:0}]}]});
+  const xmlBeforeDrag=await js(`return document.getElementById('codigo').value`);
+  const marker=async()=>js(`return (()=>{const c=document.getElementById('previa-lateral-canvas'),m=c.__destinoArrastreEjecucion,e=c.__espacio;if(!m)return null;const x=Math.min(c.width-1,Math.max(0,Math.round((m.x+m.ancho/2)*c.width/e.ancho))),y=Math.min(c.height-1,Math.max(0,Math.round((m.y+m.alto/2+(c.__bajada||0))*c.height/e.alto)));return {indice:m.indice,x,y,pix:Array.from(c.getContext('2d').getImageData(x,y,1,1).data)};})()`);
+  await dragStart(); await esperar(150);
+  const preview=await marker();
+  const sinMutar=await js(`return document.getElementById('codigo').value`)===xmlBeforeDrag;
+  await wd("POST",S+"/actions",{actions:[{type:"key",id:"hotswap-key",actions:[{type:"keyDown",value:"\ue00c"},{type:"keyUp",value:"\ue00c"}]}]});
+  await dragEnd(); await esperar(150);
+  const cancelado=!(await marker())&&(await js(`return document.getElementById('codigo').value`))===xmlBeforeDrag;
+  const pixelSinMarca=preview?await js(`return Array.from(document.getElementById('previa-lateral-canvas').getContext('2d').getImageData(${preview.x},${preview.y},1,1).data)`):null;
+  comprueba("Firefox draws insertion marker before drop, leaves XML unchanged and Escape cancels",
+    preview?.indice===0&&sinMutar&&cancelado&&JSON.stringify(preview.pix)!==JSON.stringify(pixelSinMarca),
+    JSON.stringify({preview,sinMutar,cancelado,pixelSinMarca}));
+  await dragStart(); await esperar(150);
+  const previewFinal=await marker();
+  await dragEnd(); await esperar(150);
   const reordered=await js(`return (()=>{const t=document.getElementById('codigo').value;return t.indexOf('<Button')>=0&&t.indexOf('<Button')<t.indexOf('<TextView')})()`);
   const noClick=JSON.stringify((await stateHot()).guion)===JSON.stringify(visualAfter.guion);
   await js(`return document.getElementById('guardar-fichero')?.click()`);
@@ -534,7 +567,7 @@ async function wd(method, ruta, cuerpo) {
   const click28=await actualCanvasClick(28);
   const fullOrders=await js(`return window.__hsOrders||[]`);
   comprueba("Firefox dragging reorders the XML and preserves the current guest, then normal click adds seven",
-    reordered&&noClick&&moved&&afterDrag.sesion===hotBase.sesion&&afterDrag.instancias===hotBase.instancias&&click28&&
+    previewFinal?.indice===0&&!(await marker())&&reordered&&noClick&&moved&&afterDrag.sesion===hotBase.sesion&&afterDrag.instancias===hotBase.instancias&&click28&&
     JSON.stringify(fullOrders)===JSON.stringify([...hotExpected,xmlSwap,xmlSwap,hotClick]),
     JSON.stringify({reordered,noClick,moved,afterDrag,click28,fullOrders}));
 

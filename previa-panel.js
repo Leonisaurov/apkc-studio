@@ -5544,7 +5544,7 @@ export function crearPreviaPanel({
     let toque = null;
     canvas.addEventListener("pointerdown", (e) => {
       if (edicionEjecucion && canvas.id === "previa-lateral-canvas") {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || arrastreEjecucion) return;
         ponerPulsos(canvas, e);
         iniciarArrastreEjecucion(canvas, e);
         return;
@@ -5582,12 +5582,14 @@ export function crearPreviaPanel({
       if (!gesto.movido) ponerPulsos(canvas, e);
     };
     canvas.addEventListener("pointerup", soltar);
-    canvas.addEventListener("pointercancel", (e) => {
+    const cancelarArrastre = (e) => {
       if (arrastreEjecucion && e.pointerId === arrastreEjecucion.id) {
         arrastreEjecucion = null; programarPintado();
       }
       if (toque && e.pointerId === toque.id) toque = null;
-    });
+    };
+    canvas.addEventListener("pointercancel", cancelarArrastre);
+    canvas.addEventListener("lostpointercapture", cancelarArrastre);
     // La rueda no toca el documento ni la consola: solo mueve la pantalla del emulador. Se
     // registra como no pasiva para poder impedir que la página se desplace detrás del lienzo.
     canvas.addEventListener("wheel", (e) => {
@@ -6200,7 +6202,10 @@ export function crearPreviaPanel({
       // El clic mide en el espacio con el que se pintó, no en el clientWidth del momento: si el panel
       // cambió de tamaño entre pintar y pulsar, el punto se desalinearía con los píxeles visibles.
       publicarGeometriaPintada(canvas, pintado);
-      if (canvas.id === "previa-lateral-canvas" && edicionEjecucion) marcarEdicionEjecucion(canvas);
+      if (canvas.id === "previa-lateral-canvas") {
+        canvas.__destinoArrastreEjecucion = null;
+        if (edicionEjecucion) marcarEdicionEjecucion(canvas);
+      }
       if (estado) {
         // la misma línea que escribe `vista-previa.js` para Pantalla, más el recordatorio del clic:
         // las dos superficies dicen lo mismo del mismo modelo. Este párrafo está fuera del flujo
@@ -8016,6 +8021,12 @@ export function crearPreviaPanel({
     const enDiseno = (nodo) => !!(nodo && typeof nodo.closest === "function" &&
       nodo.closest("#previa-lateral, #previa-flotante"));
     document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && arrastreEjecucion) {
+        const a=arrastreEjecucion; arrastreEjecucion=null;
+        try { if (a.canvas.hasPointerCapture(a.id)) a.canvas.releasePointerCapture(a.id); } catch (_) {}
+        estadoEdicionEjecucion("Arrastre cancelado.");
+        programarPintado(); e.preventDefault(); e.stopPropagation(); return;
+      }
       if (!editando || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       const tecla = String(e.key || "").toLowerCase();
       if (tecla !== "z" && tecla !== "y") return;
@@ -8109,29 +8120,97 @@ export function crearPreviaPanel({
     return encontrados.length === 1 ? encontrados[0] : null;
   }
 
+  // The same insertion index is used to draw the prospective slot and commit
+  // the edit. No XML/guest mutation occurs during movement.
+  function destinoLinealEjecucion(canvas, a, plan, dx, dy) {
+    if (!plan || plan.padre.tipo !== "LinearLayout") return null;
+    const espacio=canvas.__espacio, modelo=canvas.__modeloPintado;
+    if (!espacio || !modelo) return null;
+    const rects=rectsEscalados(modelo,espacio.ancho,espacio.alto,null,
+      desplazamientoDe(canvas),desplazamientoXDe(canvas));
+    const uno = n => {
+      const rs=rects.filter(r=>r.id===n.id&&r.tipo===n.tipo);
+      return rs.length===1 ? rs[0] : null;
+    };
+    const origin=uno(a.objetivo);
+    const hermanos=(plan.padreGuest.hijos||[]).filter(h=>h.id!==a.objetivo.id).map(uno);
+    if (!origin || hermanos.some(r=>!r)) return null;
+    const vertical=atributoLocal(plan.padre.atributos,"orientation")!=="horizontal";
+    const centro=vertical?origin.y+origin.alto/2+dy:origin.x+origin.ancho/2+dx;
+    const indice=hermanos.filter(r=>(vertical?r.y+r.alto/2:r.x+r.ancho/2)<centro).length;
+    if (!hermanos.length || indice===plan.ruta.at(-1)) return {indice,marca:null};
+    const anterior=hermanos[indice-1], siguiente=hermanos[indice];
+    const referencia=siguiente||anterior;
+    const limite=vertical?(siguiente?.y ?? anterior.y+anterior.alto):(siguiente?.x ?? anterior.x+anterior.ancho);
+    // A line and narrow translucent space indicate exactly which sibling
+    // boundary will receive the element, independently of the moving outline.
+    return {indice,marca:vertical?
+      {x:referencia.x,y:limite-3,ancho:referencia.ancho,alto:6}:
+      {x:limite-3,y:referencia.y,ancho:6,alto:referencia.alto}};
+  }
+
   function marcarEdicionEjecucion(canvas) {
     const r = rectEnEjecucion(canvas, edicionEjecucion?.objetivo);
     if (!r) return;
     const ctx = canvas.getContext("2d"), esp = canvas.__espacio;
     const arrastre = arrastreEjecucion;
-    const caja = canvas.getBoundingClientRect();
-    const dx = arrastre && caja.width > 0 ? arrastre.dx * esp.ancho / caja.width : 0;
-    const dy = arrastre && caja.height > 0 ? arrastre.dy * esp.alto / caja.height : 0;
+    const dx = arrastre ? arrastre.dx * esp.ancho / arrastre.rect.width : 0;
+    const dy = arrastre ? arrastre.dy * esp.alto / arrastre.rect.height : 0;
     ctx.save();
     ctx.setTransform(canvas.width/esp.ancho,0,0,canvas.height/esp.alto,0,0);
-    ctx.strokeStyle = colorTema("--acento", "#007acc"); ctx.lineWidth = 2;
-    if (arrastre && Math.hypot(dx,dy)>3) ctx.setLineDash([4,3]);
+    const acento=colorTema("--acento", "#007acc");
+    ctx.strokeStyle=acento; ctx.lineWidth=2;
+    if (arrastre && Math.hypot(arrastre.dx,arrastre.dy)>=5) {
+      if (arrastre.sesion===idSesion && arrastre.guest===modeloActual() && String(editor.texto())===arrastre.texto) {
+        const destino=destinoLinealEjecucion(canvas,arrastre,arrastre.plan,dx,dy);
+        if (destino?.marca) {
+          const m=destino.marca, y=m.y+bajadaDe(canvas);
+          ctx.fillStyle=acento; ctx.globalAlpha=.28;
+          ctx.fillRect(m.x,y,m.ancho,m.alto);
+          ctx.globalAlpha=1;
+          ctx.fillRect(m.x+(m.ancho<=6?2:0),y+(m.alto<=6?2:0),
+            m.ancho<=6?2:m.ancho,m.alto<=6?2:m.alto);
+          canvas.__destinoArrastreEjecucion={indice:destino.indice,...m};
+        }
+      }
+      ctx.setLineDash([4,3]);
+      ctx.fillStyle=acento;ctx.globalAlpha=.12;
+      ctx.fillRect(r.x+dx,r.y+bajadaDe(canvas)+dy,r.ancho,r.alto);
+      ctx.globalAlpha=1;
+    }
     ctx.strokeRect(r.x+dx+1,r.y+bajadaDe(canvas)+dy+1,Math.max(1,r.ancho-2),Math.max(1,r.alto-2));
     ctx.restore();
   }
 
+  function validarArrastreEjecucion(f,guest,objetivo,avisar=false) {
+    const ruta=rutaEditableEmulador(f.modelo,guest,objetivo);
+    const rutaGuest=rutaEditableEmulador(guest,f.modelo,objetivo);
+    if (!ruta?.length || !rutaGuest?.length) return null;
+    const padre=nodoPorRuta(f.modelo.raiz,ruta.slice(0,-1));
+    const padreGuest=nodoPorRuta(guest.raiz,rutaGuest.slice(0,-1));
+    const nodoGuest=nodoPorRuta(guest.raiz,rutaGuest);
+    if (!padre || !padreGuest || padre.tipo!==padreGuest.tipo ||
+        (ruta.length!==1 || rutaGuest.length!==1) && (!padre.id || padre.id!==padreGuest.id) ||
+        !nodoGuest?.rect) return null;
+    const ids=n=>(n.hijos||[]).map(h=>h.id||"");
+    const fids=ids(padre), gids=ids(padreGuest);
+    if (fids.some(id=>!id) || new Set(fids).size!==fids.length ||
+        JSON.stringify(fids)!==JSON.stringify(gids)) {
+      if(avisar)estadoEdicionEjecucion("No se mueve: los hijos del XML no coinciden de forma única con la app.");
+      return null;
+    }
+    return {ruta,padre,padreGuest,nodoGuest};
+  }
+
   function iniciarArrastreEjecucion(canvas,e) {
     const f = fuenteEnEjecucion(), objetivo = edicionEjecucion?.objetivo;
-    if (!f || !objetivo || !rectEnEjecucion(canvas,objetivo)) return;
+    if (arrastreEjecucion || !f || !objetivo || !rectEnEjecucion(canvas,objetivo)) return;
+    const guest=modeloActual(),plan=validarArrastreEjecucion(f,guest,objetivo);
+    if (!plan) return;
     const rect = canvas.getBoundingClientRect();
     if (!(rect.width>0 && rect.height>0)) return;
     arrastreEjecucion = { id:e.pointerId, x:e.clientX, y:e.clientY, dx:0, dy:0,
-      objetivo:{...objetivo}, texto:f.texto, sesion:idSesion, canvas, rect };
+      objetivo:{...objetivo}, texto:f.texto, sesion:idSesion, canvas, rect, guest, plan };
     try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* browser may decline */ }
   }
 
@@ -8140,25 +8219,10 @@ export function crearPreviaPanel({
     if (!a || a.sesion!==idSesion || Math.hypot(e.clientX-a.x,e.clientY-a.y)<5) return;
     e.preventDefault();
     const f=fuenteEnEjecucion(), guest=modeloActual();
-    if (!f || f.texto!==a.texto) return; // no stale edit after source changed during drag
-    const ruta=rutaEditableEmulador(f.modelo,guest,a.objetivo);
-    const rutaGuest=rutaEditableEmulador(guest,f.modelo,a.objetivo);
-    if (!ruta?.length || !rutaGuest?.length) return;
-    const padre=nodoPorRuta(f.modelo.raiz,ruta.slice(0,-1));
-    const padreGuest=nodoPorRuta(guest.raiz,rutaGuest.slice(0,-1));
-    const nodoGuest=nodoPorRuta(guest.raiz,rutaGuest);
-    if (!padre || !padreGuest || padre.tipo!==padreGuest.tipo ||
-        (ruta.length!==1 || rutaGuest.length!==1) && (!padre.id || padre.id!==padreGuest.id) ||
-        !nodoGuest?.rect) return;
-    // Only direct siblings with the same unambiguous identities and order can
-    // be reordered using the running layout. Do not guess adapter rows or
-    // positions after pending edits that have not reached the guest yet.
-    const ids=(n)=>(n.hijos||[]).map(h=>h.id||"");
-    const fids=ids(padre), gids=ids(padreGuest);
-    if (fids.some(id=>!id) || new Set(fids).size!==fids.length ||
-        JSON.stringify(fids)!==JSON.stringify(gids)) {
-      estadoEdicionEjecucion("No se mueve: los hijos del XML no coinciden de forma única con la app.");return;
-    }
+    if (!f || f.texto!==a.texto || guest!==a.guest) return; // never commit a stale marker
+    const plan=validarArrastreEjecucion(f,guest,a.objetivo,true);
+    if(!plan)return;
+    const {ruta,padre,padreGuest,nodoGuest}=plan;
     const canvas=a.canvas,esp=canvas.__espacio;
     const caja=canvas.getBoundingClientRect(), pantalla=guest.pantalla;
     if (!esp || !pantalla || !(caja.width>0 && caja.height>0)) return;
@@ -8166,19 +8230,10 @@ export function crearPreviaPanel({
     const dy=(e.clientY-a.y)*pantalla.alto/a.rect.height;
     let r;
     if (padre.tipo==="LinearLayout") {
-      const vertical=atributoLocal(padre.atributos,"orientation")!=="horizontal";
-      const rActual=rectEnEjecucion(canvas,a.objetivo);
-      if (!rActual) return;
-      const destino=vertical?rActual.y+rActual.alto/2+(e.clientY-a.y)*esp.alto/a.rect.height:
-        rActual.x+rActual.ancho/2+(e.clientX-a.x)*esp.ancho/a.rect.width;
-      let indice=0;
-      for (const h of padreGuest.hijos||[]) {
-        if (h.id===a.objetivo.id) continue;
-        const hr=rectEnEjecucion(canvas,h);
-        if (!hr) return;
-        if ((vertical?hr.y+hr.alto/2:hr.x+hr.ancho/2)<destino) indice++;
-      }
-      r=reordenarHijo(f.texto,ruta,indice);
+      const destino=destinoLinealEjecucion(canvas,a,plan,
+        (e.clientX-a.x)*esp.ancho/a.rect.width,(e.clientY-a.y)*esp.alto/a.rect.height);
+      if (!destino) return;
+      r=reordenarHijo(f.texto,ruta,destino.indice);
     } else if (padre.tipo==="FrameLayout" && padreGuest.rect) {
       const pad=paddingDe(padre);
       r=moverEnMarco(f.texto,ruta,{

@@ -798,9 +798,18 @@
                      aria-label="Controles del emulador">
                   <button id="previa-editar-ejecucion" class="previa-control" type="button"
                           aria-pressed="false" aria-controls="previa-propiedades-ejecucion"
-                          title="Seleccionar elementos XML sin enviar toques a la aplicación">Editar XML en ejecución</button>
+                          title="Seleccionar elementos XML sin enviar toques a la aplicación"
+                          aria-label="Editar XML en ejecución">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M13 6l3 3"/></svg>
+                    <span class="texto-boton">Editar XML en ejecución</span>
+                  </button>
                   <button id="previa-aplicar-recursos" class="previa-control" type="button"
                           title="Compilar y aplicar solo los recursos, sin sustituir métodos">Aplicar XML</button>
+                  <label class="previa-hotswap-modo" title="Con HotSwap, compilar actualiza la sesión existente sin reiniciarla">
+                    <input type="checkbox" id="previa-hotswap-compilar"> HotSwap
+                  </label>
+                  <button id="previa-compilar-debug" class="previa-control" type="button"
+                          title="Compilar el proyecto APK con el modo seleccionado">Compilar debug</button>
                   <button id="previa-energia" class="previa-control" type="button"
                           title="Apagar el emulador" aria-label="Apagar el emulador" aria-pressed="true">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
@@ -1303,6 +1312,11 @@
                    aria-labelledby="vista-modo-emulador" hidden>
                 <div id="vista-emulador-controles" class="previa-controles" role="toolbar"
                      aria-label="Controles del emulador">
+                  <label class="previa-hotswap-modo" title="Con HotSwap, compilar actualiza la sesión existente sin reiniciarla">
+                    <input type="checkbox" id="vista-hotswap-compilar"> HotSwap
+                  </label>
+                  <button id="vista-compilar-debug" class="previa-control" type="button"
+                          title="Compilar el proyecto APK con el modo seleccionado">Compilar debug</button>
                   <button id="vista-energia" class="previa-control" type="button"
                           title="Apagar el emulador" aria-label="Apagar el emulador" aria-pressed="true">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
