@@ -12,6 +12,7 @@ import "./diagnostico.js";
 // no dentro de `diagnostico.js`, que solo pinta `analyze()`
 import "./paleta.js";
 import "./idioma.js";
+import { conectarPanelCopias } from "./panel-copias-proyecto.mjs";
 import "./offline.js";
 import "./reparar.js";
 
@@ -58,6 +59,26 @@ const launcherEditor = crearLauncher({
   prefijo: "editor-apps",
 });
 launcherEditor.iniciar();
+
+// The saved-copy workflow is opt-in and snapshots only committed `/proyecto` bytes.
+// It never redirects or mutates the legacy editor that is already open.
+conectarPanelCopias({
+  fs: hospedador,
+  generacionActual: () => VENTANA,
+  datosGuardados(manifiesto, nombre) {
+    const packageMatch = String(manifiesto).match(/<manifest\b[^>]*\bpackage\s*=\s*"([^"]+)"/);
+    if (!packageMatch) throw new Error("El manifiesto guardado no contiene package.");
+    const sdk = String(manifiesto).match(/<uses-sdk\b[^>]*\bandroid:minSdkVersion\s*=\s*"(\d+)"[^>]*>/);
+    const target = String(manifiesto).match(/<uses-sdk\b[^>]*\bandroid:targetSdkVersion\s*=\s*"(\d+)"[^>]*>/);
+    const minSdk = Number(sdk?.[1] || 21);
+    const targetSdk = Number(target?.[1] || Math.max(minSdk, 34));
+    const compileSdk = Number(document.getElementById("api-version")?.value || 34);
+    return { nombre: nombre || packageMatch[1], build: {
+      compileSdk: Math.max(compileSdk, targetSdk), minSdk, targetSdk,
+      runtimeSdk: null, incremental: true, v4: true,
+    } };
+  },
+});
 
 // El `<details>` nace plegado en pantalla estrecha (`matchMedia`): en móvil ocuparía el ancho
 // completo y taparía el teléfono. La clase `apps-abiertas` del `<html>` dice al CSS si el panel

@@ -1,0 +1,117 @@
+// Adaptador del DocumentStore: solo archivos existentes de una raíz editable registrada.
+// No usa el trabajador ni las rutas de guardado del proyecto legacy.
+import { leerContextoProyectoEditable } from "./proyecto-editable-opfs.mjs";
+import { analizarXml } from "./android-diseno/vista-xml.mjs";
+
+const MAX_ARCHIVO = 512 * 1024;
+const MAX_NODOS = 10000;
+const CON_CONTROL = /[\u0000-\u001f\u007f\\]/;
+const decoder = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+
+function partesDe(rel) {
+  if (typeof rel !== "string") throw new TypeError("Ruta de archivo inválida.");
+  const partes = rel.split("/");
+  if (partes[0] === "build" || partes.some(p=>!p || p==="." || p===".." || CON_CONTROL.test(p))) {
+    throw new TypeError("Ruta fuera de los archivos editables.");
+  }
+  return partes;
+}
+
+export function formatoTexto(texto) {
+  const bom = texto.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const cuerpo = texto.slice(bom.length);
+  const sueltos = cuerpo.replace(/\r\n/g,"");
+  const mixto = sueltos.includes("\r") || cuerpo.includes("\r\n") && sueltos.includes("\n");
+  const fin = cuerpo.includes("\r\n") ? "\r\n" : "\n";
+  return Object.freeze({visible:cuerpo.replace(/\r\n?/g,"\n"), editable:!mixto,
+    textoExacto: visible => bom + visible.replace(/\n/g,fin)});
+}
+
+export async function abrirArchivosEditables(id, {
+  storage=globalThis.navigator?.storage, locks=globalThis.navigator?.locks,
+}={}) {
+  if (!locks?.request) throw new Error("Este navegador no puede coordinar guardados entre pestañas.");
+  const contexto = await leerContextoProyectoEditable(id, {storage});
+  if (!contexto) throw new Error("No hay un proyecto editable listo con ese identificador.");
+  const raiz = contexto.rutas.raiz;
+  const prefijo = raiz + "/";
+  async function carpeta() {
+    let dir = await storage.getDirectory();
+    for (const p of raiz.slice(1).split("/")) dir = await dir.getDirectoryHandle(p);
+    return dir;
+  }
+  function relativa(ruta) {
+    if (typeof ruta!=="string" || !ruta.startsWith(prefijo)) throw new TypeError("Ruta fuera del proyecto editable.");
+    const rel = ruta.slice(prefijo.length);
+    partesDe(rel);
+    return rel;
+  }
+  async function archivo(ruta) {
+    const partes = partesDe(relativa(ruta));
+    try {
+      let dir = await carpeta();
+      for (const p of partes.slice(0,-1)) dir = await dir.getDirectoryHandle(p);
+      return await dir.getFileHandle(partes.at(-1));
+    } catch (e) { if (e.name==="NotFoundError") return null; throw e; }
+  }
+  async function bytesTexto(h) {
+    const f=await h.getFile();
+    if (f.size>MAX_ARCHIVO) throw new Error("El archivo supera 512 KiB.");
+    const bytes=new Uint8Array(await f.arrayBuffer());
+    const texto=decoder.decode(bytes);
+    // No tratar bytes de formato binario válidos como UTF-8 como si fueran documentos.
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(texto)) throw new Error("El archivo contiene datos binarios.");
+    return {bytes,texto};
+  }
+  async function listar() {
+    const pendientes=[["",await carpeta()]], rutas=[];
+    let nodos=0;
+    while (pendientes.length) {
+      const [base,d]=pendientes.pop();
+      for await (const h of d.values()) {
+        if (++nodos>MAX_NODOS) throw new Error("El proyecto supera el límite de archivos del editor.");
+        const r=base+h.name;
+        try { partesDe(r); } catch { continue; }
+        if (h.kind==="directory") pendientes.push([r+"/",h]);
+        else rutas.push(r);
+      }
+    }
+    return rutas.sort();
+  }
+  const fs = Object.freeze({
+    refrescar(ruta) { relativa(ruta); return {tipo:"refrescado"}; },
+    async leer(ruta) {
+      const h=await archivo(ruta);
+      if (!h) return {tipo:"contenido",bytes:null};
+      return {tipo:"contenido",bytes:(await bytesTexto(h)).bytes};
+    },
+    async escribir(ruta, bytes) {
+      const h=await archivo(ruta);
+      if (!h) throw new Error("El archivo ya no existe; no se recreó.");
+      const antes=await bytesTexto(h);
+      if (!formatoTexto(antes.texto).editable) throw new Error("El archivo mezcla finales de línea; no se modificó.");
+      if (bytes.byteLength>MAX_ARCHIVO) throw new Error("El archivo supera 512 KiB.");
+      const texto=decoder.decode(bytes);
+      if (relativa(ruta)==="AndroidManifest.xml") {
+        const xml=analizarXml(texto.replace(/^\uFEFF/,""));
+        if (xml.nombre!=="manifest" || xml.atributos.package!==contexto.identidad.package) {
+          throw new Error("Conserva el elemento manifest y el paquete de este proyecto.");
+        }
+      }
+      const w=await h.createWritable();
+      try { await w.write(bytes); await w.close(); }
+      catch (e) { try { await w.abort(); } catch { /* cerrado */ } throw e; }
+      return {ok:true};
+    },
+  });
+  return Object.freeze({contexto, fs, listar,
+    ruta(rel) { partesDe(rel); return prefijo+rel; },
+    bloqueos:Object.freeze({pedir(nombre,tarea) {
+      return locks.request(contexto.candado,()=>locks.request(nombre,tarea));
+    }}),
+    revisiones:Object.freeze({
+      leer(ruta) { return localStorage.getItem(contexto.generacion+"/revision/"+encodeURIComponent(relativa(ruta))); },
+      guardar(ruta,r) { localStorage.setItem(contexto.generacion+"/revision/"+encodeURIComponent(relativa(ruta)),r); },
+    }),
+  });
+}

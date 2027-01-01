@@ -1,0 +1,614 @@
+const assert = require("node:assert/strict");
+const { createServer } = require("node:http");
+const { readFile, realpath } = require("node:fs/promises");
+const { extname, resolve, sep } = require("node:path");
+const { chromium } = require("playwright");
+
+(async () => {
+  const dist = await realpath(process.argv[2]);
+  const prefijo = "/apkc-studio/";
+  const mime = { ".html":"text/html", ".js":"text/javascript", ".mjs":"text/javascript",
+    ".xml":"application/xml", ".css":"text/css", ".json":"application/json", ".wasm":"application/wasm" };
+  const servidor = createServer(async (req, res) => {
+    const ruta = new URL(req.url, "http://127.0.0.1").pathname;
+    if (!ruta.startsWith(prefijo)) return res.writeHead(404).end();
+    const local = resolve(dist, ruta.slice(prefijo.length) || "index.html");
+    if (!local.startsWith(dist+sep)) return res.writeHead(404).end();
+    try {
+      const bytes=await readFile(local);
+      res.writeHead(200, {
+        "Content-Type": mime[extname(local)] || "application/octet-stream",
+        "Cross-Origin-Opener-Policy":"same-origin", "Cross-Origin-Embedder-Policy":"require-corp",
+      }).end(bytes);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise(r=>servidor.listen(0,"127.0.0.1",r));
+  let navegador;
+  try {
+    navegador = await chromium.launch({executablePath:process.env.CHROME});
+    const contexto = await navegador.newContext(process.env.APKC_PRUEBA_TACTIL ?
+      {viewport:{width:390,height:720},hasTouch:true,isMobile:true} : {});
+    const url = "http://127.0.0.1:"+servidor.address().port+prefijo;
+    await contexto.route("**/*",r=>r.request().url().startsWith(url) ? r.continue() : r.abort());
+    const abrir = async()=>{
+      const p=await contexto.newPage();
+      await p.goto(url);
+      await p.waitForFunction(()=>navigator.serviceWorker.controller && !!window.estadoPestana);
+      return p;
+    };
+    const a=await abrir();
+    await a.getByText("Las copias que abras para editar aparecerán aquí.",{exact:true}).waitFor();
+    const b=await abrir();
+    const ids = Array.from({length:3},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
+    const ruta = id => "proyectos/"+id;
+    const acceso=(p, archivo, escribir)=>p.evaluate(async({archivo,escribir})=>{
+      const partes=archivo.split("/");
+      let d=await navigator.storage.getDirectory();
+      try {
+        for(const nombre of partes.slice(0,-1)) d=await d.getDirectoryHandle(nombre,{create:escribir!==undefined});
+        const f=await d.getFileHandle(partes.at(-1),{create:escribir!==undefined});
+        if(escribir===undefined) return [...new Uint8Array(await (await f.getFile()).arrayBuffer())];
+        const w=await f.createWritable();
+        await w.write(Uint8Array.from(escribir)); await w.close();
+        return true;
+      }catch(e){if(e.name==="NotFoundError")return null;throw e;}
+    },{archivo,escribir});
+    const texto=async(p,path)=>Buffer.from(await acceso(p,path)).toString("utf8");
+    const guardar=(p,path,s)=>acceso(p,path,[...Buffer.from(s)]);
+    const preparar=(p,id)=>p.evaluate(async id=>{
+      const {hospedador}=await import("./pestana.js");
+      const {abrirRegistroCopias,crearCopiaProyectoLegacy}=await import("./copia-proyecto-legacy.mjs");
+      const registro=await abrirRegistroCopias();
+      try {
+        const copia=crearCopiaProyectoLegacy({fs:hospedador,registro,generacionActual:()=>"fixture",generarId:()=>id});
+        const t=await copia.preparar({nombre:"Copia "+id.at(-1),build:{minSdk:21,targetSdk:34,compileSdk:34}});
+        return (await copia.confirmar(t)).identidad.id;
+      } finally { registro.cerrar(); }
+    },id);
+    const xml='<manifest package="com.ejemplo.app" xmlns:a="http://schemas.android.com/apk/res/android">'+
+      '<uses-sdk a:minSdkVersion="21" a:targetSdkVersion="34"/><application/></manifest>';
+    const rel="res/raw/nota.txt", marcador="/sdk/estado-prueba.txt";
+    await guardar(a,"proyecto/AndroidManifest.xml",xml);
+    await guardar(a,"proyecto/"+rel,"\ufeffprimera\r\nsegunda\r\n");
+    await guardar(a,"proyecto/res/raw/lineas-mixtas.txt","a\r\nb\nc\n");
+    await acceso(a,"proyecto/res/raw/binario.dat",[0,255,24,82]);
+    await guardar(a,marcador.slice(1),"SDK intacto");
+    await preparar(a,ids[0]);
+    await guardar(a,"proyecto/"+rel,"otra copia\n");
+    await preparar(a,ids[1]);
+    await guardar(a,"proyecto/"+rel,"original intacto");
+    const asistente=async id=>{
+      const p=await contexto.newPage();
+      await p.goto(url+"consulta-copia.html#"+id);
+      await p.getByRole("button",{name:"Abrir copia editable",exact:true}).click();
+      await p.waitForURL(/\/editor-copia\.html#[a-f0-9-]+$/);
+      await p.locator("#archivos").waitFor({state:"visible"});
+      await p.locator("#texto").waitFor({state:"visible"});
+      assert.equal(p.workers().length,0);
+      return p;
+    };
+    const vista=await asistente(ids[0]), otra=await asistente(ids[1]);
+    const idA=new URL(vista.url()).hash.slice(1), idB=new URL(otra.url()).hash.slice(1);
+    assert.notEqual(idA,idB);
+    const campo=p=>p.locator("#texto"), selector=p=>p.locator("#archivos");
+    const elegir=async(p,r)=>{
+      await selector(p).selectOption(r);
+      await p.waitForFunction(()=>!document.querySelector("#archivos").disabled);
+    };
+    const estado=p=>p.locator("#estado");
+    const guardarVista=async p=>{
+      await p.getByRole("button",{name:"Guardar",exact:true}).click();
+      await p.getByText("Guardado.",{exact:true}).waitFor();
+    };
+    await elegir(vista,rel); await elegir(otra,rel);
+    assert.equal(await campo(vista).inputValue(),"primera\nsegunda\n");
+    assert.equal(await campo(otra).inputValue(),"otra copia\n");
+    assert.equal(await vista.locator("#guardar").isDisabled(),true);
+
+    await campo(vista).fill("edición A\nsegunda\n");
+    await vista.getByText("Cambios sin guardar.",{exact:true}).waitFor();
+    assert.equal(await selector(vista).isDisabled(),true);
+    assert.equal(await vista.locator("#exportar-copia").isDisabled(),true);
+    await vista.getByText("Guarda o descarta el borrador para exportar el proyecto.").waitFor();
+    // Debe quedar sin tocar aunque transcurra el debounce del DocumentStore.
+    await new Promise(r=>setTimeout(r,900));
+    assert.equal(await texto(a,ruta(idA)+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
+    await guardarVista(vista);
+    assert.equal(await texto(a,ruta(idA)+"/"+rel),"\ufeffedición A\r\nsegunda\r\n");
+    assert.equal(await texto(a,ruta(idB)+"/"+rel),"otra copia\n");
+    assert.equal(await texto(a,ruta(ids[0])+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    console.log("PASS: guardado explícito conserva BOM y CRLF, y separa dos proyectos, instantánea, original y SDK");
+
+    const mismo=await contexto.newPage();
+    await mismo.goto(vista.url());
+    await elegir(mismo,rel);
+    await campo(mismo).fill("borrador de la segunda pestaña\nsegunda\n");
+    await campo(vista).fill("cambio de la primera pestaña\nsegunda\n");
+    await guardarVista(vista);
+    await mismo.getByText(/Otra pestaña cambió este archivo/).waitFor();
+    assert.equal(await campo(mismo).inputValue(),"borrador de la segunda pestaña\nsegunda\n");
+    assert.equal(await mismo.locator("#guardar").isDisabled(),true);
+    assert.equal(await mismo.locator("#exportar-copia").isDisabled(),true);
+    await mismo.getByRole("button",{name:"Descartar mi borrador"}).click();
+    await mismo.waitForFunction(()=>document.querySelector("#texto").value.startsWith("cambio de la primera pestaña"));
+    await mismo.reload();
+    await elegir(mismo,rel);
+    assert.equal(await campo(mismo).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    console.log("PASS: en dos pestañas de la misma raíz, el conflicto conserva el borrador y permite recargar la versión guardada");
+
+    await elegir(vista,"res/raw/binario.dat");
+    assert.equal(await campo(vista).isVisible(),false);
+    assert.equal(await vista.locator("#guardar").isDisabled(),true);
+    await elegir(vista,"res/raw/lineas-mixtas.txt");
+    assert.equal(await campo(vista).evaluate(e=>e.readOnly),true);
+    await elegir(vista,"AndroidManifest.xml");
+    await campo(vista).fill('<manifest package="com.otra.app"/>');
+    await vista.locator("#guardar").click();
+    await vista.getByText(/Conserva el elemento manifest y el paquete/).waitFor();
+    assert.equal(await texto(a,ruta(idA)+"/AndroidManifest.xml"),xml);
+    await vista.getByRole("button",{name:"Descartar mi borrador"}).click();
+    await vista.waitForFunction(()=>document.querySelector("#texto").value.includes("com.ejemplo.app"));
+
+    const falsificada=await contexto.newPage();
+    await falsificada.goto(url+"editor-copia.html#"+ids[0]);
+    await falsificada.getByText(/No hay un proyecto editable listo/).waitFor();
+    assert.equal(await falsificada.locator("#vista").isVisible(),false);
+    const rechazadas=await otra.evaluate(async id=>{
+      const m=await import("./editor-copia-opfs.mjs");
+      const opfs=await m.abrirArchivosEditables(id);
+      const rutas=["/proyecto/AndroidManifest.xml",opfs.contexto.rutas.raiz+"/../AndroidManifest.xml","/sdk/estado-prueba.txt"];
+      return Promise.all(rutas.map(async r=>{
+        try{ await opfs.fs.escribir(r,new TextEncoder().encode("no escribir"));return false; }
+        catch{return true;}
+      }));
+    },idB);
+    assert.deepEqual(rechazadas,[true,true,true]);
+    assert.match(await estado(vista).textContent(),/Guardado manual/);
+
+    await a.bringToFront();
+    await a.evaluate(()=>import("./idioma.js").then(m=>m.aplicarIdioma("en")));
+    await a.getByRole("heading",{name:"Editable projects",exact:true}).waitFor();
+    await a.evaluate(()=>import("./idioma.js").then(m=>m.aplicarIdioma("es")));
+    // Registros sin publicar o con directorio ausente no se ofrecen en Inicio.
+    await a.evaluate(async()=>{
+      const db=await new Promise((ok,no)=>{
+        const r=indexedDB.open("apkc-studio-proyectos-editables",1);
+        r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
+      });
+      try {
+        const pendientes={pendiente:crypto.randomUUID(),listo:crypto.randomUUID()};
+        const opfs=await navigator.storage.getDirectory();
+        const raiz=await opfs.getDirectoryHandle("proyectos");
+        await raiz.getDirectoryHandle(pendientes.pendiente,{create:true});
+        await new Promise((ok,no)=>{
+          const t=db.transaction("proyectos","readwrite");
+          const s=t.objectStore("proyectos"), r=s.getAll();
+          r.onsuccess=()=>{
+            for(const estado of ["pendiente","listo"]){
+              const id=pendientes[estado], registro={...r.result[0],origen:crypto.randomUUID(),estado,
+                identidad:{...r.result[0].identidad,id,root:"/proyectos/"+id,nombre:"No ofrecer"}};
+              s.add(registro);
+            }
+          };
+          t.oncomplete=ok;t.onabort=()=>no(t.error);
+        });
+      }finally {db.close();}
+    });
+    const fuera=["build/app.apk","sdk/android.jar","llaves/debug.jks",".git/config",
+      ".env.local","res/raw/test.PK8","res/raw/oculto.apk","local.properties"];
+    for (const f of fuera) await guardar(a,ruta(idA)+"/"+f,"archivo ajeno al ZIP");
+    await guardar(a,"llaves/"+idA+"/debug.jks","llave intacta");
+    await contexto.setOffline(true);
+    await a.reload();
+    await a.bringToFront();
+    // El shell conserva la apertura automática del proyecto legacy al recargar.
+    // Volver a Inicio debe ofrecer las dos copias sin activar ninguna.
+    await a.waitForFunction(()=>document.body.dataset.vista==="pestana");
+    await a.locator('button[data-vista="crear"]:visible').first().click();
+    const inicio=a.locator("#proyectos-editables-inicio");
+    await inicio.getByRole("link",{name:"Copia 0 (edición)",exact:true}).waitFor();
+    assert.equal(await inicio.getByRole("link").count(),2);
+    const retomar=async(nombre,id)=>{
+      await a.bringToFront();
+      const enlace=inicio.getByRole("link",{name:nombre,exact:true});
+      assert.equal(await enlace.getAttribute("href"),"./editor-copia.html#"+id);
+      const [p]=await Promise.all([a.waitForEvent("popup"),enlace.click()]);
+      await elegir(p,rel);
+      assert.equal(new URL(p.url()).hash,"#"+id);
+      return p;
+    };
+    const reabiertaA=await retomar("Copia 0 (edición)",idA), reabiertaB=await retomar("Copia 1 (edición)",idB);
+    assert.equal(await campo(reabiertaA).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    assert.equal(await campo(reabiertaB).inputValue(),"otra copia\n");
+    // El escritor cooperativo mantiene el candado entre dos escrituras. La
+    // exportación debe esperar, y después capturar las dos en la misma revisión.
+    await vista.evaluate(async id=>{
+      let aviso;
+      const adquirido=new Promise(r=>aviso=r);
+      window.pruebaCandadoZip=navigator.locks.request("apkc-studio:/proyectos/"+id,async()=>{
+        let d=await (await navigator.storage.getDirectory()).getDirectoryHandle("proyectos");
+        d=await (await (await d.getDirectoryHandle(id)).getDirectoryHandle("res")).getDirectoryHandle("raw");
+        const escribir=async(n,s)=>{
+          const w=await (await d.getFileHandle(n,{create:true})).createWritable();
+          await w.write(s);await w.close();
+        };
+        await escribir("revision1.txt","nueva");
+        await new Promise(r=>{window.liberarZip=r; aviso();});
+        await escribir("revision2.txt","nueva");
+      });
+      await adquirido;
+    },idA);
+    const pulsarExportar=p=>{
+      const boton=p.getByRole("button",{name:"Exportar proyecto guardado (.zip)",exact:true});
+      return process.env.APKC_PRUEBA_TACTIL ? boton.tap() : boton.click();
+    };
+    const pendienteA=reabiertaA.waitForEvent("download");
+    await pulsarExportar(reabiertaA);
+    await reabiertaA.waitForFunction(async id=>(await navigator.locks.query()).pending
+      .some(l=>l.name==="apkc-studio:/proyectos/"+id),idA);
+    // Otra copia puede exportarse mientras A sigue bloqueada.
+    const [archivoB]=await Promise.all([reabiertaB.waitForEvent("download"),pulsarExportar(reabiertaB)]);
+    await vista.evaluate(async()=>{window.liberarZip();await window.pruebaCandadoZip;});
+    const archivoA=await pendienteA;
+    assert.equal(archivoA.suggestedFilename(),"com.ejemplo.app.zip");
+    const revisar=async(p,archivo)=>{
+      const bytes=await readFile(await archivo.path());
+      return p.evaluate(async bytes=>{
+        const {normalizarEntradas,leerZip}=await import("./proyecto.js");
+        return Object.fromEntries(normalizarEntradas(await leerZip(Uint8Array.from(bytes)))
+          .filter(e=>!e.dir).map(e=>[e.ruta,[...e.datos]]));
+      },[...bytes]);
+    };
+    const aa=await revisar(reabiertaA,archivoA), bb=await revisar(reabiertaB,archivoB);
+    for(const [zip,nota] of [[aa,"\ufeffcambio de la primera pestaña\r\nsegunda\r\n"],[bb,"otra copia\n"]]){
+      assert.deepEqual(zip[rel],[...Buffer.from(nota)]);
+      assert.deepEqual(zip["AndroidManifest.xml"],[...Buffer.from(xml)]);
+      assert.deepEqual(zip["res/raw/binario.dat"],[0,255,24,82]);
+      assert.deepEqual(zip["res/raw/lineas-mixtas.txt"],[...Buffer.from("a\r\nb\nc\n")]);
+      for(const f of fuera) assert.equal(zip[f],undefined,f);
+    }
+    assert.equal(Buffer.from(aa["res/raw/revision1.txt"]).toString(),"nueva");
+    assert.equal(Buffer.from(aa["res/raw/revision2.txt"]).toString(),"nueva");
+    assert.equal(bb["res/raw/revision1.txt"],undefined);
+    assert.equal(await texto(a,"llaves/"+idA+"/debug.jks"),"llave intacta");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    assert.equal(await texto(a,ruta(ids[0])+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
+    // Usar el flujo original y cancelar en su puerta de confirmación.
+    const confirmar=a.waitForEvent("dialog");
+    const importar=a.evaluate(async bytes=>{
+      const {importarProyecto}=await import("./pestana.js");
+      await importarProyecto(new File([Uint8Array.from(bytes)],"copia.zip",{type:"application/zip"}));
+    },[...await readFile(await archivoA.path())]);
+    const aviso=await confirmar;
+    assert.match(aviso.message(),/reemplaza el proyecto actual \(6 ficheros\)/);
+    await aviso.dismiss(); await importar;
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: ZIP offline de dos proyectos, bytes exactos y candado; el importador lo acepta sin reemplazar el original");
+    await reabiertaA.close();await reabiertaB.close();
+    const inicioEn=async p=>{
+      await p.bringToFront();
+      await p.waitForFunction(()=>document.body.dataset.vista==="pestana");
+      await p.locator('button[data-vista="crear"]:visible').first().click();
+      return p.locator("#proyectos-editables-inicio");
+    };
+    const segundoInicio=await contexto.newPage();
+    await segundoInicio.goto(url);
+    const listaB=await inicioEn(segundoInicio);
+    const nombreAnterior="Copia 0 (edición)", nuevoNombre="Mapa • edición dos";
+    const botonRenombrar=(l,n)=>l.getByRole("button",{name:"Renombrar proyecto: "+n,exact:true});
+    const abrirDialogo=async(p,l)=>{
+      await p.bringToFront();
+      const ctl=botonRenombrar(l,nombreAnterior);
+      if(process.env.APKC_PRUEBA_TACTIL)await ctl.tap();else await ctl.click();
+      const d=p.getByRole("dialog",{name:"Renombrar proyecto",exact:true});
+      const nombre=d.getByRole("textbox",{name:"Nombre del proyecto"});
+      assert.equal(await nombre.inputValue(),nombreAnterior);
+      return {d,nombre,guardar:d.getByRole("button",{name:"Guardar nombre",exact:true})};
+    };
+    function leerRegistro(p,id) {
+      return p.evaluate(async(id)=>{
+        const {leerContextoProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
+        return await leerContextoProyectoEditable(id);
+      },id);
+    }
+    const antes=await leerRegistro(a,idA), antesOtra=await leerRegistro(a,idB);
+    // En la segunda pestaña queda abierto un formulario con un nombre obsoleto.
+    const anterior=await abrirDialogo(segundoInicio,listaB);
+    const actual=await abrirDialogo(a,inicio);
+    await actual.nombre.fill("   ");
+    await actual.guardar.click();
+    await actual.d.getByRole("alert").filter({hasText:"Escribe un nombre válido"}).waitFor();
+    assert.deepEqual(await leerRegistro(a,idA),antes);
+    await actual.nombre.fill(nuevoNombre);
+    await actual.guardar.click();
+    await actual.d.waitFor({state:"hidden"});
+    await inicio.getByRole("link",{name:nuevoNombre,exact:true}).waitFor();
+    assert.equal(await botonRenombrar(inicio,nuevoNombre).evaluate(e=>e===document.activeElement),true);
+    const despues=await leerRegistro(a,idA);
+    assert.equal(despues.identidad.nombre,nuevoNombre);
+    assert.deepEqual({...despues,identidad:{...despues.identidad,
+      nombre:antes.identidad.nombre,actualizadoEn:antes.identidad.actualizadoEn}},antes);
+    assert.deepEqual(await leerRegistro(a,idB),antesOtra);
+    await segundoInicio.bringToFront();
+    await anterior.nombre.fill("No sobrescribir");
+    await anterior.guardar.click();
+    await anterior.d.getByRole("alert").filter({hasText:"Otra pestaña cambió el nombre"}).waitFor();
+    assert.deepEqual(await leerRegistro(segundoInicio,idA),despues);
+    await anterior.d.getByRole("button",{name:"Cancelar",exact:true}).click();
+    assert.equal(await listaB.getByRole("link",{name:nuevoNombre,exact:true}).getAttribute("href"),
+      "./editor-copia.html#"+idA);
+    await a.reload();
+    await inicioEn(a);
+    const renombrada=await retomar(nuevoNombre,idA);
+    await renombrada.getByRole("heading",{name:nuevoNombre,exact:true}).waitFor();
+    assert.equal(await campo(renombrada).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    assert.equal(await texto(a,ruta(ids[0])+"/"+rel),"\ufeffprimera\r\nsegunda\r\n");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    assert.equal(await texto(a,"llaves/"+idA+"/debug.jks"),"llave intacta");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    await renombrada.close();await segundoInicio.close();
+    await a.bringToFront();
+    await inicio.getByRole("button",{name:"Importar ZIP como proyecto nuevo",exact:true}).click();
+    const imp=a.getByRole("dialog",{name:"Importar ZIP como proyecto nuevo"});
+    const cargar=buffer=>imp.locator('input[type="file"]').setInputFiles({
+      name:"proyecto.zip",mimeType:"application/zip",buffer});
+    const botonImportar=imp.getByRole("button",{name:"Importar",exact:true});
+    await cargar(Buffer.from("esto no es un ZIP"));
+    await imp.getByLabel("API de compilación").selectOption("34");
+    await botonImportar.click();
+    await imp.getByRole("alert").filter({hasText:"no es un zip"}).waitFor();
+    const bytesZip=await readFile(await archivoA.path());
+    await cargar(bytesZip);
+    await imp.getByLabel("Nombre del proyecto").fill("Importado offline");
+    await imp.getByLabel("API de compilación").selectOption("33");
+    await botonImportar.click();
+    await imp.getByRole("alert").filter({hasText:"cubra targetSdkVersion"}).waitFor();
+    assert.equal(await inicio.getByRole("link").count(),2);
+    await imp.getByLabel("API de compilación").selectOption("34");
+    await botonImportar.click();
+    await imp.waitFor({state:"hidden"});
+    const reimportada=inicio.getByRole("link",{name:"Importado offline",exact:true});
+    const nuevoId=(await reimportada.getAttribute("href")).split("#")[1];
+    assert.notEqual(nuevoId,idA);
+    assert.notEqual(nuevoId,idB);
+    const recibo=await leerRegistro(a,nuevoId);
+    assert.equal(recibo.identidad.package,"com.ejemplo.app");
+    const nuevo=await retomar("Importado offline",nuevoId);
+    assert.equal(await campo(nuevo).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    for (const [rel,bytes] of Object.entries(aa))
+      assert.deepEqual(await acceso(a,ruta(nuevoId)+"/"+rel),bytes);
+    assert.equal(await acceso(a,"llaves/"+nuevoId+"/debug.jks"),null);
+    await nuevo.close();
+    const pruebaAborto=await vista.evaluate(async ({datos,manifiesto})=>{
+      const {importarProyectoEditableZip,listarProyectosEditables}=await import("./proyecto-editable-opfs.mjs");
+      const {zipDelArbol}=await import("./proyecto.js");
+      const opfs=await navigator.storage.getDirectory();
+      const proyectos=await opfs.getDirectoryHandle("proyectos");
+      const inventario=async()=>{
+        const lista=[];for await(const h of proyectos.keys())lista.push(h);
+        return lista.sort().join("|");
+      };
+      const antes=await inventario();
+      const fichero=new File([Uint8Array.from(datos)],"cancelar.zip");
+      const ctrl=new AbortController();
+      const original=FileSystemFileHandle.prototype.createWritable;
+      let escrito=false, motivo;
+      FileSystemFileHandle.prototype.createWritable=async function(...args) {
+        const real=await original.apply(this,args);
+        if(this.name!=="AndroidManifest.xml")return real;
+        return {write:real.write.bind(real),abort:real.abort.bind(real),close:async()=>{
+          await real.close();escrito=true;ctrl.abort();
+        }};
+      };
+      try {await importarProyectoEditableZip(fichero,{nombre:"No publicar",api:34,signal:ctrl.signal});}
+      catch(e){motivo=e.name}
+      finally{FileSystemFileHandle.prototype.createWritable=original;}
+      if(!escrito || motivo!=="AbortError" || (await inventario())!==antes)
+        throw new Error("La cancelación no retiró solo su carpeta parcial.");
+      if((await listarProyectosEditables()).some(p=>p.nombre==="No publicar"))
+        throw new Error("Se publicó la importación interrumpida.");
+      const privada=new File([zipDelArbol([
+        ["AndroidManifest.xml",manifiesto],["res/raw/dato.bin",new Uint8Array([5,4,3])],
+        ["llaves/debug.jks","clave"],["sdk/android.jar","sdk"],["res/raw/aplicacion.apk","apk"]
+      ])],"privada.zip");
+      const privado=await importarProyectoEditableZip(privada,{nombre:"Sin artefactos",api:34});
+      return privado.identidad.id;
+    },{datos:[...bytesZip],manifiesto:xml});
+    assert.deepEqual(await acceso(a,ruta(pruebaAborto)+"/res/raw/dato.bin"),[5,4,3]);
+    for(const privado of ["llaves/debug.jks","sdk/android.jar","res/raw/aplicacion.apk"])
+      assert.equal(await acceso(a,ruta(pruebaAborto)+"/"+privado),null);
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,ruta(idA)+"/"+rel),"\ufeffcambio de la primera pestaña\r\nsegunda\r\n");
+    await a.reload();await inicioEn(a);
+    await inicio.getByRole("link",{name:"Importado offline",exact:true}).waitFor();
+    console.log("PASS: ZIP reimportado offline como nuevo proyecto; mismo paquete, bytes exactos, inválidos y cancelación no publicados");
+
+    console.log("PASS: renombrar offline en Inicio conserva identidad y archivos; otra pestaña no sobrescribe un nombre nuevo");
+    console.log("PASS: Inicio offline abre dos proyectos editables por UUID y omite instantáneas, pendientes y raíces ausentes");
+    await a.bringToFront();
+    const abrirPlantilla=inicio.getByRole("button",{name:"Crear desde plantilla",exact:true});
+    const dPlantilla=a.getByRole("dialog",{name:"Crear desde plantilla",exact:true});
+    const nombrePlantilla=dPlantilla.getByLabel("Nombre del proyecto");
+    const paquetePlantilla=dPlantilla.getByLabel("Package");
+    const tipoPlantilla=dPlantilla.locator("#tipo-plantilla-editable");
+    const apiPlantilla=dPlantilla.getByLabel("API de compilación y objetivo");
+    const crearPlantilla=dPlantilla.getByRole("button",{name:"Crear proyecto",exact:true});
+    const prepararPlantilla=async(nombre,plantilla,api)=>{
+      if(process.env.APKC_PRUEBA_TACTIL) await abrirPlantilla.tap(); else await abrirPlantilla.click();
+      await nombrePlantilla.fill(nombre);
+      await paquetePlantilla.fill("com.ejemplo.app");
+      await tipoPlantilla.selectOption(plantilla);
+      await apiPlantilla.selectOption(api);
+    };
+    const cuenta=await inicio.getByRole("link").count();
+    await prepararPlantilla("Error o cancelación","hola","34");
+    await paquetePlantilla.fill("Paquete inválido");
+    await crearPlantilla.click();
+    await dPlantilla.getByRole("alert").filter({hasText:"package debe ser minúsculas"}).waitFor();
+    assert.equal(await inicio.getByRole("link",{includeHidden:true}).count(),cuenta);
+    await dPlantilla.getByRole("button",{name:"Cancelar",exact:true}).click();
+    const cancelada=await a.evaluate(async()=>{
+      const {crearProyectoEditablePlantilla,listarProyectosEditables}=await import("./proyecto-editable-opfs.mjs");
+      const original=FileSystemFileHandle.prototype.createWritable;
+      const ctrl=new AbortController();
+      let escrito=false, cancelado=false;
+      FileSystemFileHandle.prototype.createWritable=async function(...args) {
+        const real=await original.apply(this,args);
+        if(this.name!=="AndroidManifest.xml")return real;
+        return {write:real.write.bind(real),abort:real.abort.bind(real),close:async()=>{
+          await real.close();escrito=true;ctrl.abort();
+        }};
+      };
+      try {await crearProyectoEditablePlantilla({nombre:"Plantilla interrumpida",paquete:"com.ejemplo.app",
+        plantilla:"contador",api:34,signal:ctrl.signal});}
+      catch(e){cancelado=e.name==="AbortError";}
+      finally{FileSystemFileHandle.prototype.createWritable=original;}
+      return escrito && cancelado && !(await listarProyectosEditables()).some(p=>p.nombre==="Plantilla interrumpida");
+    });
+    assert.equal(cancelada,true);
+    const proyectosNuevos=[];
+    for(const [nombre,plantilla,api] of [["Hola $& Álbum","hola","33"],["Contador offline","contador","34"]]){
+      await prepararPlantilla(nombre,plantilla,api);
+      await crearPlantilla.click();
+      await dPlantilla.waitFor({state:"hidden"});
+      const enlace=inicio.getByRole("link",{name:nombre,exact:true});
+      const id=(await enlace.getAttribute("href")).split("#")[1];
+      const datos=await leerRegistro(a,id);
+      assert.equal(datos.identidad.package,"com.ejemplo.app");
+      assert.equal(datos.identidad.build.compileSdk,Number(api));
+      assert.equal(datos.identidad.build.targetSdk,Number(api));
+      assert.equal(datos.identidad.build.minSdk,21);
+      const [editor]=await Promise.all([a.waitForEvent("popup"),enlace.click()]);
+      await editor.getByRole("heading",{name:nombre,exact:true}).waitFor();
+      assert.equal(new URL(editor.url()).hash,"#"+id);
+      assert.equal(editor.workers().length,0);
+      const [zip]=await Promise.all([editor.waitForEvent("download"),pulsarExportar(editor)]);
+      const archivos=await revisar(editor,zip);
+      const xmlGenerado=Buffer.from(archivos["AndroidManifest.xml"]).toString("utf8");
+      assert.ok(xmlGenerado.includes('android:targetSdkVersion="'+api+'"'));
+      assert.ok(xmlGenerado.includes('package="com.ejemplo.app"'));
+      if(plantilla==="hola") assert.equal(xmlGenerado.split("Hola $&amp; Álbum").length-1,2);
+      const java=Buffer.from(archivos["src/com/ejemplo/app/MainActivity.java"]).toString("utf8");
+      assert.equal(java.includes("contador"),plantilla==="contador");
+      for(const [k,bytes] of Object.entries(archivos)) assert.deepEqual(await acceso(a,ruta(id)+"/"+k),bytes);
+      assert.equal(await acceso(a,"llaves/"+id+"/debug.jks"),null);
+      assert.equal(await acceso(a,ruta(id)+"/build/app.apk"),null);
+      proyectosNuevos.push(id);await editor.close();
+    }
+    assert.notEqual(proyectosNuevos[0],proyectosNuevos[1]);
+    await a.reload();await inicioEn(a);
+    await inicio.getByRole("link",{name:"Contador offline",exact:true}).waitFor();
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    console.log("PASS: Hola mundo y Contador se crean, abren y exportan offline; mismo paquete, raíces distintas y legacy intacto");
+    // Inicio duplica una revisión guardada de una pestaña de edición,
+    // sin copiar su borrador ni consultar la red o el compilador.
+    const origenEditor=await retomar(nuevoNombre,idA);
+    await campo(origenEditor).fill("borrador privado del origen");
+    const inventarioCopia=p=>p.evaluate(async()=>{
+      const raiz=await (await navigator.storage.getDirectory()).getDirectoryHandle("proyectos");
+      const entradas=[];
+      for await(const nombre of raiz.keys()) entradas.push(nombre);
+      return entradas.sort();
+    });
+    const antesCopia=await inventarioCopia(a);
+    const filasAntes=await inicio.getByRole("link").count();
+    const dCopia=a.getByRole("dialog",{name:"Duplicar proyecto",exact:true});
+    const botonCopia=inicio.getByRole("button",{name:"Duplicar proyecto: "+nuevoNombre,exact:true});
+    const copiar=dCopia.getByRole("button",{name:"Duplicar",exact:true});
+    const abrirCopia=async(nombre)=>{
+      await a.bringToFront();
+      if(process.env.APKC_PRUEBA_TACTIL)await botonCopia.tap();else await botonCopia.click();
+      const campoNombre=dCopia.getByLabel("Nombre del proyecto");
+      assert.equal(await campoNombre.inputValue(),nuevoNombre+" (copia)");
+      await campoNombre.fill(nombre);
+    };
+    await abrirCopia("   ");
+    await copiar.click();
+    await dCopia.getByRole("alert").filter({hasText:"Escribe un nombre válido"}).waitFor();
+    assert.deepEqual(await inventarioCopia(a),antesCopia);
+    await dCopia.getByRole("button",{name:"Cancelar",exact:true}).click();
+
+    // Abortar ya con un archivo realmente escrito, desde el propio diálogo.
+    await a.evaluate(()=>{
+      const proto=FileSystemFileHandle.prototype, original=proto.createWritable;
+      proto.createWritable=async function(...args) {
+        const w=await original.apply(this,args);
+        if(this.name!=="AndroidManifest.xml")return w;
+        return {write:w.write.bind(w),abort:w.abort.bind(w),close:async()=>{
+          await w.close();
+          window.copiaYaEscrita=true;
+          await new Promise(r=>{window.reanudarCopia=r;});
+        }};
+      };
+      window.restaurarCopia=()=>{proto.createWritable=original;};
+    });
+    await abrirCopia("No publicar copia");
+    await copiar.click();
+    await a.waitForFunction(()=>window.copiaYaEscrita);
+    assert.equal((await inventarioCopia(a)).length,antesCopia.length+1);
+    assert.equal(await inicio.getByRole("link").count(),filasAntes);
+    await dCopia.getByRole("button",{name:"Cancelar",exact:true}).click();
+    await a.evaluate(()=>{window.restaurarCopia();window.reanudarCopia();});
+    await dCopia.waitFor({state:"hidden"});
+    assert.deepEqual(await inventarioCopia(a),antesCopia);
+    assert.equal(await inicio.getByRole("link").count(),filasAntes);
+    assert.equal(await inicio.getByRole("link",{name:"No publicar copia",exact:true}).count(),0);
+
+    await origenEditor.evaluate(async id=>{
+      let listo;
+      const adquirido=new Promise(r=>listo=r);
+      window.candadoCopia=navigator.locks.request("apkc-studio:/proyectos/"+id,()=>
+        new Promise(r=>{window.liberarCopia=r;listo();}));
+      await adquirido;
+    },idA);
+    await abrirCopia("Duplicado offline");
+    await copiar.click();
+    await a.waitForFunction(async id=>(await navigator.locks.query()).pending
+      .some(l=>l.name==="apkc-studio:/proyectos/"+id),idA);
+    assert.deepEqual(await inventarioCopia(a),antesCopia);
+    await origenEditor.evaluate(async()=>{window.liberarCopia();await window.candadoCopia;});
+
+    const enlaceCopia=inicio.getByRole("link",{name:"Duplicado offline",exact:true});
+    await enlaceCopia.waitFor();
+    const idCopia=(await enlaceCopia.getAttribute("href")).split("#")[1];
+    assert.notEqual(idCopia,idA);
+    const registroCopia=await leerRegistro(a,idCopia);
+    assert.equal(registroCopia.identidad.package,despues.identidad.package);
+    assert.deepEqual(registroCopia.identidad.build,despues.identidad.build);
+    assert.equal(await enlaceCopia.evaluate(e=>e===document.activeElement),true);
+    assert.equal(await inicio.getByRole("link").count(),filasAntes+1);
+    const editorCopia=await retomar("Duplicado offline",idCopia);
+    assert.equal(await campo(editorCopia).inputValue(),"cambio de la primera pestaña\nsegunda\n");
+    for(const [k,bytes] of Object.entries(aa)) assert.deepEqual(await acceso(a,ruta(idCopia)+"/"+k),bytes,k);
+    for(const f of fuera) assert.equal(await acceso(a,ruta(idCopia)+"/"+f),null,f);
+    assert.equal(await acceso(a,"llaves/"+idCopia+"/debug.jks"),null);
+    assert.equal(await acceso(a,"estado-proyectos/"+idCopia+"/ultimo.apk"),null);
+    assert.equal(editorCopia.workers().length,0);
+    await campo(editorCopia).fill("cambio solo en el duplicado\n");
+    await guardarVista(editorCopia);
+    assert.equal(await campo(origenEditor).inputValue(),"borrador privado del origen");
+    assert.deepEqual(await acceso(a,ruta(idA)+"/"+rel),aa[rel]);
+    assert.notDeepEqual(await acceso(a,ruta(idCopia)+"/"+rel),aa[rel]);
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    assert.equal(await texto(a,marcador.slice(1)),"SDK intacto");
+    await a.reload();await inicioEn(a);
+    await inicio.getByRole("link",{name:"Duplicado offline",exact:true}).waitFor();
+    await editorCopia.close();await origenEditor.close();
+    console.log("PASS: duplicación offline desde Inicio conserva fuentes guardadas y configuración; cancelación limpia, raíces independientes y legacy intacto");
+    await otra.reload();
+    await elegir(otra,rel);
+    assert.equal(await campo(otra).inputValue(),"otra copia\n");
+    await campo(otra).fill("guardado sin conexión\n");
+    await guardarVista(otra);
+    await contexto.setOffline(false);
+    assert.equal(await texto(a,ruta(idB)+"/"+rel),"guardado sin conexión\n");
+    assert.equal(await texto(a,"proyecto/"+rel),"original intacto");
+    console.log("PASS: binarios y finales mixtos protegidos, ruta inválida rechazada y guardado disponible sin conexión");
+  } finally {
+    await navegador?.close();
+    await new Promise(r=>servidor.close(r));
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});

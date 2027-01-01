@@ -153,6 +153,13 @@ const FICHEROS_SERVIBLES = new Set([
   "instaladas.js", "instaladas-sesion.js", "launcher.js", "cas-wisp.js", "wisp.js",
   "archivo-compartido.mjs", "archivo-compartido-studio.mjs", "panel-archivo-compartido.mjs",
   "catalogo-sdk.mjs", "compile-sdk-proyecto.mjs", "sdk-instalado.mjs", "sesion-vista-editor.mjs",
+  "almacen-proyectos.mjs", "migracion-proyectos.mjs",
+  "copia-proyecto-legacy.mjs", "lectura-proyecto-opfs.mjs", "proyecto-editable-opfs.mjs",
+  "documentos-proyecto.mjs",
+  "panel-copias-proyecto.mjs", "editor-copia.html", "editor-copia.mjs",
+  "editor-copia-opfs.mjs", "documentos-editor.mjs", "documentos-adaptador.mjs",
+  "documentos-pestana.mjs", "consulta-copia.html", "consulta-copia.mjs",
+  "consulta-copia.css", "zip-fuentes.mjs",
   "wisp-gates.js", "wisp-gate-propia.js", "wisp-puente.js", "visor-recurso.js",
   "wisp-relays.json", "muestras.json", "wasm-manifest.json", "apkc.wasm.gz",
   "deps-index.json", "rutas.js",
@@ -166,7 +173,7 @@ for (const nombre of [...FICHEROS_SERVIBLES]) {
 }
 // Dos carpetas legítimas: los iconos del manifest y los artefactos que resuelve `deps.js`. Cada una
 // se comprueba contra su propia raíz para que un `deps/../.git/config` no escape del subárbol.
-const CARPETAS_SERVIBLES = new Set(["icons", "deps"]);
+const CARPETAS_SERVIBLES = new Set(["icons", "deps", "android-diseno"]);
 
 function ficheroServible(rel) {
   if (rel.includes("\\") || rel.includes("\0")) return null;
@@ -189,12 +196,19 @@ function ficheroServible(rel) {
 const SHELL = [
   "./", "./index.html", "./style.css", "./manifest.webmanifest",
   "./main.js", "./temas.js", "./offline.js",
+  "./almacen-proyectos.mjs", "./migracion-proyectos.mjs",
   "./ajustes.js", "./app.js", "./autocompletado-datos.js", "./autocompletado.js",
   "./archivo-compartido.mjs", "./archivo-compartido-studio.mjs", "./panel-archivo-compartido.mjs",
   "./catalogo-sdk.mjs", "./compile-sdk-proyecto.mjs", "./sdk-instalado.mjs", "./sesion-vista-editor.mjs",
   "./busqueda.js", "./cas-wisp.js", "./consola.js", "./deps-coordenada.js", "./deps.js",
   "./diagnostico-vivo.js", "./diagnostico.js", "./editor.js", "./fs-fragmento.js", "./integridad-wasm.js",
   "./fusion.js", "./historial.js", "./hospedador.js", "./idioma.js",
+  "./copia-proyecto-legacy.mjs", "./lectura-proyecto-opfs.mjs", "./proyecto-editable-opfs.mjs",
+  "./documentos-proyecto.mjs",
+  "./panel-copias-proyecto.mjs", "./editor-copia.html", "./editor-copia.mjs",
+  "./editor-copia-opfs.mjs", "./documentos-editor.mjs", "./documentos-adaptador.mjs",
+  "./documentos-pestana.mjs", "./consulta-copia.html", "./consulta-copia.mjs",
+  "./consulta-copia.css", "./zip-fuentes.mjs", "./android-diseno/vista-xml.mjs",
   "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
   "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",
   "./previa-panel.js", "./metodo-exacto-studio.js", "./metodos-dex.mjs", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",

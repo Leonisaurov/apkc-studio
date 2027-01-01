@@ -1,0 +1,443 @@
+// Materialización de un proyecto independiente, sin arrancar ni reconfigurar el editor actual.
+// La copia fuente y /proyecto nunca son destinos, ni siquiera ante un reintento.
+import { abrirRegistroCopias, obtenerCopiaLista } from "./copia-proyecto-legacy.mjs";
+import { crearIdentidadProyecto, rutasProyecto, RAIZ_PROYECTOS, validarIdentidadProyecto, actualizarIdentidadProyecto } from "./almacen-proyectos.mjs";
+import { leerCopiaVerificada } from "./migracion-proyectos.mjs";
+import { abrirLecturaDeProyecto } from "./lectura-proyecto-opfs.mjs";
+
+import { buildProject } from "./app.js";
+import { PLATAFORMAS_SDK, CATALOGO_SDK } from "./catalogo-sdk.mjs";
+import { leerProyectoZip, validarManifiestoFuentes, excluirFuenteZip, rutaDeFuentesZip, MAX_BYTES, MAX_NODOS } from "./zip-fuentes.mjs";
+
+const DB = "apkc-studio-proyectos-editables", TABLA = "proyectos";
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function error(codigo, texto) { return Object.assign(new Error(texto), {codigo}); }
+function valida(registro) {
+  const identidad = validarIdentidadProyecto(registro?.identidad);
+  if (registro?.version !== 1 || typeof registro.origen !== "string" || !UUID.test(registro.origen) || identidad.id === registro.origen ||
+      identidad.root !== RAIZ_PROYECTOS + "/" + identidad.id ||
+      typeof registro.huella !== "string" || !/^[a-f0-9]{64}$/.test(registro.huella) || !["pendiente", "listo"].includes(registro.estado)) {
+    throw error("EDITABLE_INVALIDO", "Registro de proyecto editable inválido.");
+  }
+  return Object.freeze({version:1, origen:registro.origen, huella:registro.huella, estado:registro.estado, identidad});
+}
+
+async function abrirRegistro(idb) {
+  return new Promise((resolve, reject) => {
+    const r = idb.open(DB, 1);
+    let bloqueado = false;
+    r.onblocked = () => { bloqueado = true; reject(error("EDITABLE_OCUPADO", "Otra pestaña está actualizando proyectos.")); };
+    r.onerror = () => reject(r.error);
+    r.onupgradeneeded = () => {
+      if (bloqueado) { r.transaction.abort(); return; }
+      const tabla = r.result.createObjectStore(TABLA,{keyPath:"origen"});
+      tabla.createIndex("proyecto","identidad.id",{unique:true});
+    };
+    r.onsuccess = () => {
+      if (bloqueado) r.result.close();
+      else {
+        r.result.onversionchange = () => r.result.close();
+        resolve(r.result);
+      }
+    };
+  });
+}
+
+// Confirmar estrictamente la transacción, no el evento success de la petición.
+function peticion(db, modo, ejecutar, signal) {
+  return new Promise((resolve,reject)=>{
+    signal?.throwIfAborted();
+    const tx = modo === "readwrite" ? db.transaction(TABLA,modo,{durability:"strict"}) : db.transaction(TABLA,modo);
+    let p;
+    const abortar=()=>{try { tx.abort(); } catch { /* la transacción ya se confirmó */ }};
+    signal?.addEventListener("abort",abortar,{once:true});
+    const soltar=()=>signal?.removeEventListener("abort",abortar);
+    tx.oncomplete = () => { soltar(); resolve(p.result ?? null); };
+    tx.onabort = () => { soltar(); reject(signal?.reason || tx.error ||
+      new DOMException("No se confirmó el proyecto editable.", "AbortError")); };
+    try { p = ejecutar(tx.objectStore(TABLA)); } catch (e) { reject(e); tx.abort(); }
+  });
+}
+
+function contexto(identidad) {
+  const rutas = rutasProyecto(identidad);
+  const id = identidad.id, raiz = rutas.raiz, estado = "/estado-proyectos/" + id;
+  return Object.freeze({
+    identidad, rutas,
+    candado: "apkc-studio:" + raiz,
+    generacion: "apkc-studio:generacion-proyecto-v1:" + id,
+    documento: raiz,
+    ajustesSdk: "apkc-studio:sdk:" + id,
+    ultimaApk: estado + "/ultimo.apk",
+    ultimaApkMeta: estado + "/ultimo.json",
+  });
+}
+
+async function subdirectorio(padre, nombre, opciones) {
+  try { return await padre.getDirectoryHandle(nombre, opciones); }
+  catch (e) {
+    if (e.name === "TypeMismatchError") throw error("EDITABLE_CONFLICTO", "La ruta del proyecto está ocupada por un archivo.");
+    throw e;
+  }
+}
+
+function iguales(a,b) {
+  return a.length === b.length && a.every((v,i)=>v===b[i]);
+}
+
+// Se verifica el subárbol completo por entrada, no solo el manifiesto. En una reserva retomada
+// se conservan archivos completos previos. Ningún archivo distinto se trunca o se sobreescribe.
+async function materializar(dir, raiz, entradas, signal) {
+  signal?.throwIfAborted();
+  const esperado = new Map(entradas.map(([k,v])=>[k.endsWith("/")? k.slice(0,-1):k,{dir:k.endsWith("/"),bytes:v}]));
+  const leer = abrirLecturaDeProyecto(raiz,dir);
+  async function verificar(completa) {
+    await leer.refrescar(raiz);
+    const actuales = leer.arbol().nodos.slice(1);
+    if (completa && actuales.length !== esperado.size) throw error("EDITABLE_CAMBIO","La copia editable no quedó completa.");
+    const presentes = new Set();
+    for (const n of actuales) {
+      signal?.throwIfAborted();
+      const rel = n.ruta.slice(raiz.length+1), e = esperado.get(rel);
+      if (!e || e.dir !== n.dir || (!n.dir && !iguales(new Uint8Array((await leer.leer(n.ruta)).bytes),e.bytes))) {
+        throw error("EDITABLE_CONFLICTO","El destino contiene datos distintos. No se sobrescribieron.");
+      }
+      presentes.add(rel);
+    }
+    return presentes;
+  }
+  const presentes = await verificar(false);
+  for (const [ruta,e] of esperado) {
+    signal?.throwIfAborted();
+    if (presentes.has(ruta)) continue;
+    const segmentos = ruta.split("/");
+    let padre = dir;
+    for (const s of segmentos.slice(0,-1)) padre = await subdirectorio(padre,s,{create:true});
+    const nombre = segmentos.at(-1);
+    if (e.dir) { await subdirectorio(padre,nombre,{create:true}); continue; }
+    // No abrir escritura si apareció otro archivo desde la última comprobación.
+    try {
+      await padre.getFileHandle(nombre);
+      throw error("EDITABLE_CONFLICTO","Apareció un archivo en el destino. No se sobrescribió.");
+    } catch (e) { if (e.name !== "NotFoundError") throw e; }
+    const f = await padre.getFileHandle(nombre,{create:true});
+    const w = await f.createWritable();
+    try { await w.write(e.bytes); await w.close(); }
+    catch (e) { try { await w.abort(); } catch { /* cierre o aborto ya procesado */ } throw e; }
+  }
+  await verificar(true);
+}
+
+export async function prepararProyectoEditable(idCopia, {
+  nombre, reemplazarReserva, indexedDB = globalThis.indexedDB, storage = globalThis.navigator?.storage,
+  locks = globalThis.navigator?.locks, generarId,
+} = {}) {
+  if (typeof idCopia !== "string" || !UUID.test(idCopia)) throw error("EDITABLE_ID", "Identificador de copia inválido.");
+  if (!locks?.request || !storage?.getDirectory || !indexedDB) throw error("EDITABLE_NAVEGADOR", "Este navegador no puede preparar un proyecto separado.");
+  // Dos pestañas que abren la misma instantánea reutilizan el mismo destino. Copias distintas
+  // no comparten candado. Esta operación no usa el candado (ni el árbol) del proyecto legacy.
+  return locks.request("apkc-studio:crear-editable:" + idCopia, async()=>{
+    const copias = await abrirRegistroCopias({indexedDB});
+    let db;
+    try {
+      const fuente = await obtenerCopiaLista(copias,idCopia);
+      db = await abrirRegistro(indexedDB);
+      let fila = await peticion(db,"readonly",t=>t.get(idCopia));
+      if (fila) {
+        fila = valida(fila);
+        if (fila.huella !== fuente.huella) throw error("EDITABLE_ORIGEN", "La copia de origen ya no coincide.");
+      }
+      // Una elección expresa puede apartar una reserva incompleta. El UUID exacto
+      // evita que una decisión vieja reemplace un reintento o un proyecto ya listo.
+      const reintento = reemplazarReserva !== undefined;
+      if (reintento && (fila?.estado !== "pendiente" || fila.identidad.id !== reemplazarReserva)) {
+        throw error("EDITABLE_RESERVA_CAMBIO","La reserva ya cambió. No se sustituyó.");
+      }
+      const opfs = await storage.getDirectory();
+      const proyectos = await subdirectorio(opfs, RAIZ_PROYECTOS.slice(1));
+      if (fila?.estado === "listo") {
+        // Un proyecto listo puede haber sido editado; nunca se compara ni se reescribe.
+        await subdirectorio(proyectos,fila.identidad.id);
+        return contexto(fila.identidad);
+      }
+      const origen = await subdirectorio(proyectos,idCopia);
+      const entradas = (await leerCopiaVerificada({
+        fs:abrirLecturaDeProyecto(fuente.identidad.root,origen),
+        identidad:fuente.identidad, huella:fuente.huella,
+      })).filter(([ruta])=>ruta !== "build" && !ruta.startsWith("build/"));
+
+      const nueva = !fila || reintento;
+      if (nueva) {
+        const src = fuente.identidad;
+        const identidad = crearIdentidadProyecto({
+          nombre:nombre ?? fila?.identidad.nombre ?? src.nombre.slice(0,110) + " (edición)",
+          package:src.package, build:src.build,
+        },{generarId});
+        if (reintento && identidad.id === reemplazarReserva) throw error("EDITABLE_OCUPADO","Se necesita otro identificador.");
+        fila = valida({version:1, origen:idCopia, huella:fuente.huella, estado:"pendiente", identidad});
+      }
+      const id = fila.identidad.id;
+      return await locks.request("apkc-studio:" + fila.identidad.root, async()=>{
+        if (nueva) {
+          try {
+            await subdirectorio(proyectos,id);
+            throw error("EDITABLE_OCUPADO", "El identificador del proyecto ya tiene un directorio.");
+          } catch (e) { if (e.name !== "NotFoundError") throw e; }
+          await peticion(db,"readwrite",t=>reintento ? t.put(fila) : t.add(fila));
+        }
+        try {
+          const destino = await subdirectorio(proyectos,id,{create:true});
+          await materializar(destino,fila.identidad.root,entradas);
+          await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}));
+          return contexto(fila.identidad);
+        } catch (causa) {
+          // La UI futura puede pedir otra confirmación contra este UUID exacto. No se
+          // debe adivinar a qué reserva se refiere un botón de reintento.
+          throw Object.assign(error(causa.codigo || causa.name, causa.message), {reserva:id});
+        }
+      });
+    } finally {
+      copias.cerrar(); db?.close();
+    }
+  });
+}
+
+export async function leerContextoProyectoEditable(id,{
+  indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
+}={}) {
+  if (typeof id!=="string" || !UUID.test(id) || !indexedDB || !storage?.getDirectory) return null;
+  const db = await abrirRegistro(indexedDB);
+  try {
+    const fila = await peticion(db,"readonly",t=>t.index("proyecto").get(id));
+    if (!fila) return null;
+    const r = valida(fila);
+    if (r.estado!=="listo" || r.identidad.id!==id) return null;
+    const opfs = await storage.getDirectory();
+    try {
+      const proyectos = await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1));
+      await subdirectorio(proyectos,id);
+    } catch (e) { if (e.name==="NotFoundError") return null; throw e; }
+    return contexto(r.identidad);
+  } finally { db.close(); }
+}
+
+// Inicio solo publica nombres y enlaces. No vuelve a copiar ni activa raíces.
+export async function listarProyectosEditables({
+  indexedDB=globalThis.indexedDB, storage=globalThis.navigator?.storage,
+}={}) {
+  if (!indexedDB || !storage?.getDirectory)
+    throw error("EDITABLE_NAVEGADOR","Este navegador no permite consultar proyectos guardados.");
+  const db=await abrirRegistro(indexedDB);
+  let filas;
+  try { filas=await peticion(db,"readonly",t=>t.getAll()); }
+  finally { db.close(); }
+  if (!filas.length) return [];
+  const opfs=await storage.getDirectory();
+  let raiz;
+  try { raiz=await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1)); }
+  catch(e) { if(e.name==="NotFoundError") return []; throw e; }
+  const listos=[];
+  for(const fila of filas) {
+    let r;
+    try { r=valida(fila); } catch { continue; } // Una fila inválida no oculta otras copias.
+    if(r.estado!=="listo") continue;
+    const {id,nombre,package:paquete}=r.identidad;
+    try { await subdirectorio(raiz,id); }
+    catch(e) { if(e.name==="NotFoundError" || e.codigo==="EDITABLE_CONFLICTO") continue; throw e; }
+    listos.push({id,nombre,paquete});
+  }
+  const ordenar=new Intl.Collator("es",{numeric:true,sensitivity:"base"});
+  return listos.sort((a,b)=>ordenar.compare(a.nombre,b.nombre) ||
+    ordenar.compare(a.paquete,b.paquete) || a.id.localeCompare(b.id));
+}
+
+// Compara y actualiza el nombre dentro de la misma transacción.
+export async function renombrarProyectoEditable(id,nombre,nombreEsperado) {
+  if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
+  const inicial=await leerContextoProyectoEditable(id);
+  const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
+  if (!inicial) throw ausente();
+  return navigator.locks.request(inicial.candado,async()=>{
+    if (!await leerContextoProyectoEditable(id)) throw ausente();
+    const db=await abrirRegistro(indexedDB);
+    try {
+      return await new Promise((ok,no)=>{
+        const tx=db.transaction(TABLA,"readwrite",{durability:"strict"});
+        const tabla=tx.objectStore(TABLA);
+        const leer=tabla.index("proyecto").get(id);
+        let identidad, fallo;
+        tx.oncomplete=()=>ok(identidad);
+        tx.onabort=()=>no(fallo || tx.error || error("EDITABLE_ABORTADO","No se guardó el nombre."));
+        leer.onsuccess=()=>{
+          try {
+            if (!leer.result) throw ausente();
+            const r=valida(leer.result);
+            if (r.estado!=="listo" || r.identidad.root!==inicial.rutas.raiz) throw ausente();
+            if (r.identidad.nombre!==nombreEsperado)
+              throw error("EDITABLE_NOMBRE_CAMBIO","Otra pestaña cambió el nombre.");
+            if (typeof nombre!=="string") throw new TypeError("Se necesita un nombre.");
+            identidad=actualizarIdentidadProyecto(r.identidad,{nombre});
+            if (identidad.nombre===r.identidad.nombre) { identidad=r.identidad; return; }
+            tabla.put({...leer.result,identidad});
+          } catch(e) { fallo=e;tx.abort(); }
+        };
+      });
+    } finally { db.close(); }
+  });
+}
+
+// Cada importación reserva dos UUID independientes: la procedencia de esta
+// importación (clave del registro) y el proyecto. Ni ZIP ni package eligen rutas.
+export async function importarProyectoEditableZip(archivo,{nombre,api,signal}={}) {
+  const {fuente,entradas, ...datos}=await leerProyectoZip(archivo,api,signal);
+  const identidad=crearIdentidadProyecto({...datos,nombre});
+  return registrarProyectoNuevo(identidad,entradas,fuente,signal);
+}
+
+// Estas plantillas salen del mismo generador que el formulario clásico.
+export const PLANTILLAS_EDITABLES=Object.freeze(["hola","contador"]);
+
+export async function crearProyectoEditablePlantilla({nombre,paquete,plantilla,api,signal}={}) {
+  signal?.throwIfAborted();
+  if(!PLANTILLAS_EDITABLES.includes(plantilla))
+    throw error("EDITABLE_PLANTILLA","Selecciona una plantilla disponible.");
+  if (!Number.isSafeInteger(api) || !PLATAFORMAS_SDK[api] || !CATALOGO_SDK.porApi(api).length)
+    throw error("EDITABLE_API","Selecciona una API disponible en el catálogo de Studio.");
+  // Este flujo declara de forma visible un mínimo de API 21 y usa la API
+  // seleccionada también como objetivo. No elige archivo SDK ni compila.
+  const build={minSdk:21,targetSdk:api,compileSdk:api};
+  const identidad=crearIdentidadProyecto({nombre,package:paquete,build});
+  const {dirs,files}=buildProject({name:identidad.nombre,package:identidad.package,
+    minsdk:build.minSdk,targetsdk:build.targetSdk,template:plantilla});
+  const meta=validarManifiestoFuentes(files["AndroidManifest.xml"],api);
+  if(meta.package!==identidad.package || meta.build.minSdk!==build.minSdk || meta.build.targetSdk!==build.targetSdk)
+    throw error("EDITABLE_MANIFIESTO","La plantilla generó un manifiesto distinto de la solicitud.");
+  const fuentes=new Map();
+  function anotarDirs(ruta) {
+    const partes=ruta.split("/");
+    for(let i=1;i<=partes.length;i++) {
+      const prefijo=partes.slice(0,i).join("/")+"/";
+      if(!fuentes.has(prefijo)) fuentes.set(prefijo,"");
+    }
+  }
+  for(const dir of dirs) anotarDirs(dir);
+  for(const [ruta,texto] of Object.entries(files)) {
+    const corte=ruta.lastIndexOf("/");
+    if(corte>=0) anotarDirs(ruta.slice(0,corte));
+    fuentes.set(ruta,texto);
+  }
+  const codificador=new TextEncoder(), registros=[...fuentes];
+  return registrarProyectoNuevo(identidad,registros.map(([ruta,texto])=>[ruta,codificador.encode(texto)]),
+    codificador.encode(JSON.stringify(registros)),signal);
+}
+
+// Captura el árbol guardado con el mismo candado que usa el editor. Solo
+// sale del candado con bytes propios y metadatos de una única revisión.
+export async function capturarFuentesGuardadas(id,signal) {
+  const locks=navigator.locks;
+  if(!locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
+  signal?.throwIfAborted();
+  const inicial=await leerContextoProyectoEditable(id);
+  const ausente=()=>error("EDITABLE_AUSENTE","El proyecto editable ya no está disponible.");
+  if(!inicial) throw ausente();
+  const captura=await locks.request(inicial.candado,{mode:"exclusive",...(signal ? {signal} : {})},async()=>{
+    signal?.throwIfAborted();
+    const actual=await leerContextoProyectoEditable(id);
+    if(!actual || actual.rutas.raiz!==inicial.rutas.raiz) throw ausente();
+    const opfs = await navigator.storage.getDirectory();
+    const dir = await (await opfs.getDirectoryHandle(RAIZ_PROYECTOS.slice(1))).getDirectoryHandle(id);
+    const pendientes = [[dir,""]], archivos = [];
+    let suma = 0, nodos = 0;
+    while (pendientes.length) {
+      const [padre,prefijo] = pendientes.pop();
+      for await (const entrada of padre.values()) {
+        signal?.throwIfAborted();
+        if (++nodos > MAX_NODOS) throw new Error("El proyecto supera el límite de 9 999 entradas para el ZIP.");
+        if (excluirFuenteZip(entrada.name,!prefijo)) continue;
+        const ruta = prefijo + entrada.name + (entrada.kind === "directory" ? "/" : "");
+        if (!rutaDeFuentesZip(ruta))
+          throw new Error("El proyecto contiene una ruta que no se puede exportar.");
+        if (entrada.kind === "directory") {
+          archivos.push([ruta,new Uint8Array()]);
+          pendientes.push([entrada,ruta]);
+        } else {
+          const f = await entrada.getFile();
+          suma += f.size;
+          if (suma > MAX_BYTES) throw new Error("El proyecto supera 32 MiB de fuentes y recursos para el ZIP.");
+          archivos.push([ruta,new Uint8Array(await f.arrayBuffer())]);
+        }
+      }
+    }
+    if (!archivos.some(([ruta])=>ruta === "AndroidManifest.xml"))
+      throw new Error("Falta AndroidManifest.xml; el proyecto no se puede importar desde un ZIP.");
+    signal?.throwIfAborted();
+    return {identidad:actual.identidad,entradas:archivos};
+  });
+  captura.entradas.sort(([a],[b])=>a<b ? -1 : a>b ? 1 : 0);
+  return captura;
+}
+
+export async function duplicarProyectoEditable(id,{nombre,signal}={}) {
+  if(typeof nombre!=="string") throw new TypeError("Se necesita un nombre.");
+  const {identidad:origen,entradas}=await capturarFuentesGuardadas(id,signal);
+  const identidad=crearIdentidadProyecto({nombre,package:origen.package,build:origen.build});
+  // Huella de rutas y bytes sin serializar los binarios completos.
+  // El candado del origen ya se soltó antes de reservar el destino.
+  const huellas=[];
+  for(const [ruta,bytes] of entradas) {
+    signal?.throwIfAborted();
+    huellas.push([ruta,await sha256(bytes)]);
+  }
+  return registrarProyectoNuevo(identidad,entradas,new TextEncoder().encode(JSON.stringify(huellas)),signal);
+}
+
+async function sha256(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+    b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+// Cada nuevo proyecto reserva su procedencia y su UUID. La raíz legacy nunca
+// se abre, ni siquiera ante un error de escritura o cancelación.
+async function registrarProyectoNuevo(identidad,entradas,fuente,signal) {
+  if (!navigator.locks?.request) throw error("EDITABLE_NAVEGADOR","Falta el candado entre pestañas.");
+  const origen=crypto.randomUUID();
+  const huella=await sha256(fuente);
+  const listo=contexto(identidad), id=identidad.id;
+  signal?.throwIfAborted();
+  return navigator.locks.request(listo.candado,async()=>{
+    signal?.throwIfAborted();
+    const opfs=await navigator.storage.getDirectory();
+    const proyectos=await subdirectorio(opfs,RAIZ_PROYECTOS.slice(1),{create:true});
+    // Comprobar hasta colisiones con un archivo, no solo con un directorio.
+    try {
+      await subdirectorio(proyectos,id);
+      throw error("EDITABLE_OCUPADO","El identificador ya tiene un directorio.");
+    } catch(e) { if(e.name!=="NotFoundError")throw e; }
+
+    const db=await abrirRegistro(indexedDB);
+    const fila=valida({version:1,origen,huella,estado:"pendiente",identidad});
+    let reserva=false, directorio=false;
+    try {
+      signal?.throwIfAborted();
+      await peticion(db,"readwrite",t=>t.add(fila));
+      reserva=true;
+      signal?.throwIfAborted();
+      const destino=await subdirectorio(proyectos,id,{create:true});
+      directorio=true;
+      await materializar(destino,identidad.root,entradas,signal);
+      signal?.throwIfAborted();
+      await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}),signal);
+      return listo;
+    } catch(causa) {
+      // Solo se limpia el directorio recién reservado aquí. Ante cierre abrupto
+      // o una limpieza fallida, el registro pendiente no se ofrece en Inicio.
+      if(reserva) {
+        try {
+          if(directorio) await proyectos.removeEntry(id,{recursive:true});
+          await peticion(db,"readwrite",t=>t.delete(origen));
+        } catch { /* conserva la reserva no publicada */ }
+      }
+      throw causa;
+    } finally { db.close(); }
+  });
+}

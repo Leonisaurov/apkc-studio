@@ -340,6 +340,12 @@
               ficheros generados y compilas la app aquí mismo, sin Gradle y sin salir del navegador.</p>
           </div>
 
+          <section class="copias-proyecto-inicio" aria-labelledby="copias-proyecto-inicio-titulo">
+            <h2 id="copias-proyecto-inicio-titulo">Copias independientes</h2>
+            <p>Guarda una copia explícita de los archivos guardados de este proyecto y ábrela en una pestaña con su propia raíz.</p>
+            <button id="abrir-copias-proyecto" type="button">Copias guardadas…</button>
+          </section>
+
           <form id="form" class="crear-minimo">
             <label><span data-i18n="crear.nombre">Nombre de la app</span> <input name="name" value="Mi app" required autocomplete="off"></label>
             <label><span data-i18n="crear.package">Package</span> <input name="package" value="com.mi.app" required autocomplete="off"
@@ -1990,6 +1996,23 @@
 <div id="cargando" class="cargando" role="status" aria-live="polite" hidden>
   <div class="cargando-caja"><span class="cargando-rueda" aria-hidden="true"></span><span id="cargando-texto">Cargando…</span></div>
 </div>
+
+<dialog id="copias-proyecto" class="dialogo-sdk copias-proyecto" aria-labelledby="copias-proyecto-titulo">
+  <h2 id="copias-proyecto-titulo">Copias independientes</h2>
+  <p>Se copia la versión guardada. Los cambios pendientes del editor se conservan aparte; no se modifica ni se reemplaza el proyecto abierto.</p>
+  <label for="copias-nombre">Nombre de la copia (opcional)</label>
+  <input id="copias-nombre" type="text" maxlength="120" autocomplete="off">
+  <p id="copias-detalle" hidden></p>
+  <div class="copias-acciones">
+    <button id="copias-revisar" type="button">Revisar versión guardada</button>
+    <button id="copias-confirmar" class="primario" type="button" disabled>Guardar copia</button>
+  </div>
+  <p id="copias-estado" role="status" aria-live="polite"></p>
+  <h3>Copias guardadas</h3>
+  <p id="copias-vacio">Todavía no hay copias guardadas.</p>
+  <ul id="copias-lista"></ul>
+  <div class="copias-acciones"><button id="copias-cerrar" type="button">Cerrar</button></div>
+</dialog>
 
 <script type="module" src="main.js"></script>
 </body>
