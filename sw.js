@@ -211,22 +211,35 @@ self.addEventListener("fetch", (evento) => {
   // El shell y los módulos van a la red primero: así una actualización no se queda servida por
   // una caché vieja. La caché es el respaldo para cuando no hay red. El wasm y las imágenes sí
   // son cache-first porque son grandes y cambian poco.
-  const redPrimero = peticion.mode === "navigate" || /\.(?:html|js|css|json)$/.test(url.pathname);
+  const navegacion = peticion.mode === "navigate";
+  const redPrimero = navegacion || /\.(?:html|js|css|json)$/.test(url.pathname);
   if (redPrimero) {
+    // Cada documento HTML del shell tiene identidad propia. En particular, abrir
+    // un editor UUID no debe sustituir index.html ni la consulta de otra copia.
+    // Solo las rutas estáticas conocidas se normalizan sin fragmento/query.
+    const documentos = new Map([
+      ["/", "./index.html"], ["/index.html", "./index.html"],
+      ["/editor-copia.html", "./editor-copia.html"],
+      ["/consulta-copia.html", "./consulta-copia.html"],
+    ]);
+    const nombre = navegacion ? documentos.get(rutaRelativa) : null;
+    const clave = navegacion ? (nombre ? new URL(nombre, self.registration.scope).href : null) : peticion;
     evento.respondWith(
       caches.open(CACHE).then((cache) => fetch(peticion)
-        .then((respuesta) => {
-          if (respuesta && respuesta.ok) {
-            const copia = respuesta.clone();
-            const clave = peticion.mode === "navigate"
-              ? new URL("./index.html", self.registration.scope).href : peticion;
-            cache.put(clave, copia).catch((e) => falloSilencioso("guardar en caché " + clave, e));
+        .then(async (respuesta) => {
+          if (respuesta && respuesta.ok && clave) {
+            try { await cache.put(clave, respuesta.clone()); }
+            catch (e) { falloSilencioso("guardar en caché " + clave, e); }
           }
           return conCabeceras(respuesta);
         })
-        .catch(() => cache.match(peticion, { ignoreSearch: true })
-          .then((cacheada) => cacheada || cache.match(new URL("./index.html", self.registration.scope).href))
-          .then((respuesta) => conCabeceras(respuesta))))
+        .catch(async () => {
+          const cacheada = clave ? await cache.match(clave, { ignoreSearch: !navegacion }) : null;
+          // Un recurso o ruta desconocidos sin red no se disfrazan de la portada.
+          return conCabeceras(cacheada || new Response("Recurso no disponible sin conexión.", {
+            status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" },
+          }));
+        }))
     );
     return;
   }

@@ -18,7 +18,9 @@ const prefijo="/apkc-studio/";
   const mime={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",
     ".json":"application/json",".wasm":"application/wasm",".css":"text/css",
     ".webmanifest":"application/manifest+json"};
+  let origenSinRed=false, conexionesSinRed=0;
   const server=createServer(async(req,res)=>{
+    if(origenSinRed){conexionesSinRed++;req.socket.destroy();return;}
     const path=new URL(req.url,"http://localhost").pathname;
     if(!path.startsWith(prefijo))return res.writeHead(404).end();
     const rel=path.slice(prefijo.length);
@@ -317,7 +319,15 @@ const prefijo="/apkc-studio/";
     assert.equal(await a.evaluate(x=>huellaApk(x.id),dos),digest);
     console.log("PASS: al abortar la publicación en IndexedDB se preservan juntos bytes y procedencia anteriores");
 
-    await context.setOffline(true);
+    // Cortar físicamente toda respuesta del origen, sin desactivar el motor SW.
+    // Playwright Firefox puede bloquear toda navegación con setOffline(true)
+    // antes del evento fetch; este corte real obliga al SW a recurrir al shell.
+    const portadaAntes=await editor.evaluate(async()=>{
+      const r=await caches.match(new URL("index.html",location.href));
+      return r&&(await r.clone().text()).includes("<title>apkc studio");
+    });
+    assert.equal(portadaAntes,true,"el editor no sobrescribe la portada en Cache");
+    origenSinRed=true;
     await editor.reload();
     await editor.getByText("Compilar APK de prueba",{exact:true}).click();
     await editor.getByText("Último APK verificado guardado en este navegador.",{exact:true}).waitFor();
@@ -325,8 +335,16 @@ const prefijo="/apkc-studio/";
     const [offline]=await Promise.all([editor.waitForEvent("download"),
       editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).click()]);
     assert.deepEqual(await readFile(await offline.path()),bytes);
-    await context.setOffline(false);
-    console.log("PASS: después de recargar sin red se descarga el último APK sin iniciar el compilador");
+    // La portada y el editor deben seguir siendo documentos distintos, no solo
+    // cargar alguna página HTML desde Cache. Ninguna respuesta del origen sirve.
+    const portada=await context.newPage();
+    try {
+      await portada.goto(url+"index.html");
+      assert.match(await portada.title(),/^apkc studio/);
+      assert.equal(await portada.evaluate(()=>crossOriginIsolated&&!!navigator.serviceWorker.controller),true);
+      assert.ok(conexionesSinRed>0,"se cortaron peticiones reales al origen");
+    } finally { await portada.close(); origenSinRed=false; }
+    console.log("PASS: origen sin red, APK anterior exacto sin compilador y portada independiente");
 
     const autor=await a.evaluate(async ({uno,dos})=>{
       const {leerContextoProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
