@@ -272,8 +272,24 @@ const prefijo="/apkc-studio/";
     assert.ok([rehecho.sha256,otraPestana.sha256].includes(apks[1]));
     console.log("Prueba del editor real: abriendo enlace directo antes del Service Worker.");
     const editor=await context.newPage();
-    const errores=[];
-    editor.on("pageerror",e=>{errores.push(e.message);console.error("editor pageerror:",e.message);});
+    const errores=[],prematuros=[];
+    editor.on("console",m=>{if(m.text().startsWith("APKC ARRANQUE PREMATURO "))prematuros.push(m.text());});
+    await editor.addInitScript(()=>{
+      const enAislamiento=()=>document.documentElement?.classList.contains("apkc-aislando")&&!crossOriginIsolated;
+      const registrar=nombre=>{if(enAislamiento())console.warn("APKC ARRANQUE PREMATURO "+nombre);};
+      const WorkerReal=globalThis.Worker;
+      if(WorkerReal)globalThis.Worker=new Proxy(WorkerReal,{construct(t,args,n){
+        if(String(args[0]).includes("hospedador.js"))registrar("hospedador.js");
+        return Reflect.construct(t,args,n);
+      }});
+      const fetchReal=globalThis.fetch;
+      globalThis.fetch=function(recurso,...resto){
+        const ruta=String(recurso?.url??recurso);
+        if(/(?:android-stub\.json|android-jar-info)(?:\?|$)/.test(ruta))registrar(ruta);
+        return fetchReal.call(this,recurso,...resto);
+      };
+    });
+    editor.on("pageerror",e=>{errores.push(e.message);console.error("editor pageerror:",editor.url().split("#")[0],e.message);});
     editor.on("requestfailed",r=>{
       const u=new URL(r.url());
       if(u.origin===origen)console.error("editor requestfailed:",u.protocol,u.pathname,r.failure()?.errorText);
@@ -283,10 +299,21 @@ const prefijo="/apkc-studio/";
     await editor.getByText("Compilar APK de prueba",{exact:true}).click();
     await editor.getByText(/Abre APKC Studio desde el enlace/).waitFor();
     assert.ok(await editor.getByRole("button",{name:"Compilar",exact:true}).isDisabled());
-    console.log("Prueba del editor real: arrancando el Service Worker de Studio.");
+    // El aviso de aislamiento se publica antes de que termine la recuperación
+    // asíncrona del Blob IDB. No cancelar ese trabajo con la próxima navegación.
+    await editor.getByText("Último APK verificado guardado en este navegador.",{exact:true}).waitFor({timeout:60000});
+    assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
+    assert.deepEqual(errores,[],"La apertura sin SW debe recuperar el APK sin errores.");
+    console.log("Prueba del editor real: APK anterior recuperado sin SW; arrancando el Service Worker de Studio.");
     await editor.goto(url);
-    await editor.waitForFunction(()=>crossOriginIsolated && !!navigator.serviceWorker.controller);
-    console.log("Prueba del editor real: Service Worker controla la subruta.");
+    await editor.waitForFunction(()=>crossOriginIsolated && !!navigator.serviceWorker.controller &&
+      !document.documentElement.classList.contains("apkc-aislando") &&
+      document.getElementById("aislacion")?.textContent==="sí" &&
+      document.getElementById("fichero-abierto")?.textContent==="AndroidManifest.xml" &&
+      !document.getElementById("estado-jar-sdk")?.textContent.includes("mirando si el servidor"),null,{timeout:60000});
+    assert.deepEqual(errores,[],"No debe haber errores de arranque durante la transición del SW.");
+    assert.deepEqual(prematuros,[],"No empezar OPFS ni consultas al SDK en el documento que se va a recargar.");
+    console.log("Prueba del editor real: Service Worker controla la subruta y Studio terminó de abrir el proyecto/consultar SDK; sin arranque prematuro.");
     await editor.goto(rutaEditor);
     await editor.getByText("Compilar APK de prueba",{exact:true}).click();
     await editor.getByText("Se compilan solo los cambios guardados.",{exact:true}).waitFor();

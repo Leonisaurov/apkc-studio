@@ -52,6 +52,24 @@ export function plazoHospedador(pendientes) {
   return Array.from(pendientes).some(p=>p.claveDebug===true) ? 90000 : 20000;
 }
 
+// index.html mantiene esta clase durante la instalación del SW y sus
+// recargas automáticas. La pestaña saliente no debe iniciar OPFS ni consultas
+// al SDK mientras WebKit está cambiando de documento/aislamiento. Cuando el
+// arranque termina (también si muestra el aviso de fallo) quita la clase.
+const finAislamientoInicial = (() => {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return Promise.resolve();
+  const raiz = document.documentElement;
+  if (!raiz?.classList.contains("apkc-aislando")) return Promise.resolve();
+  return new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (raiz.classList.contains("apkc-aislando")) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(raiz, { attributes: true, attributeFilter: ["class"] });
+  });
+})();
+
 const hospedador = (() => {
   // el worker se crea al primer uso, no al cargar el fichero: la prueba de node exige estas
   // funciones puras (el resaltador) y no tiene Worker ni document
@@ -192,6 +210,7 @@ const hospedador = (() => {
   const bajarRaiz = () => {
     if (raizPedida) return raizPedida;
     raizPedida = (async () => {
+      await finAislamientoInicial;
       if (!navigator.storage || !navigator.storage.getDirectory) {
         throw new Error("este navegador no expone OPFS (navigator.storage.getDirectory)");
       }
@@ -3804,6 +3823,7 @@ async function traerJarDelSdk(silencioso, previo=null) {
 // Pinta si el servidor ve el jar AOSP publicado o un SDK local, sin bajar el jar entero: es un JSON
 // pequeño y deja claro si el botón «Traer del SDK local» va a poder hacer algo.
 async function consultarJarDelSdk() {
+  await finAislamientoInicial;
   const aviso = document.getElementById("estado-jar-sdk");
   const boton = document.getElementById("traer-android-jar");
   const sinSdk = "sin servidor local de SDK: descarga el paquete oficial o elige el .jar/.zip";
