@@ -15,7 +15,7 @@ public class MainActivity extends Activity {
   private final byte[] state = new byte[] {1, 0, 100}; // powered, color (0 white / 1 blue), brightness
   private TextView status;
   private TextView lamp;
-  private Switch power;
+  private Button power;
   private BluetoothGattServer server;
   private BluetoothLeAdvertiser advertiser;
 
@@ -38,9 +38,8 @@ public class MainActivity extends Activity {
     }
     lamp.setText(glyph);
     lamp.setTextColor(tint);
-    if (power.isChecked() != on) power.setChecked(on);
-    if (on) power.setText("Encendida");
-    else power.setText("Apagada");
+    if (on) power.setText("Encendida · pulsa para apagar");
+    else power.setText("Apagada · pulsa para encender");
     status.setText(summary());
   }
 
@@ -49,22 +48,14 @@ public class MainActivity extends Activity {
     setContentView(R.layout.main);
     status = (TextView) findViewById(R.id.status);
     lamp = (TextView) findViewById(R.id.lamp);
-    power = (Switch) findViewById(R.id.power);
+    power = (Button) findViewById(R.id.power);
     paintState();
-    power.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-      public void onCheckedChanged(CompoundButton button, boolean checked) {
-        state[0] = (byte) 0;
-        if (checked) state[0] = (byte) 1;
-        paintState();
-      }
-    });
-    // The browser preview delivers the same explicit view click as other guest actions. Handle it
-    // through the Android view listener, then reconcile the widget and GATT-owned state together.
+    // A regular Android Button gives this preview fixture an explicit, reproducible guest click;
+    // the state change still runs in the lamp APK and feeds the same GATT characteristic.
     power.setOnClickListener(new View.OnClickListener() {
       public void onClick(View view) {
         if (state[0] == 1) state[0] = (byte) 0;
         else state[0] = (byte) 1;
-        power.setChecked(state[0] == 1);
         paintState();
       }
     });
