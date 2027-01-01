@@ -51,14 +51,27 @@ public class MainActivity extends Activity {
  }
  void readPacket() throws IOException {
    byte[] bytes=new byte[1024];
-   InputStream input=socket.getInputStream(); int n=input.read(bytes);
+   int n=-1;
+   try { n=socket.getInputStream().read(bytes); }
+   catch(IOException closed) { relistenAfterClose(); return; }
+   if(n<0) { relistenAfterClose(); return; }
    String result="PEER RX "+n;
    for(int i=0;i<n;i++){result=result+" "+(bytes[i]&255);}
    status.setText(result);
    phase=phase+1;
  }
+ void relistenAfterClose() throws IOException {
+   try { socket.close(); } catch(IOException ignored) {}
+   try { server.close(); } catch(IOException ignored) {}
+   BluetoothManager manager=(BluetoothManager)getSystemService("bluetooth");
+   BluetoothAdapter adapter=manager.getAdapter();
+   server=adapter.listenUsingRfcommWithServiceRecord("synthetic serial proof",UUID.fromString("00001101-0000-1000-8000-00805f9b34fb"));
+   phase=0;
+   status.setText("PEER LISTEN "+adapter.getBondedDevices().size());
+ }
  void sendPacket(byte[] reply) throws IOException {
-   socket.getOutputStream().write(reply);
+   try { socket.getOutputStream().write(reply); }
+   catch(IOException closed) { relistenAfterClose(); return; }
    status.setText("PEER TX "+phase);
    phase=phase+1;
  }

@@ -125,6 +125,41 @@ try{
   assert.doesNotMatch(scanOutput,/Transitive peer C/,"A must not discover C through B");
   await remove(transitive);await remove(scanPeer);await remove(scanner);assert.equal(await countTemps(),0);
 
+  // A real DEX client has a saved A-C bond but only A-B and B-C proximity.
+  // It must fail its direct A-C socket attempt, then connect after A-C is made
+  // adjacent. Removing that edge closes the live guest socket; restoring it
+  // allows the same APKs and independent B state to reconnect.
+  const appA=await add("Cliente A",file("client")),appB=await add("Intermedio B",file("server")),appC=await add("Servidor C",file("server"));
+  for(const c of [appA,appB,appC]){await check(c,"Radio Bluetooth");await check(c,"Visible");await check(c,"Permiso de búsqueda");await check(c,"Permiso de conexión");await check(c,"Permiso de anuncio");}
+  await relation("Cliente A","Intermedio B","#multi-emulador-acercar");
+  await relation("Intermedio B","Servidor C","#multi-emulador-acercar");
+  await relation("Cliente A","Servidor C","#multi-emulador-vincular");
+  await open(appB);await open(appC);await open(appA);
+  assert.match(await text(appB,/PEER LISTEN 0/),/PEER LISTEN 0/);
+  assert.match(await text(appC,/PEER LISTEN 1/),/PEER LISTEN 1/);
+  await tap(appA,50);
+  assert.match(await text(appA,/destino-no-cercano/),/destino-no-cercano/);
+  assert.doesNotMatch(await appA.locator(".multi-emulador-texto-pantalla").innerText(),/CONNECTED/);
+  assert.match(await text(appC,/PEER LISTEN 1/),/PEER LISTEN 1/,"C's listener must remain intact after denied direct connect");
+  await relation("Cliente A","Servidor C","#multi-emulador-acercar");
+  await tap(appA,50);await tap(appC,50);
+  assert.match(await text(appA,/CONNECTED/),/CONNECTED/);
+  assert.match(await text(appC,/PEER CONNECTED/),/PEER CONNECTED/);
+  await tap(appA,98);assert.match(await text(appA,/SENT 3/),/SENT 3/);await tap(appC,50);
+  assert.match(await text(appC,/PEER RX 3 16 4 1/),/PEER RX 3 16 4 1/);
+  await relation("Cliente A","Servidor C","#multi-emulador-alejar");
+  await text(appA,/CLOSED/);
+  await tap(appC,50);
+  assert.match(await text(appC,/PEER LISTEN 1/),/PEER LISTEN 1/);
+  assert.match(await text(appB,/PEER LISTEN 0/),/PEER LISTEN 0/,"unrelated B must keep independent app state");
+  await relation("Cliente A","Servidor C","#multi-emulador-acercar");
+  await tap(appA,50);await tap(appC,50);
+  assert.match(await text(appA,/CONNECTED/),/CONNECTED/);
+  assert.match(await text(appC,/PEER CONNECTED/),/PEER CONNECTED/);
+  await tap(appA,98);assert.match(await text(appA,/SENT 3/),/SENT 3/);await tap(appC,50);
+  assert.match(await text(appC,/PEER RX 3 16 4 1/),/PEER RX 3 16 4 1/);
+  await remove(appC);await remove(appB);await remove(appA);assert.equal(await countTemps(),0);
+
   // Explicit shared group: distinct Workers and canvases, host consent, real
   // Android DEX interaction, ordered bytes, disconnect and a fresh reconnect.
   const client=await add("Cliente",file("client"));
@@ -196,7 +231,7 @@ try{
   await page.waitForFunction(()=>/Se limpiaron 1 carpeta/.test(document.querySelector("#multi-emulador-estado").textContent),{timeout:30000});
   assert.equal(await countTemps(),0,"page reload must clean the previous tab's orphan APK directory");
   assert.deepEqual(pageErrors,[]);assert.deepEqual(external,[]);
-  console.log("PASS normal multi-device UI: A-B-C real DEX discovery excludes transitive C, explicit shared RFCOMM, ordered exchange, disconnect/reconnect, reservation races, four-device cap, failure cleanup and reload orphan cleanup");
+  console.log("PASS normal multi-device UI: A-B-C real DEX discovery excludes transitive C, bonded A-C DEX rejection then live edge cut/reconnect, explicit shared RFCOMM, ordered exchange, disconnect/reconnect, reservation races, four-device cap, failure cleanup and reload orphan cleanup");
 }finally{
   try{await context?.close();await browser?.close();}
   finally{await new Promise(ok=>server.close(ok));}
