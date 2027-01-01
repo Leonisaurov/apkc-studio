@@ -121,8 +121,20 @@ async function materializar(dir, raiz, entradas, signal) {
       throw error("EDITABLE_CONFLICTO","Apareció un archivo en el destino. No se sobrescribió.");
     } catch (e) { if (e.name !== "NotFoundError") throw e; }
     const f = await padre.getFileHandle(nombre,{create:true});
-    const w = await f.createWritable();
-    try { await w.write(e.bytes); await w.close(); }
+    // `getFileHandle({create:true})` may have returned a handle created by a
+    // non-cooperating same-origin writer in the gap above. Re-read the committed
+    // entry before opening a stream, then request an exclusive stream and recheck
+    // once more before the first write. OPFS has no atomic create-if-absent/CAS;
+    // cooperative writers still use the project Web Lock, while this rejects a
+    // non-cooperating writer that already committed non-empty bytes.
+    const antes = await f.getFile();
+    if (antes.size !== 0) throw error("EDITABLE_CONFLICTO","Apareció un archivo en el destino. No se sobrescribió.");
+    const w = await f.createWritable({ mode: "exclusive" });
+    try {
+      const trasAbrir = await f.getFile();
+      if (trasAbrir.size !== 0) throw error("EDITABLE_CONFLICTO","Apareció un archivo en el destino. No se sobrescribió.");
+      await w.write(e.bytes); await w.close();
+    }
     catch (e) { try { await w.abort(); } catch { /* cierre o aborto ya procesado */ } throw e; }
   }
   await verificar(true);
@@ -429,15 +441,17 @@ async function registrarProyectoNuevo(identidad,entradas,fuente,signal) {
       await peticion(db,"readwrite",t=>t.put({...fila,estado:"listo"}),signal);
       return listo;
     } catch(causa) {
-      // Solo se limpia el directorio recién reservado aquí. Ante cierre abrupto
-      // o una limpieza fallida, el registro pendiente no se ofrece en Inicio.
-      if(reserva) {
-        try {
-          if(directorio) await proyectos.removeEntry(id,{recursive:true});
-          await peticion(db,"readwrite",t=>t.delete(origen));
-        } catch { /* conserva la reserva no publicada */ }
+      // OPFS no ofrece create-if-absent/CAS. Una vez que getDirectoryHandle
+      // devolvió el destino, no se puede probar que todos sus bytes sean nuestros:
+      // un escritor same-origin no cooperativo pudo intercalarse. Nunca lo borres
+      // recursivamente. Conserva la reserva pendiente (Inicio solo lista `listo`)
+      // para que el siguiente intento use otro UUID sin reutilizar esos bytes.
+      if(reserva && !directorio) {
+        await peticion(db,"readwrite",t=>t.delete(origen)).catch(()=>{});
       }
-      throw causa;
+      throw Object.assign(error(causa?.codigo || causa?.name || "EDITABLE_FALLO",
+        causa?.message || "No se pudo materializar el proyecto."),
+      directorio ? {reserva:id} : {});
     } finally { db.close(); }
   });
 }

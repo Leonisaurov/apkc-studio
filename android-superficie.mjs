@@ -1,0 +1,214 @@
+import {crearSesionAndroid} from "./android-session.mjs";
+import {mountEmulatorControls} from "./shared-emulator.mjs";
+
+// Surface only. The owner supplies the APK reference, rendering policy and
+// transport; no cross-frame bridge, network, worker creation or OPFS here.
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false} = {}) {
+  if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
+    throw new TypeError("Faltan los adaptadores de la superficie Android.");
+  const controller=crearSesionAndroid({clave,transporte});
+  const doc=root.ownerDocument, dom=doc.createElement("section");
+  const botones=doc.createElement("div"), canvas=doc.createElement("canvas");
+  const estado=doc.createElement("p");
+  estado.setAttribute("role","status");
+  canvas.setAttribute("aria-label","Pantalla Android compartida");
+  const abrir=doc.createElement("button"), atras=doc.createElement("button"), cerrar=doc.createElement("button");
+  for(const [node,label] of [[abrir,"Abrir APK"],[atras,"Atrás Android"],[cerrar,"Cerrar Android"]]) {
+    node.type="button";node.textContent=label;botones.append(node);
+  }
+  const reiniciar=typeof referenciaReinicio==="function"?doc.createElement("button"):null;
+  if(reiniciar) {
+    reiniciar.type="button";
+    reiniciar.textContent="Reiniciar Android";
+    botones.insertBefore(reiniciar,cerrar);
+  }
+  const pantalla=pantallaCompleta===true?doc.createElement("button"):null;
+  if(pantalla) {
+    pantalla.type="button";
+    botones.insertBefore(pantalla,cerrar);
+  }
+  const botonMenu=typeof adaptarMenu==="function"?doc.createElement("button"):null;
+  const listaMenu=botonMenu?doc.createElement("div"):null;
+  if(botonMenu) {
+    botonMenu.type="button";botonMenu.textContent="Menú Android";
+    listaMenu.id="menu-android-"+clave;listaMenu.className="apkc-menu-compartido";listaMenu.hidden=true;
+    listaMenu.setAttribute("role","group");listaMenu.setAttribute("aria-label","Opciones de la aplicación");
+    botonMenu.setAttribute("aria-controls",listaMenu.id);
+    botones.insertBefore(botonMenu,atras);
+  }
+  const recargar=typeof elegirRecursos==="function"?doc.createElement("button"):null;
+  if(recargar) {
+    recargar.type="button";
+    recargar.textContent="Actualizar recursos sin reiniciar";
+    botones.insertBefore(recargar,cerrar);
+  }
+  dom.append(botones);
+  if(listaMenu)dom.append(listaMenu);
+  dom.append(canvas,estado);
+  root.append(dom);
+  const listeners=new AbortController();
+  let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
+  let disposing=null, referenciaActiva=null;
+  const menu=botonMenu?adaptarMenu(botonMenu,listaMenu,{
+    abrir:()=>pedirMenu("menu"),
+    cerrar:()=>pedirMenu("atras"),
+    pulsar:vista=>pedirMenu("menu-item",vista),
+  }):null;
+  const permisos = typeof adaptarPermisos==="function" ? adaptarPermisos(botones,
+    async (ficha,nombre,conceder)=>{
+      const s=controller.estado();
+      if(pending||s.ocupada||!s.visible||s.fase!=="lista"||s.sesion!==ficha.sesion||
+        s.modelo?.paquete!==ficha.paquete)return;
+      await operar(()=>controller.ordenar(s.sesion,"permiso-virtual",{nombre,conceder}),
+        "No se pudo cambiar el permiso virtual de esta APK.");
+    },{contenedor:dom,clave}):null;
+  function pedirMenu(accion,vista) {
+    const s=controller.estado();
+    if(pending||s.ocupada||!s.visible||s.fase!=="lista"||!s.modelo||s.modelo.dialogoVista)return;
+    void operar(async()=>{
+      await controller.ordenar(s.sesion,accion,vista?{vista}:undefined);
+      if(accion==="menu"&&!menu.visible())error="La app no publicó un menú de opciones.";
+    },"Android no respondió al menú.");
+  }
+  if(menu)dom.addEventListener("keydown",event=>{
+    if(event.key!=="Escape"||!menu.visible())return;
+    event.preventDefault();event.stopPropagation();
+    pedirMenu("atras");
+  },{signal:listeners.signal});
+  const claseExpandida="apkc-superficie-expandida";
+  const ampliada=()=>doc.fullscreenElement===dom||dom.classList.contains(claseExpandida);
+  function sincronizarPantalla() {
+    if(!pantalla)return;
+    const activa=ampliada();
+    pantalla.textContent=activa?"Salir de pantalla completa":"Pantalla completa";
+    pantalla.setAttribute("aria-pressed",String(activa));
+  }
+  async function reducirPantalla() {
+    dom.classList.remove(claseExpandida);
+    if(doc.fullscreenElement===dom)await doc.exitFullscreen();
+    sincronizarPantalla();
+  }
+  async function alternarPantalla() {
+    if(ampliada())return reducirPantalla();
+    if(doc.fullscreenElement)throw Error("Otra vista está en pantalla completa.");
+    try {
+      if(typeof dom.requestFullscreen!=="function")throw Error("No hay pantalla completa nativa.");
+      await dom.requestFullscreen();
+      if(!dom.isConnected||!controller.estado().visible||controller.estado().fase!=="lista")
+        await reducirPantalla();
+    } catch {
+      const s=controller.estado();
+      if(dom.isConnected&&!disposing&&s.visible&&s.fase==="lista"&&!doc.fullscreenElement)
+        dom.classList.add(claseExpandida);
+    }
+    sincronizarPantalla();
+  }
+  if(pantalla) {
+    sincronizarPantalla();
+    doc.addEventListener("fullscreenchange",sincronizarPantalla,{signal:listeners.signal});
+    doc.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&dom.classList.contains(claseExpandida))
+        void reducirPantalla().catch(()=>{});
+    },{signal:listeners.signal});
+  }
+  function pintarAhora(s=controller.estado()) {
+    canvas.hidden=!s.visible||s.fase!=="lista"||!s.modelo;
+    if(canvas.hidden) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
+    const rect=canvas.getBoundingClientRect();
+    if(!rect.width||!rect.height) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
+    const medida=rect.width+":"+rect.height;
+    if(modeloDibujado===s.modelo&&ultimaMedida===medida)return;
+    dibujo=pintar(canvas,s.modelo,{ancho:rect.width,alto:rect.height});
+    modeloDibujado=s.modelo;ultimaMedida=medida;
+  }
+  function actualizar(s=controller.estado()) {
+    abrir.disabled=pending||s.fase==="lista";
+    cerrar.disabled=pending||s.fase!=="lista";
+    if(reiniciar)
+      reiniciar.disabled=pending||s.ocupada||!s.visible||s.fase!=="lista"||!referenciaActiva;
+    menu?.actualizar(s.modelo?.ejecucion?.menu,
+      s.visible&&s.fase==="lista"&&!!s.modelo&&!s.modelo.dialogoVista,pending||s.ocupada);
+    const modeloPermisos=s.visible&&s.fase==="lista"?s.modelo:null;
+    permisos?.actualizar(s.sesion,modeloPermisos?.paquete,modeloPermisos?.ejecucion?.permisosSimulados,pending||s.ocupada);
+    estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
+    if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
+      void reducirPantalla().catch(()=>{});
+    pintarAhora(s);
+  }
+  const unsub=controller.suscribir(actualizar);
+  const toolbar=mountEmulatorControls(botones,{
+    state:{
+      read:()=>{
+        const s=controller.estado(), listo=s.visible&&s.fase==="lista"&&!s.ocupada;
+        return {enabled:{back:listo,fullscreen:listo,reload:listo&&!!s.modelo?.paquete}};
+      },
+      subscribe:fn=>controller.suscribir(fn),
+    },
+    actions:{back:()=>controller.ordenar(controller.estado().sesion,"atras"),
+      fullscreen:pantalla?alternarPantalla:null, reload:recargar?pedirRecursos:null},
+  },{existing:{back:atras,fullscreen:pantalla,reload:recargar},reportStatus:texto=>{error=texto;actualizar();}});
+  async function operar(fn,fallo) {
+    if(pending||disposing)return;
+    pending=true;error="";actualizar();
+    try {await fn();}
+    catch {error=fallo;}
+    finally {pending=false;if(!disposing)actualizar();}
+  }
+  async function pedirRecursos() {
+    const s=controller.estado(), archivo=await elegirRecursos();
+    if(!archivo)return;
+    const actual=controller.estado();
+    if(!actual.visible||actual.fase!=="lista"||s.sesion!==actual.sesion) {
+      error="No se actualizaron los recursos: la sesión cambió.";
+      actualizar();
+      return;
+    }
+    await operar(async()=>{
+      await controller.ordenar(s.sesion,"recursos",{archivo});
+      error="Recursos actualizados sin reiniciar.";
+    },"No se pudieron actualizar los recursos de esta APK.");
+  }
+  abrir.addEventListener("click",()=>void operar(async()=>{
+    const ref=await obtenerReferencia();
+    if(disposing)return;
+    const copia=reiniciar?referenciaReinicio(ref):null;
+    await controller.abrir(ref);
+    if(!disposing)referenciaActiva=copia;
+  },"No se pudo abrir Android."),{signal:listeners.signal});
+  reiniciar?.addEventListener("click",event=>{
+    if(!event.isTrusted||reiniciar.disabled)return;
+    const ref=referenciaActiva;
+    void operar(()=>controller.abrir(ref),"No se pudo reiniciar la misma APK.");
+  },{signal:listeners.signal});
+  cerrar.addEventListener("click",()=>void operar(async()=>{
+    referenciaActiva=null;
+    await controller.cerrar();
+  },"No se confirmó el cierre."),{signal:listeners.signal});
+  canvas.addEventListener("click",event=>{
+    const s=controller.estado();
+    if(!event.isTrusted||s.ocupada||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo)return;
+    const bounds=canvas.getBoundingClientRect();
+    if(!bounds.width||!bounds.height)return;
+    const x=(event.clientX-bounds.left)*dibujo.ancho/bounds.width;
+    const y=(event.clientY-bounds.top)*dibujo.alto/bounds.height;
+    const vista=vistaEnPunto(dibujo,x,y);
+    if(typeof vista==="string"&&vista)
+      void operar(()=>controller.ordenar(s.sesion,"pulsar",{vista}),"Android no respondió al toque.");
+  },{signal:listeners.signal});
+  const Resize=doc.defaultView.ResizeObserver;
+  const observe=Resize?new Resize(()=>{if(!disposing)pintarAhora();}):null;
+  observe?.observe(canvas);
+  actualizar();
+  return Object.freeze({
+    estado:controller.estado,
+    visible:controller.visible,
+    dispose(){
+      if(disposing)return disposing;
+      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();
+      if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
+      dom.remove();
+      disposing=controller.destruir();
+      return disposing;
+    },
+  });
+}

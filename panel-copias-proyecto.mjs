@@ -91,7 +91,12 @@ export function conectarPanelCopias({ fs, generacionActual, datosGuardados, desc
     actualizarBotones();
     estado.textContent = mensaje;
     try { await tarea(); }
-    catch (e) { estado.textContent = e?.message || "No se terminó la operación."; }
+    catch (e) {
+      const base=e?.message || "No se terminó la operación.";
+      estado.textContent=e?.reserva
+        ? base+" La reserva quedó pendiente y no se publica; repite la operación para crear otra identidad segura."
+        : base;
+    }
     finally { ocupado = false; actualizarBotones(); }
   }
 

@@ -32,12 +32,12 @@ const { chromium } = require("playwright");
     const abrir = async()=>{
       const p=await contexto.newPage();
       await p.goto(url);
-      await p.waitForFunction(()=>navigator.serviceWorker.controller && !!window.estadoPestana);
+      await p.waitForFunction(()=>navigator.serviceWorker.controller && !!window.LAUNCHER);
       return p;
     };
     const a=await abrir();
     const b=await abrir();
-    const ids = Array.from({length:15},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
+    const ids = Array.from({length:18},(_,i)=>"abcdefde-abcd-4abc-8abc-"+String(i).padStart(12,"0"));
     const ruta = id => "proyectos/"+id;
     const acceso=(p, archivo, escribir)=>p.evaluate(async({archivo,escribir})=>{
       const partes=archivo.split("/");
@@ -67,6 +67,7 @@ const { chromium } = require("playwright");
       const {prepararProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
       const put=IDBObjectStore.prototype.put, add=IDBObjectStore.prototype.add;
       const writable=FileSystemFileHandle.prototype.createWritable;
+      const getFile=FileSystemDirectoryHandle.prototype.getFileHandle;
       const inyectar=original=>function(...args){
         const solicitud=original.apply(this,args);
         if(this.transaction.db.name==="apkc-studio-proyectos-editables") solicitud.addEventListener("success",()=>this.transaction.abort());
@@ -80,11 +81,25 @@ const { chromium } = require("playwright");
         await w.abort();
         throw new DOMException("Fallo de escritura en la prueba","QuotaExceededError");
       };
+      if(fallo==="intercalar") {
+        let inyectado=false;
+        FileSystemDirectoryHandle.prototype.getFileHandle=async function(nombre,opciones){
+          const handle=await getFile.call(this,nombre,opciones);
+          if(!inyectado && opciones?.create===true && nombre==="AndroidManifest.xml") {
+            inyectado=true;
+            const stream=await writable.call(handle,{mode:"exclusive"});
+            await stream.write(new TextEncoder().encode("archivo externo no sobrescribir"));
+            await stream.close();
+          }
+          return handle;
+        };
+      }
       try { return await prepararProyectoEditable(origen,{generarId:()=>id,reemplazarReserva}); }
       catch(e){return {error:e.codigo||e.name,...(e.reserva?{reserva:e.reserva}:{})};}
       finally {
         IDBObjectStore.prototype.put=put; IDBObjectStore.prototype.add=add;
         FileSystemFileHandle.prototype.createWritable=writable;
+        FileSystemDirectoryHandle.prototype.getFileHandle=getFile;
       }
     },{origen,id,fallo,reemplazarReserva});
     const contextoDe=(p,id)=>p.evaluate(async id=>{
@@ -172,6 +187,51 @@ const { chromium } = require("playwright");
     assert.deepEqual(await clonar(a,ids[11],ids[14],undefined,ids[12]),{error:"EDITABLE_RESERVA_CAMBIO"});
     assert.deepEqual(await contextoDe(a,ids[13]),recuperado);
     console.log("PASS: una escritura OPFS abortada se recupera solo con autorización explícita y en un destino nuevo");
+
+    await guardar(a,"proyecto/"+entrada,"quinta instantánea");
+    assert.equal(await preparar(a,ids[15]),ids[15]);
+    assert.deepEqual(await clonar(a,ids[15],ids[16],"intercalar"),
+      {error:"EDITABLE_CONFLICTO",reserva:ids[16]});
+    assert.equal(await texto(a,ruta(ids[16])+"/AndroidManifest.xml"),"archivo externo no sobrescribir");
+    assert.equal(await contextoDe(a,ids[16]),null);
+    console.log("PASS: un archivo no cooperativo creado entre stat y create se conserva sin sobrescritura");
+
+    const duplicado=await b.evaluate(async origen=>{
+      const proto=FileSystemDirectoryHandle.prototype, original=proto.getDirectoryHandle;
+      let destino=null, inyectado=false;
+      proto.getDirectoryHandle=async function(nombre,opciones){
+        const h=await original.call(this,nombre,opciones);
+        if(!inyectado && this.name==="proyectos" && opciones?.create===true){
+          inyectado=true;destino=nombre;
+          const archivo=await h.getFileHandle("AndroidManifest.xml",{create:true});
+          const w=await archivo.createWritable({mode:"exclusive"});
+          await w.write(new TextEncoder().encode("archivo externo durante duplicar"));
+          await w.close();
+        }
+        return h;
+      };
+      try{
+        const {duplicarProyectoEditable}=await import("./proyecto-editable-opfs.mjs");
+        try { await duplicarProyectoEditable(origen,{nombre:"Duplicado con colisión"}); return {error:"no-fallo",destino}; }
+        catch(e){ return {error:e.codigo||e.name,reserva:e.reserva??null,destino}; }
+      }finally{proto.getDirectoryHandle=original;}
+    },idA);
+    assert.equal(duplicado.error,"EDITABLE_CONFLICTO");
+    assert.equal(duplicado.reserva,duplicado.destino);
+    assert.equal(await texto(a,ruta(duplicado.destino)+"/AndroidManifest.xml"),"archivo externo durante duplicar");
+    assert.equal(await contextoDe(a,duplicado.destino),null);
+    const visibles=await a.evaluate(async()=>
+      (await import("./proyecto-editable-opfs.mjs")).listarProyectosEditables());
+    assert.equal(visibles.some(x=>x.id===duplicado.destino),false);
+    assert.equal(await texto(a,ruta(idA)+"/"+entrada),"edición independiente");
+    await a.reload();
+    await a.waitForFunction(()=>navigator.serviceWorker.controller && !!window.LAUNCHER);
+    const visiblesTrasReload=await a.evaluate(async()=>
+      (await import("./proyecto-editable-opfs.mjs")).listarProyectosEditables());
+    assert.equal(visiblesTrasReload.some(x=>x.id===duplicado.destino),false);
+    assert.equal(await texto(a,ruta(duplicado.destino)+"/AndroidManifest.xml"),"archivo externo durante duplicar");
+    assert.equal(await texto(a,ruta(idA)+"/"+entrada),"edición independiente");
+    console.log("PASS: duplicación pública conserva el destino concurrente; la reserva fallida no se lista ni altera el original");
   } finally {
     await navegador?.close();
     await new Promise(r=>servidor.close(r));
