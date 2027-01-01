@@ -101,7 +101,21 @@ Salida final: todos los controles `PASS`, incluido
 cancelación durante apertura y limpieza`. El comando terminó con código 0.
 
 La puerta Chromium completa `prueba-pestana.js` se ejecutó con ese WASM, el JAR Google
-verificado, una llave de depuración desechable y la fixture Compose fijada. Resultado:
+verificado, una llave de depuración desechable y la fixture Compose fijada:
+
+```bash
+HOME=/tmp/apkc-uuid-qualification/home2 PREFIX=/tmp/apkc-uuid-qualification \
+GOROOT=/tmp/apkc-go-1.24.0 APKC_WASM=/tmp/apkc-uuid-qualification/apkc.wasm \
+APK_EJEMPLO=/tmp/apkc-uuid-qualification/project-main/build/app.apk \
+APK_FIXTURE_I18N=/tmp/apkc-uuid-qualification/project-i18n/build/app.apk \
+APKC_COMPOSE_REPRO_APK=/workspace/apkc-release-bundle-work/fixtures/compose-navigation-repro-bb31c50b.apk \
+KS_EJEMPLO=/tmp/apkc-uuid-qualification/debug.jks \
+ANDROID_JAR=/tmp/apkc-uuid-qualification/google-android-34.jar \
+CHROME_BIN=/usr/bin/chromium STUDIO_SERVIDOR_PORT=8878 STUDIO_PORT=9445 \
+node prueba-pestana.js
+```
+
+Resultado:
 `278 comprobaciones bien, 0 mal`, código 0. Entre los controles que pasaron están la carga
 del WASM por el Service Worker desde el mismo origen con manifiesto SHA válido, build,
 firma y verificación, navegación real Compose `Pulsos: 0 → 1 → Detalle 7 → Volver` en la
@@ -116,8 +130,10 @@ se presenta como una calificación de esos casos omitidos.
 ## Límites restantes
 
 No se pudo completar la misma calificación en Firefox ni WebKit en este workspace. El
-Firefox 153 descargado por Playwright quedó iniciado pero nunca completó el canal de
-automatización; WebKit no arrancó porque faltan `libgtk-4.so.1`, `libgraphene-1.0.so.0`,
+runner de copias en Firefox 153 terminó con `Target page, context or browser has been
+closed`; el log muestra procesos de contenido terminados con señal 11 después de
+`Sandbox: writing /proc/self/uid_map: EROFS`. WebKit no arrancó porque faltan
+`libgtk-4.so.1`, `libgraphene-1.0.so.0`,
 `libharfbuzz-icu.so.0`, `libmanette-0.2.so.0`, `libhyphen.so.0` y `libGLESv2.so.2`.
 Por tanto, solo Chromium está calificado aquí. Tampoco se corrió el gate hosted con estos
 cambios locales. No se cambió GitHub Pages, `main`, la rama de preview ni Surge.
