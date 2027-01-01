@@ -239,6 +239,10 @@ const prefijo="/apkc-studio/";
     await a.evaluate(async x=>{
       await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java","ESTO NO ES JAVA");
     },uno);
+    const antesFuenteInvalida=await a.evaluate(async x=>{
+      const fila=await registroApk(x.id);
+      return {publicacion:fila.publicacion,sha256:await huellaApk(x.id)};
+    },uno);
     await assert.rejects(build(a,uno.id),/no compiló/);
     await a.evaluate(async x=>{
       const {buildProject}=await import("./app.js");
@@ -248,6 +252,38 @@ const prefijo="/apkc-studio/";
         throw Error("No se pudo restaurar la fuente válida del fixture.");
       await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java",fuente);
     },uno);
+    for(const [n,condicion] of [["and","false && 1"],["or","true || 1"]]){
+      const puesta=await a.evaluate(async({x,condicion,n})=>{
+        const {buildProject}=await import("./app.js");
+        const fuente=buildProject({name:"Copia uno",package:x.pkg,template:"contador",minsdk:String(x.minSdk),
+          targetsdk:String(x.targetSdk),button:true}).files["src/com/copia/uno/MainActivity.java"];
+        const cierre=fuente.lastIndexOf("}");
+        if(cierre<0)throw Error("MainActivity sin cierre de clase.");
+        const invalida=fuente.slice(0,cierre)+`\n  void comprobacionInvalida${n}() { if (${condicion}) { } }\n`+fuente.slice(cierre);
+        await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java",invalida);
+        return invalida;
+      },{x:uno,condicion,n});
+      assert.ok(puesta.includes(condicion),`no se insertó la condición ${condicion}`);
+      await assert.rejects(build(a,uno.id),/no compiló/);
+      const conservada=await a.evaluate(async x=>({publicacion:(await registroApk(x.id)).publicacion,
+        sha256:await huellaApk(x.id)}),uno);
+      assert.deepEqual(conservada,antesFuenteInvalida,`${condicion} reemplazó el APK firmado anterior`);
+    }
+    console.log("PASS: ESTO NO ES JAVA, false && 1 y true || 1 fallan sin sustituir publicación ni bytes del APK anterior");
+    await a.evaluate(async x=>{
+      const {buildProject}=await import("./app.js");
+      const fuente=buildProject({name:"Copia uno",package:x.pkg,template:"contador",minsdk:String(x.minSdk),
+        targetsdk:String(x.targetSdk),button:true}).files["src/com/copia/uno/MainActivity.java"];
+      const cierre=fuente.lastIndexOf("}");
+      const valida=fuente.slice(0,cierre)+"\n  int reparadaTrasError() { return 7; }\n"+fuente.slice(cierre);
+      await archivo("proyectos/"+x.id+"/src/com/copia/uno/MainActivity.java",valida);
+    },uno);
+    const despuesFuenteValida=await build(a,uno.id);
+    assert.notEqual(despuesFuenteValida.sha256,antesFuenteInvalida.sha256);
+    assert.deepEqual(await a.evaluate(async x=>({publicacion:(await registroApk(x.id)).publicacion,
+      sha256:await huellaApk(x.id)}),uno),{publicacion:despuesFuenteValida.referencia.publicacion,sha256:despuesFuenteValida.sha256});
+    res[0]=despuesFuenteValida;
+    console.log("PASS: fuente válida posterior publica un APK nuevo tras conservar íntegro el firmado anterior");
     await a.evaluate(async()=>{ const {sdk,jar}=fixtureJar; const copia=jar.slice(0);new Uint8Array(copia)[100]^=1;await archivo(sdk,copia); });
     await assert.rejects(build(a,dos.id),/JAR no coincide/);
     assert.deepEqual(await a.evaluate(async copias=>Promise.all(copias.map(x=>huellaApk(x.id))),[uno,dos]),
