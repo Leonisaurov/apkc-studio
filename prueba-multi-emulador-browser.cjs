@@ -132,11 +132,11 @@ try{
   await tap(client,50);await tap(peer,50);
   assert.match(await text(client,/CONNECTED/),/CONNECTED/);
   assert.match(await text(peer,/PEER CONNECTED/),/PEER CONNECTED/);
-  await tap(client,120);assert.match(await text(client,/SENT 3/),/SENT 3/);await tap(peer,50);
+  await tap(client,98);assert.match(await text(client,/SENT 3/),/SENT 3/);await tap(peer,50);
   assert.match(await text(peer,/PEER RX 3 16 4 1/),/PEER RX 3 16 4 1/);
   await tap(peer,50);
   assert.match(await text(client,/RX 3 320 65 0 255/),/RX 3 320 65 0 255/);
-  await tap(client,168);await tap(peer,50);
+  await tap(client,146);await tap(peer,50);
   assert.match(await text(peer,/PEER RX 3 0 127 255/),/PEER RX 3 0 127 255/);
   await tap(peer,50);await text(client,/RX 5 514 65 0 255 128 66/);
   await tap(peer,50);await text(client,/RX 8 835 65 0 255 128 66 67 0 254/);
