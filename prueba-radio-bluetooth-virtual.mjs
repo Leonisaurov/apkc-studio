@@ -342,3 +342,39 @@ test("GATT: vencimiento invalida respuesta tardía y permite nueva solicitud",as
   await b.ok("gattResponder",{solicitud:p2.solicitud,estado:0,datos:Uint8Array.of(31)});
   assert.deepEqual(await a.ok("gattResultado",{enlace,...nuevo}),{estado:"respuesta",estadoGatt:0,datos:Uint8Array.of(31)});
 });
+
+test("frontera JSON/WASM conserva GATT binario, rechaza atajos y valida tamaños antes de enviar",async t=>{
+  const {crearClienteRadioBluetoothVirtual}=await import("./bluetooth-radio-cliente.mjs");
+  const r=crearRadioBluetoothVirtual({gatt:true}),hosts=[],clientes=[];
+  t.after(()=>{for(const c of clientes)c.cerrar();r.cerrar();});
+  function crear(nombre){
+    const {port1,port2}=new MessageChannel();
+    const host=r.registrar({port:port1,nombre,radio:true,visible:true,permisos});
+    const c=crearClienteRadioBluetoothVirtual(port2);
+    hosts.push(host);clientes.push(c);
+    return async(op,args={})=>JSON.parse(await c.rpc(op,JSON.stringify(args)));
+  }
+  const a=crear("A"),b=crear("B");r.vincular(hosts[0],hosts[1]);
+  const ok=async(p,op,args)=>{const q=await p(op,args);assert.equal(q.ok,true,JSON.stringify(q));return q.resultado;};
+  const no=async(p,op,args,codigo)=>assert.deepEqual(await p(op,args),{ok:false,codigo});
+  assert.equal((await ok(a,"estado")).gatt,true);
+  await no(b,"gattPublicar",{servicio:uuid,caracteristicas:[{uuid:otro,lectura:true,escritura:true,datos:[256]}]},"bytes-invalidos");
+  await ok(b,"gattPublicar",{servicio:uuid,caracteristicas:[{uuid:otro,lectura:true,escritura:true,datos:[0,255]}]});
+  await ok(b,"gattAnunciar",{activo:true});
+  const {enlace}=await ok(a,"gattConectar",{destino:hosts[1].direccion});
+  const destino={enlace,servicio:uuid,caracteristica:otro};
+  await no(a,"gattLeer",destino,"operacion-invalida");
+  await no(a,"gattEscribir",{...destino,datos:[1]},"operacion-invalida");
+  await no(a,"gattSolicitar",{...destino,tipo:"escribir",datos:Array(513).fill(0)},"bytes-invalidos");
+  let q=await ok(a,"gattSolicitar",{...destino,tipo:"escribir",datos:[0,255,128]});
+  let recibida=await ok(b,"gattSolicitud");
+  assert.deepEqual(recibida.datos,[0,255,128]);
+  await ok(b,"gattResponder",{solicitud:recibida.solicitud,estado:0});
+  assert.equal((await ok(a,"gattResultado",{enlace,solicitud:q.solicitud})).estadoGatt,0);
+  q=await ok(a,"gattSolicitar",{...destino,tipo:"leer"});
+  recibida=await ok(b,"gattSolicitud");
+  await no(b,"gattResponder",{solicitud:recibida.solicitud,estado:0,datos:[-1]},"bytes-invalidos");
+  await ok(b,"gattResponder",{solicitud:recibida.solicitud,estado:0,datos:[7,0,255]});
+  assert.deepEqual((await ok(a,"gattResultado",{enlace,solicitud:q.solicitud})).datos,[7,0,255]);
+  await ok(a,"gattCerrar",{enlace});
+});

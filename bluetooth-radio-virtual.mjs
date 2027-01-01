@@ -192,7 +192,7 @@ export function crearRadioBluetoothVirtual({
     switch(m.op){
       case "estado":
         if(!d.activoSesion)throw fallo("sesion-cerrada");
-        return {...descripcion(d),radio:d.radio,permisos:{...d.permisos}};
+        return {...descripcion(d),radio:d.radio,permisos:{...d.permisos},...(gatt?{gatt:true}:{})};
       case "descubrir":
         exigir(d,"scan");
         return [...dispositivos.values()].filter(p=>p!==d&&p.radio&&p.visible&&p.permisos.advertise).map(descripcion);

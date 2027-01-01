@@ -2,7 +2,9 @@
 // permisos del Android: ambas fronteras deben estar habilitadas. No reintenta
 // una petición cuyo resultado es incierto; cierra la concesión si vence.
 const OPERACIONES=new Set(["estado","descubrir","vinculados","escuchar","dejarDeEscuchar","conectar",
-  "aceptar","escribir","leer","disponibles","cerrar"]);
+  "aceptar","escribir","leer","disponibles","cerrar",
+  "gattPublicar","gattRetirar","gattAnunciar","gattDescubrir","gattConectar","gattServicios",
+  "gattSolicitar","gattSolicitud","gattResponder","gattResultado","gattCancelar","gattCerrar"]);
 const error=codigo=>Object.assign(new Error(codigo),{codigo});
 export function crearClienteRadioBluetoothVirtual(port,{plazo=5000,alCerrar=()=>{}}={}) {
   if(!port||typeof port.postMessage!=="function"||typeof port.start!=="function"||
@@ -49,15 +51,26 @@ export function crearClienteRadioBluetoothVirtual(port,{plazo=5000,alCerrar=()=>
   };
   // Contrato serializable para syscall/js. Los bytes sólo cruzan el puerto
   // como Uint8Array; el JSON acotado pertenece a la frontera Go/Wasm.
+  function bytes(datos,maximo){
+    if(!Array.isArray(datos)||datos.length>maximo||
+       datos.some(n=>!Number.isInteger(n)||n<0||n>255))throw error("bytes-invalidos");
+    return Uint8Array.from(datos);
+  }
   async function rpc(op,crudo){
     try{
       if(typeof crudo!=="string"||crudo.length>100000)throw error("argumento-invalido");
       const args=JSON.parse(crudo);
       if(!args||typeof args!=="object"||Array.isArray(args))throw error("argumento-invalido");
-      if(op==="escribir"){
-        if(!Array.isArray(args.datos)||args.datos.length>16384||
-           args.datos.some(n=>!Number.isInteger(n)||n<0||n>255))throw error("bytes-invalidos");
-        args.datos=Uint8Array.from(args.datos);
+      if(op==="escribir")args.datos=bytes(args.datos,16384);
+      if((op==="gattSolicitar"||op==="gattResponder")&&Object.hasOwn(args,"datos"))
+        args.datos=bytes(args.datos,512);
+      if(op==="gattPublicar"){
+        if(!Array.isArray(args.caracteristicas)||args.caracteristicas.length<1||
+           args.caracteristicas.length>16)throw error("argumento-invalido");
+        args.caracteristicas=args.caracteristicas.map(c=>{
+          if(!c||typeof c!=="object"||Array.isArray(c))throw error("argumento-invalido");
+          return {...c,datos:bytes(c.datos,512)};
+        });
       }
       const resultado=await llamar(op,args);
       if(resultado.datos instanceof Uint8Array)resultado.datos=Array.from(resultado.datos);
