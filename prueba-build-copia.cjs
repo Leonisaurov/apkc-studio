@@ -40,10 +40,17 @@ const prefijo="/apkc-studio/";
     }catch{if(!res.headersSent) res.writeHead(404).end();}
   });
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
-  let browser;
+  let browser,context,perfil;
   try{
-    browser=await tipoNavegador.launch({executablePath:motor==="chromium"?(process.env.CHROME||undefined):undefined});
-    const context=await browser.newContext();
+    if(motor==="webkit"){
+      // WebKit de Playwright no habilita OPFS en un BrowserContext efímero. Un perfil nuevo
+      // y desechable conserva el origin localhost seguro y evita reutilizar datos entre gates.
+      perfil=await mkdtemp(join(tmpdir(),"apkc-copia-webkit-"));
+      context=await tipoNavegador.launchPersistentContext(perfil,{headless:true});
+    }else{
+      browser=await tipoNavegador.launch({executablePath:motor==="chromium"?(process.env.CHROME||undefined):undefined});
+      context=await browser.newContext();
+    }
     const url="http://127.0.0.1:"+server.address().port+prefijo;
     await context.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
     const a=await context.newPage(), b=await context.newPage();
@@ -258,19 +265,26 @@ const prefijo="/apkc-studio/";
     assert.ok(await editor.getByRole("button",{name:"Descargar APK anterior",exact:true}).isVisible());
     console.log("PASS: editor real en subruta con CSP del Service Worker, guardado requerido y descarga de APK");
     const verificadas=await a.evaluate(async x=>{
+      const etapas=[];
+      const paso=async(nombre,operacion)=>{
+        try{const valor=await operacion();etapas.push(nombre);return valor;}
+        catch(error){
+          throw new Error(`IndexedDB/OPFS ${nombre} falló después de [${etapas.join(" → ")}]: ${error?.name||"Error"}: ${error?.message||error}`);
+        }
+      };
       const m=await import("./build-copia-opfs.mjs");
-      const ref=await m.localizarUltimoApkDeCopia(x.id);
-      const blob=await m.leerApkCompiladoDeCopia(x.id,ref);
-      const original=await registroApk(x.id);
+      const ref=await paso("localizar publicación inicial",()=>m.localizarUltimoApkDeCopia(x.id));
+      const blob=await paso("leer Blob verificado",()=>m.leerApkCompiladoDeCopia(x.id,ref));
+      const original=await paso("leer fila IDB original",()=>registroApk(x.id));
       try{
         // Un reemplazo posterior no altera el Blob ya verificado y exportado.
-        await registroApk(x.id,{...original,publicacion:crypto.randomUUID()});
+        await paso("escribir publicación de reemplazo",()=>registroApk(x.id,{...original,publicacion:crypto.randomUUID()}));
         let stale=false;
-        try{await m.leerApkCompiladoDeCopia(x.id,ref);}
+        try{await paso("rechazar referencia obsoleta",()=>m.leerApkCompiladoDeCopia(x.id,ref));}
         catch(e){stale=/reemplazó/.test(e.message);}
-        const hash=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+        const hash=await paso("calcular SHA-256 del Blob",async()=>crypto.subtle.digest("SHA-256",await blob.arrayBuffer()));
         return {stale,digest:Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("")};
-      }finally{await registroApk(x.id,original);}
+      }finally{await paso("restaurar fila IDB original",()=>registroApk(x.id,original));}
     },dos);
     assert.deepEqual(verificadas,{stale:true,digest});
     console.log("PASS: la descarga conserva los bytes verificados aunque se publique otro APK");
@@ -474,5 +488,5 @@ const prefijo="/apkc-studio/";
     }
     assert.equal(await a.evaluate(x=>digest("proyecto/AndroidManifest.xml")),inicial.legacy);
     console.log("PASS: "+motor+" abre ambas APK de copia; HotSwap real conserva estado 5 → 7 → 14, además del clic 0 → 1, cancelación y limpieza");
-  }finally{await browser?.close();await new Promise(r=>server.close(r));}
+  }finally{await context?.close();await browser?.close();if(perfil)await rm(perfil,{recursive:true,force:true});await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
