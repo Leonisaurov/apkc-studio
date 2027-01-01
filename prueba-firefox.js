@@ -27,7 +27,7 @@ const URL_PAGINA = `http://127.0.0.1:${PUERTO}/index.html`;
 const TMP = process.env.PREFIX ? process.env.PREFIX + "/tmp"
   : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "firefox");
 fs.mkdirSync(TMP, { recursive: true });
-const DOWNLOADS=path.join(TMP,"firefox-downloads");fs.mkdirSync(DOWNLOADS,{recursive:true});
+const DOWNLOADS=path.join(TMP,"firefox-downloads");fs.rmSync(DOWNLOADS,{recursive:true,force:true});fs.mkdirSync(DOWNLOADS,{recursive:true});
 
 let hechos = 0, fallos = 0;
 function comprueba(nombre, cond, detalle) {
@@ -333,11 +333,14 @@ async function wd(method, ruta, cuerpo) {
     if(!prepared?.buttons.includes('Guardar archivo'))return {ok:false,stage:"prepare",prepared};
     for(const f of fs.readdirSync(DOWNLOADS))fs.rmSync(path.join(DOWNLOADS,f),{recursive:true,force:true});
     await clickCss('[data-apkc-archivo-compartido] button:first-of-type');
-    let files=[];for(let i=0;i<150;i++){files=fs.readdirSync(DOWNLOADS).filter(x=>!x.endsWith('.part')&&!x.endsWith('.tmp'));
-      if(files.length)break;await esperar(100)}
-    if(files.length!==1)return {ok:false,stage:"download",files};
-    const filename=files[0],bytes=fs.readFileSync(path.join(DOWNLOADS,filename)),actualHash=sha(bytes);
-    const exact=filename===expectedName&&bytes.length===expectedSize&&actualHash===expectedHash;
+    let files=[],filename="",bytes=Buffer.alloc(0),actualHash="";
+    for(let i=0;i<180;i++){
+      files=fs.readdirSync(DOWNLOADS).filter(x=>!x.endsWith('.part')&&!x.endsWith('.tmp'));
+      if(files.length===1){filename=files[0];bytes=fs.readFileSync(path.join(DOWNLOADS,filename));actualHash=sha(bytes);
+        if(filename===expectedName&&bytes.length===expectedSize&&actualHash===expectedHash)break;}
+      await esperar(100);
+    }
+    const exact=files.length===1&&filename===expectedName&&bytes.length===expectedSize&&actualHash===expectedHash;
     await clickCss('[data-apkc-archivo-compartido] button:last-of-type');await waitPanelClosed();
     return {ok:exact,filename,bytes:bytes.length,sha256:actualHash};
   };
@@ -345,12 +348,13 @@ async function wd(method, ruta, cuerpo) {
   let tappedA=openedA&&await clickGuestText("Share installed APK");
   let cancelledOffer=await waitSharePanel("alpha offer before cancel");
   const cancelReady=cancelledOffer?.name==="alpha.apk";
+  const noAutoTransfer=fs.readdirSync(DOWNLOADS).length===0;
   if(cancelReady){await clickCss('[data-apkc-archivo-compartido] button:last-of-type');await waitPanelClosed();}
   const reopened=tappedA&&await clickGuestText("Share installed APK");
   const reopenedOffer=await waitSharePanel("alpha offer after cancel/reopen");
   const alphaDownload=reopenedOffer?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",reopenedOffer};
-  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes",!!sharesInstalled&&openedA&&tappedA&&cancelReady&&reopened&&alphaDownload.ok,
-    JSON.stringify({openedA,tappedA,cancelReady,reopenedOffer,alphaDownload}));
+  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes only after consent",!!sharesInstalled&&openedA&&tappedA&&cancelReady&&
+    noAutoTransfer&&reopened&&alphaDownload.ok,JSON.stringify({openedA,tappedA,cancelReady,noAutoTransfer,reopenedOffer,alphaDownload}));
   const openedB=await openPackage("org.apkc.synthetic.beta"),tappedB=openedB&&await clickGuestText("Share installed APK");
   const offerB=tappedB&&await waitSharePanel("beta offer");
   const betaDownload=offerB?.name==="beta.apk"?await downloadShare("beta.apk",shareBSha,shareBBytes.length):{ok:false,stage:"offer",offerB};

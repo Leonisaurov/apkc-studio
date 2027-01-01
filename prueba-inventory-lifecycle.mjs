@@ -323,12 +323,13 @@ try {
   await tapGuestButton("Share installed APK");
   const cancelled=await waitChooser("alpha chooser first offer");
   if(cancelled.name!=="alpha.apk")throw new Error(`alpha offered unexpected name: ${JSON.stringify(cancelled)}`);
+  const noAutoTransfer=(await import('node:fs/promises').then(({readdir})=>readdir(downloads))).length===0;
   await trustedClick('[data-apkc-archivo-compartido] button:last-of-type');
   await waitBrowserValue("cancel closes alpha chooser",`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return !p||p.hidden})()`,Boolean);
   await tapGuestButton("Share installed APK");
   const alphaReopened=await waitChooser("alpha chooser after cancel/reopen");
   const alphaDownload=await downloadOfferedApk("alpha.apk",shareASha,shareABytes.length);
-  if(alphaReopened.name!=="alpha.apk")throw new Error(`reopened alpha chooser changed source: ${JSON.stringify(alphaReopened)}`);
+  if(alphaReopened.name!=="alpha.apk"||!noAutoTransfer)throw new Error(`reopened alpha chooser changed source or transferred before consent: ${JSON.stringify({alphaReopened,noAutoTransfer})}`);
   console.log(`PASS real FileProvider chooser cancel/reopen A download: ${JSON.stringify(alphaDownload)}`);
 
   await openInstalledPackage("org.apkc.synthetic.beta");
