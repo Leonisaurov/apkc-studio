@@ -19,11 +19,11 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 let browser;
 try{
- browser=await playwright[motor].launch({headless:true});const p=await browser.newPage();const errores=[];
+ console.log("launch");browser=await playwright[motor].launch({headless:true});console.log("launched");const p=await browser.newPage();const errores=[];
  p.on("pageerror",e=>{errores.push(e.message);console.error("pageerror",e.message)});
  p.on("console",m=>console.log("browser:",m.text().slice(0,800)));
- await p.goto("http://127.0.0.1:"+server.address().port+"/");
- const result=await p.evaluate(async()=>{
+ console.log("goto");await p.goto("http://127.0.0.1:"+server.address().port+"/");
+ console.log("page loaded");const result=await p.evaluate(async()=>{
   const {crearRadioBluetoothVirtual}=await import("/bluetooth-radio-virtual.mjs");
   const {abrirHospedadorCopia}=await import("/hospedador-copia.mjs");
   const {crearTransporteAndroidStudio}=await import("/android-transporte-studio.mjs");
@@ -31,7 +31,7 @@ try{
   if(!crossOriginIsolated||typeof navigator.storage?.getDirectory!=="function")throw Error("OPFS/aislamiento no disponible");
   const radio=crearRadioBluetoothVirtual(),root=await navigator.storage.getDirectory();
   const permisos={scan:true,connect:true,advertise:true},creados=[];
-  async function preparar(role,fixture=role,grants=permisos){
+  async function preparar(role,fixture=role,grants=permisos){ console.log("prepare "+role);
     const dir=await root.getDirectoryHandle(role,{create:true});
     const file=await dir.getFileHandle("app.apk",{create:true});
     const data=await(await fetch("/"+fixture+".apk")).arrayBuffer(),w=await file.createWritable();
@@ -41,31 +41,33 @@ try{
     const t=crearTransporteAndroidStudio({enviar:h.enviar,modeloDeSalida});
     const signal=new AbortController().signal;
     creados.push({h,t,role,titular,signal});
-    await h.montarRadio(port2,()=>titular.cerrar());
-    await h.enviar({tipo:"raiz",raiz:dir});
+    await h.montarRadio(port2,()=>titular.cerrar());console.log("mounted "+role);
+    await h.enviar({tipo:"raiz",raiz:dir});console.log("root "+role);
     return creados.at(-1);
   }
   try{
    const a=await preparar("server"),b=await preparar("client");
    radio.vincular(a.titular,b.titular);
    const abrir=x=>x.t.abrir({sesion:x.role,referencia:{ruta:"/app.apk"},signal:x.signal});
-   const modeloA=await abrir(a);
-   const modeloB=await abrir(b);
+   const modeloA=await abrir(a);console.log("server opened");
+   const modeloB=await abrir(b);console.log("client opened");
    const pulsar=x=>x.t.orden({sesion:x.role,accion:"pulsar",datos:{vista:"id/action"},signal:x.signal});
-   const a2=await pulsar(a);
-   const b2=await pulsar(b);
-   const den=await preparar("denied"),hostDen=await preparar("host-denied","server",{scan:true,connect:false,advertise:true});
-   const d=await abrir(den),hd=await abrir(hostDen);
+   const a2=await pulsar(a);console.log("server click complete");
+   const b2=await pulsar(b);console.log("client click complete"); a.h.cerrar(); b.h.cerrar();
+   const den=await preparar("denied");
+   const d=await abrir(den);console.log("manifest denial complete");den.h.cerrar();
+   const hostDen=await preparar("host-denied","server",{scan:true,connect:false,advertise:true});
+   const hd=await abrir(hostDen);console.log("host denial complete");hostDen.h.cerrar();
    const before=radio.estado();
    const a3=await preparar("revoked-server","server"),b3=await preparar("revoked-client","client");
    radio.vincular(a3.titular,b3.titular);
-   await abrir(a3);await abrir(b3);await pulsar(a3);
+   await abrir(a3);console.log("revocation server opened");await abrir(b3);console.log("revocation client opened");await pulsar(a3);
    b3.titular.configurar({radio:true,visible:true,permisos:{scan:true,connect:false,advertise:true}});
-   const revoked=await pulsar(b3);
+   const revoked=await pulsar(b3);console.log("revocation complete");
    return {a:JSON.stringify(modeloA),b:JSON.stringify(modeloB),a2:JSON.stringify(a2),b2:JSON.stringify(b2),den:JSON.stringify(d),hostDen:JSON.stringify(hd),before,revoked:JSON.stringify(revoked),radio:radio.estado()};
   }finally{for(const x of creados)x.h.cerrar();radio.cerrar();}
  });
- const resumen={};for(const k of ["a","b","a2","b2","den","hostDen","revoked"])resumen[k]=result[k].match(/(?:SERVER|CLIENT) (?:LISTEN|SENT|RX|ERROR)[^"\\]*/)?.[0]; console.log("FINAL",JSON.stringify(resumen));
+ const resumen={};for(const k of ["a","b","a2","b2","den","hostDen","revoked"])resumen[k]=Array.from(result[k].matchAll(/(?:SERVER|CLIENT) (?:LISTEN|SENT|RX|ERROR)[^"\\]*/g)).at(-1)?.[0]; console.log("FINAL",JSON.stringify(resumen));
  assert.match(result.a,/SERVER LISTEN 1/);assert.match(result.b,/CLIENT SENT 1/);
  assert.match(result.a2,/SERVER RX 3 0 127 255/);assert.match(result.b2,/CLIENT RX 3 13 0 254 EOF -1 AVAILABLE 3/);
  assert.match(result.den,/SERVER ERROR Bluetooth CONNECT no concedido/);
