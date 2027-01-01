@@ -7,12 +7,12 @@ Candidato de revisión: `clayton/uuid-project-copies-ui-20270101`, con base `9ea
 Se sirve una copia temporal del árbol actual con el runtime de Go/WASM local verificado y se ejecuta el módulo en el mismo realm JavaScript de Chromium. El test altera `getFileHandle({create:true})` para confirmar una escritura same-origin de bytes centinela en el hueco entre la comprobación de ausencia y la apertura del stream. Comprueba bytes intactos, rechazo `EDITABLE_CONFLICTO` y ausencia de estado `listo`.
 
 ```bash
-rm -rf /tmp/apkc-uuid-site
-mkdir -p /tmp/apkc-uuid-site
-cp -a . /tmp/apkc-uuid-site/
-cp /workspace/apkc-release-bundle-work/final/public/wasm_exec.js \
-  /workspace/apkc-release-bundle-work/final/public/apkc.wasm /tmp/apkc-uuid-site/
-CHROME=/usr/bin/chromium node prueba-proyecto-editable-opfs.cjs /tmp/apkc-uuid-site
+SITE="$TMPDIR/apkc-uuid-site"
+rm -rf "$SITE"
+mkdir -p "$SITE"
+cp -a . "$SITE/"
+cp "$WASM_EXEC" "$APKC_WASM" "$SITE/"
+CHROME="$CHROME_BIN" node prueba-proyecto-editable-opfs.cjs "$SITE"
 ```
 
 Resultado real:
@@ -33,16 +33,15 @@ El último caso llama `duplicarProyectoEditable` desde el navegador; inyecta dat
 Servidor de desarrollo y paquete wasm usados:
 
 ```bash
-APKC_WASM=/workspace/apkc-release-bundle-work/final/public/apkc.wasm \
-GOROOT=/tmp/apkc-go-1.24.0 node servidor.js 8871
-CHROME=/usr/bin/chromium STUDIO_URL=http://127.0.0.1:8871/ \
+APKC_WASM="$APKC_WASM" GOROOT="$GOROOT" node servidor.js 8871
+CHROME="$CHROME_BIN" STUDIO_URL=http://127.0.0.1:8871/ \
   node prueba-copias-uuid-ui.cjs
 ```
 
 Salida:
 
 ```text
-apkc-studio en http://127.0.0.1:8871/ (wasm: /workspace/apkc-release-bundle-work/final/public/apkc.wasm)
+apkc-studio en http://127.0.0.1:8871/ (wasm: $APKC_WASM)
 sin android.jar local: usa el selector de fichero o tools/entorno.sh jar
 PASS: explicit snapshot, saved-copy list, separate editor, reload and isolated OPFS write
 PASS: two-tab stale draft conflict, durable-write failure preserves bytes, explicit retry succeeds
@@ -61,8 +60,8 @@ Resultado: `prueba: todo en orden`; la comprobación informó `grafo ESM servibl
 La puerta de Chromium DOM-only del workflow también terminó en verde con Go 1.24.0 y directorio temporal explícitos:
 
 ```bash
-GOROOT=/tmp/apkc-go-1.24.0 CHROME_BIN=/usr/bin/chromium \
-STUDIO_TEST_TMP=/tmp/apkc-studio-navegador node prueba-navegador.js
+GOROOT="$GOROOT" CHROME_BIN="$CHROME_BIN" \
+STUDIO_TEST_TMP="$TMPDIR/apkc-studio-navegador" node prueba-navegador.js
 ```
 
 Resultado: `navegador: todo en orden`. Esa puerta no construyó ni ejecutó un APK.
@@ -89,29 +88,29 @@ en la subruta, descarga/reload offline, procedencia, conflicto entre pestañas y
 las dos APK en el emulador compartido. Comando ejecutado:
 
 ```bash
-GOOGLE_JAR_34=/tmp/apkc-uuid-qualification/google-android-34.jar \
-CHROME=/usr/bin/chromium \
-AAPT2=/tmp/apkc-reconcile-sdk/build-tools/34.0.0/aapt2 \
-APKC_VERIFICADOR_LOCAL=/tmp/apkc-uuid-qualification/apkc-native \
-node prueba-build-copia.cjs /tmp/apkc-uuid-qualification/site
+GOOGLE_JAR_34="$ANDROID_JAR" \
+CHROME="$CHROME_BIN" \
+AAPT2="$AAPT2" \
+APKC_VERIFICADOR_LOCAL="$APKC_NATIVE" \
+node prueba-build-copia.cjs "$SITE"
 ```
 
 Salida final: todos los controles `PASS`, incluido
 `el editor abre ambas APK de copia en el componente compartido; 0 → 1 por clic real,
 cancelación durante apertura y limpieza`. El comando terminó con código 0.
+Esta prueba acredita compilación, apertura y ejecución de las dos copias; no ejercita una
+operación HotSwap dentro de una copia.
 
 La puerta Chromium completa `prueba-pestana.js` se ejecutó con ese WASM, el JAR Google
 verificado, una llave de depuración desechable y la fixture Compose fijada:
 
 ```bash
-HOME=/tmp/apkc-uuid-qualification/home2 PREFIX=/tmp/apkc-uuid-qualification \
-GOROOT=/tmp/apkc-go-1.24.0 APKC_WASM=/tmp/apkc-uuid-qualification/apkc.wasm \
-APK_EJEMPLO=/tmp/apkc-uuid-qualification/project-main/build/app.apk \
-APK_FIXTURE_I18N=/tmp/apkc-uuid-qualification/project-i18n/build/app.apk \
-APKC_COMPOSE_REPRO_APK=/workspace/apkc-release-bundle-work/fixtures/compose-navigation-repro-bb31c50b.apk \
-KS_EJEMPLO=/tmp/apkc-uuid-qualification/debug.jks \
-ANDROID_JAR=/tmp/apkc-uuid-qualification/google-android-34.jar \
-CHROME_BIN=/usr/bin/chromium STUDIO_SERVIDOR_PORT=8878 STUDIO_PORT=9445 \
+HOME="$TEST_HOME" PREFIX="$PREFIX" \
+GOROOT="$GOROOT" APKC_WASM="$APKC_WASM" \
+APK_EJEMPLO="$APK_EJEMPLO" APK_FIXTURE_I18N="$APK_FIXTURE_I18N" \
+APKC_COMPOSE_REPRO_APK="$APKC_COMPOSE_REPRO_APK" \
+KS_EJEMPLO="$KS_EJEMPLO" ANDROID_JAR="$ANDROID_JAR" \
+CHROME_BIN="$CHROME_BIN" STUDIO_SERVIDOR_PORT=8878 STUDIO_PORT=9445 \
 node prueba-pestana.js
 ```
 
@@ -135,5 +134,7 @@ closed`; el log muestra procesos de contenido terminados con señal 11 después 
 `Sandbox: writing /proc/self/uid_map: EROFS`. WebKit no arrancó porque faltan
 `libgtk-4.so.1`, `libgraphene-1.0.so.0`,
 `libharfbuzz-icu.so.0`, `libmanette-0.2.so.0`, `libhyphen.so.0` y `libGLESv2.so.2`.
-Por tanto, solo Chromium está calificado aquí. Tampoco se corrió el gate hosted con estos
-cambios locales. No se cambió GitHub Pages, `main`, la rama de preview ni Surge.
+Por tanto, solo Chromium está calificado aquí. No se ejecutó la prueba Firefox HotSwap
+(`prueba-firefox.js`), porque este workspace no tiene `geckodriver`; tampoco se ejecutó un
+HotSwap en la copia UUID. Tampoco se corrió el gate hosted con estos cambios locales. No
+se cambió GitHub Pages, `main`, la rama de preview ni Surge.
