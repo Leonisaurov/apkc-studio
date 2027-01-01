@@ -41,7 +41,7 @@ function caretInicial(input, origenX) {
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false, radioCooperativa=false, camposTexto, identidadPulsable} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false, radioCooperativa=false, avisoRadioDisponible, camposTexto, identidadPulsable} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -114,9 +114,17 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
   let disposing=null, referenciaActiva=null, radioEnVuelo=null;
   let focoTexto=null, escritura=null, timerTexto=0, componiendo=false, toqueTexto=false;
+  function puedePasoRadio(s=controller.estado()){
+    return radioCooperativa===true&&!disposing&&!pending&&!toqueTexto&&!radioEnVuelo&&
+      !s.ocupada&&s.visible&&s.fase==="lista"&&s.modelo?.ejecucion?.radioTurnosPendientes>0&&
+      !(focoTexto&&(componiendo||campo.value!==focoTexto.confirmado));
+  }
+  function avisarRadio(){
+    if(typeof avisoRadioDisponible==="function"&&puedePasoRadio())avisoRadioDisponible();
+  }
   function cerrarTexto() {
     clearTimeout(timerTexto);timerTexto=0;focoTexto=null;componiendo=false;
-    if(campo)campo.hidden=true;
+    if(campo)campo.hidden=true;avisarRadio();
   }
   function rectTexto(id) {
     const rects=dibujo&&camposTexto?.(dibujo).filter(r=>r.idRef===id);
@@ -170,7 +178,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     })();
     escritura=turno;
     let ok;
-    try{ok=await turno;}finally{if(escritura===turno)escritura=null;}
+    try{ok=await turno;}finally{if(escritura===turno)escritura=null;avisarRadio();}
     if(!ok||f!==focoTexto||componiendo)return false;
     // Input can change while the guest processes the preceding value. A tap
     // must not close the editor until the newest draft has been delivered.
@@ -182,8 +190,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   }
   if(campo) {
     campo.addEventListener("compositionstart",()=>{componiendo=true;clearTimeout(timerTexto);timerTexto=0;},{signal:listeners.signal});
-    campo.addEventListener("compositionend",()=>{componiendo=false;programarTexto();},{signal:listeners.signal});
-    campo.addEventListener("input",e=>{if(!e.isComposing)programarTexto();},{signal:listeners.signal});
+    campo.addEventListener("compositionend",()=>{componiendo=false;programarTexto();avisarRadio();},{signal:listeners.signal});
+    campo.addEventListener("input",e=>{if(!e.isComposing)programarTexto();avisarRadio();},{signal:listeners.signal});
     campo.addEventListener("keydown",e=>{
       if(e.key!=="Enter")return;
       if(e.isComposing||componiendo||e.keyCode===229)return;
@@ -291,7 +299,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     }
     if(focoTexto&&(s.sesion!==focoTexto.sesion||!s.visible||s.fase!=="lista"))cerrarTexto();
     pintarAhora(s);
-    colocarTexto();
+    colocarTexto();avisarRadio();
   }
   const unsub=controller.suscribir(actualizar);
   metodos?.addEventListener("change",()=>actualizar(),{signal:listeners.signal});
@@ -405,7 +413,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       toqueTexto=true;
       try {await radioEnVuelo;s=controller.estado();}
       catch{return;}
-      finally{toqueTexto=false;}
+      finally{toqueTexto=false;avisarRadio();}
       if(s.sesion!==sesion||!s.visible||s.fase!=="lista")return;
     }
 
@@ -419,7 +427,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
         if(!await entregarTexto())return;
         cerrarTexto();s=controller.estado();
       } finally {
-        toqueTexto=false;
+        toqueTexto=false;avisarRadio();
         if(focoTexto&&(controller.estado().ocupada||pending))programarTexto();
       }
     }
@@ -452,13 +460,12 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   return Object.freeze({
     estado:controller.estado,
     visible:controller.visible,
-    ...(radioCooperativa===true?{async pasoRadio(){
+    ...(radioCooperativa===true?{puedePasoRadio,async pasoRadio(){
       const s=controller.estado();
-      if(disposing||pending||toqueTexto||radioEnVuelo||s.ocupada||!s.visible||s.fase!=="lista"||
-        !(s.modelo?.ejecucion?.radioTurnosPendientes>0)||focoTexto&&(componiendo||campo.value!==focoTexto.confirmado))return false;
+      if(!puedePasoRadio(s))return false;
       const p=controller.ordenar(s.sesion,"paso-radio");
       radioEnVuelo=p;
-      try{await p;return true;}finally{if(radioEnVuelo===p)radioEnVuelo=null;}
+      try{await p;return true;}finally{if(radioEnVuelo===p)radioEnVuelo=null;avisarRadio();}
     }}:{}),
     ...(relojGatt===true?{async avanzarGatt(ms){
       if(!Number.isSafeInteger(ms)||ms<1||ms>250)throw TypeError("Paso GATT inválido.");

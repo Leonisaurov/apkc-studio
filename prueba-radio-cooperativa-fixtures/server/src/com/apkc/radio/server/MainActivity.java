@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
      }else if(phase==5){
        sendPacket(new byte[]{67,0,(byte)254});
      }else{
+       socket.getOutputStream().write(new byte[]{17,0,(byte)238});
        socket.close();
        server.close();
        status.setText("PEER CLOSED");

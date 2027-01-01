@@ -13,13 +13,15 @@ public class MainActivity extends Activity {
  BluetoothSocket socket;
  int count;
  int sum;
+ String ordered="";
  Handler handler=new Handler(){
   public void handleMessage(Message m){
    if(m.what==1){
     count=count+1;sum=sum+m.arg1;
-    status.setText("RX "+count+" "+sum);
+    if(count<=64){ordered=ordered+" "+m.arg1;}
+    status.setText("RX "+count+" "+sum+ordered);
    }else{
-    status.setText("CLOSED "+count+" "+sum);
+    status.setText("CLOSED "+count+" "+sum+ordered);
    }
   }
  };

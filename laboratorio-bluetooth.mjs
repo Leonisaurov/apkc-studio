@@ -73,27 +73,50 @@ function pausarRadio(l,texto="Lectura pausada."){
   l.radioActiva=false;clearTimeout(l.radioTimer);l.radioTimer=null;
   if(l.cooperativa)estadoRadio(l,texto);
 }
-async function pasoRadio(l){
+function radioLista(l){
+  return l.slots.length===2&&!l.slots.some(s=>s.retirado||s.superficie?.estado().fase!=="lista");
+}
+function programarRadio(l){
+  if(actual!==l||!l.radioActiva||l.cerrado||l.radioOcupada||l.radioTimer!==null||document.hidden)return;
+  if(!radioLista(l)||!l.slots.some(s=>s.radioAvisada&&s.superficie?.puedePasoRadio()))return;
+  // One queued turn, not a repeating clock. User input may run ahead of it.
+  l.radioTimer=setTimeout(()=>{
+    l.radioTimer=null;
+    if(actual===l&&l.radioActiva&&!l.cerrado&&!document.hidden)void pasoRadio(l,true);
+  },0);
+}
+function avisarLectura(l,s){
+  if(actual!==l||l.cerrado||s.retirado)return;
+  s.radioAvisada=true;programarRadio(l);
+}
+async function pasoRadio(l,automatico=false){
   if(!l.cooperativa||l.cerrado||l.radioOcupada||document.hidden)return false;
-  if(l.slots.length!==2||l.slots.some(s=>s.retirado||s.superficie?.estado().fase!=="lista")){
+  if(!radioLista(l)){
     pausarRadio(l,"Abre las dos APK antes de avanzar los lectores.");return false;
   }
+  const listos=l.slots.filter(s=>(!automatico||s.radioAvisada)&&s.superficie.puedePasoRadio());
+  if(!listos.length)return false;
   l.radioOcupada=true;
   try{
-    const pasos=await Promise.all(l.slots.map(s=>s.superficie.pasoRadio()));
+    const pasos=await Promise.all(listos.map(async s=>{
+      const avisada=s.radioAvisada;
+      s.radioAvisada=false;
+      const hecho=await s.superficie.pasoRadio();
+      if(!hecho&&avisada)s.radioAvisada=true;
+      return hecho;
+    }));
     return pasos.some(Boolean);
   }catch(e){
     if(!l.cerrado)pausarRadio(l,"La lectura se detuvo por un error de la sesión.");
     return false;
-  }finally{l.radioOcupada=false;if(l.cooperativa&&actual===l){
-    el("paso-radio").disabled=l.cerrado||l.radioActiva;el("activar-radio").disabled=l.cerrado||l.radioActiva;
-  }}
-}
-async function bombearRadio(l){
-  if(!l.radioActiva||l.cerrado||actual!==l)return;
-  if(document.hidden){pausarRadio(l,"Lectura pausada: pestaña oculta.");return;}
-  await pasoRadio(l);
-  if(l.radioActiva&&!l.cerrado&&actual===l)l.radioTimer=setTimeout(()=>void bombearRadio(l),100);
+  }finally{
+    l.radioOcupada=false;
+    if(l.cooperativa&&actual===l){
+      el("paso-radio").disabled=l.cerrado||l.radioActiva;
+      el("activar-radio").disabled=l.cerrado||l.radioActiva;
+      programarRadio(l);
+    }
+  }
 }
 el("paso-radio").addEventListener("click",async e=>{
  const l=actual;if(!e.isTrusted||!l?.cooperativa||l.radioActiva||l.radioOcupada||l.cerrado)return;
@@ -102,7 +125,11 @@ el("paso-radio").addEventListener("click",async e=>{
 });
 el("activar-radio").addEventListener("click",e=>{
  const l=actual;if(!e.isTrusted||!l?.cooperativa||l.radioActiva||l.radioOcupada||l.cerrado)return;
- l.radioActiva=true;estadoRadio(l,"Lectura automática activa.");void bombearRadio(l);
+ l.radioActiva=true;estadoRadio(l,"Lectura automática activa.");
+ // Recheck parked slots once on explicit activation; queued callbacks survive pause.
+ for(const s of l.slots)if(s.superficie?.estado().modelo?.ejecucion?.radioTurnosPendientes>0)s.radioAvisada=true;
+ if(!radioLista(l)){pausarRadio(l,"Abre las dos APK antes de avanzar los lectores.");return;}
+ programarRadio(l);
 });
 el("pausar-radio").addEventListener("click",e=>{if(e.isTrusted&&actual)pausarRadio(actual);});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&actual?.radioActiva)pausarRadio(actual,"Lectura pausada: pestaña oculta.");});
@@ -167,7 +194,7 @@ async function limpiar(l){
   return l.limpieza;
 }
 async function prepararSlot(l,k,dir,archivo){
-  const s={k,retirado:false,worker:null,titular:null,superficie:null};l.slots.push(s);
+  const s={k,retirado:false,worker:null,titular:null,superficie:null,radioAvisada:false};l.slots.push(s);
   const signal=l.aborto.signal;
   const f=await dir.getFileHandle("app.apk",{create:true});signal.throwIfAborted();
   const w=await f.createWritable();
@@ -176,7 +203,7 @@ async function prepararSlot(l,k,dir,archivo){
   signal.throwIfAborted();
   s.worker=abrirHospedadorCopia({android:true});
   const {port1,port2}=new MessageChannel();
-  try{s.titular=l.radio.registrar({port:port1,nombre:"Dispositivo "+k.toUpperCase(),...configuracion(k)});}
+  try{s.titular=l.radio.registrar({port:port1,nombre:"Dispositivo "+k.toUpperCase(),...(l.cooperativa?{avisoLectura:()=>avisarLectura(l,s)}:{}),...configuracion(k)});}
   catch(e){port1.close();port2.close();throw e;}
   await s.worker.montarRadio(port2,()=>{if(s.cerrando){s.titular?.cerrar();return;}retirar(l,s);},{cooperativa:l.cooperativa});signal.throwIfAborted();
   if((await s.worker.enviar({tipo:"raiz",raiz:dir})).tipo!=="raiz-recibida")throw Error("No se pudo montar el almacenamiento aislado.");
@@ -204,7 +231,7 @@ async function prepararSlot(l,k,dir,archivo){
     },
   };
   s.superficie=montarSuperficieAndroid(el("superficie-"+k),{
-    clave:"bluetooth-"+k,transporte,relojGatt:l.gatt,radioCooperativa:l.cooperativa,obtenerReferencia:()=>({ruta:"/app.apk"}),
+    clave:"bluetooth-"+k,transporte,relojGatt:l.gatt,radioCooperativa:l.cooperativa,avisoRadioDisponible:()=>programarRadio(l),obtenerReferencia:()=>({ruta:"/app.apk"}),
     pintar:(c,m,t)=>{
       const modelo=render.modeloConMinimos(m);
       // Lectura accesible de textos del modelo real, no datos simulados por la UI.

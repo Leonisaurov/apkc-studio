@@ -88,10 +88,24 @@ export function crearRadioBluetoothVirtual({
       lado.escucha=null;
     }
   }
+  // One-shot edge per waiting socket, coalesced per private host registration.
+  // Only the host may supply the callback; it never receives guest bytes.
+  function despertar(lado){
+    if(!lado.esperaLectura)return;
+    lado.esperaLectura=false;
+    const d=lado.dispositivo;
+    if(!d.avisoLectura||!d.activoSesion||d.avisoEnCola||cerrado)return;
+    d.avisoEnCola=true;
+    queueMicrotask(()=>{
+      d.avisoEnCola=false;
+      if(d.activoSesion&&!cerrado)d.avisoLectura();
+    });
+  }
   function abortar(enlace) {
     if(enlace.abortado)return;
     enlace.abortado=true;
     for(const lado of enlace.lados){
+      despertar(lado);
       borrarPendiente(lado);
       lado.cola.limpiar();
       lado.cerrado=true;
@@ -102,6 +116,7 @@ export function crearRadioBluetoothVirtual({
   function cerrarSocket(lado) {
     if(lado.cerrado)return;
     lado.cerrado=true;
+    despertar(lado);despertar(lado.par);
     lado.dispositivo.sockets.delete(lado.id);
     borrarPendiente(lado);
     lado.cola.limpiar();
@@ -350,7 +365,7 @@ export function crearRadioBluetoothVirtual({
         if(enlaces.size+conexionesGatt.size>=maxEnlaces)throw fallo("limite-enlaces");
         const enlace={lados:[],abortado:false};
         function nuevo(dispositivo){
-          return {id:crypto.randomUUID(),dispositivo,enlace,cola:cola(maxColaBytes),cerrado:false,escucha:null};
+          return {id:crypto.randomUUID(),dispositivo,enlace,cola:cola(maxColaBytes),cerrado:false,escucha:null,esperaLectura:false};
         }
         const a=nuevo(d),b=nuevo(p);a.par=b;b.par=a;enlace.lados=[a,b];
         enlaces.add(enlace);d.sockets.set(a.id,a);b.escucha=e;e.pendientes.push(b);
@@ -372,6 +387,7 @@ export function crearRadioBluetoothVirtual({
         if(!(datos instanceof Uint8Array)||!(datos.buffer instanceof ArrayBuffer))throw fallo("bytes-invalidos");
         entero(datos.length,0,maxBloqueBytes);
         a.par.cola.escribir(datos);
+        if(datos.length)despertar(a.par);
         return {escritos:datos.length};
       }
       case "disponibles": {
@@ -381,8 +397,11 @@ export function crearRadioBluetoothVirtual({
       case "leer": {
         exigir(d,"connect");const a=ladoDe(d,m.enlace);
         const maximo=entero(m.maximo,1,maxBloqueBytes);
-        if(a.cola.largo)return {estado:"datos",datos:a.cola.leer(maximo)};
-        return {estado:a.par.cerrado?"fin":"espera",datos:new Uint8Array()};
+        if(a.cola.largo){a.esperaLectura=false;return {estado:"datos",datos:a.cola.leer(maximo)};}
+        if(a.par.cerrado){a.esperaLectura=false;return {estado:"fin",datos:new Uint8Array()};}
+        // Same broker turn as the empty check: a following write cannot miss it.
+        a.esperaLectura=!!d.avisoLectura;
+        return {estado:"espera",datos:new Uint8Array()};
       }
       case "cerrar": {
         exigir(d,"connect");cerrarSocket(ladoDe(d,m.enlace));return {cerrado:true};
@@ -390,13 +409,14 @@ export function crearRadioBluetoothVirtual({
       default:throw fallo("operacion-invalida");
     }
   }
-  function registrar({port,nombre,radio=false,visible=false,permisos={scan:false,connect:false,advertise:false}}={}){
+  function registrar({port,nombre,avisoLectura=null,radio=false,visible=false,permisos={scan:false,connect:false,advertise:false}}={}){
     if(cerrado||dispositivos.size>=maxDispositivos)throw fallo("limite-dispositivos");
+    if(avisoLectura!==null&&typeof avisoLectura!=="function")throw fallo("dispositivo-invalido");
     if(!port||typeof port.postMessage!=="function"||typeof port.addEventListener!=="function"||
        typeof port.removeEventListener!=="function"||typeof port.start!=="function"||typeof port.close!=="function"||
        puertos.has(port)||typeof nombre!=="string"||nombre.trim().length===0||nombre.length>80)
       throw fallo("dispositivo-invalido");
-    const d={port,nombre,direccion:nuevaDireccion(),activoSesion:true,ultimoId:0,vinculos:new Set(),escuchas:new Map(),sockets:new Map(),serviciosGatt:new Map(),gattClientes:new Map(),publicidadGatt:false};
+    const d={port,nombre,avisoLectura,avisoEnCola:false,direccion:nuevaDireccion(),activoSesion:true,ultimoId:0,vinculos:new Set(),escuchas:new Map(),sockets:new Map(),serviciosGatt:new Map(),gattClientes:new Map(),publicidadGatt:false};
     configurar(d,{radio,visible,permisos});
     const titular=Object.freeze({direccion:d.direccion,configurar:c=>configurar(d,c),cerrar:()=>quitar(d)});
     titulares.set(titular,d);puertos.add(port);dispositivos.set(d.direccion,d);

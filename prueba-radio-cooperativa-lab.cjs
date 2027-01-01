@@ -15,7 +15,7 @@ const servidor=createServer(async(q,r)=>{
 await new Promise(ok=>servidor.listen(0,"127.0.0.1",ok));
 const url="http://127.0.0.1:"+servidor.address().port+base;let navegador,contexto,perfil;
 try{
- const opciones={headless:true,...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})};
+ const opciones={headless:true,...(motor==="firefox"?{firefoxUserPrefs:{"app.update.disabledForTesting":true,"app.update.auto":false}}:{}),...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})};
  // WebKit's ephemeral context can expose OPFS but reject actual filesystem
  // operations. Use an empty, disposable normal profile, as in the copy gate.
  if(motor==="webkit"){
@@ -28,6 +28,18 @@ try{
  // Model browsers with no standardized MessagePort close event. Worker
  // retirement must be explicit and cannot rely on Node's close notification.
  await contexto.addInitScript(()=>{
+   window.__pruebaPasosRadio=0;window.__pruebaLecturasRadio=0;
+   const post=Worker.prototype.postMessage;
+   Worker.prototype.postMessage=function(m,...args){
+     if(m?.tipo==="android-sesion-orden"&&m.accion==="paso-radio")window.__pruebaPasosRadio++;
+     return post.call(this,m,...args);
+   };
+   const responder=MessagePort.prototype.postMessage;
+   MessagePort.prototype.postMessage=function(m,...args){
+     const r=m?.resultado;
+     if(m?.ok===true&&r?.datos instanceof Uint8Array&&["espera","datos","fin"].includes(r.estado))window.__pruebaLecturasRadio++;
+     return responder.call(this,m,...args);
+   };
    const add=MessagePort.prototype.addEventListener;
    MessagePort.prototype.addEventListener=function(type,...args){
      if(type==="close")return;
@@ -58,6 +70,11 @@ try{
  async function pulsar(p,k){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(50/640)}});}
  async function cerrar(p){await p.locator("#finalizar").click();await p.locator("#laboratorio").waitFor({state:"hidden"});assert.match(await p.locator("#estado-lab").innerText(),/Archivos temporales eliminados/);
    assert.equal(await p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("laboratorio-bluetooth-temporal-v1");let n=0;for await(const _ of d.entries())n++;return n;}),0);}
+ // Count/sum are deliberately identical; exact ordered oracle must reject both.
+ const firstOrdered=/^RX 3 320 65 0 255(?:\n|$)/;
+ assert.match("RX 3 320 65 0 255",firstOrdered);
+ assert.doesNotMatch("RX 3 320 66 0 254",firstOrdered);
+ assert.doesNotMatch("RX 3 320 255 0 65",firstOrdered);
  async function cargarCooperativo(){
    assert.equal(await page.locator("#modo-clasico").isChecked(),true);
    await page.locator("#modo-cooperativo").check();
@@ -75,20 +92,27 @@ try{
  }
  await cargarCooperativo();await conectar();
  await page.locator("#activar-radio").click();
- await page.waitForTimeout(6500);
+ await page.waitForTimeout(500);
+ const reposo=await page.evaluate(()=>[window.__pruebaPasosRadio,window.__pruebaLecturasRadio]);
+ await page.waitForTimeout(6000);
+ assert.deepEqual(await page.evaluate(()=>[window.__pruebaPasosRadio,window.__pruebaLecturasRadio]),reposo,"idle reader must not poll");
+ assert.ok(reposo[0]>0&&reposo[1]>0,"test counters must see actual worker turn and read replies");
+ console.log("no idle pump or read RPC for 6 seconds; baseline turns/read replies",reposo);
  assert.match(await page.locator("#lectura-a").innerText(),/CONNECTED/);
  await tocar("a",98);await tocar("b",50);
  await lectura(page,"b",/PEER RX 3 16 4 1/);
- await tocar("b",50);console.log("first paced bytes:",await lectura(page,"a",/RX 3 320/));
+ await tocar("b",50);const first=await lectura(page,"a",firstOrdered);assert.doesNotMatch(first,/^RX 3 320 (?:66 0 254|255 0 65)(?:\n|$)/);console.log("first ordered bytes:",first);assert.ok(await page.evaluate(()=>window.__pruebaPasosRadio)>reposo[0]);
  await tocar("a",146);await tocar("b",50);
  await lectura(page,"b",/PEER RX 3 0 127 255/);
  await page.locator("#pausar-radio").click();
+ const pausados=await page.evaluate(()=>[window.__pruebaPasosRadio,window.__pruebaLecturasRadio]);
  await tocar("b",50);await page.waitForTimeout(500);
- assert.match(await page.locator("#lectura-a").innerText(),/RX 3 320/);
+ assert.deepEqual(await page.evaluate(()=>[window.__pruebaPasosRadio,window.__pruebaLecturasRadio]),pausados,"user pause must suppress ready wake");
+ assert.match(await page.locator("#lectura-a").innerText(),/^RX 3 320 65 0 255(?:\n|$)/);
  await page.locator("#activar-radio").click();
- console.log("second paced bytes:",await lectura(page,"a",/RX 5 514/));
- await tocar("b",50);console.log("third paced bytes:",await lectura(page,"a",/RX 8 835/));
- await tocar("b",50);await lectura(page,"b",/PEER CLOSED/);await lectura(page,"a",/CLOSED 8 835/);
+ console.log("second paced bytes:",await lectura(page,"a",/^RX 5 514 65 0 255 128 66(?:\n|$)/));
+ await tocar("b",50);console.log("third paced bytes:",await lectura(page,"a",/^RX 8 835 65 0 255 128 66 67 0 254(?:\n|$)/));
+ await tocar("b",50);await lectura(page,"b",/PEER CLOSED/);await lectura(page,"a",/^CLOSED 11 1090 65 0 255 128 66 67 0 254 17 0 238(?:\n|$)/);
  const ended=await page.locator("#lectura-a").innerText();await page.waitForTimeout(400);
  assert.equal(await page.locator("#lectura-a").innerText(),ended);
  await cerrar(page);
@@ -102,12 +126,31 @@ try{
  await page.waitForFunction(()=>document.querySelector("#direccion-b").textContent.includes("retirado"));
  await page.waitForFunction(()=>!document.querySelector("#activar-radio").disabled&&document.querySelector("#pausar-radio").disabled);
  await cerrar(page);
- await cargarCooperativo();await conectar();await page.locator("#activar-radio").click();
+ await cargarCooperativo();await page.locator("#activar-radio").click();await conectar();
  await tocar("a",98);await tocar("b",50);
  await lectura(page,"b",/PEER RX 3 16 4 1/);
- await tocar("b",50);await lectura(page,"a",/RX 3 320/);
+ await tocar("b",50);await lectura(page,"a",firstOrdered);
+ // Real visibility changes when supported by the engine's headless window.
+ // Some headless browsers keep all tabs visible; test the exact event-handler
+ // contract with an overridden visibility value in that case, clearly logged.
+ const other=await contexto.newPage();await other.bringToFront();
+ let hidden=await page.evaluate(()=>document.hidden);
+ if(!hidden){
+   await page.evaluate(()=>{Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});document.dispatchEvent(new Event("visibilitychange"));});
+ }
+ await page.waitForFunction(()=>document.querySelector("#pausar-radio").disabled);
+ await other.close();await page.bringToFront();
+ if(!hidden)await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event("visibilitychange"));});
+ await page.waitForFunction(()=>!document.hidden);
+ console.log("visibility pause verified",hidden?"actual tab switch":"simulated visibility event (headless)");
+ await tocar("a",146);await tocar("b",50);await lectura(page,"b",/PEER RX 3 0 127 255/);
+ const hiddenPause=await page.evaluate(()=>[window.__pruebaPasosRadio,window.__pruebaLecturasRadio]);
+ await tocar("b",50);await page.waitForTimeout(400);
+ assert.deepEqual(await page.evaluate(()=>[window.__pruebaPasosRadio,window.__pruebaLecturasRadio]),hiddenPause);
+ assert.match(await page.locator("#lectura-a").innerText(),firstOrdered);
+ await page.locator("#activar-radio").click();await lectura(page,"a",/^RX 5 514 65 0 255 128 66(?:\n|$)/);
  await cerrar(page);
  assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
- console.log("PASS real signed cooperative RFCOMM two-APK UI, idle 6.5s, full duplex, pause/resume, terminal and reopen/cleanup",motor);
+ console.log("PASS event-driven RFCOMM, no idle pump, ordered bytes, final-write-before-close, pause/resume and cleanup",motor);
 }finally{try{await contexto?.close();await navegador?.close();}finally{await new Promise(r=>servidor.close(r));if(perfil)await rm(perfil,{recursive:true,force:true});}}
 })().catch(e=>{console.error(e);process.exitCode=1;});

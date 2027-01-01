@@ -12,9 +12,9 @@ const port=workerData.port;
 port.on("message",r=>parentPort.postMessage(r));
 parentPort.on("message",m=>port.postMessage(m));
 `;
-function dispositivo(red,nombre,{radio=true,visible=true,permisos:concedidos=permisos}={}){
+function dispositivo(red,nombre,{radio=true,visible=true,permisos:concedidos=permisos,avisoLectura=null}={}){
   const {port1,port2}=new MessageChannel();
-  const host=red.registrar({port:port1,nombre,radio,visible,permisos:concedidos});
+  const host=red.registrar({port:port1,nombre,radio,visible,permisos:concedidos,avisoLectura});
   const worker=new Worker(workerCodigo,{eval:true,workerData:{port:port2},transferList:[port2]});
   let id=0;
   function enviar(op,args={},repetir=false){
@@ -377,4 +377,56 @@ test("frontera JSON/WASM conserva GATT binario, rechaza atajos y valida tamaños
   await ok(b,"gattResponder",{solicitud:recibida.solicitud,estado:0,datos:[7,0,255]});
   assert.deepEqual((await ok(a,"gattResultado",{enlace,solicitud:q.solicitud})).datos,[7,0,255]);
   await ok(a,"gattCerrar",{enlace});
+});
+
+test("RFCOMM readiness: atomic arm, nonempty edge, FIFO, terminal and retired generations",async t=>{
+  const {r,crear}=await laboratorio(t);
+  let aAvisos=0,bAvisos=0;
+  const a=crear("A",{avisoLectura:()=>aAvisos++}),b=crear("B",{avisoLectura:()=>bAvisos++});
+  r.vincular(a.host,b.host);
+  await b.ok("escuchar",{servicio:uuid});
+  async function par(){
+    const x=(await a.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
+    const y=(await b.ok("aceptar",{servicio:uuid})).enlace;
+    return [x,y];
+  }
+  let [x,y]=await par();
+  await a.ok("escribir",{enlace:x,datos:Uint8Array.of(65,0,255)});
+  assert.equal(bAvisos,0); // data before arm is consumed, no fake edge
+  assert.deepEqual((await b.ok("leer",{enlace:y,maximo:3})).datos,Uint8Array.of(65,0,255));
+  for(let i=0;i<3;i++)assert.equal((await b.ok("leer",{enlace:y,maximo:8})).estado,"espera");
+  await a.ok("escribir",{enlace:x,datos:new Uint8Array()});
+  assert.equal(bAvisos,0);
+  await a.ok("escribir",{enlace:x,datos:Uint8Array.of(128,66)});
+  await a.ok("escribir",{enlace:x,datos:Uint8Array.of(67,0,254)});
+  assert.equal(bAvisos,1); // one wake until the reader arms again
+  assert.deepEqual((await b.ok("leer",{enlace:y,maximo:8})).datos,Uint8Array.of(128,66,67,0,254));
+  assert.equal((await b.ok("leer",{enlace:y,maximo:8})).estado,"espera");
+  await a.ok("escribir",{enlace:x,datos:Uint8Array.of(17,0,238)});
+  await a.ok("cerrar",{enlace:x});assert.equal(bAvisos,2);
+  assert.deepEqual((await b.ok("leer",{enlace:y,maximo:8})).datos,Uint8Array.of(17,0,238));
+  assert.equal((await b.ok("leer",{enlace:y,maximo:8})).estado,"fin");
+  await b.ok("cerrar",{enlace:y});
+  [x,y]=await par();
+  assert.equal((await a.ok("leer",{enlace:x,maximo:8})).estado,"espera");
+  assert.equal((await b.ok("leer",{enlace:y,maximo:8})).estado,"espera");
+  const [z,w]=await par();
+  assert.equal((await a.ok("leer",{enlace:z,maximo:8})).estado,"espera");
+  assert.equal((await b.ok("leer",{enlace:w,maximo:8})).estado,"espera");
+  // One host wake for two invalidated links; retiring B in the same turn
+  // invalidates its queued notification, even if the port emits no close event.
+  r.desvincular(a.host,b.host);b.host.cerrar();await Promise.resolve();
+  assert.equal(aAvisos,1);assert.equal(bAvisos,2);
+  await a.rechaza("leer",{enlace:x,maximo:8},"enlace-invalido");
+  await a.rechaza("leer",{enlace:z,maximo:8},"enlace-invalido");
+  const b2=crear("B2",{avisoLectura:()=>bAvisos++});
+  r.vincular(a.host,b2.host);await b2.ok("escuchar",{servicio:uuid});
+  const nuevo=(await a.ok("conectar",{destino:b2.host.direccion,servicio:uuid})).enlace;
+  const remoto=(await b2.ok("aceptar",{servicio:uuid})).enlace;
+  assert.equal((await b2.ok("leer",{enlace:remoto,maximo:8})).estado,"espera");
+  b2.host.configurar({radio:true,visible:true,permisos:{...permisos,connect:false}});
+  await Promise.resolve();assert.equal(bAvisos,3);
+  await b2.rechaza("leer",{enlace:remoto,maximo:8},"permiso-denegado");
+  await a.rechaza("leer",{enlace:nuevo,maximo:8},"enlace-invalido");
+  assert.equal(r.estado().enlaces,0);
 });
