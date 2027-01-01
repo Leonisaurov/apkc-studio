@@ -34,7 +34,7 @@ onmessage=({data})=>{
     const evidencia=await p.evaluate(async()=>{
       if(!isSecureContext||!crossOriginIsolated)throw Error("El laboratorio debe estar aislado.");
       const {crearRadioBluetoothVirtual}=await import("./radio.mjs");
-      const r=crearRadioBluetoothVirtual({maxColaBytes:12,maxBloqueBytes:8,maxEnlaces:2});
+      const r=crearRadioBluetoothVirtual({maxColaBytes:12,maxBloqueBytes:8,maxEnlaces:2,gatt:true});
       const uuid="00001101-0000-1000-8000-00805f9b34fb",permisos={scan:true,connect:true,advertise:true};
       const creados=[];
       const comprobar=(cond,razon)=>{if(!cond)throw Error(razon);};
@@ -79,7 +79,20 @@ onmessage=({data})=>{
         comprobar(datos.every((n,i)=>n===esperado[i])&&datos.length===esperado.length,"bytes FIFO");
         comprobar((await b.ok("leer",{enlace:y,maximo:8})).estado==="fin","EOF");
         await b.ok("cerrar",{enlace:y});comprobar(r.estado().enlaces===0,"limpieza");
-        return {workers:3,aislado:crossOriginIsolated,descubiertos:encontrados.length,bytes:datos,fin:true,
+        // Prueba del coordinador GATT, no todavía de las clases Android.
+        const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
+        await b.ok("gattPublicar",{servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(0,255)}]});
+        comprobar((await a.ok("gattDescubrir")).length===0,"publicidad no implícita");
+        await b.ok("gattAnunciar",{activo:true});
+        comprobar((await a.ok("gattDescubrir",{servicio:le}))[0].direccion===b.host.direccion,"publicidad GATT");
+        const g=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,ref={enlace:g,servicio:le,caracteristica:ch};
+        await c.no("gattLeer",ref,"gatt-invalido");
+        comprobar(String((await a.ok("gattLeer",ref)).datos)==="0,255","lectura GATT");
+        await a.ok("gattEscribir",{...ref,datos:Uint8Array.of(13,0,254)});
+        const gattDatos=[...(await b.ok("gattValorPropio",ref)).datos];
+        comprobar(String(gattDatos)==="13,0,254","valor del servidor");
+        r.desvincular(a.host,b.host);await a.no("gattLeer",ref,"gatt-invalido");
+        return {workers:3,aislado:crossOriginIsolated,descubiertos:encontrados.length,bytes:datos,fin:true,gattDatos,gattRevocado:true,
           enlaceAjenoRechazado:true,consentimiento:true,colaLimitada:true,repeticionRechazada:true};
       }finally{r.cerrar();for(const {worker} of creados)worker.terminate();}
     });

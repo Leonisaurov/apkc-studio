@@ -47,6 +47,7 @@ test("dos workers independientes descubren únicamente pares reales y requieren 
   assert.deepEqual((await a.ok("descubrir")).map(x=>x.nombre),["B"]);
   assert.deepEqual((await b.ok("descubrir")).map(x=>x.nombre),["A"]);
   assert.deepEqual(await a.ok("vinculados"),[]);
+  await a.rechaza("gattDescubrir",{},"operacion-invalida");
   await b.ok("escuchar",{servicio:uuid});
   await a.rechaza("conectar",{destino:b.host.direccion,servicio:uuid},"destino-no-vinculado");
   await a.rechaza("vincular",{destino:b.host.direccion},"operacion-invalida");
@@ -168,4 +169,121 @@ test("oráculo independiente: mil lecturas y escrituras binarias reproducibles e
   }
   assert.ok(total>1000&&llenos>0);
   console.log("oráculo virtual: semilla 0x827a52f1, operaciones=1000, bytes="+total+", backpressure="+llenos);
+});
+
+test("GATT: publicidad explícita, servicios y características reales entre workers",async t=>{
+  const {r,crear}=await laboratorio(t,{gatt:true,maxEnlaces:2,maxCaracteristicas:3});
+  const a=crear("cliente"),b=crear("servidor"),c=crear("ajeno");
+  const le="0000180f-0000-1000-8000-00805f9b34fb", lectura="00002a19-0000-1000-8000-00805f9b34fb", escritura="11111111-2222-3333-4444-555555555555";
+  const lista=[{uuid:lectura,lectura:true,escritura:false,datos:Uint8Array.of(0,255,127)},
+    {uuid:escritura,lectura:false,escritura:true,datos:Uint8Array.of(9)}];
+  assert.deepEqual(await a.ok("gattDescubrir"),[]);
+  await b.rechaza("gattAnunciar",{activo:true},"servicio-inactivo");
+  await b.rechaza("gattPublicar",{servicio:le,caracteristicas:[lista[0],lista[0]]},"caracteristica-duplicada");
+  await b.rechaza("gattValorPropio",{servicio:le,caracteristica:lectura},"caracteristica-inactiva");
+  await b.ok("gattPublicar",{servicio:le,caracteristicas:lista});
+  assert.deepEqual(await a.ok("gattDescubrir"),[]);
+  await b.ok("gattAnunciar",{activo:true});
+  assert.deepEqual((await a.ok("gattDescubrir",{servicio:le})).map(x=>({nombre:x.nombre,servicios:x.servicios})),[{nombre:"servidor",servicios:[le]}]);
+  assert.deepEqual(await a.ok("gattDescubrir",{servicio:otro}),[]);
+  await a.rechaza("gattConectar",{destino:b.host.direccion},"destino-no-vinculado");
+  r.vincular(a.host,b.host);
+  const {enlace}=await a.ok("gattConectar",{destino:b.host.direccion});
+  await a.rechaza("gattConectar",{destino:b.host.direccion},"gatt-ocupado");
+  assert.deepEqual(await a.ok("gattServicios",{enlace}),[{uuid:le,caracteristicas:[{uuid:lectura,lectura:true,escritura:false},{uuid:escritura,lectura:false,escritura:true}]}]);
+  const ref={enlace,servicio:le,caracteristica:lectura};
+  assert.deepEqual((await a.ok("gattLeer",ref)).datos,Uint8Array.of(0,255,127));
+  await c.rechaza("gattLeer",ref,"gatt-invalido");
+  await a.rechaza("gattValorPropio",{servicio:le,caracteristica:lectura},"caracteristica-inactiva");
+  await a.rechaza("gattEscribir",{...ref,datos:Uint8Array.of(77)},"gatt-escritura-denegada");
+  await a.rechaza("gattLeer",{...ref,caracteristica:escritura},"gatt-lectura-denegada");
+  await a.rechaza("gattEscribir",{...ref,caracteristica:escritura,datos:new Uint8Array(new SharedArrayBuffer(2))},"bytes-invalidos");
+  await a.rechaza("gattEscribir",{...ref,caracteristica:escritura,datos:new Uint8Array(513)},"argumento-invalido");
+  await a.ok("gattEscribir",{...ref,caracteristica:escritura,datos:Uint8Array.of(13,0,254)});
+  assert.deepEqual((await b.ok("gattValorPropio",{servicio:le,caracteristica:escritura})).datos,Uint8Array.of(13,0,254));
+  await b.ok("gattValorPropio",{servicio:le,caracteristica:lectura,datos:Uint8Array.of(42)});
+  assert.deepEqual((await a.ok("gattLeer",ref)).datos,Uint8Array.of(42));
+  await b.ok("gattAnunciar",{activo:false});
+  assert.deepEqual(await a.ok("gattDescubrir"),[]);
+  assert.deepEqual((await a.ok("gattLeer",ref)).datos,Uint8Array.of(42)); // enlace autorizado sigue vivo
+  await b.ok("gattRetirar",{servicio:le});
+  await a.rechaza("gattLeer",ref,"gatt-invalido");
+  await b.rechaza("gattValorPropio",{servicio:le,caracteristica:lectura},"caracteristica-inactiva");
+});
+
+test("GATT: revocar permisos, desvincular o apagar invalida capacidades y respeta presupuesto RFCOMM",async t=>{
+  const {r,crear}=await laboratorio(t,{gatt:true,maxEnlaces:1});
+  const a=crear("cliente"),b=crear("servidor");
+  const le="0000180f-0000-1000-8000-00805f9b34fb", ch="00002a19-0000-1000-8000-00805f9b34fb";
+  const registro={servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(17)}]};
+  r.vincular(a.host,b.host);await b.ok("gattPublicar",registro);await b.ok("gattAnunciar",{activo:true});
+  let x=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  await b.ok("escuchar",{servicio:uuid});
+  await a.rechaza("conectar",{destino:b.host.direccion,servicio:uuid},"limite-enlaces");
+  r.desvincular(a.host,b.host);
+  await a.rechaza("gattServicios",{enlace:x},"gatt-invalido");
+  r.vincular(a.host,b.host);
+  x=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  b.host.configurar({radio:true,visible:true,permisos:{...permisos,advertise:false}});
+  assert.deepEqual(await a.ok("gattDescubrir"),[]);
+  await b.rechaza("gattAnunciar",{activo:true},"permiso-denegado");
+  await a.ok("gattServicios",{enlace:x});
+  b.host.configurar({radio:true,visible:true,permisos:{...permisos,connect:false}});
+  await a.rechaza("gattServicios",{enlace:x},"gatt-invalido");
+  b.host.configurar({radio:true,visible:true,permisos});
+  await b.rechaza("gattValorPropio",{servicio:le,caracteristica:ch},"caracteristica-inactiva");
+  await b.ok("gattPublicar",registro);await b.ok("gattAnunciar",{activo:true});
+  x=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  a.host.configurar({radio:false,visible:true,permisos});
+  await a.rechaza("gattServicios",{enlace:x},"radio-apagada");
+  a.host.configurar({radio:true,visible:true,permisos});
+  await a.rechaza("gattServicios",{enlace:x},"gatt-invalido");
+  const y=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  await a.ok("gattCerrar",{enlace:y});await a.rechaza("gattServicios",{enlace:y},"gatt-invalido");
+  await b.ok("escuchar",{servicio:uuid});
+  const z=await a.ok("conectar",{destino:b.host.direccion,servicio:uuid});
+  await a.rechaza("gattConectar",{destino:b.host.direccion},"limite-enlaces");
+  await a.ok("cerrar",{enlace:z.enlace});
+  await b.ok("dejarDeEscuchar",{servicio:uuid});
+  await a.ok("gattConectar",{destino:b.host.direccion});
+  await b.cerrar();
+  assert.deepEqual(await a.ok("gattDescubrir"),[]);
+});
+
+test("GATT: valores binarios, límites atómicos, aislamiento y revocación",async t=>{
+  const {r,crear}=await laboratorio(t,{gatt:true,maxServicios:1,maxCaracteristicas:1,maxBloqueBytes:32});
+  const a=crear("A"),b=crear("B"),c=crear("C");
+  const aislado=await laboratorio(t,{gatt:true}),d=aislado.crear("D");
+  const le="0000180f-0000-1000-8000-00805f9b34fb", ch="00002a19-0000-1000-8000-00805f9b34fb";
+  const registro={servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(17)}]};
+  await b.rechaza("gattPublicar",{...registro,caracteristicas:[...registro.caracteristicas,...registro.caracteristicas]},"argumento-invalido");
+  await b.ok("gattPublicar",registro);
+  await b.rechaza("gattPublicar",{...registro,servicio:otro},"limite-servicios");
+  await b.ok("gattAnunciar",{activo:true});
+  assert.deepEqual(await d.ok("gattDescubrir"),[]);
+  r.vincular(a.host,b.host);r.vincular(c.host,b.host);
+  const x=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,y=(await c.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  const ref={servicio:le,caracteristica:ch,enlace:x},ref2={...ref,enlace:y};
+  await d.rechaza("gattLeer",ref,"gatt-invalido");
+  await c.rechaza("gattLeer",ref,"gatt-invalido");
+  let semilla=0x3a9c1f71,bytes=0;
+  for(let i=0;i<100;i++){
+    semilla=(Math.imul(semilla,1664525)+1013904223)>>>0;
+    const datos=Uint8Array.from({length:semilla%33},(_,j)=>(semilla>>>((j%4)*8))&255);
+    bytes+=datos.length;
+    await a.ok("gattEscribir",{...ref,datos});
+    assert.deepEqual((await c.ok("gattLeer",ref2)).datos,datos);
+    await a.rechaza("gattEscribir",{...ref,datos:new Uint8Array(33)},"argumento-invalido");
+    assert.deepEqual((await b.ok("gattValorPropio",ref)).datos,datos);
+  }
+  r.desvincular(a.host,b.host);
+  await a.rechaza("gattLeer",ref,"gatt-invalido");
+  await c.ok("gattLeer",ref2);
+  await b.ok("gattRetirar",{servicio:le});
+  await b.ok("gattPublicar",registro);await b.ok("gattAnunciar",{activo:true});
+  await c.rechaza("gattLeer",ref2,"gatt-invalido");
+  const nuevo=(await c.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  assert.notEqual(nuevo,y);
+  assert.deepEqual((await c.ok("gattLeer",{...ref2,enlace:nuevo})).datos,Uint8Array.of(17));
+  console.log("oráculo GATT: semilla 0x3a9c1f71, operaciones=100, bytes="+bytes);
 });
