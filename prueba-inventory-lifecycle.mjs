@@ -166,20 +166,31 @@ async function openInstalledPackage(packageName) {
     x=>x.package===packageName);
 }
 async function tapGuestButton(label) {
-  const point=await waitBrowserValue(`guest button ${label}`,
+  const click=await waitBrowserValue(`guest button ${label}`,
     `(async()=>{const c=document.getElementById('vista-previa'),e=c?.__espacio,m=PREVIA_PANEL.modeloCrudo();if(!c||!e||!m)return null;
       const v=await import('./vista-previa.js');let target=null;const seen=new Set();const walk=n=>{if(!n||seen.has(n))return;seen.add(n);
         if((n.textoDinamico??n.texto)===${JSON.stringify(label)})target=n;for(const h of n.hijos||[])walk(h)};walk(m.raiz);
       if(!target)return null;const r=v.rectsEscalados(c.__modeloPintado||m,e.ancho,e.alto).find(x=>x.id===target.id);if(!r)return null;
       const b=c.getBoundingClientRect();return {x:b.left+(r.x+r.ancho/2)*b.width/e.ancho,
-        y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto}})()`,x=>!!x);
-  await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:point.x,y:point.y,button:"none"});
-  await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:point.x,y:point.y,button:"left",clickCount:1});
-  await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:point.x,y:point.y,button:"left",clickCount:1});
+        y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto,
+        before:PREVIA_PANEL.estado().pulsos.length,package:m.paquete,id:target.id}})()`,x=>!!x);
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:click.x,y:click.y,button:"none"});
+  await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:click.x,y:click.y,button:"left",clickCount:1});
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:click.x,y:click.y,button:"left",clickCount:1});
+  const after=await waitBrowserValue(`guest click ${label} accepted`,
+    `(()=>{const s=PREVIA_PANEL.estado();return {pulsos:s.pulsos.length,guion:s.guion,modelo:PREVIA_PANEL.modeloCrudo()?.ejecucion||null,
+      estado:document.getElementById('vista-previa-estado')?.textContent||''}})()`,x=>x.pulsos>click.before);
+  return {before:click.before,after,package:click.package,id:click.id};
 }
 async function waitChooser(label) {
-  return waitBrowserValue(label,`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden
-    ?{name:p.querySelector('bdi')?.textContent||'',status:p.querySelector('[role=status]')?.textContent||'',buttons:[...p.querySelectorAll('button')].map(x=>x.textContent)}:null})()`,x=>!!x);
+  try {
+    return await waitBrowserValue(label,`(()=>{const p=document.querySelector('[data-apkc-archivo-compartido]');return p&&!p.hidden
+      ?{name:p.querySelector('bdi')?.textContent||'',status:p.querySelector('[role=status]')?.textContent||'',buttons:[...p.querySelectorAll('button')].map(x=>x.textContent)}:null})()`,x=>!!x);
+  } catch (error) {
+    const actual=await cdp.eval(`(()=>({package:PREVIA_PANEL.modeloCrudo()?.paquete||'',ejecucion:PREVIA_PANEL.modeloCrudo()?.ejecucion||null,
+      estado:PREVIA_PANEL.estado(),status:document.getElementById('vista-previa-estado')?.textContent||''}))()`);
+    throw new Error(`${error.message}; guest state: ${JSON.stringify(actual)}`);
+  }
 }
 async function downloadOfferedApk(expectedName, expectedSha, expectedBytes) {
   const panel='[data-apkc-archivo-compartido]';
