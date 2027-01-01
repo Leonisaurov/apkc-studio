@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
    try{
      BluetoothManager manager=(BluetoothManager)getSystemService("bluetooth");
      advertiser=manager.getAdapter().getBluetoothLeAdvertiser();
+     if(advertiser==null){status.setText("GATT SERVER ADVERTISE DENIED");return;}
      server=manager.openGattServer(this,callback);
      BluetoothGattService s=new BluetoothGattService(service,0);
      s.addCharacteristic(new BluetoothGattCharacteristic(characteristic,10,17));
