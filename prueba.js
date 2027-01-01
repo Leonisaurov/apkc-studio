@@ -26,6 +26,7 @@ import { hashSha256 } from "./ultima-apk.js";
 import * as depsMod from "./deps.js";
 import * as coordMod from "./deps-coordenada.js";
 import * as wispMod from "./wisp.js";
+import { conectarAtajoWispEmulador } from "./red-general.js";
 import { CAS_WISP_PEM, CAS_WISP_SHA256 } from "./cas-wisp.js";
 import { bufferDelManifiesto, crearAjustes } from "./ajustes.js";
 import { crearFs } from "./fs-fragmento.js";
@@ -68,6 +69,33 @@ const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
   const bloqueado = { getItem() { throw new Error("storage bloqueado"); }, setItem() { throw new Error("storage bloqueado"); } };
   if (leerModoConsolaHotSwap(bloqueado) !== "solo-errores" || guardarModoConsolaHotSwap("siempre", bloqueado)) {
     mal("la preferencia HotSwap falla de forma segura si el almacenamiento no está disponible");
+  }
+}
+{
+  let pantallaClicks = 0, focoConPrevencion = false;
+  const escuchas = {};
+  const boton = { addEventListener: (nombre, fn) => { escuchas[nombre] = fn; } };
+  const pantalla = { click: () => { pantallaClicks++; } };
+  const campo = { focus: (opciones) => { focoConPrevencion = opciones?.preventScroll === true; } };
+  const doc = {
+    getElementById(id) {
+      if (id === "previa-abrir-wisp") return boton;
+      if (id === "vista-red-url") return campo;
+      return null;
+    },
+    querySelector(sel) { return sel === 'button[data-vista="vista"]' ? pantalla : null; },
+  };
+  const atajo = conectarAtajoWispEmulador({ documento: doc });
+  if (!atajo || typeof escuchas.click !== "function") {
+    mal("el emulador no registra el atajo visible al control WISP existente");
+  } else {
+    escuchas.click();
+    if (pantallaClicks !== 1 || !focoConPrevencion) {
+      mal("el atajo WISP no abre Pantalla y enfoca su campo URL sin salto de scroll");
+    }
+  }
+  if (conectarAtajoWispEmulador({ documento: { getElementById: () => null } }) !== null) {
+    mal("el atajo WISP instala una ruta alternativa cuando falta el control real");
   }
 }
 const historialDireccion=Historial.crear("direccion","original");
