@@ -61,6 +61,7 @@ try{
     await canvas.click({position:{x:box.width/2,y:box.height*y/640}});
   }
   async function check(card,label){await card.locator(".multi-emulador-radio label").filter({hasText:label}).locator("input").check();}
+  async function relation(left,right,button){await page.locator("#multi-emulador-par-a").selectOption({label:left});await page.locator("#multi-emulador-par-b").selectOption({label:right});await page.locator(button).click();}
   async function remove(card){await card.getByRole("button",{name:"Quitar dispositivo"}).click();await card.waitFor({state:"detached",timeout:30000});}
   async function countTemps(){return page.evaluate(async()=>{const root=await navigator.storage.getDirectory();let d;try{d=await root.getDirectoryHandle("apkc-multi-instance-v1");}catch(e){if(e.name==="NotFoundError")return 0;throw e;}let n=0;for await(const _ of d.entries())n++;return n;});}
 
@@ -111,14 +112,18 @@ try{
   await remove(isolatedClient);await remove(isolatedServer);
   assert.equal(await countTemps(),0,"removing all isolated instances must remove their APK directories");
 
-  // Actual discoverability is tested by the separate first-party scanner APK;
-  // it starts discovery itself and must receive a live visible peer event.
+  // A real scanner APK in an A-B-C topology must see direct neighbors only.
   await page.locator("#multi-emulador-entorno").check();
-  const scanner=await add("Scanner",file("scanner")),scanPeer=await add("Visible peer",file("server"));
-  for(const c of [scanner,scanPeer]){await check(c,"Radio Bluetooth");await check(c,"Visible");await check(c,"Permiso de búsqueda");await check(c,"Permiso de conexión");await check(c,"Permiso de anuncio");}
-  await open(scanner);await open(scanPeer);
-  assert.match(await text(scanner,/SCAN 1 1 1 Visible peer/),/SCAN 1 1 1 Visible peer/);
-  await remove(scanPeer);await remove(scanner);assert.equal(await countTemps(),0);
+  const scanner=await add("Scanner A",file("scanner")),scanPeer=await add("Visible peer B",file("server")),transitive=await add("Transitive peer C",file("server"));
+  for(const c of [scanner,scanPeer,transitive]){await check(c,"Radio Bluetooth");await check(c,"Visible");await check(c,"Permiso de búsqueda");await check(c,"Permiso de conexión");await check(c,"Permiso de anuncio");}
+  await relation("Scanner A","Visible peer B","#multi-emulador-acercar");
+  await relation("Visible peer B","Transitive peer C","#multi-emulador-acercar");
+  assert.match(await page.locator("#multi-emulador-topologia").innerText(),/Scanner A ↔ Visible peer B, Visible peer B ↔ Transitive peer C/);
+  await open(scanner);await open(scanPeer);await open(transitive);
+  const scanOutput=await text(scanner,/SCAN 1 1 1 Visible peer B/);
+  assert.match(scanOutput,/SCAN 1 1 1 Visible peer B/);
+  assert.doesNotMatch(scanOutput,/Transitive peer C/,"A must not discover C through B");
+  await remove(transitive);await remove(scanPeer);await remove(scanner);assert.equal(await countTemps(),0);
 
   // Explicit shared group: distinct Workers and canvases, host consent, real
   // Android DEX interaction, ordered bytes, disconnect and a fresh reconnect.
@@ -129,6 +134,7 @@ try{
   await page.locator("#multi-emulador-par-a").selectOption({label:"Cliente"});
   await page.locator("#multi-emulador-par-b").selectOption({label:"Servidor"});
   if(await page.locator("#multi-emulador-vincular").isDisabled())throw Error(`vincular disabled after selection: ${JSON.stringify(await page.evaluate(()=>({count:document.querySelectorAll(".multi-emulador-dispositivo").length,shared:document.querySelector("#multi-emulador-entorno").checked,locked:document.querySelector("#multi-emulador-entorno").disabled,addDisabled:document.querySelector("#multi-emulador-anadir").disabled,a:document.querySelector("#multi-emulador-par-a").value,b:document.querySelector("#multi-emulador-par-b").value,status:document.querySelector("#multi-emulador-estado").textContent})))}`);
+  await page.locator("#multi-emulador-acercar").click();
   await page.locator("#multi-emulador-vincular").click();
   await open(client);await open(peer);
   assert.match(await text(peer,/PEER LISTEN 1/),/PEER LISTEN 1/);
@@ -190,7 +196,7 @@ try{
   await page.waitForFunction(()=>/Se limpiaron 1 carpeta/.test(document.querySelector("#multi-emulador-estado").textContent),{timeout:30000});
   assert.equal(await countTemps(),0,"page reload must clean the previous tab's orphan APK directory");
   assert.deepEqual(pageErrors,[]);assert.deepEqual(external,[]);
-  console.log("PASS normal multi-device UI: isolated pair denial, explicit shared RFCOMM, ordered exchange, disconnect/reconnect, reservation races, four-device cap, failure cleanup and reload orphan cleanup");
+  console.log("PASS normal multi-device UI: A-B-C real DEX discovery excludes transitive C, explicit shared RFCOMM, ordered exchange, disconnect/reconnect, reservation races, four-device cap, failure cleanup and reload orphan cleanup");
 }finally{
   try{await context?.close();await browser?.close();}
   finally{await new Promise(ok=>server.close(ok));}

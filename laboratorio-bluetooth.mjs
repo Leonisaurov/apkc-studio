@@ -149,7 +149,8 @@ function actualizar(l){
 }
 function desvincular(l){
   if(!l.vinculado)return;
-  try{l.radio.desvincular(l.slots[0].titular,l.slots[1].titular);}finally{l.vinculado=false;}
+  try{l.radio.desvincular(l.slots[0].titular,l.slots[1].titular);}
+  finally{try{l.radio.retirarProximidad(l.slots[0].titular,l.slots[1].titular);}finally{l.vinculado=false;}}
 }
 function retirar(l,s){
   if(s.retirado)return;
@@ -323,8 +324,8 @@ for(const k of claves)for(const n of ["radio","visible","scan","connect","advert
 }
 el("vincular").addEventListener("click",e=>{
   const l=actual;if(!e.isTrusted||!l||l.cerrado||el("vincular").disabled)return;
-  try{l.radio.vincular(l.slots[0].titular,l.slots[1].titular);l.vinculado=true;actualizar(l);}
-  catch{mensaje("Activa la radio y concede CONNECT a ambos dispositivos antes de vincular.");}
+  try{l.radio.establecerProximidad(l.slots[0].titular,l.slots[1].titular);l.radio.vincular(l.slots[0].titular,l.slots[1].titular);l.vinculado=true;actualizar(l);}
+  catch{try{l.radio.retirarProximidad(l.slots[0].titular,l.slots[1].titular);}catch{}mensaje("Activa la radio y concede CONNECT a ambos dispositivos antes de vincular.");}
 });
 el("desvincular").addEventListener("click",e=>{if(e.isTrusted&&actual&&!actual.cerrado){desvincular(actual);actualizar(actual);}});
 el("cancelar-preparacion").addEventListener("click",e=>{if(e.isTrusted&&preparacion&&panel.hidden){cancelada=true;if(actual)detener(actual);mensaje("Cancelando preparación…");}});

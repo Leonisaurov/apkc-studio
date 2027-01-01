@@ -15,10 +15,11 @@ export function iniciarMultiEmulador(){
   const lista=el("multi-emulador-lista"), status=el("multi-emulador-estado");
   const shared=el("multi-emulador-entorno"), name=el("multi-emulador-nombre"), apk=el("multi-emulador-apk");
   const add=el("multi-emulador-anadir"), a=el("multi-emulador-par-a"), b=el("multi-emulador-par-b");
+  const approach=el("multi-emulador-acercar"), away=el("multi-emulador-alejar"), topology=el("multi-emulador-topologia");
   const pair=el("multi-emulador-vincular"), unpair=el("multi-emulador-desvincular");
   const radioPanel=el("multi-emulador-radio-panel"), radioButton=el("multi-emulador-radio-pausa"), radioStatus=el("multi-emulador-radio-estado");
   if(!lista||!status||!add)return;
-  const devices=new Map(), control=crearControlInstancias(MAX); let envs=null, basePromise=null, seq=0, listo=false;
+  const devices=new Map(), proximidades=new Set(), vinculos=new Set(), control=crearControlInstancias(MAX); let envs=null, basePromise=null, seq=0, listo=false;
   let radioAutomatico=false,radioOcupada=false,radioTimer=null,radioVuelo=Promise.resolve();
   const say=t=>{status.textContent=t;};
   async function base(){
@@ -76,6 +77,15 @@ export function iniciarMultiEmulador(){
     if(radioStatus)radioStatus.textContent=radioPanel?.hidden?"":radioAutomatico?"Avance automático por eventos activado.":"Avance pausado.";
     if(radioAutomatico){for(const s of devices.values())if(s.surface?.puedePasoRadio?.())s.radioAvisada=true;programarRadio();}
   }
+  function clavePar(x,y){return [x.id,y.id].sort().join("|");}
+  function resumenPares(relaciones){
+    const pares=[];
+    for(const clave of relaciones){
+      const [x,y]=clave.split("|").map(id=>devices.get(id));
+      if(x&&y)pares.push(`${x.name} ↔ ${y.name}`);
+    }
+    return pares.length?pares.join(", "):"ninguna";
+  }
   function rebuildPairs(){
     const keepA=a.value,keepB=b.value;
     for(const select of [a,b]){select.replaceChildren();for(const d of devices.values()){
@@ -83,7 +93,10 @@ export function iniciarMultiEmulador(){
     }}
     if(devices.has(keepA))a.value=keepA;if(devices.has(keepB))b.value=keepB;
     const available=devices.size>1&&control.modo()===true&&!control.ocupado();
-    pair.disabled=!available||a.value===b.value;unpair.disabled=!available||a.value===b.value;
+    const x=devices.get(a.value),y=devices.get(b.value),seleccion=available&&x&&y&&x!==y,key=seleccion?clavePar(x,y):null;
+    approach.disabled=!seleccion||proximidades.has(key);away.disabled=!seleccion||!proximidades.has(key);
+    pair.disabled=!seleccion||vinculos.has(key);unpair.disabled=!seleccion||!vinculos.has(key);
+    topology.textContent=`Proximidad: ${resumenPares(proximidades)}. Vínculos autorizados: ${resumenPares(vinculos)}.`;
     shared.disabled=control.cantidad()>0;
     add.disabled=!listo||control.ocupado()||control.cantidad()>=MAX;
   }
@@ -101,6 +114,7 @@ export function iniciarMultiEmulador(){
     try{envs?.retirar(s.id);}catch{}
     if(s.dir)try{await (await base()).removeEntry(s.dir,{recursive:true});}catch{}
     await s.lock?.cerrar();
+    for(const relaciones of [proximidades,vinculos])for(const clave of [...relaciones])if(clave.split("|").includes(s.id))relaciones.delete(clave);
     devices.delete(s.id);control.retirar(s.id);s.card.remove();rebuildPairs();
     if(!devices.size&&!control.ocupado()){envs?.cerrar();envs=null;}
     if(!devices.size&&!control.ocupado())configurarRadioAutomatico(false);
@@ -169,9 +183,11 @@ export function iniciarMultiEmulador(){
   }
   add.addEventListener("click",()=>void addDevice());
   shared.addEventListener("change",()=>{if(control.modo()!==null){shared.checked=control.modo()===true;say("El entorno se eligió antes del primer alta y no se cambia mientras haya una instancia activa.");}rebuildPairs();});
-  pair.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).vincular(x.owner,y.owner);say(`${x.name} y ${y.name} vinculados con consentimiento explícito del anfitrión.`);}catch(e){say(`No se pudo vincular: ${e.message}`);}});
+  approach.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).establecerProximidad(x.owner,y.owner);proximidades.add(clavePar(x,y));rebuildPairs();say(`${x.name} y ${y.name} ahora son vecinos Bluetooth directos.`);}catch(e){say(`No se pudo añadir proximidad: ${e.message}`);}});
+  away.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).retirarProximidad(x.owner,y.owner);proximidades.delete(clavePar(x,y));rebuildPairs();say(`${x.name} y ${y.name} ya no están al alcance; cualquier enlace entre ambos se cerró.`);}catch(e){say(`No se pudo quitar proximidad: ${e.message}`);}});
+  pair.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).vincular(x.owner,y.owner);vinculos.add(clavePar(x,y));rebuildPairs();say(`${x.name} y ${y.name} vinculados con consentimiento explícito del anfitrión.`);}catch(e){say(`No se pudo vincular: ${e.message}`);}});
   a.addEventListener("change",rebuildPairs);b.addEventListener("change",rebuildPairs);
-  unpair.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).desvincular(x.owner,y.owner);say(`${x.name} y ${y.name} desvinculados.`);}catch(e){say(`No se pudo desvincular: ${e.message}`);}});
+  unpair.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).desvincular(x.owner,y.owner);vinculos.delete(clavePar(x,y));rebuildPairs();say(`${x.name} y ${y.name} desvinculados.`);}catch(e){say(`No se pudo desvincular: ${e.message}`);}});
   radioButton?.addEventListener("click",()=>configurarRadioAutomatico(!radioAutomatico));
   document.addEventListener("visibilitychange",()=>{if(document.hidden){if(radioTimer!==null)clearTimeout(radioTimer);radioTimer=null;}else programarRadio();});
   rebuildPairs();

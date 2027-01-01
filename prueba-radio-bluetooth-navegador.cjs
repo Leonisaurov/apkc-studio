@@ -58,6 +58,7 @@ onmessage=({data})=>{
       }
       const a=crear("A"),b=crear("B"),c=crear("C",false);
       try{
+        r.establecerProximidad(a.host,b.host);
         comprobar((await a.ok("estado",{remitente:b.host.direccion})).direccion===a.host.direccion,"identidad del puerto");
         const encontrados=await a.ok("descubrir");
         comprobar(encontrados.length===1&&encontrados[0].direccion===b.host.direccion,"descubrimiento real");

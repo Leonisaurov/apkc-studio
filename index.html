@@ -1334,12 +1334,17 @@
                     <label>APK local <input id="multi-emulador-apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>
                     <button id="multi-emulador-anadir" type="button">Añadir dispositivo</button>
                   </div>
-                  <div class="multi-emulador-vinculos">
-                    <label>Vincular <select id="multi-emulador-par-a" aria-label="Primer dispositivo"></select></label>
-                    <label>con <select id="multi-emulador-par-b" aria-label="Segundo dispositivo"></select></label>
+                  <fieldset class="multi-emulador-vinculos" aria-describedby="multi-emulador-relaciones-ayuda">
+                    <legend>Relaciones Bluetooth entre dispositivos</legend>
+                    <p id="multi-emulador-relaciones-ayuda">La proximidad controla quién aparece al descubrir. Vincular guarda consentimiento de conexión; ambas relaciones son por pareja directa.</p>
+                    <label for="multi-emulador-par-a">Dispositivo A <select id="multi-emulador-par-a"></select></label>
+                    <label for="multi-emulador-par-b">Dispositivo B <select id="multi-emulador-par-b"></select></label>
+                    <button id="multi-emulador-acercar" type="button" disabled>Añadir proximidad</button>
+                    <button id="multi-emulador-alejar" type="button" disabled>Quitar proximidad</button>
                     <button id="multi-emulador-vincular" type="button" disabled>Vincular</button>
                     <button id="multi-emulador-desvincular" type="button" disabled>Desvincular</button>
-                  </div>
+                    <p id="multi-emulador-topologia" class="nota">Proximidad: ninguna. Vínculos: ninguno.</p>
+                  </fieldset>
                   <section id="multi-emulador-radio-panel" class="multi-emulador-radio-panel" hidden aria-labelledby="multi-emulador-radio-titulo">
                     <h3 id="multi-emulador-radio-titulo">Bluetooth compartido</h3>
                     <p>Las lecturas RFCOMM avanzan por eventos de los invitados; no se consulta la radio en bucle.</p>

@@ -61,6 +61,7 @@ try{
   try{
    const a=await preparar("server","server",{...permisos,advertise:scenario!=="advertise-denied"}),
      b=await preparar("client","client",{...permisos,scan:scenario!=="scan-denied",connect:scenario!=="connect-denied"});
+   radio.establecerProximidad(a.titular,b.titular);
    if(scenario!=="unbonded"&&scenario!=="connect-denied")radio.vincular(a.titular,b.titular);
    const abrir=x=>x.t.abrir({sesion:x.role,referencia:{ruta:"/app.apk"},signal:x.signal});
    const tick=x=>x.t.orden({sesion:x.role,accion:"avanzar-gatt",datos:{ms:100},signal:x.signal});
