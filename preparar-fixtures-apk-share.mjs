@@ -21,18 +21,16 @@ for (const app of apps) {
   const project = path.join(out, 'project-' + app.short);
   await cp(source, project, {recursive:true});
   const packagePath = app.package.replaceAll('.', '/');
-  const files = [
-    ['AndroidManifest.xml', app.package],
-    ['src/@PACKAGE_PATH@/MainActivity.java', packagePath],
-  ];
-  for (const [relative, replacement] of files) {
+  const files = ['AndroidManifest.xml','src/@PACKAGE_PATH@/MainActivity.java'];
+  for (const relative of files) {
     const destination = relative.includes('@PACKAGE_PATH@')
       ? path.join(project, 'src', packagePath, 'MainActivity.java')
       : path.join(project, relative);
     const originalPath = path.join(project, relative);
     let content = await readFile(originalPath, 'utf8');
-    content = content.replaceAll(relative.includes('@PACKAGE_PATH@') ? '@PACKAGE_PATH@' : '@PACKAGE@', replacement)
-      .replaceAll('@SHORT@', app.short);
+    content = content.replaceAll('@PACKAGE@', app.package)
+      .replaceAll('@PACKAGE_PATH@', packagePath).replaceAll('@SHORT@', app.short);
+    if (/@(?:PACKAGE|PACKAGE_PATH|SHORT)@/.test(content)) throw new Error(`unexpanded fixture token in ${destination}`);
     await mkdir(path.dirname(destination), {recursive:true});
     await writeFile(destination, content);
     if (destination !== originalPath) await rm(originalPath);
