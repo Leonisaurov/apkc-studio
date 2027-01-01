@@ -1,0 +1,250 @@
+// Transporte virtual clásico RFCOMM (no radio física ni WISP).
+// Un coordinador explícito por laboratorio. El anfitrión concede un MessagePort
+// privado por dispositivo; las peticiones nunca eligen su identidad remitente.
+// Todavía no es el adaptador Android: el puente de permisos/callbacks/streams
+// del intérprete debe consumir este contrato antes de anunciar compatibilidad.
+
+const SERVICIO=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DIRECCION=/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+const fallo=codigo=>Object.assign(new Error(codigo),{codigo});
+function entero(n,min,max) {
+  if(!Number.isSafeInteger(n)||n<min||n>max)throw fallo("argumento-invalido");
+  return n;
+}
+function servicio(valor) {
+  if(typeof valor!=="string"||!SERVICIO.test(valor))throw fallo("servicio-invalido");
+  return valor.toLowerCase();
+}
+function direccion(valor) {
+  if(typeof valor!=="string"||!DIRECCION.test(valor))throw fallo("direccion-invalida");
+  return valor.toUpperCase();
+}
+function cola(capacidad) {
+  const almacen=new Uint8Array(capacidad);
+  let inicio=0,largo=0;
+  return {
+    get largo(){return largo;},
+    escribir(datos) {
+      if(datos.length>capacidad-largo)throw fallo("cola-llena");
+      const fin=(inicio+largo)%capacidad,n=Math.min(datos.length,capacidad-fin);
+      almacen.set(datos.subarray(0,n),fin);
+      almacen.set(datos.subarray(n),0);
+      largo+=datos.length;
+    },
+    leer(maximo) {
+      const n=Math.min(maximo,largo),primero=Math.min(n,capacidad-inicio);
+      const datos=new Uint8Array(n);
+      datos.set(almacen.subarray(inicio,inicio+primero));
+      datos.set(almacen.subarray(0,n-primero),primero);
+      inicio=(inicio+n)%capacidad;
+      largo-=n;
+      return datos;
+    },
+    limpiar(){almacen.fill(0);inicio=0;largo=0;},
+  };
+}
+
+// El anfitrión debe cancelar el puerto al cerrar o reemplazar la sesión del
+// emulador. No hay BroadcastChannel, red, almacenamiento, ni pares globales.
+export function crearRadioBluetoothVirtual({
+  maxDispositivos=8,maxEnlaces=16,maxServicios=8,maxColaBytes=65536,maxBloqueBytes=16384,maxRegistros=4096,
+}={}) {
+  entero(maxDispositivos,2,32);entero(maxEnlaces,1,64);
+  entero(maxServicios,1,32);entero(maxColaBytes,1,1024*1024);
+  entero(maxBloqueBytes,1,maxColaBytes);entero(maxRegistros,maxDispositivos,65536);
+  const dispositivos=new Map(),enlaces=new Set(),puertos=new WeakSet(),titulares=new WeakMap();
+  const emitidas=new Set(); // no reutilizar una dirección en este laboratorio
+  let cerrado=false;
+  function nuevaDireccion(){
+    if(emitidas.size>=maxRegistros)throw fallo("limite-registros");
+    for(let i=0;i<32;i++){
+      const b=crypto.getRandomValues(new Uint8Array(6));
+      b[0]=(b[0]&0xfc)|2; // dirección local, unicast; nunca es MAC del host
+      const d=Array.from(b,x=>x.toString(16).padStart(2,"0")).join(":").toUpperCase();
+      if(!emitidas.has(d)){emitidas.add(d);return d;}
+    }
+    throw fallo("direcciones-agotadas");
+  }
+  function exigir(d,permiso){
+    if(cerrado||!d.activoSesion)throw fallo("sesion-cerrada");
+    if(!d.radio)throw fallo("radio-apagada");
+    if(!d.permisos[permiso])throw fallo("permiso-denegado");
+  }
+  function descripcion(d){return {direccion:d.direccion,nombre:d.nombre,virtual:true};}
+  function ladoDe(d,id){
+    if(typeof id!=="string"||id.length!==36)throw fallo("enlace-invalido");
+    const lado=d.sockets.get(id);
+    if(!lado||lado.cerrado||lado.enlace.abortado)throw fallo("enlace-invalido");
+    return lado;
+  }
+  function borrarPendiente(lado){
+    const escucha=lado.escucha;
+    if(escucha) {
+      escucha.pendientes=escucha.pendientes.filter(s=>s!==lado);
+      lado.escucha=null;
+    }
+  }
+  function abortar(enlace) {
+    if(enlace.abortado)return;
+    enlace.abortado=true;
+    for(const lado of enlace.lados){
+      borrarPendiente(lado);
+      lado.cola.limpiar();
+      lado.cerrado=true;
+      lado.dispositivo.sockets.delete(lado.id);
+    }
+    enlaces.delete(enlace);
+  }
+  function cerrarSocket(lado) {
+    if(lado.cerrado)return;
+    lado.cerrado=true;
+    lado.dispositivo.sockets.delete(lado.id);
+    borrarPendiente(lado);
+    lado.cola.limpiar();
+    // Lo ya escrito en la cola del interlocutor se drena en orden antes de EOF.
+    if(lado.par.cerrado)enlaces.delete(lado.enlace);
+  }
+  function invalidarRadio(d) {
+    for(const l of [...enlaces])if(l.lados.some(s=>s.dispositivo===d))abortar(l);
+    d.escuchas.clear();
+  }
+  function quitar(d){
+    if(!d.activoSesion)return;
+    d.activoSesion=false;
+    invalidarRadio(d);
+    for(const p of d.vinculos)p.vinculos.delete(d);
+    d.vinculos.clear();
+    dispositivos.delete(d.direccion);
+    d.port.removeEventListener("message",d.mensaje);
+    d.port.removeEventListener("messageerror",d.error);
+    d.port.removeEventListener("close",d.error);
+    d.port.close();
+  }
+  function configurar(d,{radio,visible,permisos}={}){
+    if(!d.activoSesion)throw fallo("sesion-cerrada");
+    // La configuración de radio y permisos pertenece únicamente al anfitrión.
+    if(typeof radio!=="boolean"||typeof visible!=="boolean"||!permisos||
+       ["scan","connect","advertise"].some(p=>typeof permisos[p]!=="boolean"))
+      throw fallo("configuracion-invalida");
+    d.radio=radio;d.visible=visible;
+    d.permisos={scan:permisos.scan,connect:permisos.connect,advertise:permisos.advertise};
+    if(!radio||!permisos.connect)invalidarRadio(d);
+  }
+  function operar(d,m) {
+    switch(m.op){
+      case "estado":
+        if(!d.activoSesion)throw fallo("sesion-cerrada");
+        return {...descripcion(d),radio:d.radio,permisos:{...d.permisos}};
+      case "descubrir":
+        exigir(d,"scan");
+        return [...dispositivos.values()].filter(p=>p!==d&&p.radio&&p.visible&&p.permisos.advertise).map(descripcion);
+      case "vinculados":
+        exigir(d,"connect");
+        return [...d.vinculos].filter(p=>p.activoSesion).map(descripcion);
+      case "escuchar": {
+        exigir(d,"connect");const uuid=servicio(m.servicio);
+        if(d.escuchas.has(uuid))throw fallo("servicio-ocupado");
+        if(d.escuchas.size>=maxServicios)throw fallo("limite-servicios");
+        d.escuchas.set(uuid,{pendientes:[]});return {servicio:uuid};
+      }
+      case "dejarDeEscuchar": {
+        exigir(d,"connect");const uuid=servicio(m.servicio),e=d.escuchas.get(uuid);
+        if(!e)throw fallo("servicio-inactivo");
+        for(const s of [...e.pendientes])abortar(s.enlace);
+        d.escuchas.delete(uuid);return {cerrado:true};
+      }
+      case "conectar": {
+        exigir(d,"connect");const p=dispositivos.get(direccion(m.destino)),uuid=servicio(m.servicio);
+        if(!p||p===d||!d.vinculos.has(p))throw fallo("destino-no-vinculado");
+        exigir(p,"connect");
+        const e=p.escuchas.get(uuid);if(!e)throw fallo("servicio-inactivo");
+        if(enlaces.size>=maxEnlaces)throw fallo("limite-enlaces");
+        const enlace={lados:[],abortado:false};
+        function nuevo(dispositivo){
+          return {id:crypto.randomUUID(),dispositivo,enlace,cola:cola(maxColaBytes),cerrado:false,escucha:null};
+        }
+        const a=nuevo(d),b=nuevo(p);a.par=b;b.par=a;enlace.lados=[a,b];
+        enlaces.add(enlace);d.sockets.set(a.id,a);b.escucha=e;e.pendientes.push(b);
+        return {enlace:a.id,remoto:descripcion(p)};
+      }
+      case "aceptar": {
+        exigir(d,"connect");const e=d.escuchas.get(servicio(m.servicio));
+        if(!e)throw fallo("servicio-inactivo");
+        const b=e.pendientes.shift();
+        if(!b)return {estado:"espera"};
+        b.escucha=null;d.sockets.set(b.id,b);
+        return {estado:"conectado",enlace:b.id,remoto:descripcion(b.par.dispositivo)};
+      }
+      case "escribir": {
+        exigir(d,"connect");const a=ladoDe(d,m.enlace);
+        if(a.par.cerrado)throw fallo("remoto-cerrado");
+        exigir(a.par.dispositivo,"connect");
+        const datos=m.datos;
+        if(!(datos instanceof Uint8Array)||!(datos.buffer instanceof ArrayBuffer))throw fallo("bytes-invalidos");
+        entero(datos.length,0,maxBloqueBytes);
+        a.par.cola.escribir(datos);
+        return {escritos:datos.length};
+      }
+      case "leer": {
+        exigir(d,"connect");const a=ladoDe(d,m.enlace);
+        const maximo=entero(m.maximo,1,maxBloqueBytes);
+        if(a.cola.largo)return {estado:"datos",datos:a.cola.leer(maximo)};
+        return {estado:a.par.cerrado?"fin":"espera",datos:new Uint8Array()};
+      }
+      case "cerrar": {
+        exigir(d,"connect");cerrarSocket(ladoDe(d,m.enlace));return {cerrado:true};
+      }
+      default:throw fallo("operacion-invalida");
+    }
+  }
+  function registrar({port,nombre,radio=false,visible=false,permisos={scan:false,connect:false,advertise:false}}={}){
+    if(cerrado||dispositivos.size>=maxDispositivos)throw fallo("limite-dispositivos");
+    if(!port||typeof port.postMessage!=="function"||typeof port.addEventListener!=="function"||
+       typeof port.removeEventListener!=="function"||typeof port.start!=="function"||typeof port.close!=="function"||
+       puertos.has(port)||typeof nombre!=="string"||nombre.trim().length===0||nombre.length>80)
+      throw fallo("dispositivo-invalido");
+    const d={port,nombre,direccion:nuevaDireccion(),activoSesion:true,ultimoId:0,vinculos:new Set(),escuchas:new Map(),sockets:new Map()};
+    configurar(d,{radio,visible,permisos});
+    const titular=Object.freeze({direccion:d.direccion,configurar:c=>configurar(d,c),cerrar:()=>quitar(d)});
+    titulares.set(titular,d);puertos.add(port);dispositivos.set(d.direccion,d);
+    d.error=()=>quitar(d);
+    d.mensaje=ev=>{
+      const m=ev.data;
+      // Sólo responder a paquetes bien formados, sin ejecutar claves heredadas.
+      if(!m||typeof m!=="object"||Array.isArray(m)||!Number.isSafeInteger(m.id)||m.id<1||
+         typeof m.op!=="string"||!Object.hasOwn(m,"op"))return;
+      let respuesta;
+      if(m.id<=d.ultimoId)respuesta={id:m.id,ok:false,codigo:"peticion-repetida"};
+      else {
+        d.ultimoId=m.id;
+        try {respuesta={id:m.id,ok:true,resultado:operar(d,m)};}
+        catch(e){respuesta={id:m.id,ok:false,codigo:e.codigo||"operacion-invalida"};}
+      }
+      try{port.postMessage(respuesta);}catch{quitar(d);}
+    };
+    try{
+      port.addEventListener("message",d.mensaje);
+      port.addEventListener("messageerror",d.error);
+      port.addEventListener("close",d.error);
+      port.start();
+      return titular;
+    }catch(e){quitar(d);throw new Error("No se pudo abrir el puerto virtual",{cause:e});}
+  }
+  function vincular(a,b) {
+    // Acción de consentimiento del anfitrión, no una orden del invitado.
+    const da=titulares.get(a),db=titulares.get(b);
+    if(!da||!db||da===db)throw fallo("dispositivo-invalido");
+    exigir(da,"connect");exigir(db,"connect");
+    da.vinculos.add(db);db.vinculos.add(da);
+  }
+  function desvincular(a,b) {
+    const da=titulares.get(a),db=titulares.get(b);
+    if(!da||!db||da===db)throw fallo("dispositivo-invalido");
+    da.vinculos.delete(db);db.vinculos.delete(da);
+    for(const l of [...enlaces])if(l.lados.some(s=>s.dispositivo===da)&&l.lados.some(s=>s.dispositivo===db))abortar(l);
+  }
+  return Object.freeze({registrar,vincular,desvincular,
+    estado:()=>({dispositivos:dispositivos.size,enlaces:enlaces.size}),
+    cerrar(){if(cerrado)return;cerrado=true;for(const d of [...dispositivos.values()])quitar(d);},
+  });
+}

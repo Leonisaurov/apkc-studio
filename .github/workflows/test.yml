@@ -16,7 +16,9 @@ jobs:
       - name: sintaxis
         run: for f in *.js; do node --check "$f"; done
       - name: pruebas puras
-        run: node prueba.js
+        run: |
+          node prueba.js
+          node --test prueba-radio-bluetooth-virtual.mjs
 
   navegador:
     runs-on: ubuntu-latest
@@ -33,3 +35,10 @@ jobs:
         env:
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: node prueba-navegador.js
+      - name: Radio virtual entre Web Workers aislados
+        env:
+          APKC_BROWSER: chromium
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          node prueba-radio-bluetooth-navegador.cjs
