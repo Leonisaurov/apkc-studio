@@ -48,12 +48,12 @@ export function abrirHospedadorCopia({android=false}={}) {
   }
   return {
     enviar(m){return enviarInterno(m);},
-    async montarRadio(port,retirar) {
+    async montarRadio(port,retirar,{cooperativa=false}={}) {
       if(!android||cerrado||radioMontada||!(port instanceof MessagePort)||typeof retirar!=="function")
         throw new Error("Montaje de radio virtual inválido.");
       radioMontada=true;retirarRadio=retirar;
       try{
-        const r=await enviarInterno({tipo:"radio-virtual-montar",port},[port]);
+        const r=await enviarInterno({tipo:"radio-virtual-montar",port,cooperativa:cooperativa===true},[port]);
         if(r.tipo!=="radio-virtual-montada")throw new Error("No se montó la radio virtual.");
       }catch(e){quitarRadio();throw e;}
     },

@@ -61,6 +61,51 @@ el("activar-gatt").addEventListener("click",e=>{
 });
 el("pausar-gatt").addEventListener("click",e=>{if(e.isTrusted&&actual)pausarReloj(actual);});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&actual?.relojActivo)pausarReloj(actual,"Reloj pausado: pestaña oculta.");});
+const controlesRadio=el("control-radio-cooperativa");
+function estadoRadio(l,texto){
+  if(actual!==l)return;
+  el("estado-radio").textContent=texto;
+  el("paso-radio").disabled=l.cerrado||l.radioActiva||l.radioOcupada;
+  el("activar-radio").disabled=l.cerrado||l.radioActiva||l.radioOcupada;
+  el("pausar-radio").disabled=!l.radioActiva;
+}
+function pausarRadio(l,texto="Lectura pausada."){
+  l.radioActiva=false;clearTimeout(l.radioTimer);l.radioTimer=null;
+  if(l.cooperativa)estadoRadio(l,texto);
+}
+async function pasoRadio(l){
+  if(!l.cooperativa||l.cerrado||l.radioOcupada||document.hidden)return false;
+  if(l.slots.length!==2||l.slots.some(s=>s.retirado||s.superficie?.estado().fase!=="lista")){
+    pausarRadio(l,"Abre las dos APK antes de avanzar los lectores.");return false;
+  }
+  l.radioOcupada=true;
+  try{
+    const pasos=await Promise.all(l.slots.map(s=>s.superficie.pasoRadio()));
+    return pasos.some(Boolean);
+  }catch(e){
+    if(!l.cerrado)pausarRadio(l,"La lectura se detuvo por un error de la sesión.");
+    return false;
+  }finally{l.radioOcupada=false;if(l.cooperativa&&actual===l){
+    el("paso-radio").disabled=l.cerrado||l.radioActiva;el("activar-radio").disabled=l.cerrado||l.radioActiva;
+  }}
+}
+async function bombearRadio(l){
+  if(!l.radioActiva||l.cerrado||actual!==l)return;
+  if(document.hidden){pausarRadio(l,"Lectura pausada: pestaña oculta.");return;}
+  await pasoRadio(l);
+  if(l.radioActiva&&!l.cerrado&&actual===l)l.radioTimer=setTimeout(()=>void bombearRadio(l),100);
+}
+el("paso-radio").addEventListener("click",async e=>{
+ const l=actual;if(!e.isTrusted||!l?.cooperativa||l.radioActiva||l.radioOcupada||l.cerrado)return;
+ const avanzados=await pasoRadio(l);
+ if(avanzados)estadoRadio(l,"Lectores avanzados.");
+});
+el("activar-radio").addEventListener("click",e=>{
+ const l=actual;if(!e.isTrusted||!l?.cooperativa||l.radioActiva||l.radioOcupada||l.cerrado)return;
+ l.radioActiva=true;estadoRadio(l,"Lectura automática activa.");void bombearRadio(l);
+});
+el("pausar-radio").addEventListener("click",e=>{if(e.isTrusted&&actual)pausarRadio(actual);});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&actual?.radioActiva)pausarRadio(actual,"Lectura pausada: pestaña oculta.");});
 const soportado=()=>isSecureContext && crossOriginIsolated && typeof navigator.storage?.getDirectory==="function" &&
   typeof navigator.locks?.request==="function" && typeof MessageChannel==="function";
 const control=(k,n)=>el("equipo-"+k).querySelector('input[name="'+n+'"]');
@@ -81,7 +126,7 @@ function desvincular(l){
 }
 function retirar(l,s){
   if(s.retirado)return;
-  s.retirado=true;pausarReloj(l);
+  s.retirado=true;pausarReloj(l);pausarRadio(l);
   try{desvincular(l);}catch{}
   s.titular?.cerrar();s.worker?.cerrar();
   el("direccion-"+s.k).textContent="Dispositivo retirado. Prepara un laboratorio nuevo para volver a abrirlo.";
@@ -91,23 +136,31 @@ function retirar(l,s){
 }
 function detener(l){
   if(l.cerrado)return;
-  l.cerrado=true;pausarReloj(l);l.aborto.abort();
+  l.cerrado=true;pausarReloj(l);pausarRadio(l);l.aborto.abort();
   for(const s of l.slots)retirar(l,s);
   l.radio.cerrar();
 }
 async function limpiar(l){
   if(l.limpieza)return l.limpieza;
-  detener(l);
+  let cierreConfirmado=true;
+  const cooperativo=l.cooperativa&&!l.cerrado&&!panel.hidden;
+  if(cooperativo){l.cerrado=true;pausarRadio(l);pausarReloj(l);l.aborto.abort();}
+  else detener(l);
   l.limpieza=(async()=>{
-    await Promise.allSettled(l.slots.map(s=>s.superficie?.dispose()));
+    const cierres=await Promise.allSettled(l.slots.map(s=>s.superficie?.dispose()));
+    if(cooperativo){
+      cierreConfirmado=cierres.every(c=>c.status==="fulfilled")&&l.slots.every(s=>s.cierreConfirmado!==false);
+      for(const s of l.slots)retirar(l,s);
+      l.radio.cerrar();
+    }
     let borrado=true;
     if(l.base&&l.nombre)try{await l.base.removeEntry(l.nombre,{recursive:true});}catch{borrado=false;}
     l.soltar?.();
     if(actual===l){
-      actual=null;panel.hidden=true;reloj.hidden=true;el("modo-radio").disabled=false;
+      actual=null;panel.hidden=true;reloj.hidden=true;controlesRadio.hidden=true;el("modo-radio").disabled=false;
       for(const k of claves){el("superficie-"+k).replaceChildren();el("apk-"+k).disabled=false;el("apk-"+k).value="";}
       formulario.reset();bloquearConfiguracion(false);el("preparar").disabled=!soportado();el("cancelar-preparacion").disabled=true;preparacion=false;
-      mensaje(borrado?"Laboratorio cerrado. Archivos temporales eliminados.":"Laboratorio cerrado. No se pudo confirmar el borrado; se volverá a intentar al preparar otro.");
+      mensaje(!cierreConfirmado?"Laboratorio terminado por fuerza; no se confirmó la salida de todos los lectores.":borrado?"Laboratorio cerrado. Archivos temporales eliminados.":"Laboratorio cerrado. No se pudo confirmar el borrado; se volverá a intentar al preparar otro.");
       el("apk-a").focus();
     }
   })();
@@ -125,17 +178,33 @@ async function prepararSlot(l,k,dir,archivo){
   const {port1,port2}=new MessageChannel();
   try{s.titular=l.radio.registrar({port:port1,nombre:"Dispositivo "+k.toUpperCase(),...configuracion(k)});}
   catch(e){port1.close();port2.close();throw e;}
-  await s.worker.montarRadio(port2,()=>retirar(l,s));signal.throwIfAborted();
+  await s.worker.montarRadio(port2,()=>{if(s.cerrando){s.titular?.cerrar();return;}retirar(l,s);},{cooperativa:l.cooperativa});signal.throwIfAborted();
   if((await s.worker.enviar({tipo:"raiz",raiz:dir})).tipo!=="raiz-recibida")throw Error("No se pudo montar el almacenamiento aislado.");
   signal.throwIfAborted();
-  const interior=crearTransporteAndroidStudio({enviar:s.worker.enviar,modeloDeSalida:render.modeloDeSalida,relojGatt:l.gatt});
+  const interior=crearTransporteAndroidStudio({enviar:s.worker.enviar,modeloDeSalida:render.modeloDeSalida,relojGatt:l.gatt,radioCooperativa:l.cooperativa});
+  let enCurso=Promise.resolve();
+  function serial(fn){
+    if(!l.cooperativa)return fn();
+    const p=enCurso.catch(()=>{}).then(fn);enCurso=p;return p;
+  }
   const transporte={
-    async abrir(o){if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");try{return await interior.abrir(o);}catch(e){retirar(l,s);throw e;}},
-    orden(o){if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");return interior.orden(o);},
-    async cerrar(){retirar(l,s);},
+    abrir(o){return serial(async()=>{if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");try{return await interior.abrir(o);}catch(e){retirar(l,s);throw e;}});},
+    orden(o){return serial(()=>{if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");return interior.orden(o);});},
+    async cerrar(o){
+      if(!l.cooperativa||s.retirado){retirar(l,s);return;}
+      s.cerrando=true;
+      try {
+        // Wait only for the current private worker order, then ask the guest
+        // to unwind. A bounded host deadline terminates the port if it hangs.
+        const signal=AbortSignal.timeout(5000);
+        await Promise.race([serial(()=>interior.cerrar(o)),new Promise((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason),{once:true}))]);
+        s.cierreConfirmado=true;
+      }catch(e){s.cierreConfirmado=false;throw new Error("No se confirmó el cierre RFCOMM.",{cause:e});}
+      finally{retirar(l,s);}
+    },
   };
   s.superficie=montarSuperficieAndroid(el("superficie-"+k),{
-    clave:"bluetooth-"+k,transporte,relojGatt:l.gatt,obtenerReferencia:()=>({ruta:"/app.apk"}),
+    clave:"bluetooth-"+k,transporte,relojGatt:l.gatt,radioCooperativa:l.cooperativa,obtenerReferencia:()=>({ruta:"/app.apk"}),
     pintar:(c,m,t)=>{
       const modelo=render.modeloConMinimos(m);
       // Lectura accesible de textos del modelo real, no datos simulados por la UI.
@@ -184,13 +253,13 @@ formulario.addEventListener("submit",e=>{
   if(archivos.some(f=>!f||f.size<1||f.size>limite||!/\.apk$/i.test(f.name))){
     mensaje("Selecciona dos APK válidas de hasta 64 MiB.");return;
   }
-  const gatt=el("modo-gatt").checked;el("modo-radio").disabled=true;
+  const gatt=el("modo-gatt").checked,cooperativa=el("modo-cooperativo").checked;el("modo-radio").disabled=true;
   preparacion=true;cancelada=false;el("preparar").disabled=true;el("cancelar-preparacion").disabled=false;bloquearConfiguracion(true);
   for(const k of claves)el("apk-"+k).disabled=true;
   mensaje("Preparando almacenamiento y dos puertos privados…");
   void navigator.locks.request(espacio,{ifAvailable:true},async lock=>{
     if(!lock||cancelada){el("modo-radio").disabled=false;preparacion=false;bloquearConfiguracion(false);el("cancelar-preparacion").disabled=true;for(const k of claves)el("apk-"+k).disabled=false;el("preparar").disabled=false;mensaje(cancelada?"Preparación cancelada.":"Hay otro laboratorio abierto en este navegador. Ciérralo primero.");return;}
-    const l={radio:crearRadioBluetoothVirtual({maxDispositivos:2,gatt}),gatt,relojActivo:false,relojOcupado:false,relojTimer:null,slots:[],vinculado:false,cerrado:false,aborto:new AbortController()};
+    const l={radio:crearRadioBluetoothVirtual({maxDispositivos:2,gatt}),gatt,cooperativa,relojActivo:false,relojOcupado:false,relojTimer:null,radioActiva:false,radioOcupada:false,radioTimer:null,slots:[],vinculado:false,cerrado:false,aborto:new AbortController()};
     actual=l;
     const espera=new Promise(r=>{l.soltar=r;});
     try{
@@ -209,7 +278,7 @@ formulario.addEventListener("submit",e=>{
         await prepararSlot(l,k,dir,archivos[i]);
       }
       l.aborto.signal.throwIfAborted();
-      panel.hidden=false;reloj.hidden=!l.gatt;if(l.gatt)estadoReloj(l,"Reloj pausado.");el("cancelar-preparacion").disabled=true;bloquearConfiguracion(false);actualizar(l);mensaje("Dos dispositivos preparados. Consulta el estado de vinculación antes de abrir las APK.");
+      panel.hidden=false;reloj.hidden=!l.gatt;controlesRadio.hidden=!l.cooperativa;if(l.cooperativa)estadoRadio(l,"Lectura pausada.");if(l.gatt)estadoReloj(l,"Reloj pausado.");el("cancelar-preparacion").disabled=true;bloquearConfiguracion(false);actualizar(l);mensaje("Dos dispositivos preparados. Consulta el estado de vinculación antes de abrir las APK.");
       (el("vincular").disabled?el("superficie-a").querySelector("button"):el("vincular"))?.focus();
       await espera;
     }catch(e){

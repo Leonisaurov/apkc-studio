@@ -19,6 +19,8 @@
     <fieldset id="modo-radio" aria-describedby="ayuda-gatt">
       <legend>Modo de radio virtual</legend>
       <label><input id="modo-clasico" type="radio" name="modo" value="clasico" checked> Clásico RFCOMM</label>
+      <label><input id="modo-cooperativo" type="radio" name="modo" value="cooperativo"> RFCOMM cooperativo (experimental)</label>
+      <p>Lectura de fondo suspendible; el cierre remoto del socket produce IOException como en Android. No cambia el modo clásico anterior. Solo tareas iniciadas después del arranque de la actividad.</p>
       <label><input id="modo-gatt" type="radio" name="modo" value="gatt"> Clásico + BLE/GATT experimental</label>
       <p id="ayuda-gatt">BLE permite anuncio, escaneo, conexión y lectura/escritura de características. No admite notificaciones, indicaciones, descriptores, MTU ni anuncios extendidos; no es una implementación completa de Android.</p>
     </fieldset>
@@ -64,6 +66,14 @@
       <button id="activar-gatt" type="button">Iniciar reloj automático</button>
       <button id="pausar-gatt" type="button" disabled>Pausar reloj</button>
       <p id="estado-reloj" role="status">Reloj pausado.</p>
+    </fieldset>
+    <fieldset id="control-radio-cooperativa" hidden>
+      <legend>Lectura RFCOMM cooperativa</legend>
+      <p>Abre y vincula las APK. Puedes avanzar cada lector pendiente una vez o iniciar la lectura automática; se pausa cuando la pestaña está oculta.</p>
+      <button id="paso-radio" type="button">Avanzar lectores</button>
+      <button id="activar-radio" type="button">Iniciar lectura automática</button>
+      <button id="pausar-radio" type="button" disabled>Pausar lectura</button>
+      <p id="estado-radio" role="status">Lectura pausada.</p>
     </fieldset>
     <div class="pares">
       <section id="panel-a"><h3>Dispositivo A</h3><p id="direccion-a"></p><div id="superficie-a"></div><p id="lectura-a" class="lectura"></p></section>

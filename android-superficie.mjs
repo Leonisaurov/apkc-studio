@@ -41,7 +41,7 @@ function caretInicial(input, origenX) {
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false, camposTexto, identidadPulsable} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false, radioCooperativa=false, camposTexto, identidadPulsable} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -112,7 +112,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
-  let disposing=null, referenciaActiva=null;
+  let disposing=null, referenciaActiva=null, radioEnVuelo=null;
   let focoTexto=null, escritura=null, timerTexto=0, componiendo=false, toqueTexto=false;
   function cerrarTexto() {
     clearTimeout(timerTexto);timerTexto=0;focoTexto=null;componiendo=false;
@@ -399,6 +399,16 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     let rect=campo&&camposTexto(antes).filter(r=>x>=r.x&&y>=r.y&&x<r.x+r.ancho&&y<r.y+r.alto).at(-1);
     const vista=rect?null:vistaEnPunto(antes,x,y);
     const identidad=vista&&identidadPulsable?.(antes,vista);
+    // A background reader pump never acquires the user's click. Preserve the
+    // painted target, wait for the single in-flight pump, then revalidate.
+    if(radioEnVuelo) {
+      toqueTexto=true;
+      try {await radioEnVuelo;s=controller.estado();}
+      catch{return;}
+      finally{toqueTexto=false;}
+      if(s.sesion!==sesion||!s.visible||s.fase!=="lista")return;
+    }
+
     // Snapshot the actual painted target BEFORE flushing a text edit. A
     // reflow may move a button under a different coordinate. Never retarget
     // the gesture to a different widget or recycled list index.
@@ -442,6 +452,14 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   return Object.freeze({
     estado:controller.estado,
     visible:controller.visible,
+    ...(radioCooperativa===true?{async pasoRadio(){
+      const s=controller.estado();
+      if(disposing||pending||toqueTexto||radioEnVuelo||s.ocupada||!s.visible||s.fase!=="lista"||
+        !(s.modelo?.ejecucion?.radioTurnosPendientes>0)||focoTexto&&(componiendo||campo.value!==focoTexto.confirmado))return false;
+      const p=controller.ordenar(s.sesion,"paso-radio");
+      radioEnVuelo=p;
+      try{await p;return true;}finally{if(radioEnVuelo===p)radioEnVuelo=null;}
+    }}:{}),
     ...(relojGatt===true?{async avanzarGatt(ms){
       if(!Number.isSafeInteger(ms)||ms<1||ms>250)throw TypeError("Paso GATT inválido.");
       const s=controller.estado();

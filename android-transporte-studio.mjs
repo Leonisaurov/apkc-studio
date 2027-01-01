@@ -4,7 +4,7 @@ const aperturasRechazadas = new Set([
   "epoca-obsoleta", "sesion-ocupada", "apertura-invalida", "apk-rechazada", "sesion-no-lista",
 ]);
 
-export function crearTransporteAndroidStudio({enviar, modeloDeSalida, relojGatt=false} = {}) {
+export function crearTransporteAndroidStudio({enviar, modeloDeSalida, relojGatt=false, radioCooperativa=false} = {}) {
   if (typeof enviar !== "function" || typeof modeloDeSalida !== "function")
     throw new TypeError("Falta el transporte de Studio o el lector Android.");
   const sesiones = new Map();
@@ -77,6 +77,7 @@ export function crearTransporteAndroidStudio({enviar, modeloDeSalida, relojGatt=
           throw new TypeError("Avance de reloj GATT inválido.");
         peticion.ms=datos.ms;
       }
+      else if (radioCooperativa===true && (accion==="paso-radio"||accion==="cerrar-radio")) {}
       else if (accion !== "atras" && accion !== "modelo") throw TypeError("Acción Android no admitida por Studio.");
       return modelo(await rpc("android-sesion-orden", peticion));
     },

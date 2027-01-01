@@ -12,6 +12,7 @@ import { crearFs } from "./fs-fragmento.js";
 import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-compartido.mjs";
 import { evaluarIntegridadWasm } from "./integridad-wasm.js";
 import { crearClienteRadioBluetoothVirtual } from "./bluetooth-radio-cliente.mjs";
+let radioCooperativa=false; // local experimental opt-in only
 let radioVirtual=null, radioVirtualMontada=false;
 
 let sistema = null;            // { fs, montar, extraer, lista, ... } — se asigna AL FINAL del init
@@ -242,6 +243,7 @@ async function usarSesion(id, argv) {
       HOME: "/home/usuario", ANDROID_HOME: "/android", JAVA_HOME: "/jvm",
       APKC_SESION_ID: id,
       APKC_SESION_LOCALE: localeArranque,
+      ...(radioCooperativa&&radioVirtual?{APKC_SESION_RADIO_COOPERATIVO:"1"}:{}),
     };
     go.exit = (c) => {
       // Resolver _exitPromise aquí mataría la máquina en la primera orden: la sesión vive hasta
@@ -259,7 +261,7 @@ async function usarSesion(id, argv) {
       siguiente: () => (ordenes.length ? JSON.stringify(ordenes.shift()) : ""),
     };
     anunciarNucleo(true);
-    const viva = { id, go, corriendo: null, codigo: null };
+    const viva = { id, go, corriendo: null, codigo: null, radioCooperativa:radioCooperativa&&!!radioVirtual, radioCerrada:false };
     sesion = viva;
     viva.corriendo = go.run(instance).then(
       () => {
@@ -581,6 +583,7 @@ self.onmessage = async (evento) => {
       if(radioVirtualMontada||arranque||sesion||!(m.port instanceof MessagePort))
         return void postMessage({id:m.id,tipo:"error",error:"radio-virtual-montaje-invalido"});
       radioVirtualMontada=true;
+      radioCooperativa=m.cooperativa===true;
       radioVirtual=crearClienteRadioBluetoothVirtual(m.port,{alCerrar:motivo=>{
         // Mantener la capacidad cerrada: el invitado no debe volver al stub sin radio.
         postMessage({tipo:"radio-virtual-cerrada",motivo});
@@ -646,6 +649,8 @@ self.onmessage = async (evento) => {
         paso=["--escribir",m.vista+"/"+m.texto];
       else if (m.accion === "atras") paso=["--atras"];
       else if (m.accion === "modelo") paso=[];
+      else if (m.accion==="paso-radio"&&sesion.radioCooperativa&&!sesion.radioCerrada) paso=["--radio-cooperativo-paso"];
+      else if (m.accion==="cerrar-radio"&&sesion.radioCooperativa&&!sesion.radioCerrada) paso=["--radio-cooperativo-cerrar"];
       else if (m.accion === "avanzar-gatt" && radioVirtual &&
         Number.isSafeInteger(m.ms) && m.ms>=1 && m.ms<=250) {
         // Sólo el laboratorio GATT opt-in puede mover este reloj. Estado del
@@ -686,10 +691,14 @@ self.onmessage = async (evento) => {
           lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
       }
       else return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"orden-invalida"});
-      const respuesta=await enCola(()=>{
+      const respuesta=await enCola(async()=>{
         if (!sesion || lease.sesion!==sesion.id || lease.instancia!==instanciasSesion || lease.epoca!==epocaAndroid)
           return {ok:false,codigo:1,motivo:"sesion-obsoleta"};
-        return usarSesion(lease.sesion,["preview","--sesion",lease.sesion,...paso]);
+        if ((m.accion==="paso-radio"||m.accion==="cerrar-radio")&&(!sesion.radioCooperativa||sesion.radioCerrada))
+          return {ok:false,codigo:1,motivo:"orden-invalida"};
+        const r=await usarSesion(lease.sesion,["preview","--sesion",lease.sesion,...paso]);
+        if(m.accion==="cerrar-radio"&&r.ok===true&&r.codigo===0)sesion.radioCerrada=true;
+        return r;
       });
       return void postMessage({id:m.id,tipo:"android-sesion-v1",...respuesta,
         lease:{epoca:epocaAndroid,sesion:lease.sesion,instancia:instanciasSesion}});
@@ -701,7 +710,16 @@ self.onmessage = async (evento) => {
       }
       if (!sesion || lease.sesion !== sesion.id || lease.instancia !== instanciasSesion)
         return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:false,motivo:"sesion-obsoleta"});
-      const cerrada=await enCola(()=>cerrarSesion());
+      const cerrada=await enCola(async()=>{
+        if (!sesion || lease.sesion!==sesion.id || lease.instancia!==instanciasSesion || lease.epoca!==epocaAndroid)
+          return false;
+        if(sesion.radioCooperativa&&!sesion.radioCerrada){
+          const r=await usarSesion(lease.sesion,["preview","--sesion",lease.sesion,"--radio-cooperativo-cerrar"]);
+          if(r.ok!==true||r.codigo!==0)throw new Error("No se confirmó la retirada de turnos RFCOMM.");
+          sesion.radioCerrada=true;
+        }
+        return cerrarSesion();
+      });
       radioVirtual?.cerrar();
       return void postMessage({id:m.id,tipo:"android-sesion-v1",ok:true,cerrada,lease});
     }
