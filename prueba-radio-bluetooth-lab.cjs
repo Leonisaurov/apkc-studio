@@ -91,6 +91,37 @@ try{
  await cerrar(page);
  assert.deepEqual(await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),f=await(await root.getFileHandle("laboratorio-test-sentinel")).getFile();return Array.from(new Uint8Array(await f.arrayBuffer()));}),[91,17,255]);
  console.log("pagehide, fresh lock and unrelated OPFS sentinel preserved");
+ if(process.env.APKC_GATT_FIXTURES){
+   // Actual signed BLE APKs, with the normal service worker and trusted UI.
+   const gattFixtures=await realpath(process.env.APKC_GATT_FIXTURES);
+   assert.equal(await page.locator("#modo-clasico").isChecked(),true);
+   await page.locator("#modo-gatt").check();
+   for(const [i,k] of ["a","b"].entries()){
+     await page.locator("#apk-"+k).setInputFiles(resolve(gattFixtures,["server","client"][i],"build/app.apk"));
+     for(const n of ["radio","visible","scan","connect","advertise"])await page.locator("#equipo-"+k+" input[name="+n+"]").check();
+   }
+   await page.locator("#preparar").click();await listo(page);
+   assert.equal(await page.locator("#modo-gatt").isDisabled(),true);
+   await page.locator("#reloj-gatt").waitFor({state:"visible"});
+   await page.locator("#paso-gatt").focus();await page.keyboard.press("Enter");
+   assert.match(await page.locator("#estado-reloj").innerText(),/Abre las dos APK/);
+   await page.locator("#vincular").click();await abrir(page,"a");await abrir(page,"b");
+   assert.doesNotMatch(await page.locator("#lectura-b").innerText(),/GATT CLIENT FINAL/);
+   await page.locator("#paso-gatt").click();
+   await page.waitForFunction(()=>document.querySelector("#estado-reloj").textContent.includes("Avanzados 100 ms"));
+   await page.locator("#activar-gatt").focus();await page.keyboard.press("Enter");
+   console.log("BLE final:",await lectura(page,"b",/GATT CLIENT FINAL 7 0 255/));
+   await lectura(page,"a",/GATT SERVER READ 1/);
+   await page.locator("#pausar-gatt").focus();await page.keyboard.press("Enter");
+   await page.waitForFunction(()=>document.querySelector("#estado-reloj").textContent==="Reloj pausado."&&!document.querySelector("#activar-gatt").disabled);
+   if(process.env.APKC_LAB_SCREENSHOT)await page.screenshot({path:process.env.APKC_LAB_SCREENSHOT+".gatt.png",fullPage:true});
+   // Close during automatic clock: timer/ports and the owned OPFS directory must end.
+   await page.locator("#activar-gatt").click();await cerrar(page);
+   assert.equal(await page.locator("#modo-clasico").isChecked(),true);
+   assert.equal(await page.locator("#modo-gatt").isEnabled(),true);
+   assert.equal(await page.locator("#reloj-gatt").isVisible(),false);
+   console.log("PASS actual BLE lab opt-in, keyboard/manual clock, real automatic callbacks, pause and cleanup",motor);
+ }
  assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
  console.log("PASS two real Android surfaces, explicit consent, denial/revocation, inter-tab isolation, teardown",motor);
 }finally{try{await contexto?.close();await navegador?.close();}finally{await new Promise(r=>servidor.close(r));if(perfil)await rm(perfil,{recursive:true,force:true});}}

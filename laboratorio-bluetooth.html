@@ -12,10 +12,16 @@
 <main>
   <a href="./">← APKC Studio</a>
   <h1>Laboratorio Bluetooth virtual</h1>
-  <p>Prueba dos APK en dispositivos independientes. La radio es clásica RFCOMM y solo conecta las dos instancias de este laboratorio; no usa Bluetooth físico ni BLE/GATT.</p>
+  <p>Prueba dos APK en dispositivos independientes. La radio virtual solo conecta las dos instancias de este laboratorio. No usa Bluetooth físico ni WISP.</p>
   <p id="ayuda">Elige una APK local por dispositivo (máximo 64 MiB). Los archivos no se envían. Se guardan temporalmente en el almacenamiento del navegador. Cierra el laboratorio para borrarlos. La visibilidad no implica vinculación ni permisos.</p>
   <form id="configuracion" aria-labelledby="configuracion-titulo" method="post" action="./laboratorio-bluetooth.html">
     <h2 id="configuracion-titulo">1. Preparar dispositivos</h2>
+    <fieldset id="modo-radio" aria-describedby="ayuda-gatt">
+      <legend>Modo de radio virtual</legend>
+      <label><input id="modo-clasico" type="radio" name="modo" value="clasico" checked> Clásico RFCOMM</label>
+      <label><input id="modo-gatt" type="radio" name="modo" value="gatt"> Clásico + BLE/GATT experimental</label>
+      <p id="ayuda-gatt">BLE permite anuncio, escaneo, conexión y lectura/escritura de características. No admite notificaciones, indicaciones, descriptores, MTU ni anuncios extendidos; no es una implementación completa de Android.</p>
+    </fieldset>
     <div class="pares">
       <fieldset id="equipo-a">
         <legend>Dispositivo A</legend>
@@ -51,6 +57,14 @@
       <button id="finalizar" type="button">Cerrar laboratorio</button>
     </div>
     <p id="estado-vinculo" role="status">Sin vincular.</p>
+    <fieldset id="reloj-gatt" hidden>
+      <legend>Reloj virtual BLE/GATT</legend>
+      <p>Abre las dos APK y luego avanza el reloj manualmente o ejecuta los callbacks periódicamente. El reloj se pausa al ocultar la pestaña, cerrar una APK o cerrar el laboratorio. Los plazos de respuesta siguen usando tiempo real.</p>
+      <button id="paso-gatt" type="button">Avanzar 100 ms</button>
+      <button id="activar-gatt" type="button">Iniciar reloj automático</button>
+      <button id="pausar-gatt" type="button" disabled>Pausar reloj</button>
+      <p id="estado-reloj" role="status">Reloj pausado.</p>
+    </fieldset>
     <div class="pares">
       <section id="panel-a"><h3>Dispositivo A</h3><p id="direccion-a"></p><div id="superficie-a"></div><p id="lectura-a" class="lectura"></p></section>
       <section id="panel-b"><h3>Dispositivo B</h3><p id="direccion-b"></p><div id="superficie-b"></div><p id="lectura-b" class="lectura"></p></section>

@@ -3,7 +3,7 @@ import {mountEmulatorControls} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, obtenerMetodosIntercambio, compilarIntercambio, adaptarPermisos, pantallaCompleta=false, relojGatt=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -150,7 +150,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       s.visible&&s.fase==="lista"&&!!s.modelo&&!s.modelo.dialogoVista,pending||s.ocupada);
     const modeloPermisos=s.visible&&s.fase==="lista"?s.modelo:null;
     permisos?.actualizar(s.sesion,modeloPermisos?.paquete,modeloPermisos?.ejecucion?.permisosSimulados,pending||s.ocupada);
-    estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
+    const textoEstado=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
+    if(estado.textContent!==textoEstado)estado.textContent=textoEstado;
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
     if(grupoIntercambio) {
@@ -277,6 +278,13 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   return Object.freeze({
     estado:controller.estado,
     visible:controller.visible,
+    ...(relojGatt===true?{async avanzarGatt(ms){
+      if(!Number.isSafeInteger(ms)||ms<1||ms>250)throw TypeError("Paso GATT inválido.");
+      const s=controller.estado();
+      if(disposing||pending||s.ocupada||!s.visible||s.fase!=="lista")return false;
+      await controller.ordenar(s.sesion,"avanzar-gatt",{ms});
+      return true;
+    }}:{}),
     dispose(){
       if(disposing)return disposing;
       listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();
