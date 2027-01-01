@@ -186,6 +186,8 @@ const conductor = `(async () => {
   const botonConsolaHotSwapVista = document.getElementById("vista-hotswap-consola-toggle");
   const progresoHotSwap = document.getElementById("previa-hotswap-progreso");
   const progresoHotSwapVista = document.getElementById("vista-hotswap-progreso");
+  const cancelarHotSwap = document.getElementById("previa-hotswap-cancelar");
+  const cancelarHotSwapVista = document.getElementById("vista-hotswap-cancelar");
   const estadoHotSwap = document.getElementById("previa-hotswap-estado");
   const estadoHotSwapVista = document.getElementById("vista-hotswap-estado");
   const panelConsola = document.getElementById("panel-inferior");
@@ -222,6 +224,7 @@ const conductor = `(async () => {
     selectorCompartido: vistaEnManual,
     progresoIndeterminado: !!progresoHotSwap && progresoHotSwap.tagName === "PROGRESS" && progresoHotSwap.hidden &&
       !!progresoHotSwapVista && progresoHotSwapVista.tagName === "PROGRESS" && progresoHotSwapVista.hidden,
+    cancelarOculto: !!cancelarHotSwap && cancelarHotSwap.hidden && !!cancelarHotSwapVista && cancelarHotSwapVista.hidden,
     estadoVivo: !!estadoHotSwap && estadoHotSwap.getAttribute("aria-live") === "polite" &&
       !!estadoHotSwapVista && estadoHotSwapVista.getAttribute("aria-live") === "polite",
     toggle: !!botonConsolaHotSwap && !!botonConsolaHotSwapVista,
@@ -1656,7 +1659,7 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     comprueba(v.editorVisible, "la pestaña Editor no se abrió");
     const ch = v.hotswapConsola;
     comprueba(ch && ch.selector && ch.modoInicial === "solo-errores" && ch.manualPersiste &&
-      ch.selectorCompartido && ch.progresoIndeterminado && ch.estadoVivo && ch.toggle && ch.panelInicialOculto &&
+      ch.selectorCompartido && ch.progresoIndeterminado && ch.cancelarOculto && ch.estadoVivo && ch.toggle && ch.panelInicialOculto &&
       ch.consolaAbierta && ch.consolaCerrada && ch.consolaVistaAbierta && ch.preferenciasRestauradas,
       "la consola HotSwap arranca plegada, expone progreso/estado, persiste Manual y abre/cierra por acción: " +
       JSON.stringify(ch));
