@@ -454,7 +454,7 @@ async function wd(method, ruta, cuerpo) {
         before.guion.filter(x=>String(x).startsWith('intercambiar:')).length;
       const model=await js(`return PREVIA_PANEL.modeloCrudo()?.paquete||''`);
       const xmlReady=recursos&&await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let hit=false;const go=x=>{if(!x||hit)return;if(x.id==='id/pulsar'&&(x.textoDinamico??x.texto)==='HOTSWAP XML')hit=true;for(const h of x.hijos||[])go(h)};go(m?.raiz);return hit})()`);
-      if((hot&&!recursos&&swapped)||(recursos&&xmlReady)||(!hot&&model==='com.clayton.hotswap')){done=true;reason=recursos?'resource-swap':hot?'code-swap':'full';break;}
+      if((hot&&!recursos&&swapped)||(recursos&&xmlReady)||(!hot&&model==='com.clayton.hotswap'&&now.sesion!==before.sesion)){done=true;reason=recursos?'resource-swap':hot?'code-swap':'full';break;}
       const error=await js(`return document.getElementById('ultimo-codigo')?.textContent||''`);
       if(error&&error!=='0'&&/compilaci[oó]n fall[oó]|fall[oó]/i.test(await js(`return document.getElementById('estado-pestana')?.textContent||''`))){reason=error;break;}
       await esperar(250);
@@ -571,6 +571,39 @@ async function wd(method, ruta, cuerpo) {
     JSON.stringify(fullOrders)===JSON.stringify([...hotExpected,xmlSwap,xmlSwap,hotClick]),
     JSON.stringify({reordered,noClick,moved,afterDrag,click28,fullOrders}));
 
+  // Actual compiled guest at the exact small lateral geometry that exposed
+  // the old Chromium click oracle, and a real EditText whitespace round trip.
+  const editHeader=await editarYGuardar(xmlHot,'android:gravity="center">','android:gravity="top">\n<LinearLayout android:id="@+id/toolbar" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="48dp"><TextView android:id="@+id/header_title" android:layout_width="match_parent" android:layout_height="24dp" android:text="Header"/></LinearLayout>');
+  const editWhitespace=await editarYGuardar(xmlHot,"</LinearLayout>",'<EditText android:id="@+id/busqueda" android:layout_width="match_parent" android:layout_height="48dp" android:hint="Search"/>\n</LinearLayout>');
+  const editBuild=await compilarHot(false);
+  const freshZero=await waitHotText(0);
+  await js(`return (()=>{document.querySelector('.pestana-vista[data-vista="pestana"]')?.click();if(!document.getElementById('previa-lateral')?.offsetParent)document.getElementById('previa-alternar')?.click();document.getElementById('previa-modo-emulador').click();const c=document.getElementById('previa-lateral-canvas');c.style.setProperty('width','85px','important');c.style.setProperty('height','152px','important');PREVIA_PANEL.repintar();return true})()`);
+  await esperar(300);
+  const small=await js(`return (()=>{const c=document.getElementById('previa-lateral-canvas');return {w:c.__espacio?.ancho,h:c.__espacio?.alto,bajada:c.__bajada,visible:!!c.offsetParent}})()`);
+  const smallPoint=await lateralPos("id/pulsar");
+  if(smallPoint)await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+    {type:"pointerMove",x:Math.round(smallPoint.x),y:Math.round(smallPoint.y),duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
+  const smallClick=await waitHotText(7);
+  const clickedSmall=await stateHot();
+  comprueba("Firefox real click on painted 83×150 lateral guest uses system-bar offset",
+    editHeader.ok&&editWhitespace.ok&&editBuild.done&&freshZero?.hit&&small.w===83&&small.h===150&&small.bajada>0&&small.visible&&smallClick?.hit&&clickedSmall.guion.length===1,
+    JSON.stringify({small,smallPoint,click:smallClick,state:clickedSmall}));
+  await js(`return (()=>{const c=document.getElementById('previa-lateral-canvas');c.style.removeProperty('width');c.style.removeProperty('height');PREVIA_PANEL.repintar();return true})()`);
+  await esperar(300);
+  const textPoint=await lateralPos("id/busqueda");
+  if(textPoint)await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+    {type:"pointerMove",x:Math.round(textPoint.x),y:Math.round(textPoint.y),duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
+  const input=await wd("POST",S+"/element",{using:"css selector",value:".previa-campo-texto"});
+  await wd("POST",S+"/element/"+input["element-6066-11e4-a52e-4f735466cecf"]+"/value",{text:"  hola  "});
+  let whitespaceResult;
+  for(let i=0;i<150;i++){
+    whitespaceResult=await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let n=null;const ids=[];const go=h=>{if(!h)return;ids.push({id:h.id,tipo:h.tipo});if(h.id==='id/busqueda')n=h;for(const c of h.hijos||[])go(c)};go(m?.raiz);return {texto:n?.textoDinamico??null,ids,guion:PREVIA_PANEL.estado().guion,valor:document.querySelector('.previa-campo-texto')?.value}})()`);
+    if(whitespaceResult.texto==="  hola  ")break;
+    await esperar(100);
+  }
+  comprueba("Firefox real guest EditText preserves leading and trailing spaces in model and wire",
+    whitespaceResult?.texto==="  hola  "&&whitespaceResult?.valor==="  hola  "&&whitespaceResult?.guion?.some(x=>/^escribir:.*\/  hola  $/.test(x)),
+    JSON.stringify(whitespaceResult));
   // `__redAjena` ve los sockets y los fetch que hicimos en las acciones anteriores; Resource
   // Timing cubre las peticiones HTTP de la carga inicial, que ocurrieron antes de inyectar.
   const red = await js(`return {

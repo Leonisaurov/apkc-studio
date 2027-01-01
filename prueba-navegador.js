@@ -1441,7 +1441,7 @@ const conductor = `(async () => {
   r.fidelidadTeclado = { editable: !!editable, idRef: editable ? editable.idRef : "" };
   if (rectCampo && cajaCampo && espacio && espacio.ancho > 0 && espacio.alto > 0) {
     const x = cajaCampo.left + (rectCampo.x + rectCampo.ancho / 2) * (cajaCampo.width / espacio.ancho);
-    const y = cajaCampo.top + (rectCampo.y + rectCampo.alto / 2) * (cajaCampo.height / espacio.alto);
+    const y = cajaCampo.top + (rectCampo.y + rectCampo.alto / 2 + (lienzoCampo.__bajada || 0)) * (cajaCampo.height / espacio.alto);
     lienzoCampo.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true,
       button: 0, pointerId: 88, clientX: x, clientY: y }));
     const campo = document.activeElement;
@@ -1457,6 +1457,10 @@ const conductor = `(async () => {
       campo.value = "  hola  ";
       campo.dispatchEvent(new Event("input", { bubbles: true }));
       r.fidelidadTeclado.valor = campo.value;
+      // This model is intentionally drawn without launching a matching guest.
+      // The actual whitespace round trip is required by prueba-pestana.js on a
+      // compiled APK with two real EditText views; never invent a guest step here.
+      r.fidelidadTeclado.guionAntes = PREVIA_PANEL.estado().guion.filter((p) => p.indexOf("escribir:") === 0);
       campo.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
       await new Promise((ok) => setTimeout(ok, 250));
       r.fidelidadTeclado.guion = PREVIA_PANEL.estado().guion.filter((p) => p.indexOf("escribir:") === 0);
@@ -2047,17 +2051,12 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
       cj.campo.y + cj.campo.alto <= cj.lienzo.y + cj.lienzo.alto + 1,
       "el campo del EditText se ve fuera del canvas: " + JSON.stringify(fk.caja));
     comprueba(fk.valor === "  hola  ", "el campo no conserva lo tecleado: " + JSON.stringify(fk.valor));
-    // `--escribir` es un paso del intérprete: sin APKC_WASM no hay sesión viva y el campo se mide
-    // solo en el DOM, así que exigir el paso aquí sería una aserción obsoleta de esa ruta. Con
-    // wasm se exige el texto con sus espacios finales; sin él se exige que no se invente el paso.
-    if (WASM) {
-      comprueba(Array.isArray(fk.guion) && fk.guion.some((p) => /\/  hola  $/.test(String(p))),
-        "los espacios finales no sobreviven a --escribir: " + JSON.stringify(fk.guion));
-    } else {
-      comprueba(Array.isArray(fk.guion) && fk.guion.length === 0,
-        "sin wasm no hay sesión que registre --escribir, pero el guion no está vacío: " +
-        JSON.stringify(fk.guion));
-    }
+    // The synthetic model is only a visual/focus fixture. Even with WASM
+    // present, it does not identify a live guest. Require no fabricated
+    // guest write; prueba-pestana.js checks the exact string on a real APK.
+    comprueba(Array.isArray(fk.guion) && Array.isArray(fk.guionAntes) &&
+      JSON.stringify(fk.guion) === JSON.stringify(fk.guionAntes),
+      "se inventó una escritura sobre un modelo sintético: " + JSON.stringify(fk.guion));
     if (AAB_IMPORT_FIXTURE) {
       comprueba(!!v.aabImport && v.aabImport.paquete === "com.hola.apkcstudio" &&
         v.aabImport.actividad === ".MainActivity" &&
