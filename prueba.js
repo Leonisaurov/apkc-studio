@@ -1101,6 +1101,31 @@ if (botonMin.x !== -12 || botonMin.y !== 28 || botonMin.ancho !== 88 || botonMin
 if (modeloPrevia.raiz.hijos[1].rect.ancho !== 64 || modeloPrevia.raiz.hijos[1].rect.alto !== 48) {
   mal("modeloConMinimos cambia el modelo original");
 }
+// Exact geometry observed in the real Firefox split emulator at 131×235 CSS px.
+{
+  const contador = { pantalla: { ancho: 360, alto: 640 }, raiz: {
+    tipo: "LinearLayout", rect: { x: 0, y: 0, ancho: 360, alto: 640 }, hijos: [
+      { tipo: "TextView", id: "id/total", texto: "Pulsos: 5", estilo: "@0x01030042", ancho: "wrap_content", alto: "wrap_content",
+        rect: { x: 136, y: 284, ancho: 88, alto: 24 } },
+      { tipo: "Button", id: "id/pulsar", texto: "XML LIVE", ancho: "wrap_content", alto: "wrap_content",
+        rect: { x: 148, y: 308, ancho: 64, alto: 48 } },
+    ] } };
+  const original = JSON.stringify(contador);
+  const ctx = { font: "", measureText(texto) {
+    const px = Number(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] || 12);
+    return { width: String(texto).length * px * 0.55,
+      fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 };
+  } };
+  for (const [w,h] of [[131,235],[64,114],[360,640]]) {
+    const medido = vistaPrevia.modeloConLineas(ctx, vistaPrevia.modeloConMinimos(contador),w,h);
+    const [t,b] = medido.raiz.hijos.map(n => n.rect);
+    if (t.x < 0 || t.x+t.ancho > 360.001 || t.y+t.alto > b.y+0.001 ||
+        Math.abs(t.x+t.ancho/2-180)>0.01 || b.x < 0 || b.x+b.ancho>360.001) {
+      mal("Contador: vertical text/button geometry lost after measuring narrow canvas " + JSON.stringify({w,h,t,b}));
+    }
+  }
+  if (JSON.stringify(contador)!==original) mal("Contador: renderer mutated guest model");
+}
 const rectsPrevia = vistaPrevia.rectsEscalados(conMinimos, 720, 1280);
 if (rectsPrevia.length !== 3) mal("rectsEscalados no devuelve un rectángulo por nodo: " + rectsPrevia.length);
 const [raizR, totalR, botonR] = rectsPrevia;
@@ -2180,6 +2205,12 @@ for (const id of ["previa-render-estado", "vista-previa-estado"]) {
     mal(`la línea de estado del emulador ${id} no está fuera del flujo (previa-estado-oculto)`);
   }
 }
+// El selector acotado se conserva en el único commit fijado del Emulador.
+const metodosDexOriginal = path.join(__dirname, "apkc-emulador", "laboratorio", "metodos-dex.mjs");
+if (fs.existsSync(metodosDexOriginal) &&
+    !fs.readFileSync(metodosDexOriginal).equals(fs.readFileSync(path.join(__dirname, "metodos-dex.mjs")))) {
+  mal("metodos-dex.mjs diverge de la fuente recuperada de Emulator");
+}
 const fuentePreviaEstado = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
 // F0 (Compose). `layoutDelModelo` es interna del panel, así que se falsifica en origen: devuelve el
 // valor crudo del modelo y no puede reescribir un `compose:` a `res/A1.xml`.
@@ -2760,6 +2791,17 @@ if (!fs.existsSync(rutaGate)) {
   }
 }
 
+// The package identity guard must work under the packaged site's Trusted
+// Types CSP, and refuse ambiguous/invalid manifests without HTML parsing.
+{
+  const {paqueteManifiestoRecursos:f}=await import("./pestana.js");
+  if(f('<?xml version="1.0"?><manifest package="org.demo.app" xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>')!=="org.demo.app"||
+      f('<other package="org.demo.app"/>')!==null || f('<manifest xmlns="urn:wrong" package="org.demo.app"/>')!==null) mal("identidad XML de HotSwap");
+  for(const xml of ['<manifest package="org.demo.app" package="org.other.app"/>','<!DOCTYPE manifest><manifest package="org.demo.app"/>','<manifest package="org.demo.app"/><manifest/>']) {
+    let rechazo=false;try{rechazo=f(xml)===null}catch(_){rechazo=true}
+    if(!rechazo)mal("HotSwap aceptó manifiesto ambiguo");
+  }
+}
 // C1: un `--escribir` rechazado no puede reinsertarse en el guion; se ejecuta el cuerpo real
 {
   const fuente = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
@@ -2774,16 +2816,23 @@ if (!fs.existsSync(rutaGate)) {
     }
     const guion = [{ tipo: "pulsar", valor: "a" }];
     const antesGuion = JSON.stringify(guion);
-    const fabricar = new Function("guion", "textosEscritos", "apagado", "pulsando", "ejecutaGuion",
-      fuente.slice(inicio, fin) + "\nreturn enviarEscritura;");
-    const enviar = fabricar(guion, new Map(), false, false, async (desde) => {
+    const fabricar = new Function("guion", "textosEscritos", "apagado", "pulsando", "idSesion", "ejecutaGuion",
+      fuente.slice(inicio, fin) + "\nreturn {enviar:enviarEscritura, setSesion(v){idSesion=v}};");
+    const control = fabricar(guion, new Map(), false, false, "previa-a", async (desde,mensaje,opciones) => {
+      if (opciones.sesionEsperada!=="previa-a") mal("escritura no conserva identidad de sesión");
       guion.length = desde;
       return false;
     });
-    await enviar("0x2", "mal");
+    await control.enviar("0x2", "mal");
     if (JSON.stringify(guion) !== antesGuion) {
       mal("un --escribir rechazado se reinserta en el guion: " + JSON.stringify(guion));
     }
+    const nuevo=[{tipo:"pulsar",valor:"nuevo"}];
+    const otro=fabricar(guion,new Map(),false,false,"previa-a",async()=>{
+      otro.setSesion("previa-b");guion.splice(0,guion.length,...nuevo);return false;
+    });
+    await otro.enviar("0x2","antiguo");
+    if(JSON.stringify(guion)!==JSON.stringify(nuevo)) mal("escritura tardía sobrescribe el guion de la nueva sesión");
   }
 }
 
@@ -2963,6 +3012,19 @@ for (const rutaMala of ["../../etc/passwd", "/etc/passwd", "etc/passwd",
     mal(`argvDeOrden aceptó la ruta de recursos ${rutaMala}: ${JSON.stringify(argv)}`);
   }
 }
+// Una edición visual de recursos no debe sustituir un método por accidente.
+const soloRecursos = previaPanel.argvDeOrden({
+  tipo: "intercambiar-recursos", recursosRuta: "build/.apkc-recursos-1.apk",
+}, "s1");
+if (JSON.stringify(soloRecursos) !== JSON.stringify([
+  "preview", "--sesion", "s1", "--intercambiar-recursos", "build/.apkc-recursos-1.apk",
+])) mal("la orden de solo recursos introduce código o reinicia la sesión");
+for (const rutaMala of ["../app.apk", "/build/app.apk", "build/../app.apk", "build//app.apk"]) {
+  let rechazo = false;
+  try { previaPanel.argvDeOrden({ tipo: "intercambiar-recursos", recursosRuta: rutaMala }, "s1"); }
+  catch { rechazo = true; }
+  if (!rechazo) mal("orden solo recursos aceptó " + rutaMala);
+}
 const fuenteSwapPestana = fs.readFileSync(path.join(__dirname, "pestana.js"), "utf8");
 if (!/PREVIA_PANEL\.intercambiarDelBuild\(dex, firma, build\.apk\)/.test(fuenteSwapPestana)) {
   mal("pestana.js no manda el apk del build junto al dex al intercambiar");
@@ -3038,7 +3100,7 @@ if (!/createElement\("input"\)/.test(fuentePreviaEstado) || !/--escribir/.test(f
 // El campo real no puede dejar su texto duplicado en el canvas: con foco se suprime `textoDinamico`
 // solo en la copia escalada, y al abrir y al cerrar se repinta para entrar y salir de ese estado.
 if (!/if \(focoTexto && escalado\)[\s\S]{0,320}?delete nodo\.textoDinamico/.test(fuentePreviaEstado) ||
-    !/if \(!apagado\) pintarRender\(\);/.test(fuentePreviaEstado)) {
+    !/if \(!apagado && sesion === idSesion\) pintarRender\(\);/.test(fuentePreviaEstado)) {
   mal("previa-panel.js no aparta el textoDinamico del EditText enfocado ni lo devuelve al cerrar");
 }
 const abrirCampo = (fuentePreviaEstado.match(/function abrirCampoTexto\([\s\S]*?\n  \}/) || [])[0] || "";
@@ -4522,6 +4584,20 @@ if (previaPanel.oyentesDeModelo({ raiz: {} }).length !== 0) mal("oyentesDeModelo
 const enBoton = previaPanel.nodoEnPunto(modeloEmulador, 270, 480, 20, 30);
 if (!enBoton || enBoton.idRef !== "0x7f010000" || enBoton.oyente !== true) {
   mal("nodoEnPunto no encuentra el botón oyente: " + JSON.stringify(enBoton));
+}
+{
+  const button = { id: "id/send", tipo: "Button", hijos: [] };
+  const src = { raiz: { tipo: "LinearLayout", hijos: [button] } };
+  const guest = { raiz: { tipo: "FrameLayout", hijos: [{ tipo: "View" }, button] } };
+  const f = previaPanel.rutaEditableEmulador;
+  if (JSON.stringify(f(src, guest, button)) !== "[0]") mal("emulator visual editing must map resource id, not runtime position");
+  if (f(src, guest, { id: "", tipo: "Button" }) !== null ||
+      f(src, guest, { ...button, tipo: "TextView" }) !== null ||
+      f(src, { raiz: { hijos: [button, button] } }, button) !== null ||
+      f({ raiz: { hijos: [button, button] } }, guest, button) !== null ||
+      f(src, guest, { id: "id/send/row", tipo: "Button" }) !== null) {
+    mal("emulator visual editing must reject absent, ambiguous, or synthetic identity");
+  }
 }
 const enTexto = previaPanel.nodoEnPunto(modeloEmulador, 270, 480, 20, 5);
 if (!enTexto || enTexto.idRef !== "0x7f010001" || enTexto.oyente !== false) {

@@ -500,6 +500,11 @@ FIXTURE_DUP_ROOT="$APK_FIXTURE_DUPLICATE_LABEL" node -e '
 ' || falla "no se pudo preparar el paquete distinto con la misma etiqueta"
 compilar_fixture "$APK_FIXTURE_INSTALLED_SELF"
 compilar_fixture "$APK_FIXTURE_DUPLICATE_LABEL"
+mkdir -p "$TMP/inventory-lifecycle-fixtures"
+cp "$APK_FIXTURE_INSTALLED_SELF/build/app.apk" "$TMP/inventory-lifecycle-fixtures/self.apk" ||
+  falla "no se pudo preparar la fixture self para Firefox"
+cp "$APK_FIXTURE_DUPLICATE_LABEL/build/app.apk" "$TMP/inventory-lifecycle-fixtures/twin.apk" ||
+  falla "no se pudo preparar la fixture twin para Firefox"
 
 preflight_pestana
 

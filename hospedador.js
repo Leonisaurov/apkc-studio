@@ -651,7 +651,36 @@ self.onmessage = async (evento) => {
       const cerrada = await cerrarSesion({ forzar: true });
       return void postMessage({ id: m.id, tipo: "instancia-forzada", cerrada, instanciasWasm, instanciasSesion });
     }
+    if (m.tipo === "metodo-exacto-local" || m.tipo === "metodo-exacto-deshacer") {
+      const r = await enCola(async () => {
+        if (!sesion || m.sesion !== sesion.id || m.instancia !== instanciasSesion)
+          return {ok:false, error:"La sesión activa cambió. No se reinició el emulador."};
+        if (typeof m.paquete !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.]{0,255}$/.test(m.paquete) ||
+            typeof m.firma !== "string" || m.firma.length === 0 || m.firma.length > 1600)
+          return {ok:false,error:"Firma local inválida."};
+        let args;
+        if (m.tipo === "metodo-exacto-deshacer") {
+          if (m.datos !== undefined) return {ok:false,error:"Deshacer no admite archivos."};
+          args = ["--deshacer-metodo-exacto-v1",m.paquete+":"+m.firma];
+        } else {
+          if (!(m.datos instanceof ArrayBuffer) || m.datos.byteLength === 0 || m.datos.byteLength > 2*1024*1024)
+            return {ok:false,error:"Firma o DEX local inválido."};
+          const bytes = new Uint8Array(m.datos), trozos = [];
+          for (let i = 0; i < bytes.length; i += 8192)
+            trozos.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+          args = ["--intercambiar-metodo-v1",m.paquete+":"+m.firma,btoa(trozos.join(""))];
+        }
+        // Se llama solo al bucle ya vivo, sin montar el DEX ni arrancar otra
+        // máquina. El intérprete comprueba la firma y la identidad originales.
+        puenteArchivos.retirar();
+        sistema.consola.volcar();
+        return usarSesion(sesion.id,["preview","--sesion",sesion.id,...args]);
+      });
+      return void postMessage({id:m.id,tipo:"terminado",...(r?.ok===false ? {...r,codigo:-1} : r),instanciasWasm,instanciasSesion});
+    }
     if (m.tipo === "ejecutar") {
+      if (Array.isArray(m.argv) && m.argv.some(v => typeof v === "string" && /^--?(?:intercambiar-metodo-v1|deshacer-metodo-exacto-v1)(?:=|$)/.test(v)))
+        return void postMessage({ id:m.id, tipo:"error", error:"Usa el selector local de método exacto." });
       if (ordenDeArchivoReservada(m.argv))
         return void postMessage({ id:m.id, tipo:"error", error:"Usa la oferta de archivo del anfitrión." });
       const idSesion = argumentoDe(m.argv, "--sesion");

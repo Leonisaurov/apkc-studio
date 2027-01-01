@@ -796,6 +796,11 @@
               <div id="previa-render" class="previa-render" role="tabpanel" aria-labelledby="previa-modo-emulador" hidden>
                 <div id="previa-emulador-controles" class="previa-controles" role="toolbar"
                      aria-label="Controles del emulador">
+                  <button id="previa-editar-ejecucion" class="previa-control" type="button"
+                          aria-pressed="false" aria-controls="previa-propiedades-ejecucion"
+                          title="Seleccionar elementos XML sin enviar toques a la aplicación">Editar XML en ejecución</button>
+                  <button id="previa-aplicar-recursos" class="previa-control" type="button"
+                          title="Compilar y aplicar solo los recursos, sin sustituir métodos">Aplicar XML</button>
                   <button id="previa-energia" class="previa-control" type="button"
                           title="Apagar el emulador" aria-label="Apagar el emulador" aria-pressed="true">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg>
@@ -867,6 +872,12 @@
                     <p class="previa-progreso-texto"></p>
                   </div>
                 </div>
+                <section id="previa-propiedades-ejecucion" hidden aria-label="Editar elemento XML en ejecución">
+                  <p id="previa-editar-ejecucion-estado" class="previa-estado" role="status" aria-live="polite"></p>
+                  <label class="previa-propiedad previa-propiedad-ancha">Propiedad <select id="previa-editar-ejecucion-propiedad" class="previa-propiedad-campo"></select></label>
+                  <label class="previa-propiedad previa-propiedad-ancha">Valor <input id="previa-editar-ejecucion-valor" class="previa-propiedad-campo" type="text" autocomplete="off"></label>
+                  <button id="previa-editar-ejecucion-cambiar" type="button" class="previa-control">Cambiar XML</button>
+                </section>
                 <details id="editor-apps" class="previa-apps">
                   <summary>Apps instaladas</summary>
                   <p id="editor-apps-sesion" class="apps-vacio-lado"></p>
@@ -1141,6 +1152,8 @@
                 <p class="nota" id="estado-verificacion">sin verificar todavía</p>
 
                 <div class="panel-form" id="hotswap-controles">
+                  <button id="hotswap-recursos" type="button"
+                          title="Compila el APK y aplica solo los recursos del proyecto a la sesión viva">Aplicar solo recursos (HotSwap)</button>
                   <label><input type="checkbox" id="hotswap-compilar"> compilar e intercambiar en caliente</label>
                   <label>firma a intercambiar <input type="text" id="hotswap-firma" class="ruta" autocomplete="off" spellcheck="false" placeholder="se deriva del .java activo; p. ej. Lcom/hola/Saludo;/metodo()I"></label>
                   <p class="nota" id="hotswap-ayuda">Sin selector de archivos: al compilar se toma el

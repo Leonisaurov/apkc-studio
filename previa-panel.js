@@ -1,3 +1,4 @@
+import { crearControlMetodoExacto } from "./metodo-exacto-studio.js";
 // La vista previa del teléfono: el mismo layout y el mismo modelo en dos sitios, la vista dividida
 // del editor y la vista Pantalla. Los dos modos se llaman como lo que hacen:
 //
@@ -545,6 +546,9 @@ function argvDePasos(pasos) {
       if (paso.recursosRuta && rutaDeRecursosValida(paso.recursosRuta)) {
         argv.push("--intercambiar-recursos", String(paso.recursosRuta));
       }
+    } else if (tipo === "intercambiar-recursos") {
+      if (!rutaDeRecursosValida(paso.recursosRuta)) throw new Error("ruta de recursos inválida");
+      argv.push("--intercambiar-recursos", paso.recursosRuta);
     } else argv.push("--pulsar", String(paso && paso.valor));
   }
   return argv;
@@ -1090,6 +1094,28 @@ export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, despl
   return elegido;
 }
 
+// A runtime view can be selected for source editing only if its resource id and
+// widget type identify exactly one node in BOTH trees. Adapter rows, synthetic
+// nodes and duplicate ids are deliberately not guessed from their positions.
+export function rutaEditableEmulador(modeloFuente, modeloEjecutado, golpe) {
+  if (!golpe || !/^id\/[A-Za-z_][A-Za-z_0-9]*$/.test(golpe.id || "") || !golpe.tipo) return null;
+  const buscar = (raiz) => {
+    const hallados = [];
+    const visitar = (n, ruta) => {
+      if (!n) return;
+      if (n.id === golpe.id) hallados.push({ nodo: n, ruta });
+      for (const [i, hijo] of (n.hijos || []).entries()) visitar(hijo, [...ruta, i]);
+    };
+    visitar(raiz, []);
+    return hallados;
+  };
+  const fuente = buscar(modeloFuente?.raiz);
+  const ejecutado = buscar(modeloEjecutado?.raiz);
+  if (fuente.length !== 1 || ejecutado.length !== 1 ||
+      fuente[0].nodo.tipo !== golpe.tipo || ejecutado[0].nodo.tipo !== golpe.tipo) return null;
+  return fuente[0].ruta;
+}
+
 // La caja del pintor lleva dos escalas: `escala` manda en X y `escalaY` en Y. Solo coinciden cuando
 // el lienzo guarda la proporción de la pantalla; usar una sola para los dos ejes desplaza el
 // hit-test, el contorno y el arrastre respecto a lo que está pintado. Una caja antigua sin `escalaY`
@@ -1613,6 +1639,7 @@ export function crearPreviaPanel({
   let campoTexto = null;
   let focoTexto = null;
   let temporizadorEscritura = 0;
+  let escrituraEnVuelo = null;
   // El panel emite una escritura por lote, en orden, para que un tecleo rápido no compita con el
   // worker de Go/WASM ni pierda bytes mientras una respuesta repinta el transcript.
   let colaEscriturasPTY = Promise.resolve();
@@ -1627,6 +1654,8 @@ export function crearPreviaPanel({
   // repetir el guion no cambie los bytes de los pasos anteriores
   let secuenciaIntercambio = 0;
   let pulsando = false;
+  let ultimoMetodoExacto = null;
+  const controlesMetodoExacto = [];
   // si el desplegable del menú de opciones está abierto en la interfaz. No se persiste: la app que
   // lo pinta es la que decide si hay ítems; al reiniciar o compilar vuelve a cerrarse.
   let menuDesplegado = false;
@@ -1832,6 +1861,8 @@ export function crearPreviaPanel({
   // arrastre de un nodo en curso. Nada de esto se persiste: al recargar se vuelve a la lectura.
   // El arrastre del nodo se llama `arrastreNodo`: `arrastre` es el de los tiradores del marco.
   let editando = false;
+  let edicionEjecucion = null;
+  let arrastreEjecucion = null;
   let seleccion = null;
   let arrastreNodo = null;
   // el arrastre de un tipo DESDE la paleta es otro gesto: no mueve un nodo, crea uno donde se
@@ -2454,6 +2485,7 @@ export function crearPreviaPanel({
   function aplicarVisible(valor, persistir) {
     visible = !!valor;
     if (!visible && editando) aplicarEditable(false);
+    if (!visible && edicionEjecucion) cerrarEdicionEjecucion();
     const marco = marcoPanel();
     const panel = el("previa-lateral");
     const separador = el("separador-previa");
@@ -2479,6 +2511,7 @@ export function crearPreviaPanel({
   function aplicarModo(valor, persistir) {
     // una preferencia vieja (`xml`) era el nombre anterior del mismo panel dibujado
     modo = valor === "render" ? "render" : "vivo";
+    if (modo !== "render" && edicionEjecucion) cerrarEdicionEjecucion();
     // salir del emulador no puede dejar su superficie fija tapando la vista previa del layout
     if (modo !== "render") {
       if (completa.panel) aplicarCompleta("panel", false);
@@ -2975,17 +3008,23 @@ export function crearPreviaPanel({
   // el último paso para que la lista siga siendo válida y escribe el motivo en la línea del
   // emulador. Es el mismo camino para un clic, para abrir el menú, para elegir un ítem y para el
   // hot swap, que además necesita dejar su rechazo en el registro (`alFallar`).
-  async function ejecutaGuion(desde, mensaje, { alFallar } = {}) {
+  async function ejecutaGuion(desde, mensaje, { alFallar, sesionEsperada = null } = {}) {
     pulsando = true;
     mensajeVistaPreviaRender(mensaje);
     try {
       await hospedador.cwd(carpeta);
+      if (sesionEsperada && (idSesion !== sesionEsperada || !sesionViva())) {
+        throw new Error("la sesión cambió; no se reinició el emulador");
+      }
       // Solo el arranque lleva `--rom`: en una sesión viva el intérprete ya nació con ella.
       const rom = (!sesionViva() || !guion.length) ? await rutaRomDePrevia() : "";
       const r = await puenteArchivo.ejecutar(argvDelGuion(rom));
+      if (sesionEsperada && idSesion !== sesionEsperada) {
+        throw new Error("la sesión cambió mientras se entregaban los recursos");
+      }
       recordarInstancias(r);
       const modelo = modeloDeSalida(r && r.consola);
-      if (!modelo) {
+      if (!modelo || (sesionEsperada && r?.codigo !== 0)) {
         guion.length = desde;
         const lineas = String((r && (r.error || r.consola)) || "").trim().split("\n").filter(Boolean);
         const motivo = lineas.length ? lineas[lineas.length - 1].trim()
@@ -3005,7 +3044,7 @@ export function crearPreviaPanel({
       bombeoReloj.arrancar();
       return pintado;
     } catch (e) {
-      guion.length = desde;
+      if (!sesionEsperada || idSesion === sesionEsperada) guion.length = desde;
       const motivo = "no se pudo ejecutar la orden: " + (e && e.message ? e.message : e);
       mensajeVistaPreviaRender(motivo);
       // el rechazo también va al registro: deshacer el paso no basta, el usuario necesita saber
@@ -3014,6 +3053,7 @@ export function crearPreviaPanel({
       return null;
     } finally {
       pulsando = false;
+      actualizarControlMetodoExacto();
     }
   }
 
@@ -3057,6 +3097,8 @@ export function crearPreviaPanel({
         "espera a que termine.");
     }
     pulsando = true;
+    ultimoMetodoExacto = null;
+    actualizarControlMetodoExacto();
     // `ejecutaGuion` gestiona su propio `pulsando`; este `finally` solo suelta la reserva si el
     // swap se rechazó antes de llegar a ejecutar el guion.
     let ejecutando = false;
@@ -3143,7 +3185,7 @@ export function crearPreviaPanel({
         : "aplicado desde " + nombre + ", pero el modelo no publicó el cambio", "aviso");
       return pintado;
     } finally {
-      if (!ejecutando) pulsando = false;
+      if (!ejecutando) { pulsando = false; actualizarControlMetodoExacto(); }
     }
   }
 
@@ -3172,11 +3214,150 @@ export function crearPreviaPanel({
     return pintado;
   }
 
+  // Los recursos solos no necesitan una firma Dalvik ni un DEX artificial.
+  // La sesión tiene que ser del build del proyecto, no de una APK importada.
+  function puedeIntercambiarRecursos(sesion, paquete) {
+    return !apagado && !pulsando && origenPrevia === "build" &&
+      apkActual === "build/app.apk" && sesionViva() && idSesion === sesion &&
+      !!paquete && modeloActual()?.paquete === paquete;
+  }
+
+  async function intercambiarRecursosDelBuild(apkBytes, sesion, paquete) {
+    const rechazar = (texto) => {
+      mensajeVistaPreviaRender(texto);
+      registrarSwap(texto, "peligro");
+      return null;
+    };
+    if (!puedeIntercambiarRecursos(sesion, paquete)) {
+      return rechazar("No se aplicaron los recursos: la sesión no es el build vivo del proyecto.");
+    }
+    if (!apkBytes || !apkBytes.length) return rechazar("No hay APK de recursos para aplicar.");
+    pulsando = true;
+    let ejecutando = false;
+    try {
+      // Ruta única, de modo que una segunda compilación nunca reescribe una
+      // entrada anterior del guion. El intérprete valida el AXML antes de
+      // sustituir su fuente de recursos.
+      const ruta = "build/.apkc-recursos-" + (++secuenciaIntercambio) + ".apk";
+      const completa = carpeta + "/" + ruta;
+      const escrito = await hospedador.escribir(completa, new Uint8Array(apkBytes));
+      if (escrito && escrito.tipo === "error") return rechazar("No se pudieron guardar los recursos: " + escrito.error);
+      const refrescado = await hospedador.refrescar(completa);
+      if (refrescado && refrescado.tipo === "error") return rechazar("No se pudieron refrescar los recursos: " + refrescado.error);
+      if (idSesion !== sesion || apagado || origenPrevia !== "build" ||
+          !sesionViva() || modeloActual()?.paquete !== paquete) {
+        return rechazar("La sesión cambió; no se reinició ningún emulador.");
+      }
+      const desde = guion.length;
+      guion.push({ tipo: "intercambiar-recursos", recursosRuta: ruta });
+      ejecutando = true;
+      const resultado = await ejecutaGuion(desde, "Aplicando solo recursos del proyecto…", {
+        sesionEsperada: sesion,
+        alFallar: (motivo) => registrarSwap("Recursos rechazados: " + motivo, "peligro"),
+      });
+      if (resultado) registrarSwap("Recursos aplicados sin intercambiar métodos ni reiniciar la sesión.", "aviso");
+      return resultado;
+    } catch (e) {
+      return rechazar("No se pudieron aplicar los recursos: " + (e?.message || e));
+    } finally {
+      if (!ejecutando) { pulsando = false; actualizarControlMetodoExacto(); }
+    }
+  }
+
   // El camino avanzado del panel y de Pantalla: un campo con la firma y un botón que abre el
   // selector de ficheros. Queda plegado bajo «swap con .dex (avanzado)» para que el modo cómodo
   // —marcar la casilla al compilar— sea lo que se ve primero. Se monta aquí y no en el HTML para
   // no duplicar el marcado en las dos superficies y para que la prueba de node siga importando
   // el módulo sin DOM.
+  function fichaMetodoExacto(esperada = null) {
+    const worker = hospedador?.identidadWorker?.();
+    const paquete = modeloActual()?.paquete;
+    if (!worker || !paquete || !sesionViva() || apagado || instanciasSesion < 1 ||
+        typeof hospedador?.metodoExactoLocal !== "function" || (!esperada && pulsando)) return null;
+    const ficha = { worker, paquete, sesion:idSesion, instancia:instanciasSesion };
+    if (esperada && Object.keys(ficha).some(k => ficha[k] !== esperada[k])) return null;
+    return ficha;
+  }
+
+  function actualizarControlMetodoExacto() {
+    if (ultimoMetodoExacto && !fichaMetodoExacto(ultimoMetodoExacto.ficha)) ultimoMetodoExacto = null;
+    for (const { control, deshacer } of controlesMetodoExacto) {
+      control.actualizar();
+      deshacer.disabled = pulsando || !ultimoMetodoExacto;
+      deshacer.title = ultimoMetodoExacto ? ultimoMetodoExacto.firma : "No hay revisión exacta vigente";
+    }
+  }
+
+  async function ordenarMetodoExacto(ficha, firma, archivo, deshacer = false) {
+    if (pulsando || !fichaMetodoExacto(ficha) || focoTexto || escrituraEnVuelo) {
+      registrarSwap("La sesión cambió o tiene otra orden pendiente; no se modificó el método.", "peligro");
+      return;
+    }
+    if (deshacer && (ultimoMetodoExacto?.ficha !== ficha || ultimoMetodoExacto.firma !== firma)) return;
+    pulsando = true;
+    actualizarControlMetodoExacto();
+    try {
+      const datos = deshacer ? undefined : await archivo.arrayBuffer();
+      if (!fichaMetodoExacto(ficha) || (!deshacer && (!datos.byteLength || datos.byteLength > 2*1024*1024)))
+        throw Error("La sesión cambió o el DEX no es válido.");
+      puenteArchivo.limpiar();
+      const r = await hospedador.metodoExactoLocal(ficha.worker, {
+        tipo:deshacer ? "metodo-exacto-deshacer" : "metodo-exacto-local",
+        sesion:ficha.sesion, instancia:ficha.instancia, paquete:ficha.paquete, firma,
+        ...(deshacer ? {} : {datos}),
+      });
+      if (!fichaMetodoExacto(ficha)) throw Error("La sesión cambió durante la orden.");
+      const modelo = modeloDeSalida(r?.consola);
+      if (r?.codigo !== 0 || r.instanciasSesion !== ficha.instancia || modelo?.paquete !== ficha.paquete) {
+        const detalle = String(r?.error || modelo?.ejecucion?.error || "El intérprete rechazó la revisión.");
+        throw Error(detalle);
+      }
+      recordarInstancias(r);
+      // Este paso pertenece únicamente al bucle vivo. No se añade al guion
+      // que podría reproducirse al abrir otro APK ni se escribe un DEX en OPFS.
+      modeloDeClics = modelo;
+      ultimoMetodoExacto = deshacer ? null : {ficha, firma};
+      pintarVistaPrevia(modelo);
+      bombeoReloj.arrancar();
+      registrarSwap(deshacer ? "Código anterior restaurado; el estado de la app se conserva."
+        : "Solo el método seleccionado cambió; la APK y el proyecto siguen intactos.");
+    } catch (e) {
+      if (deshacer) ultimoMetodoExacto = null;
+      registrarSwap("Método exacto rechazado: " + String(e?.message || e), "peligro");
+    } finally {
+      pulsando = false;
+      actualizarControlMetodoExacto();
+      actualizarControlMetodoExacto();
+    }
+  }
+
+  function montarControlMetodoExacto() {
+    if (!conDocumento()) return;
+    for (const superficie of SUPERFICIES) {
+      const barra = el(superficie.controles);
+      if (!barra) continue;
+      const montaje = document.createElement("div");
+      montaje.className = "previa-metodo-exacto";
+      const control = crearControlMetodoExacto(montaje, fichaMetodoExacto,
+        (ficha, firma, archivo) => ordenarMetodoExacto(ficha, firma, archivo), "-" + superficie.id);
+      const deshacer = document.createElement("button");
+      deshacer.id = "deshacerMetodoExacto-" + superficie.id;
+      deshacer.type = "button";
+      deshacer.className = "previa-control";
+      deshacer.textContent = "Deshacer método exacto";
+      deshacer.disabled = true;
+      deshacer.addEventListener("click", e => {
+        if (!e.isTrusted || !ultimoMetodoExacto || deshacer.disabled) return;
+        const { ficha, firma } = ultimoMetodoExacto;
+        void ordenarMetodoExacto(ficha, firma, null, true);
+      });
+      montaje.append(deshacer);
+      barra.append(montaje);
+      controlesMetodoExacto.push({control, deshacer});
+    }
+    actualizarControlMetodoExacto();
+  }
+
   function montarControlIntercambio() {
     if (!conDocumento()) return;
     for (const superficie of SUPERFICIES) {
@@ -3715,6 +3896,7 @@ export function crearPreviaPanel({
       return null;
     } finally {
       pulsando = false;
+      actualizarControlMetodoExacto();
     }
   }
 
@@ -3783,6 +3965,7 @@ export function crearPreviaPanel({
   // Un modelo nuevo (compilación, apk soltada, reinicio) empieza otra ejecución: los clics y las
   // órdenes del menú anteriores dejan de valer y el desplegable se cierra.
   function reiniciarGuion(sesionNueva = false, motivo = "") {
+    if (edicionEjecucion) cerrarEdicionEjecucion();
     // una apk o un build nuevo cierra la máquina anterior: ningún golpe pendiente puede avanzar
     // el reloj de la sesión que se acaba de descartar
     bombeoReloj.detener();
@@ -3795,6 +3978,8 @@ export function crearPreviaPanel({
     // otra apk o otro build: se cierra la máquina anterior y la nueva estrena sesión. El worker
     // libera su instancia al ver el id nuevo; cerrar aquí evita mezclar estados de dos builds.
     idSesion = "previa-" + (++contadorSesiones);
+    ultimoMetodoExacto = null;
+    actualizarControlMetodoExacto();
     if (temporizadorBufferPTY) clearTimeout(temporizadorBufferPTY);
     temporizadorBufferPTY = 0;
     bufferPTY = [];
@@ -5096,24 +5281,25 @@ export function crearPreviaPanel({
   // antes. El campo se oculta y se le quita el foco; `focoTexto` se limpia ANTES del `blur` para que
   // el manejador no vuelva a entrar aquí.
   async function cerrarCampoTexto(entregar = true) {
-    if (!campoTexto || !focoTexto) return;
-    if (temporizadorEscritura) {
-      clearTimeout(temporizadorEscritura);
-      temporizadorEscritura = 0;
-      // un reinicio o un apagado descarta la escritura pendiente: entregarla ejecutaría `--escribir`
-      // sobre una apk que ya no es la que hay en pantalla. La escritura es asíncrona: hay que
-      // esperar a que el intérprete publique el modelo con `textoDinamico` antes de repintar,
-      // porque si no el canvas se queda con el modelo anterior y muestra solo la pista.
-      if (entregar) await escribirAhora();
+    if (!campoTexto || !focoTexto) {
+      if (entregar && escrituraEnVuelo) return !!(await escrituraEnVuelo);
+      return true;
     }
-    const activo = typeof document !== "undefined" && document.activeElement === campoTexto;
-    campoTexto.hidden = true;
+    const foco = focoTexto, sesion = idSesion;
+    const pendiente = !!temporizadorEscritura;
+    if (temporizadorEscritura) clearTimeout(temporizadorEscritura);
+    temporizadorEscritura = 0;
+    // Detach synchronously before blur or another pointer handler can close a
+    // newly focused field. The queued write owns the captured value/session.
     focoTexto = null;
+    const activo = document.activeElement === campoTexto;
+    campoTexto.hidden = true;
     if (activo) campoTexto.blur();
-    // Sin foco ya no se suprime `textoDinamico`: repintar devuelve al canvas lo tecleado. Solo si
-    // la pantalla sigue encendida, porque `pintarRender()` cierra el campo al apagar y no debe
-    // reentrar aquí.
-    if (!apagado) pintarRender();
+    let ok = true;
+    if (entregar && pendiente) ok = !!(await escribirAhora(foco, sesion));
+    else if (entregar && escrituraEnVuelo) ok = !!(await escrituraEnVuelo);
+    if (!apagado && sesion === idSesion) pintarRender();
+    return ok && sesion === idSesion;
   }
 
   // Entrega el texto final al intérprete repitiendo el guion completo. Solo se fusiona con el último
@@ -5123,13 +5309,14 @@ export function crearPreviaPanel({
     if (apagado || pulsando || typeof idRef !== "string" || !idRef) return null;
     // La copia se toma ANTES de tocar el guion: si el intérprete rechaza el paso, `ejecutaGuion`
     // lo vacía y hay que devolver los pasos anteriores sin el paso rechazado.
+    const sesion = idSesion;
     const copia = guion.map((p) => ({ ...p }));
     textosEscritos.set(idRef, valor);
     const ultimo = guion[guion.length - 1];
     if (ultimo && ultimo.tipo === "escribir" && ultimo.idRef === idRef) ultimo.valor = valor;
     else guion.push({ tipo: "escribir", idRef, valor });
-    const pintado = await ejecutaGuion(0, "Escribiendo en " + idRef + "…");
-    if (!pintado) {
+    const pintado = await ejecutaGuion(0, "Escribiendo en " + idRef + "…", {sesionEsperada:sesion});
+    if (!pintado && sesion === idSesion) {
       // `ejecutaGuion` descarta el guion desde cero al fallar; aquí solo falló la escritura, así
       // que se devuelven los clics y los textos anteriores tal como estaban.
       guion.length = 0;
@@ -5139,8 +5326,17 @@ export function crearPreviaPanel({
     return pintado;
   }
 
-  function escribirAhora() {
-    return focoTexto ? enviarEscritura(focoTexto.idRef, focoTexto.valor) : Promise.resolve(null);
+  function escribirAhora(foco = focoTexto, sesion = idSesion) {
+    if (!foco) return Promise.resolve(null);
+    const {idRef, valor} = foco, anterior = escrituraEnVuelo;
+    const turno = (async () => {
+      if (anterior) await anterior;
+      if (sesion !== idSesion || apagado) return null;
+      return enviarEscritura(idRef, valor);
+    })();
+    escrituraEnVuelo = turno;
+    void turno.finally(() => { if (escrituraEnVuelo === turno) escrituraEnVuelo = null; }).catch(() => {});
+    return turno;
   }
 
   function programarEscritura() {
@@ -5158,9 +5354,16 @@ export function crearPreviaPanel({
     temporizadorEscritura = setTimeout(entregar, ESPERA_ESCRITURA);
   }
 
-  function abrirCampoTexto(canvas, rect, evento) {
-    if (!campoTexto || apagado || pulsando || !rect || !rect.idRef) return;
-    if (focoTexto && focoTexto.idRef !== rect.idRef) cerrarCampoTexto();
+  async function abrirCampoTexto(canvas, rect, evento) {
+    if (!campoTexto || apagado || !rect || !rect.idRef) return;
+    const sesion=idSesion;
+    if ((focoTexto && focoTexto.idRef !== rect.idRef) || escrituraEnVuelo) {
+      if (!await cerrarCampoTexto() || sesion!==idSesion || apagado) return;
+      const actual=rectDeIdRef(canvas,rect.idRef);
+      if (!actual || actual.tipo!==rect.tipo) return;
+      rect=actual;
+    }
+    if (pulsando) return;
     focoTexto = { canvas, idRef: rect.idRef, valor: textoInicialDe(canvas, rect) };
     campoTexto.value = focoTexto.valor;
     campoTexto.placeholder = typeof rect.pista === "string" ? rect.pista : "";
@@ -5261,6 +5464,15 @@ export function crearPreviaPanel({
     // aplicaría dos veces y el clic caería en la fila de al lado. La miniatura del editor sigue
     // midiendo sobre el modelo del layout, que es otro camino.
     const esEmulador = canvas && (canvas.id === "previa-lateral-canvas" || canvas.id === "vista-previa");
+    if (edicionEjecucion && canvas.id === "previa-lateral-canvas") {
+      e.preventDefault();
+      if (canvas.__dialogoPintado || (Number.isFinite(canvas.__decorAbajo) && y > alto - canvas.__decorAbajo)) {
+        seleccionarEnEjecucion(null); return;
+      }
+      seleccionarEnEjecucion(nodoEnPunto(canvas.__modeloPintado, ancho, alto, x, y - bajadaDe(canvas),
+        desplazamientoDe(canvas), desplazamientoXDe(canvas)));
+      return;
+    }
     const modal = esEmulador ? objetivoDialogoPintado(canvas.__dialogoPintado,x,y) : null;
     if (modal) {
       e.preventDefault();
@@ -5293,15 +5505,35 @@ export function crearPreviaPanel({
     const editable = editableEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
     if (editable) {
       e.preventDefault();
-      abrirCampoTexto(canvas, editable, e);
+      ignorarCierreTexto = e;
+      void abrirCampoTexto(canvas, editable, e);
       return;
     }
-    cerrarCampoTexto();
     geometriaLienzo.hitTests++;
     const nodo = oyenteEnPunto(modelo, ancho, alto, x, yVisible, corre, correX);
-    if (!nodo) return;
+    if (!nodo) { void cerrarCampoTexto(); return; }
     e.preventDefault();
-    pulsar(nodo.idRef);
+    if (!focoTexto && !escrituraEnVuelo) { void pulsar(nodo.idRef); return; }
+    const sesion=idSesion, paquete=modeloActual()?.paquete;
+    // Adapter row ids are positional. Verify the subtree visible at this id
+    // did not change while the text write/filter was being delivered.
+    const identidad = (m, id) => {
+      const matches=nodosAplanados(m).filter(({nodo:n})=>n.idRef===id);
+      const firma=n=>[n.tipo,n.id||"",textoDeNodo(n),(n.hijos||[]).map(firma)];
+      return matches.length===1?JSON.stringify(firma(matches[0].nodo)):null;
+    };
+    const firma=identidad(modelo,nodo.idRef);
+    void cerrarCampoTexto().then(ok => {
+      if (!ok || sesion!==idSesion || modeloActual()?.paquete!==paquete || apagado) return;
+      const actual=canvas.__modeloPintado||modeloDelEmulador();
+      const area=canvas.__espacio;
+      if (!area) return;
+      const receptor=oyenteEnPunto(actual,area.ancho,area.alto,x,y-bajadaDe(canvas),
+        desplazamientoDe(canvas),desplazamientoXDe(canvas));
+      if (!receptor || receptor.idRef!==nodo.idRef) return;
+      if (/^id\/[^:]+:\d+$/.test(nodo.idRef) && (!firma || identidad(actual,nodo.idRef)!==firma)) return;
+      void pulsar(receptor.idRef);
+    });
   }
 
   function conectarCanvas(idCanvas) {
@@ -5311,6 +5543,12 @@ export function crearPreviaPanel({
     // movió lo bastante, fue un desplazamiento y no debe entrar en la carpeta que había debajo.
     let toque = null;
     canvas.addEventListener("pointerdown", (e) => {
+      if (edicionEjecucion && canvas.id === "previa-lateral-canvas") {
+        if (e.button !== 0) return;
+        ponerPulsos(canvas, e);
+        iniciarArrastreEjecucion(canvas, e);
+        return;
+      }
       if (e.pointerType === "touch") {
         toque = { id: e.pointerId, y: e.clientY, base: desplazamientoDe(canvas), movido: false };
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* sin captura, el dedo sigue */ }
@@ -5319,6 +5557,13 @@ export function crearPreviaPanel({
       ponerPulsos(canvas, e);
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (arrastreEjecucion && e.pointerId === arrastreEjecucion.id) {
+        e.preventDefault();
+        arrastreEjecucion.dx = e.clientX - arrastreEjecucion.x;
+        arrastreEjecucion.dy = e.clientY - arrastreEjecucion.y;
+        if (Math.hypot(arrastreEjecucion.dx, arrastreEjecucion.dy) >= 5) programarPintado();
+        return;
+      }
       if (!toque || e.pointerId !== toque.id) return;
       const dy = e.clientY - toque.y;
       if (!toque.movido && Math.abs(dy) < 6) return;
@@ -5327,6 +5572,10 @@ export function crearPreviaPanel({
       fijarDesplazamiento(canvas, toque.base - dy / pxPorDpDe(canvas));
     }, { passive: false });
     const soltar = (e) => {
+      if (arrastreEjecucion && e.pointerId === arrastreEjecucion.id) {
+        soltarArrastreEjecucion(e);
+        return;
+      }
       if (!toque || e.pointerId !== toque.id) return;
       const gesto = toque;
       toque = null;
@@ -5334,6 +5583,9 @@ export function crearPreviaPanel({
     };
     canvas.addEventListener("pointerup", soltar);
     canvas.addEventListener("pointercancel", (e) => {
+      if (arrastreEjecucion && e.pointerId === arrastreEjecucion.id) {
+        arrastreEjecucion = null; programarPintado();
+      }
       if (toque && e.pointerId === toque.id) toque = null;
     });
     // La rueda no toca el documento ni la consola: solo mueve la pantalla del emulador. Se
@@ -5349,6 +5601,7 @@ export function crearPreviaPanel({
     // el teclado también puede pulsar la primera vista que responde: es la misma orden, sin puntero
     canvas.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
+      if (edicionEjecucion && canvas.id === "previa-lateral-canvas") { e.preventDefault(); return; }
       const primero = oyentesDeModelo(modeloActual())[0];
       if (!primero) return;
       e.preventDefault();
@@ -5856,6 +6109,7 @@ export function crearPreviaPanel({
             (error && error.message ? error.message : error);
         } finally {
           pulsando = false;
+      actualizarControlMetodoExacto();
           pintarTerminales(modeloActual());
         }
       });
@@ -5915,7 +6169,7 @@ export function crearPreviaPanel({
 
   function pintarRender(motivo) {
     if (!conDocumento()) return null;
-    if (apagado) cerrarCampoTexto();
+    if (apagado) { cerrarCampoTexto(); if (edicionEjecucion) cerrarEdicionEjecucion(); }
     if (!apagado) ajustarPantallas();
     const modelo = apagado ? null : modeloDelEmulador();
     let primero = null;
@@ -5946,6 +6200,7 @@ export function crearPreviaPanel({
       // El clic mide en el espacio con el que se pintó, no en el clientWidth del momento: si el panel
       // cambió de tamaño entre pintar y pulsar, el punto se desalinearía con los píxeles visibles.
       publicarGeometriaPintada(canvas, pintado);
+      if (canvas.id === "previa-lateral-canvas" && edicionEjecucion) marcarEdicionEjecucion(canvas);
       if (estado) {
         // la misma línea que escribe `vista-previa.js` para Pantalla, más el recordatorio del clic:
         // las dos superficies dicen lo mismo del mismo modelo. Este párrafo está fuera del flujo
@@ -5979,6 +6234,7 @@ export function crearPreviaPanel({
     // el rect del EditText puede moverse al cambiar el tamaño de pantalla o el del panel; el campo
     // sigue al nodo pintado mientras tenga el foco
     colocarCampoTexto();
+    actualizarControlMetodoExacto();
     return primero;
   }
 
@@ -7775,7 +8031,196 @@ export function crearPreviaPanel({
     }, true);
   }
 
+  // Separate mode: editing the displayed guest never sends input to the app.
+  // The current XML buffer is reparsed for every selection and every write.
+  function fuenteEnEjecucion() {
+    if (!edicionEjecucion || !puedeIntercambiarRecursos(edicionEjecucion.sesion, edicionEjecucion.paquete) ||
+        !estadoPestana?.ruta || typeof editor?.texto !== "function") return null;
+    const ruta = estadoPestana.ruta;
+    if (ruta !== edicionEjecucion.ruta || relativa(ruta) !== layoutDelModelo()) return null;
+    const texto = String(editor.texto());
+    const fuente = modeloDeLayout(texto, { layout: ruta });
+    return fuente.ok ? { texto, modelo: fuente.modelo } : null;
+  }
+
+  function estadoEdicionEjecucion(texto) {
+    const estado = el("previa-editar-ejecucion-estado");
+    if (estado) estado.textContent = texto;
+  }
+
+  function cerrarEdicionEjecucion() {
+    edicionEjecucion = null;
+    arrastreEjecucion = null;
+    const boton = el("previa-editar-ejecucion");
+    const panel = el("previa-propiedades-ejecucion");
+    if (boton) boton.setAttribute("aria-pressed", "false");
+    if (panel) panel.hidden = true;
+    programarPintado();
+  }
+
+  function iniciarEdicionEjecucion() {
+    if (edicionEjecucion) { cerrarEdicionEjecucion(); return; }
+    const paquete = modeloActual()?.paquete;
+    const ruta = estadoPestana?.ruta;
+    if (!ruta || !puedeIntercambiarRecursos(idSesion, paquete) || relativa(ruta) !== layoutDelModelo()) {
+      mensajeVistaPreviaRender("Abre el XML del layout del proyecto que se está ejecutando.");
+      return;
+    }
+    cerrarCampoTexto();
+    edicionEjecucion = { sesion: idSesion, paquete, ruta, objetivo: null };
+    if (!fuenteEnEjecucion()) { cerrarEdicionEjecucion(); mensajeVistaPreviaRender("Corrige el XML antes de editar."); return; }
+    el("previa-editar-ejecucion").setAttribute("aria-pressed", "true");
+    el("previa-propiedades-ejecucion").hidden = false;
+    seleccionarEnEjecucion(null);
+    programarPintado();
+  }
+
+  function seleccionarEnEjecucion(golpe) {
+    if (!edicionEjecucion) return;
+    edicionEjecucion.objetivo = null;
+    const lista = el("previa-editar-ejecucion-propiedad"), valor = el("previa-editar-ejecucion-valor");
+    const cambiar = el("previa-editar-ejecucion-cambiar");
+    lista.replaceChildren(); valor.value = ""; cambiar.disabled = lista.disabled = valor.disabled = true;
+    const fuente = fuenteEnEjecucion();
+    const ruta = fuente && rutaEditableEmulador(fuente.modelo, modeloActual(), golpe);
+    if (!ruta) { estadoEdicionEjecucion("Selecciona una vista con id XML único en el emulador; los toques no llegan a la app."); return; }
+    const propiedades = leerPropiedades(fuente.texto, ruta);
+    if (!propiedades.ok) return;
+    // Resource-only edits must not rename an id used by compiled guest bytecode.
+    const defs = propiedades.propiedades.filter(d => !d.inactiva && d.nombre !== "android:id" && d.tipo !== "imagen");
+    for (const d of defs) {
+      const opt = document.createElement("option"); opt.value = d.nombre; opt.textContent = d.etiqueta; lista.appendChild(opt);
+    }
+    if (!defs.length) return;
+    edicionEjecucion.objetivo = { id: golpe.id, tipo: golpe.tipo };
+    edicionEjecucion.valores = propiedades.valores;
+    valor.value = propiedades.valores[lista.value] || "";
+    cambiar.disabled = lista.disabled = valor.disabled = false;
+    estadoEdicionEjecucion(golpe.id + ": cambia una propiedad o arrastra; luego pulsa Aplicar XML.");
+    programarPintado();
+  }
+
+  function rectEnEjecucion(canvas, objetivo) {
+    const espacio = canvas.__espacio, modelo = canvas.__modeloPintado;
+    if (!espacio || !modelo || !objetivo) return null;
+    const rects = rectsEscalados(modelo, espacio.ancho, espacio.alto, null,
+      desplazamientoDe(canvas), desplazamientoXDe(canvas));
+    const encontrados = rects.filter(r => r.id === objetivo.id && r.tipo === objetivo.tipo);
+    return encontrados.length === 1 ? encontrados[0] : null;
+  }
+
+  function marcarEdicionEjecucion(canvas) {
+    const r = rectEnEjecucion(canvas, edicionEjecucion?.objetivo);
+    if (!r) return;
+    const ctx = canvas.getContext("2d"), esp = canvas.__espacio;
+    const arrastre = arrastreEjecucion;
+    const caja = canvas.getBoundingClientRect();
+    const dx = arrastre && caja.width > 0 ? arrastre.dx * esp.ancho / caja.width : 0;
+    const dy = arrastre && caja.height > 0 ? arrastre.dy * esp.alto / caja.height : 0;
+    ctx.save();
+    ctx.setTransform(canvas.width/esp.ancho,0,0,canvas.height/esp.alto,0,0);
+    ctx.strokeStyle = colorTema("--acento", "#007acc"); ctx.lineWidth = 2;
+    if (arrastre && Math.hypot(dx,dy)>3) ctx.setLineDash([4,3]);
+    ctx.strokeRect(r.x+dx+1,r.y+bajadaDe(canvas)+dy+1,Math.max(1,r.ancho-2),Math.max(1,r.alto-2));
+    ctx.restore();
+  }
+
+  function iniciarArrastreEjecucion(canvas,e) {
+    const f = fuenteEnEjecucion(), objetivo = edicionEjecucion?.objetivo;
+    if (!f || !objetivo || !rectEnEjecucion(canvas,objetivo)) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!(rect.width>0 && rect.height>0)) return;
+    arrastreEjecucion = { id:e.pointerId, x:e.clientX, y:e.clientY, dx:0, dy:0,
+      objetivo:{...objetivo}, texto:f.texto, sesion:idSesion, canvas, rect };
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* browser may decline */ }
+  }
+
+  function soltarArrastreEjecucion(e) {
+    const a=arrastreEjecucion; arrastreEjecucion=null; programarPintado();
+    if (!a || a.sesion!==idSesion || Math.hypot(e.clientX-a.x,e.clientY-a.y)<5) return;
+    e.preventDefault();
+    const f=fuenteEnEjecucion(), guest=modeloActual();
+    if (!f || f.texto!==a.texto) return; // no stale edit after source changed during drag
+    const ruta=rutaEditableEmulador(f.modelo,guest,a.objetivo);
+    const rutaGuest=rutaEditableEmulador(guest,f.modelo,a.objetivo);
+    if (!ruta?.length || !rutaGuest?.length) return;
+    const padre=nodoPorRuta(f.modelo.raiz,ruta.slice(0,-1));
+    const padreGuest=nodoPorRuta(guest.raiz,rutaGuest.slice(0,-1));
+    const nodoGuest=nodoPorRuta(guest.raiz,rutaGuest);
+    if (!padre || !padreGuest || padre.tipo!==padreGuest.tipo ||
+        (ruta.length!==1 || rutaGuest.length!==1) && (!padre.id || padre.id!==padreGuest.id) ||
+        !nodoGuest?.rect) return;
+    // Only direct siblings with the same unambiguous identities and order can
+    // be reordered using the running layout. Do not guess adapter rows or
+    // positions after pending edits that have not reached the guest yet.
+    const ids=(n)=>(n.hijos||[]).map(h=>h.id||"");
+    const fids=ids(padre), gids=ids(padreGuest);
+    if (fids.some(id=>!id) || new Set(fids).size!==fids.length ||
+        JSON.stringify(fids)!==JSON.stringify(gids)) {
+      estadoEdicionEjecucion("No se mueve: los hijos del XML no coinciden de forma única con la app.");return;
+    }
+    const canvas=a.canvas,esp=canvas.__espacio;
+    const caja=canvas.getBoundingClientRect(), pantalla=guest.pantalla;
+    if (!esp || !pantalla || !(caja.width>0 && caja.height>0)) return;
+    const dx=(e.clientX-a.x)*pantalla.ancho/a.rect.width;
+    const dy=(e.clientY-a.y)*pantalla.alto/a.rect.height;
+    let r;
+    if (padre.tipo==="LinearLayout") {
+      const vertical=atributoLocal(padre.atributos,"orientation")!=="horizontal";
+      const rActual=rectEnEjecucion(canvas,a.objetivo);
+      if (!rActual) return;
+      const destino=vertical?rActual.y+rActual.alto/2+(e.clientY-a.y)*esp.alto/a.rect.height:
+        rActual.x+rActual.ancho/2+(e.clientX-a.x)*esp.ancho/a.rect.width;
+      let indice=0;
+      for (const h of padreGuest.hijos||[]) {
+        if (h.id===a.objetivo.id) continue;
+        const hr=rectEnEjecucion(canvas,h);
+        if (!hr) return;
+        if ((vertical?hr.y+hr.alto/2:hr.x+hr.ancho/2)<destino) indice++;
+      }
+      r=reordenarHijo(f.texto,ruta,indice);
+    } else if (padre.tipo==="FrameLayout" && padreGuest.rect) {
+      const pad=paddingDe(padre);
+      r=moverEnMarco(f.texto,ruta,{
+        izquierda:Math.max(0,nodoGuest.rect.x-padreGuest.rect.x-pad.izq+dx),
+        arriba:Math.max(0,nodoGuest.rect.y-padreGuest.rect.y-pad.arriba+dy)});
+    } else {
+      estadoEdicionEjecucion("Arrastre disponible en LinearLayout y FrameLayout con ids únicos.");return;
+    }
+    if (!r?.ok) { estadoEdicionEjecucion(r?.error||"No se pudo mover el elemento.");return; }
+    if (r.cambio) {
+      aplicarXml(r.xml,"",{enfocar:false});
+      estadoEdicionEjecucion("Posición XML modificada. Pulsa Aplicar XML para actualizar el emulador.");
+    }
+  }
+
+  function cambiarEnEjecucion() {
+    const fuente = fuenteEnEjecucion(), objetivo = edicionEjecucion?.objetivo;
+    const ruta = fuente && rutaEditableEmulador(fuente.modelo, modeloActual(), objetivo);
+    if (!ruta) { seleccionarEnEjecucion(null); return; }
+    const lista = el("previa-editar-ejecucion-propiedad"), valor = el("previa-editar-ejecucion-valor");
+    const props = leerPropiedades(fuente.texto, ruta);
+    if (!props.ok || !props.propiedades.some(d => d.nombre === lista.value && !d.inactiva &&
+        d.nombre !== "android:id" && d.tipo !== "imagen")) return;
+    const resultado = escribirPropiedad(fuente.texto, ruta, lista.value, valor.value);
+    if (!resultado.ok) { estadoEdicionEjecucion(resultado.error); return; }
+    if (resultado.cambio) aplicarXml(resultado.xml, "", { enfocar: false });
+    edicionEjecucion.valores = leerPropiedades(resultado.xml, ruta).valores;
+    estadoEdicionEjecucion("XML modificado. Pulsa Aplicar XML para actualizar recursos sin reiniciar.");
+  }
+
+  function conectarEdicionEjecucion() {
+    const boton = el("previa-editar-ejecucion");
+    if (!boton) return;
+    boton.addEventListener("click", iniciarEdicionEjecucion);
+    el("previa-editar-ejecucion-cambiar").addEventListener("click", cambiarEnEjecucion);
+    el("previa-editar-ejecucion-propiedad").addEventListener("change", e => {
+      el("previa-editar-ejecucion-valor").value = edicionEjecucion?.valores?.[e.target.value] || "";
+    });
+  }
+
   function conectarEditable() {
+    conectarEdicionEjecucion();
     const boton = document.getElementById("previa-modo-editar");
     if (boton) boton.addEventListener("click", () => aplicarEditable(!editando));
     if (conDocumento()) {
@@ -8234,6 +8679,7 @@ export function crearPreviaPanel({
     montarMenuDeOpciones();
     montarPermisos();
     montarControlIntercambio();
+    montarControlMetodoExacto();
     montarToasts();
     // el desplegable del menú se cierra al tocar fuera o con Escape, como cualquier popup; no toca
     // OPFS ni el documento: es estado de la interfaz
@@ -8415,6 +8861,8 @@ export function crearPreviaPanel({
     rehacerDiseno,
     // el modo cómodo: el dex del build entra en el guion vivo con la firma que manda la pestaña
     intercambiarDelBuild,
+    puedeIntercambiarRecursos,
+    intercambiarRecursosDelBuild,
     // lectura para las pruebas: el modelo dibujado en el modo Vista previa (no el código)
     modeloVivo: () => modeloVivo,
     // el intérprete solo intercambia sobre una sesión viva; la pestaña lo usa para decidir si

@@ -668,7 +668,21 @@ kbd {
   box-shadow: 0 8px 22px rgba(0, 0, 0, .38);
 }
 .vista-lado .nota { margin: 0; }
-.vista-lado .previa-log { flex: 1 1 auto; }
+.vista-lado /* The live inspector occupies its own measured flex row. Do not let it overlap
+   the phone or make an input control narrower than its label. */
+#previa-propiedades-ejecucion:not([hidden]) {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40%;
+  overflow: auto;
+  display: grid;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--borde2);
+  border-radius: 6px;
+  background: var(--superficie2);
+}
+.previa-log { flex: 1 1 auto; }
 .vista-lado > .previa-seccion { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 /* ---- secciones del emulador ---------------------------------------------
@@ -4340,3 +4354,15 @@ html.modo-telefono #previa-flotante { display: none !important; }
 #studio-archivo-compartido [data-apkc-archivo-compartido] .previa-control:not([hidden]) {
   display: inline-flex; align-items: center; min-block-size: 44px; padding: .35rem .65rem;
 }
+
+/* Exact-method selector: native modal, same theme and keyboard behavior. */
+.previa-metodo-exacto { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+.dialogo-metodo-exacto { color: var(--texto); background: var(--panel, Canvas); border: 1px solid currentColor;
+  max-inline-size: min(34rem, 90vw); max-block-size: 90dvh; padding: 1rem; }
+.dialogo-metodo-exacto:modal { overscroll-behavior: contain; }
+.dialogo-metodo-exacto::backdrop { background: #0008; overflow: hidden; overscroll-behavior: contain; }
+.dialogo-metodo-exacto form { display: grid; gap: .65rem; }
+.dialogo-metodo-exacto label { display: grid; gap: .25rem; min-inline-size: 0; }
+.dialogo-metodo-exacto label.confirmacion-metodo { display: flex; align-items: center; }
+.dialogo-metodo-exacto input:not([type="checkbox"]), .dialogo-metodo-exacto select { inline-size: 100%; min-inline-size: 0; }
+.dialogo-metodo-exacto .acciones-metodo { display: flex; justify-content: flex-end; gap: .5rem; }

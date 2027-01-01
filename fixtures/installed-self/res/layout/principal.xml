@@ -4,6 +4,8 @@
     android:orientation="vertical">
     <TextView android:id="@+id/titulo" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:text="@string/titulo" />
+    <ImageView android:id="@+id/app_icon" android:layout_width="40dp"
+        android:layout_height="40dp" />
     <ListView android:id="@+id/lista" android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 </LinearLayout>

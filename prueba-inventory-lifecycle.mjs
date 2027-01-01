@@ -90,6 +90,20 @@ async function waitReady(label) {
 }
 const manifest = () => cdp.eval(`(async()=>{const b=await window.hospedador.bytes("/sdk/instaladas/compartido/manifiesto.json");
   return b?JSON.parse(new TextDecoder().decode(b)):null})()`);
+const stable = () => cdp.eval(`(async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");
+  const m=await window.hospedador.bytes("/sdk/ultimo.json");const h=b&&await crypto.subtle.digest("SHA-256",b);
+  return {bytes:b?.byteLength||b?.length||0,sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m))}})()`);
+const rows = () => cdp.eval(`(()=>{const packages=s=>Array.from(document.querySelectorAll(s+" button[data-paquete]"),b=>b.dataset.paquete).sort();
+  return {editor:packages("#editor-apps-lista"),pantalla:packages("#lado-apps-lista"),apps:packages("#apps-lista")}})()`);
+async function waitRows(expected) {
+  const sorted = [...expected].sort(); let last;
+  for (let i = 0; i < 60; i++) {
+    last = await rows();
+    if ([last.editor, last.pantalla, last.apps].every((actual) => JSON.stringify(actual) === JSON.stringify(sorted))) return last;
+    await sleep(100);
+  }
+  throw new Error(`Editor/Pantalla/Aplicaciones row mismatch: ${JSON.stringify({ expected: sorted, last })}`);
+}
 const readTexts = () => cdp.eval(`(()=>{const m=window.PREVIA_PANEL.modeloCrudo();const out=[],seen=new Set();
   const walk=n=>{if(!n||seen.has(n))return;seen.add(n);for(const t of [n.texto,n.textoDinamico])if(typeof t==="string"&&t)out.push(t);
   for(const h of n.hijos||[])walk(h)};walk(m?.raiz);for(const c of m?.ejecucion?.capturas||[])if(typeof c.texto==="string")out.push(c.texto);
@@ -104,8 +118,11 @@ async function waitForCount(n, packageName) {
   throw new Error(`expected PackageManager COUNT=${n} for ${packageName}; got ${JSON.stringify(last)}`);
 }
 async function importApk(bytes, name) {
-  return cdp.eval(`(async()=>{const b=new Uint8Array(${JSON.stringify([...bytes])});const r=await window.PREVIA_PANEL.abrirApkSoltada(
-    new File([b],${JSON.stringify(name)},{type:"application/vnd.android.package-archive"}));return {ok:!!r,status:document.getElementById("vista-previa-estado")?.textContent||""}})()`, 20000);
+  return cdp.eval(`(()=>{const b=new Uint8Array(${JSON.stringify([...bytes])});const input=document.getElementById("abrir-paquete-emulador");
+    if(!input)return {dispatched:false,error:"missing normal APK file input"};const files=new DataTransfer();
+    files.items.add(new File([b],${JSON.stringify(name)},{type:"application/vnd.android.package-archive"}));
+    input.files=files.files;input.dispatchEvent(new Event("change",{bubbles:true}));
+    return {dispatched:true,via:"#abrir-paquete-emulador change"}})()`);
 }
 async function modelPackage(packageName) {
   let last;
@@ -113,6 +130,28 @@ async function modelPackage(packageName) {
     last = await readTexts(); if (last.package === packageName) return last; await sleep(100);
   }
   throw new Error(`expected preview package ${packageName}; got ${JSON.stringify(last)}`);
+}
+async function defaultAppIcon() {
+  return cdp.eval(`(()=>{const m=window.PREVIA_PANEL.modeloCrudo();const found=[];const seen=new Set();
+    const images=[];const walk=n=>{if(!n||typeof n!=="object"||seen.has(n))return;seen.add(n);
+      if(n.imagen)images.push({tipo:n.tipo,id:n.id,nombreImagen:n.nombreImagen,keys:Object.keys(n.imagen),nombre:n.imagen.nombre,
+        ancho:n.imagen.ancho,alto:n.imagen.alto,pixels:n.imagen.pixeles?.length||0});
+      if(n.imagen?.nombre==="android:mipmap/sym_def_app_icon")found.push(n.imagen);
+      for(const v of Object.values(n))if(v&&typeof v==="object")walk(v)};walk(m);
+    const i=found[0];if(!i)return {found:found.length,package:m?.paquete||"",keys:Object.keys(m||{}),nodosType:typeof m?.nodos,
+      nodosArray:Array.isArray(m?.nodos),images:images.slice(0,8)};
+    const alpha=(x,y)=>parseInt(i.pixeles[y*i.muestraAncho+x].slice(-2),16);
+    return {found:found.length,package:m?.paquete||"",ancho:i.ancho,alto:i.alto,muestraAncho:i.muestraAncho,
+      muestraAlto:i.muestraAlto,pixels:i.pixeles.length,corner:alpha(0,0),center:alpha(32,32),unique:new Set(i.pixeles).size}})()`);
+}
+async function waitWasmInstancesAfter(previous, label) {
+  let current = Number(await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`)) || 0;
+  for (let i = 0; i < 80 && current <= previous; i++) {
+    await sleep(100);
+    current = Number(await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`)) || 0;
+  }
+  if (current <= previous) throw new Error(`${label} did not create a new WASM instance: ${previous} -> ${current}`);
+  return current;
 }
 async function stop(child) {
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -128,41 +167,68 @@ try {
   const sw = await waitReady("initial");
   const before = await manifest();
   if (before && before.apps?.length) throw new Error(`fresh origin was not empty: ${JSON.stringify(before.apps)}`);
+  const noLastBefore = await stable();
+  if (noLastBefore.bytes || noLastBefore.meta) throw new Error(`fresh origin had a seeded last APK: ${JSON.stringify(noLastBefore)}`);
   console.log(`PASS fresh profile: installed registry has ${before?.apps?.length || 0} rows; production SW active=${sw.controlled}, isolated=${sw.isolated}`);
 
   const first = await importApk(selfBytes, "inventory-self.apk");
   const one = await waitForCount(1, "com.ejemplo.notas");
   const oneMeta = await manifest();
-  if (!first.ok || oneMeta?.apps?.length !== 1 || oneMeta.apps[0].sha256 !== selfSha ||
+  const oneRows = await waitRows(["com.ejemplo.notas"]);
+  if (!first.dispatched || oneMeta?.apps?.length !== 1 || oneMeta.apps[0].sha256 !== selfSha ||
       !one.texts.some((x) => x.includes("COUNT=1|com.ejemplo.notas:Notas"))) {
-    throw new Error(`first onCreate did not see its verified registration: ${JSON.stringify({ first, one, oneMeta })}`);
+    throw new Error(`first onCreate did not see its verified registration: ${JSON.stringify({ first, one, oneMeta, oneRows })}`);
   }
-  console.log(`PASS first onCreate: COUNT=1 self=${oneMeta.apps[0].paquete} sha256=${oneMeta.apps[0].sha256}`);
+  console.log(`PASS normal selector import/first onCreate: COUNT=1 self=${oneMeta.apps[0].paquete} sha256=${oneMeta.apps[0].sha256}`);
+  let icon = await defaultAppIcon();
+  for (let i = 0; i < 60 && !icon.found; i++) { await sleep(100); icon = await defaultAppIcon(); }
+  if (icon.package !== "com.ejemplo.notas" || icon.found < 1 || icon.ancho !== 108 || icon.alto !== 108 ||
+      icon.muestraAncho !== 64 || icon.muestraAlto !== 64 || icon.pixels !== 4096 || icon.corner !== 0 ||
+      icon.center !== 255 || icon.unique < 100) {
+    throw new Error(`API 34 adaptive default icon lost its central viewport, mask, or area-filtered detail: ${JSON.stringify(icon)}`);
+  }
+  console.log(`PASS first app uses AOSP API 34 adaptive fallback viewport/mask with filtered detail: ${JSON.stringify(icon)}`);
+  if ([oneRows.editor, oneRows.pantalla, oneRows.apps].some((actual) => JSON.stringify(actual) !== JSON.stringify(["com.ejemplo.notas"]))) {
+    throw new Error(`first package did not appear exactly once in both surfaces: ${JSON.stringify(oneRows)}`);
+  }
+  console.log(`PASS one exact package row in Editor, Pantalla and Aplicaciones: ${JSON.stringify(oneRows)}`);
 
   const second = await importApk(twinBytes, "inventory-twin.apk");
+  await waitForCount(2, "com.hola.apkcstudio");
   const all = await manifest();
+  const twoRows = await waitRows(["com.ejemplo.notas", "com.hola.apkcstudio"]);
   const firstFicha = all?.apps?.find((x) => x.paquete === "com.ejemplo.notas");
   const secondFicha = all?.apps?.find((x) => x.paquete === "com.hola.apkcstudio");
-  if (!second.ok || all?.apps?.length !== 2 || secondFicha?.sha256 !== twinSha || !firstFicha || !secondFicha) {
+  if (!second.dispatched || all?.apps?.length !== 2 || secondFicha?.sha256 !== twinSha || !firstFicha || !secondFicha) {
     throw new Error(`two package records were not persisted: ${JSON.stringify({ second, apps: all?.apps })}`);
   }
-  const firstOpen = await cdp.eval(`window.PREVIA_PANEL.abrirFicha(${JSON.stringify(firstFicha)})`, 20000);
+  await cdp.eval(`document.querySelector('.actividad [data-vista="apps"]')?.click()`);
+  await sleep(100);
+  const firstOpen = await cdp.eval(`(()=>{const b=Array.from(document.querySelectorAll("#apps-lista button[data-paquete]"))
+    .find(x=>x.dataset.paquete==="com.ejemplo.notas");if(!b)return false;b.click();return true})()`);
   const two = await waitForCount(2, "com.ejemplo.notas");
   const countLine = two.texts.find((x) => x.includes("COUNT=2|")) || "";
   const rows = countLine.split("|").slice(1);
-  if (!firstOpen || rows.length !== 2 || !rows.includes("com.ejemplo.notas:Notas") || !rows.includes("com.hola.apkcstudio:Notas")) {
-    throw new Error(`duplicate-label rows were collapsed or fabricated: ${JSON.stringify({ firstOpen, rows, two })}`);
+  if (!firstOpen || rows.length !== 2 || !rows.includes("com.ejemplo.notas:Notas") || !rows.includes("com.hola.apkcstudio:Notas") ||
+      [twoRows.editor, twoRows.pantalla, twoRows.apps].some((actual) => JSON.stringify(actual) !== JSON.stringify(["com.ejemplo.notas", "com.hola.apkcstudio"]))) {
+    throw new Error(`duplicate-label rows were collapsed or fabricated: ${JSON.stringify({ firstOpen, rows, two, twoRows })}`);
   }
-  console.log(`PASS PackageManager two-row/duplicate-label case: ${JSON.stringify(rows)}`);
+  console.log(`PASS PackageManager two-row/duplicate-label case, one row per package in Editor/Pantalla: ${JSON.stringify({ rows, twoRows })}`);
 
-  const stableBefore = await cdp.eval(`(async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");
-    const h=b&&await crypto.subtle.digest("SHA-256",b);return {sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m))}})()`);
-  if (stableBefore.sha !== twinSha || stableBefore.meta?.sha256 !== twinSha) throw new Error(`latest APK digest mismatch: ${JSON.stringify(stableBefore)}`);
+  const stableBefore = await stable();
+  if (stableBefore.sha !== twinSha || stableBefore.meta?.sha256 !== twinSha || stableBefore.bytes !== twinBytes.length) throw new Error(`latest APK digest mismatch: ${JSON.stringify(stableBefore)}`);
 
   const badImport = await importApk(Uint8Array.from([0x50, 0x4b, 0x03, 0x04]), "invalid.apk");
+  let invalidStatus = "";
+  for (let i = 0; i < 60; i++) {
+    invalidStatus = await cdp.eval(`(()=>document.getElementById("vista-previa-estado")?.textContent||document.getElementById("previa-render-estado")?.textContent||"")()`);
+    if (/no se (?:cargó|registró) invalid\.apk/.test(invalidStatus)) break;
+    await sleep(100);
+  }
   const afterBad = await manifest();
-  if (badImport.ok || afterBad?.apps?.length !== 2 || afterBad.apps.find((x) => x.paquete === "com.hola.apkcstudio")?.sha256 !== twinSha) {
-    throw new Error(`invalid import mutated installed inventory: ${JSON.stringify({ badImport, apps: afterBad?.apps })}`);
+  if (!badImport.dispatched || !/no se (?:cargó|registró) invalid\.apk/.test(invalidStatus) || afterBad?.apps?.length !== 2 ||
+      afterBad.apps.find((x) => x.paquete === "com.hola.apkcstudio")?.sha256 !== twinSha) {
+    throw new Error(`invalid import mutated installed inventory or was not rejected in UI: ${JSON.stringify({ badImport, invalidStatus, apps: afterBad?.apps })}`);
   }
   console.log("PASS invalid APK import rejected without changing either registered package");
 
@@ -180,27 +246,41 @@ try {
   }
   console.log("PASS corrupt and missing registered APK bytes rejected; exact verified bytes restored for lifecycle checks");
 
+  const beforeUse = await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`);
   await cdp.eval(`document.getElementById("previa-usar-ultima")?.click()`);
   let lastModel = await modelPackage("com.hola.apkcstudio");
-  const energy = await cdp.eval(`(()=>{const b=document.getElementById("previa-energia");if(!b)return null;b.click();const off=b.getAttribute("aria-pressed");b.click();return {off,on:b.getAttribute("aria-pressed")}})()`);
-  if (energy?.off !== "false" || energy?.on !== "true") throw new Error(`power off/on state failed: ${JSON.stringify(energy)}`);
+  let afterUse = await waitWasmInstancesAfter(beforeUse, "Use last");
+  await cdp.eval(`document.getElementById("previa-energia")?.click()`);
+  const off = await cdp.eval(`document.getElementById("previa-energia")?.getAttribute("aria-pressed")`);
+  if (off !== "false") throw new Error(`power off state failed: ${off}`);
+  await sleep(100);
+  const beforePowerOn = await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`);
+  await cdp.eval(`document.getElementById("previa-energia")?.click()`);
+  lastModel = await modelPackage("com.hola.apkcstudio");
+  const afterPowerOn = await waitWasmInstancesAfter(beforePowerOn, "power on");
+  const beforeRestart = afterPowerOn;
   await cdp.eval(`document.getElementById("previa-reiniciar")?.click()`);
   lastModel = await modelPackage("com.hola.apkcstudio");
-  console.log(`PASS imported latest APK reused for power cycle and restart: ${lastModel.package}`);
+  const afterRestart = await waitWasmInstancesAfter(beforeRestart, "restart");
+  console.log(`PASS exact imported latest APK reused for Use last/power/restart; WASM instances ${beforeUse} -> ${afterUse} -> ${afterPowerOn} -> ${afterRestart}: ${lastModel.package}`);
 
   await cdp.eval(`setTimeout(()=>location.reload(),0)`);
   cdp.close();
   await sleep(150);
   await connectPage();
   const reloaded = await waitReady("reload");
-  const afterReload = await cdp.eval(`(async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");
-    const h=b&&await crypto.subtle.digest("SHA-256",b);return {sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m))}})()`);
-  if (afterReload.sha !== twinSha || afterReload.meta?.sha256 !== twinSha || !reloaded.controlled) {
+  const afterReload = await stable();
+  if (afterReload.sha !== twinSha || afterReload.meta?.sha256 !== twinSha || afterReload.bytes !== twinBytes.length || !reloaded.controlled) {
     throw new Error(`reload lost service worker or exact last APK: ${JSON.stringify({ afterReload, reloaded })}`);
   }
   await cdp.eval(`document.getElementById("previa-usar-ultima")?.click()`);
   const reloadedModel = await modelPackage("com.hola.apkcstudio");
-  console.log(`PASS controlled cold reload + Use last: sha256=${afterReload.sha}, preview=${reloadedModel.package}`);
+  const reloadRows = await waitRows(["com.ejemplo.notas", "com.hola.apkcstudio"]);
+  const reloadInstances = await cdp.eval(`window.PREVIA_PANEL.estado().instanciasWasm`);
+  if (!reloadInstances || [reloadRows.editor, reloadRows.pantalla].some((actual) => JSON.stringify(actual) !== JSON.stringify(["com.ejemplo.notas", "com.hola.apkcstudio"]))) {
+    throw new Error(`reload lost package rows or did not instantiate WASM: ${JSON.stringify({ reloadRows, reloadInstances })}`);
+  }
+  console.log(`PASS controlled cold reload + Use last: sha256=${afterReload.sha}, preview=${reloadedModel.package}, Editor/Pantalla=${JSON.stringify(reloadRows)}`);
   console.log("inventory lifecycle acceptance: todo en orden");
 } catch (e) {
   console.error("inventory lifecycle acceptance failed: " + String(e.stack || e));

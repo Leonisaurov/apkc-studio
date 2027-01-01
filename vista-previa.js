@@ -1029,9 +1029,9 @@ function refluyeFilaBotones(nodo) {
 // toca al padre que tiene el hijo crecido como directo: la raíz `match_parent` no se agranda por un
 // nieto, y una fila de botones ya se resolvió en `refluyeFilaBotones` (§336). `cambios` trae los
 // nodos ya preparados por `modeloConMinimos` o por `modeloConLineas`.
-function propagaMinimos(nodo, cambios) {
+function propagaMinimos(nodo, cambios, originales) {
   if (!nodo || typeof nodo !== "object") return;
-  if (Array.isArray(nodo.hijos)) for (const hijo of nodo.hijos) propagaMinimos(hijo, cambios);
+  if (Array.isArray(nodo.hijos)) for (const hijo of nodo.hijos) propagaMinimos(hijo, cambios, originales);
   if (!nodo.rect || !Array.isArray(nodo.hijos) ||
       ![nodo.rect.x, nodo.rect.y, nodo.rect.ancho, nodo.rect.alto]
         .every((v) => aNumeroOFinito(v) !== null)) return;
@@ -1052,7 +1052,26 @@ function propagaMinimos(nodo, cambios) {
     // del solape; por eso no se guarda una ventana calculada al empezar la pasada.
     const vecinos = [];
     for (const h of buenos) {
-      if (h === crecido || apariencias.get(h).boton) continue;
+      if (h === crecido) continue;
+      // If the guest originally placed these siblings in separate vertical
+      // bands, glyph measurement must not turn them into a horizontal row.
+      // Preserve the original order and move the lower band as a whole.
+      const a = originales?.get(crecido), b = originales?.get(h);
+      if (a && b && a.x < b.x + b.ancho && b.x < a.x + a.ancho &&
+          (a.y + a.alto <= b.y || b.y + b.alto <= a.y)) {
+        const arriba = a.y <= b.y ? crecido : h;
+        const abajo = arriba === crecido ? h : crecido;
+        const delta = arriba.rect.y + arriba.rect.alto - abajo.rect.y;
+        if (delta > 0) {
+          const bajar = (n) => {
+            if (n.rect) n.rect.y += delta;
+            for (const hijo of n.hijos || []) bajar(hijo);
+          };
+          bajar(abajo);
+        }
+        continue;
+      }
+      if (apariencias.get(h).boton) continue;
       const solapaY = h.rect.y < crecido.rect.y + crecido.rect.alto &&
         crecido.rect.y < h.rect.y + h.rect.alto;
       const solapaX = h.rect.x < crecido.rect.x + crecido.rect.ancho &&
@@ -1177,6 +1196,7 @@ function ajustaCabeceraGestor(modelo) {
 export function modeloConMinimos(modelo) {
   if (!modelo || typeof modelo !== "object" || !modelo.raiz) return modelo;
   const cambios = new WeakMap();
+  const originales = new WeakMap();
   const visitados = new Set();
   const copiar = (nodo, profundidad) => {
     if (!visitarNodo(nodo, visitados, profundidad)) return null;
@@ -1184,6 +1204,7 @@ export function modeloConMinimos(modelo) {
     if (nodo.rect && typeof nodo.rect === "object") {
       const { x, y, ancho, alto } = nodo.rect;
       if ([x, y, ancho, alto].every((v) => aNumeroOFinito(v) !== null)) {
+        originales.set(copia, { ...nodo.rect });
         const boton = aparienciaDe(nodo).boton;
         const anchoNuevo = boton ? Math.max(ancho, ANCHO_BOTON_DP) : ancho;
         // `apkc preview` estima 48dp para un Button wrap_content (el minHeight del tema), pero el
@@ -1212,7 +1233,7 @@ export function modeloConMinimos(modelo) {
   const raiz = copiar(modelo.raiz, 0);
   if (!raiz) return modelo;
   refluyeFilaBotones(raiz);
-  propagaMinimos(raiz, cambios);
+  propagaMinimos(raiz, cambios, originales);
   return ajustaCabeceraGestor({ ...modelo, raiz });
 }
 
@@ -1366,15 +1387,18 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
   const escalaY = Number.isFinite(caja.escalaY) && caja.escalaY !== 0
     ? caja.escalaY : caja.escala;
   const cambios = new Set();
+  const originales = new WeakMap();
   const visitados = new Set();
   // `match_parent` no es una estimación de 185dp: el hueco real es lo que queda del padre desde
   // la x del nodo. El título del Gestor lo declara así y necesita su ancho completo para que la
   // ruta del cell quepa en una línea (la fuente no se toca).
   const anchosLibres = new Map();
+  const cajasPadres = new Map();
   const medirPadres = (nodo, padre) => {
     if (!nodo || typeof nodo !== "object") return;
     const anchoPadre = padre && padre.rect ? aNumeroOFinito(padre.rect.ancho) : null;
     const x = nodo.rect ? aNumeroOFinito(nodo.rect.x) : null;
+    if (padre?.rect) cajasPadres.set(nodo,padre.rect);
     if (anchoPadre !== null && anchoPadre > 0 && x !== null) {
       anchosLibres.set(nodo, Math.max(0, anchoPadre - x));
     }
@@ -1391,7 +1415,10 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
   const preparar = (nodo, profundidad) => {
     if (!visitarNodo(nodo, visitados, profundidad)) return null;
     const copia = { ...nodo };
-    if (nodo.rect && typeof nodo.rect === "object") copia.rect = { ...nodo.rect };
+    if (nodo.rect && typeof nodo.rect === "object") {
+      copia.rect = { ...nodo.rect };
+      originales.set(copia, { ...nodo.rect });
+    }
     if (Array.isArray(nodo.hijos)) {
       copia.hijos = nodo.hijos
         .map((hijo) => preparar(hijo, profundidad + 1))
@@ -1400,12 +1427,14 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     if (!medidor || !copia.rect || nodo.visible === false ||
         nodo.visibilidad === "gone" || nodo.visibilidad === "invisible") return copia;
     const apariencia = aparienciaDe(nodo);
-    // Los botones ya los mide `modeloConMinimos` y sus símbolos se dibujan con trazos: medirlos
-    // aquí también los haría crecer dos veces y cambiaría la caja de 88×40dp ya verificada.
-    if (apariencia.boton) return copia;
-    const visibleTexto = textoDeNodo(nodo) ||
+    const textoOriginal = textoDeNodo(nodo) ||
       (typeof nodo.pista === "string" ? nodo.pista : "");
+    const visibleTexto = apariencia.mayusculas ? textoOriginal.toUpperCase() : textoOriginal;
     if (!visibleTexto) return copia;
+    // El mínimo ART no garantiza que una etiqueta larga quepa a la fuente real del lienzo.
+    // Solo ajustamos botones ordinarios wrap_content; cajas fijas y símbolos mantienen su contrato.
+    const botonFlexible = apariencia.boton && creceEnAncho(nodo) && !simbolosDeBoton(visibleTexto);
+    if (apariencia.boton && !botonFlexible) return copia;
     const x = aNumeroOFinito(copia.rect.x), y = aNumeroOFinito(copia.rect.y);
     const anchoDp = aNumeroOFinito(copia.rect.ancho), altoDp = aNumeroOFinito(copia.rect.alto);
     if ([x, y, anchoDp, altoDp].some((v) => v === null)) return copia;
@@ -1432,8 +1461,12 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const hueco = Number.isFinite(huecoBase) ? Math.max(0, huecoBase - huecoMarca) : huecoBase;
     const medida = partirTextoEnLineas(medidor, visibleTexto,
       apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
-      { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
+      { ...opcionesDeTexto(nodo), boton: botonFlexible || filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
         minPx: esItemDeMenu(nodo.id) ? 8 : PX_APARATO_LEGIBLES / dpr });
+    // Preserve measured ART button geometry when the glyphs already fit the clip.
+    // Only an actual text overflow requires expanding this wrap_content box.
+    if (botonFlexible && (!medida.medido || medida.ancho === null ||
+        medida.ancho + 2 <= anchoDp * unidad)) return copia;
     copia.lineas = medida.lineas;
     copia.interlineado = medida.interlineado;
     copia.medidaTexto = medida;
@@ -1445,18 +1478,39 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
       // rect estrecho que estima `apkc preview`, la pista se dibuja encima de la etiqueta y el
       // único sitio libre era recortar «Wi-Fi». Crecer la caja reserva la pista sin mover la tinta.
       const anchoNatural = (medida.ancho + huecoMarca +
-        (relleno.izq + relleno.der) * unidad) / unidad;
+        (relleno.izq + relleno.der) * unidad + (botonFlexible ? 2 : 0)) / unidad;
       const tope = disponibleDp !== undefined && disponibleDp !== null && disponibleDp > 0
         ? disponibleDp : Infinity;
       if (anchoNatural > anchoDp + 0.001) {
-        copia.rect.ancho = Math.min(tope, anchoNatural);
-        cambios.add(copia);
+        if (botonFlexible) {
+          const padre = cajasPadres.get(nodo);
+          const px = aNumeroOFinito(padre?.x), pw = aNumeroOFinito(padre?.ancho);
+          const centro = x + anchoDp / 2;
+          const centrado = px !== null && pw !== null && Math.abs(centro-(px+pw/2)) <= 1.5;
+          const limite = px !== null && pw !== null ? (centrado ? pw : Math.max(anchoDp,px+pw-x)) : Infinity;
+          const nuevo = Math.max(anchoDp,Math.min(limite,anchoNatural));
+          copia.rect.ancho = nuevo;
+          if (centrado) copia.rect.x = centro - nuevo / 2;
+          if (nuevo > anchoDp + 0.001) cambios.add(copia);
+        } else {
+          const padre = cajasPadres.get(nodo);
+          const px = aNumeroOFinito(padre?.x), pw = aNumeroOFinito(padre?.ancho);
+          const centro = x + anchoDp / 2;
+          const centrado = creceAncho && px !== null && pw !== null && Math.abs(centro-(px+pw/2)) <= 1.5;
+          if (centrado) {
+            copia.rect.ancho = Math.max(anchoDp, Math.min(tope, pw, anchoNatural));
+            copia.rect.x = centro - copia.rect.ancho / 2;
+          } else {
+            copia.rect.ancho = Math.min(tope, anchoNatural);
+          }
+          cambios.add(copia);
+        }
       }
     }
 
     const creceAlto = /wrap_content/i.test(String(
       nodo.alto || atributoDeTexto(nodo, "layout_height") || ""));
-    if (creceAlto && medida.medido && medida.lineas.length > 0) {
+    if (!botonFlexible && creceAlto && medida.medido && medida.lineas.length > 0) {
       const altoLineas = medida.lineas.length * medida.interlineado +
         (apariencia.relleno.arr + apariencia.relleno.aba) * caja.escala;
       const altoNecesario = altoLineas / escalaY;
@@ -1470,7 +1524,7 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
 
   const raiz = preparar(modelo.raiz, 0);
   if (!raiz) return modelo;
-  propagaMinimos(raiz, cambios);
+  propagaMinimos(raiz, cambios, originales);
   return { ...modelo, raiz };
 }
 

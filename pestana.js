@@ -9,6 +9,7 @@ import { CONSOLA, pintarConsola, consolaHtml, textoHtml, enlazarSalidas,
 import { leerZip, normalizarEntradas, zipDelArbol, paqueteDelManifiesto, nombreDeZip,
   ajustesDelManifiesto, conAjustes, inflarConTope } from "./proyecto.js";
 import { modeloDeSalida, pintarVistaPrevia, mensajeVistaPrevia, modeloActual } from "./vista-previa.js";
+import { analizarXml } from "./vista-xml.js";
 import { crearPreviaPanel, claseOyenteDe } from "./previa-panel.js";
 import { crearPanelDeps } from "./deps.js";
 import { crearNucleoGeneral, conectarBotonRedGeneral } from "./red-general.js";
@@ -222,6 +223,12 @@ const hospedador = (() => {
     escribir: async (ruta, datos) => { await bajarRaiz(); return pedir({ tipo: "montar", ruta, datos }); },
     ejecutar: async (argv, env) => { await bajarRaiz(); return pedir({ tipo: "ejecutar", argv, env }); },
     identidadWorker: () => worker,
+    async metodoExactoLocal(titular, mensaje) {
+      if (!titular || titular !== worker || !["metodo-exacto-local","metodo-exacto-deshacer"].includes(mensaje?.tipo))
+        return fallo("La sesión Android terminó.");
+      const respuesta = await pedir(mensaje);
+      return titular === worker ? respuesta : fallo("La sesión Android cambió.");
+    },
     async ejecutarParaArchivoCompartido(argv, env) {
       await bajarRaiz();
       const titular = worker;
@@ -4198,6 +4205,14 @@ function actualizarModoArtefacto() {
   if (verificar) verificar.textContent = esAab ? "Verificar el AAB" : "Verificar el APK";
 }
 
+// Parse XML as data with Studio's strict parser; DOMParser is a Trusted
+// Types sink under the packaged site's CSP, even for application/xml.
+export function paqueteManifiestoRecursos(texto) {
+  const raiz=analizarXml(texto,{estricto:true});
+  const paquete=raiz.nombre==="manifest" && !raiz.atributos.xmlns ? raiz.atributos.package : null;
+  return typeof paquete==="string" && /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+$/.test(paquete) ? paquete : null;
+}
+
 async function compilarCon(k, tipo, opciones = {}) {
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
@@ -4205,6 +4220,7 @@ async function compilarCon(k, tipo, opciones = {}) {
   try {
     const artefacto = tipoArtefactoSeleccionado();
     const esAab = artefacto === "aab";
+    if (opciones.soloRecursos && esAab) { noCompile("Selecciona APK para aplicar recursos en caliente."); return null; }
     const companion = document.getElementById("aab-apk-companion");
     const crearAPKCompanera = esAab && !!(companion && companion.checked);
     const casillaV4 = document.getElementById("v4-compilar");
@@ -4223,6 +4239,12 @@ async function compilarCon(k, tipo, opciones = {}) {
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
     try {
       const manifiesto=await hospedador.texto(PROYECTO+"/AndroidManifest.xml");
+      if (opciones.soloRecursos) {
+        const paquete = paqueteManifiestoRecursos(manifiesto);
+        if (paquete !== opciones.paquete || !PREVIA_PANEL.puedeIntercambiarRecursos(opciones.sesion, paquete)) {
+          throw Error("El proyecto o la sesión activa cambió; no se aplicaron los recursos.");
+        }
+      }
       validarSdkParaCompilar(manifiesto,version);
       const actual=await leerIdentidadJar();
       const plan=decidirSdkInstalado({actual,meta:actual?.meta,seleccion:version,publicado:JAR_SDK});
@@ -4310,7 +4332,12 @@ async function compilarCon(k, tipo, opciones = {}) {
         // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
         // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.
         const casillaHotswap = document.getElementById("hotswap-compilar");
-        if (!esAab && casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
+        if (opciones.soloRecursos) {
+          const apk = await hospedador.bytes(PROYECTO + "/build/app.apk");
+          const aplicado = await PREVIA_PANEL.intercambiarRecursosDelBuild(apk, opciones.sesion, opciones.paquete);
+          nota(aplicado ? "recursos aplicados a la sesión en vivo" : "recursos no aplicados; se conserva la sesión anterior");
+          r.recursosAplicados = !!aplicado;
+        } else if (!esAab && casillaHotswap && casillaHotswap.checked) await intercambiarTrasCompilar();
         else if (!esAab) await previsualizarLoCompilado();
       }
     }
@@ -4358,6 +4385,32 @@ async function compilarDebug() {
   if (!k) { noCompile("no hay clave de depuración"); return null; }
   nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
   return compilarCon(k, "debug");
+}
+
+// Acción explícita del diseñador: compila un APK, pero el huésped recibe
+// solamente el evento de recursos; no se infiere una firma ni se cambia código.
+let compilandoRecursosVivos = false;
+async function compilarRecursosVivos() {
+  if (compilandoRecursosVivos || comandosDelUsuario) { nota("Espera a que termine la compilación actual."); return null; }
+  const sesion = PREVIA_PANEL.idSesion();
+  const paquete = modeloActual()?.paquete;
+  if (!PREVIA_PANEL.puedeIntercambiarRecursos(sesion, paquete)) {
+    nota("Compila y ejecuta el proyecto antes de aplicar recursos en caliente.");
+    return null;
+  }
+  if (tipoArtefactoSeleccionado() !== "apk") { nota("Selecciona APK para aplicar recursos."); return null; }
+  compilandoRecursosVivos = true;
+  const botones = ["previa-aplicar-recursos", "hotswap-recursos"].map(id => document.getElementById(id)).filter(Boolean);
+  for (const boton of botones) boton.disabled = true;
+  try {
+    if (!(await asegurarJarDelProyecto())) { noCompile(motivoSdkNoCompilado || "falta el android.jar"); return null; }
+    const k = await asegurarDebugKeystore();
+    if (!k) { noCompile("no hay clave de depuración"); return null; }
+    return await compilarCon(k, "debug", { soloRecursos: true, sesion, paquete });
+  } finally {
+    compilandoRecursosVivos = false;
+    for (const boton of botones) boton.disabled = false;
+  }
 }
 
 async function compilarDelTodo() {
@@ -4718,6 +4771,8 @@ if (typeof document !== "undefined") {
     en("usar-android-jar", async () => { await usarJarElegido(); });
     en("traer-android-jar", () => traerJarDelSdk(false));
     en("compilar-debug", compilarDebug);
+    en("hotswap-recursos", compilarRecursosVivos);
+    en("previa-aplicar-recursos", compilarRecursosVivos);
     en("compilar-apk", compilarDelTodo);
     const selectorArtefacto = document.getElementById("tipo-artefacto-compilar");
     if (selectorArtefacto) selectorArtefacto.addEventListener("change", actualizarModoArtefacto);

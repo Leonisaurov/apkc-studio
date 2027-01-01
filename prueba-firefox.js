@@ -5,6 +5,7 @@
 // uso: GECKODRIVER=/ruta/geckodriver CHROME_BIN=/ruta/firefox \
 //   SITIO_DIR=../sitio ANDROID_JAR=/.../android.jar node prueba-firefox.js
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DRIVER = process.env.GECKODRIVER || "geckodriver";
 const FIREFOX = process.env.FIREFOX_BIN || process.env.CHROME_BIN || "firefox";
 const JAR = process.env.ANDROID_JAR || "";
+const FIXTURE_SELF = process.env.APK_FIXTURE_INSTALLED_SELF || "";
+const FIXTURE_TWIN = process.env.APK_FIXTURE_DUPLICATE_LABEL || "";
 const PUERTO = Number(process.env.SITIO_SERVIDOR_PORT || 8796);
 const DRIVER_PORT = Number(process.env.GECKODRIVER_PORT || 4455);
 const BASE = `http://127.0.0.1:${DRIVER_PORT}`;
@@ -35,6 +38,8 @@ function falta(que) {
 if (!fs.existsSync(DRIVER)) falta("GECKODRIVER con el binario de geckodriver");
 if (!JAR) falta("ANDROID_JAR con la ruta al android.jar del SDK");
 if (!fs.existsSync(JAR)) falta("ANDROID_JAR: no existe " + JAR);
+if (!FIXTURE_SELF || !fs.existsSync(FIXTURE_SELF)) falta("APK_FIXTURE_INSTALLED_SELF con la APK sintética PackageManager");
+if (!FIXTURE_TWIN || !fs.existsSync(FIXTURE_TWIN)) falta("APK_FIXTURE_DUPLICATE_LABEL con la segunda APK sintética");
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Este arnés jura la compilación completa, así que el jar es requisito y no un aviso que deja
@@ -191,6 +196,128 @@ async function wd(method, ruta, cuerpo) {
   })()`);
   comprueba("el worker escribe y lee OPFS en Firefox", opfs.bytes === 3, JSON.stringify(opfs));
 
+  // La aceptación del inventario usa APKs first-party de este mismo gate. Cada una entra por el
+  // selector normal (FileList + change); no llama al helper de registro ni a refrescos manuales.
+  const selfBytes = fs.readFileSync(FIXTURE_SELF);
+  const twinBytes = fs.readFileSync(FIXTURE_TWIN);
+  const sha = (b) => {
+    const h = createHash("sha256").update(b).digest("hex");
+    return h;
+  };
+  const selfSha = sha(selfBytes), twinSha = sha(twinBytes);
+  const readGuest = () => js(`return (()=>{const m=window.PREVIA_PANEL.modeloCrudo();const texts=[],seen=new Set();
+    const walk=n=>{if(!n||seen.has(n))return;seen.add(n);for(const t of [n.texto,n.textoDinamico])if(typeof t==="string"&&t)texts.push(t);
+    for(const h of n.hijos||[])walk(h)};walk(m?.raiz);return {package:m?.paquete||"",texts}})()`);
+  const waitGuest = async (packageName, count) => {
+    let last;
+    for (let i=0;i<100;i++) {
+      last=await readGuest();
+      if(last.package===packageName&&last.texts.some(t=>t.includes(`COUNT=${count}|`))) return last;
+      await esperar(100);
+    }
+    return last;
+  };
+  const defaultAppIcon = () => js(`return (()=>{const m=window.PREVIA_PANEL.modeloCrudo();const found=[];const seen=new Set();
+    const walk=n=>{if(!n||typeof n!=="object"||seen.has(n))return;seen.add(n);
+      if(n.imagen?.nombre==="android:mipmap/sym_def_app_icon")found.push(n.imagen);
+      for(const v of Object.values(n))if(v&&typeof v==="object")walk(v)};walk(m);
+    const i=found[0];if(!i)return {found:found.length,package:m?.paquete||""};
+    const alpha=(x,y)=>parseInt(i.pixeles[y*i.muestraAncho+x].slice(-2),16);
+    return {found:found.length,package:m?.paquete||"",ancho:i.ancho,alto:i.alto,muestraAncho:i.muestraAncho,
+      muestraAlto:i.muestraAlto,pixels:i.pixeles.length,corner:alpha(0,0),center:alpha(32,32),unique:new Set(i.pixeles).size}})()`);
+  const waitDefaultAppIcon = async () => {
+    let icon;
+    for(let i=0;i<60;i++){icon=await defaultAppIcon();if(icon.found)return icon;await esperar(100)}
+    return icon;
+  };
+  const readInventory = () => js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/instaladas/compartido/manifiesto.json");
+    return b?JSON.parse(new TextDecoder().decode(b)):null})()`);
+  const getRows = () => js(`return (()=>{const p=s=>Array.from(document.querySelectorAll(s+" button[data-paquete]"),b=>b.dataset.paquete).sort();
+    return {editor:p("#editor-apps-lista"),pantalla:p("#lado-apps-lista"),apps:p("#apps-lista")}})()`);
+  const waitRows = async (expected) => {
+    const target=[...expected].sort();let current;
+    for(let i=0;i<80;i++){current=await getRows();if([current.editor,current.pantalla,current.apps].every(x=>JSON.stringify(x)===JSON.stringify(target)))return current;await esperar(100)}
+    return current;
+  };
+  const importThroughSelector = async (bytes, name) => js(`return (()=>{const input=document.getElementById("abrir-paquete-emulador");
+    if(!input)return false;const data=new DataTransfer();data.items.add(new File([new Uint8Array(${JSON.stringify([...bytes])})],${JSON.stringify(name)},
+    {type:"application/vnd.android.package-archive"}));input.files=data.files;input.dispatchEvent(new Event("change",{bubbles:true}));return true})()`);
+  const initialInventory = await readInventory();
+  const initialStable = await js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");return {bytes:b?.byteLength||b?.length||0,meta:!!m}})()`);
+  const clean = (!initialInventory || initialInventory.apps?.length===0) && initialStable.bytes===0 && !initialStable.meta;
+  comprueba("Firefox inventory starts empty without a seeded last APK", clean,
+    JSON.stringify({ apps:initialInventory?.apps?.length||0, last:initialStable }));
+  const importedSelf = await importThroughSelector(selfBytes,"inventory-self.apk");
+  const selfModel = await waitGuest("com.ejemplo.notas",1);
+  const selfInventory = await readInventory();
+  const selfRows = await waitRows(["com.ejemplo.notas"]);
+  const selfRecord = selfInventory?.apps?.find(x=>x.paquete==="com.ejemplo.notas");
+  const selfAccepted = importedSelf && selfRecord?.sha256===selfSha && selfRecord?.bytes===selfBytes.length &&
+    selfModel?.texts.some(t=>t.includes("COUNT=1|com.ejemplo.notas:Notas")) &&
+    [selfRows.editor,selfRows.pantalla,selfRows.apps].every(x=>JSON.stringify(x)===JSON.stringify(["com.ejemplo.notas"]));
+  comprueba("Firefox normal selector import registers exact bytes before first onCreate and shows one row on both surfaces",
+    !!selfAccepted,JSON.stringify({ importedSelf,selfSha,selfRecord,model:selfModel,rows:selfRows }));
+  const icon=await waitDefaultAppIcon();
+  comprueba("Firefox renders the API 34 adaptive default app icon through PackageManager.loadIcon",
+    icon.package==="com.ejemplo.notas"&&icon.found>=1&&icon.ancho===108&&icon.alto===108&&
+      icon.muestraAncho===64&&icon.muestraAlto===64&&icon.pixels===4096&&icon.corner===0&&icon.center===255&&icon.unique>=100,
+    JSON.stringify(icon));
+
+  const importedTwin = await importThroughSelector(twinBytes,"inventory-twin.apk");
+  const twinModel = await waitGuest("com.hola.apkcstudio",2);
+  const bothInventory = await readInventory();
+  const bothRows = await waitRows(["com.ejemplo.notas","com.hola.apkcstudio"]);
+  const twoLine = twinModel?.texts.find(t=>t.includes("COUNT=2|")) || "";
+  const packageManagerRows = twoLine.split("|").slice(1).sort();
+  const bothAccepted = importedTwin && bothInventory?.apps?.length===2 &&
+    bothInventory.apps.find(x=>x.paquete==="com.hola.apkcstudio")?.sha256===twinSha &&
+    JSON.stringify(packageManagerRows)===JSON.stringify(["com.ejemplo.notas:Notas","com.hola.apkcstudio:Notas"]) &&
+    [bothRows.editor,bothRows.pantalla,bothRows.apps].every(x=>JSON.stringify(x)===JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio"]));
+  comprueba("Firefox two-package inventory preserves equal labels and one row per package",
+    !!bothAccepted,JSON.stringify({ twinSha,packageManagerRows,model:twinModel,rows:bothRows,apps:bothInventory?.apps?.map(x=>x.paquete) }));
+
+  const stableHash = await js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");
+    const h=b&&await crypto.subtle.digest("SHA-256",b);return {sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m)),bytes:b?.byteLength||b?.length||0}})()`);
+  comprueba("Firefox last APK is the exact imported twin",stableHash.sha===twinSha&&stableHash.meta?.sha256===twinSha&&stableHash.bytes===twinBytes.length,
+    JSON.stringify(stableHash));
+
+  const beforeUse=await js(`return window.PREVIA_PANEL.estado().instanciasWasm`);
+  await js(`return document.getElementById("previa-usar-ultima")?.click()`);
+  await waitGuest("com.hola.apkcstudio",2);
+  const waitInstances=async previous=>{let n=Number(await js(`return window.PREVIA_PANEL.estado().instanciasWasm`))||0;
+    for(let i=0;i<80&&n<=previous;i++){await esperar(100);n=Number(await js(`return window.PREVIA_PANEL.estado().instanciasWasm`))||0}return n};
+  const afterUse=await waitInstances(beforeUse);
+  await js(`return document.getElementById("previa-energia")?.click()`);
+  const poweredOff=await js(`return document.getElementById("previa-energia")?.getAttribute("aria-pressed")`);
+  await esperar(100);
+  const beforePowerOn=Number(await js(`return window.PREVIA_PANEL.estado().instanciasWasm`))||0;
+  await js(`return document.getElementById("previa-energia")?.click()`);
+  await waitGuest("com.hola.apkcstudio",2);
+  const afterPowerOn=await waitInstances(beforePowerOn);
+  const beforeRestart=afterPowerOn;
+  await js(`return document.getElementById("previa-reiniciar")?.click()`);
+  await waitGuest("com.hola.apkcstudio",2);
+  const afterRestart=await waitInstances(beforeRestart);
+  comprueba("Firefox Use last/power/restart each instantiate the exact imported latest APK",
+    poweredOff==="false"&&afterUse>beforeUse&&afterPowerOn>beforePowerOn&&afterRestart>beforeRestart,
+    JSON.stringify({poweredOff,instances:[beforeUse,afterUse,afterPowerOn,afterRestart],sha:stableHash.sha}));
+
+  await js(`return setTimeout(()=>location.reload(),0)`);
+  await esperar(250);
+  let readyAfterReload=null;
+  for(let i=0;i<80;i++){try{readyAfterReload=await js(`return {app:!!(window.PREVIA_PANEL&&window.hospedador),isolated:crossOriginIsolated,controlled:!!navigator.serviceWorker.controller}`);
+    if(readyAfterReload.app&&readyAfterReload.isolated&&readyAfterReload.controlled)break}catch{}await esperar(250)}
+  const afterReloadStable=await js(`return (async()=>{const b=await window.hospedador.bytes("/sdk/ultimo.apk");const m=await window.hospedador.bytes("/sdk/ultimo.json");
+    const h=b&&await crypto.subtle.digest("SHA-256",b);return {sha:h&&[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""),meta:m&&JSON.parse(new TextDecoder().decode(m)),bytes:b?.byteLength||b?.length||0}})()`);
+  await js(`return document.getElementById("previa-usar-ultima")?.click()`);
+  const afterReloadModel=await waitGuest("com.hola.apkcstudio",2);
+  const rowsAfterReload=await waitRows(["com.ejemplo.notas","com.hola.apkcstudio"]);
+  comprueba("Firefox reload keeps exact bytes, rows and normal service worker, then Use last works",
+    readyAfterReload?.controlled&&afterReloadStable.sha===twinSha&&afterReloadStable.meta?.sha256===twinSha&&
+      afterReloadStable.bytes===twinBytes.length&&afterReloadModel?.package==="com.hola.apkcstudio"&&
+      [rowsAfterReload.editor,rowsAfterReload.pantalla].every(x=>JSON.stringify(x)===JSON.stringify(["com.ejemplo.notas","com.hola.apkcstudio"])),
+    JSON.stringify({readyAfterReload,afterReloadStable,model:afterReloadModel,rows:rowsAfterReload}));
+
   // El servidor de desarrollo sirve el jar en /android-jar del mismo origen; así no hay que
   // meter 26 MB en base64 por el protocolo de WebDriver, que se ahoga con ese cuerpo.
   const Jur = await js(`return (async () => {
@@ -217,6 +344,199 @@ async function wd(method, ruta, cuerpo) {
   comprueba("compila y firma entero en Firefox",
     compilado.bytes > 5000 && /v1 \(JAR signing\): ok/.test(compilado.veredicto),
     JSON.stringify(compilado).slice(0, 240));
+
+  // HotSwap de código y recursos sobre un contador nuevo. Cada edición entra por el editor,
+  // cada build por el botón real y cada incremento por un click W3C sobre el canvas visible.
+  // No se llama a PREVIA_PANEL.intercambiar* ni a compilarDebug como atajo de prueba.
+  await js(`return (()=>{window.__hsOrders=[];const original=Worker.prototype.postMessage;
+    Worker.prototype.postMessage=function(m,...rest){if(m?.tipo==='ejecutar'&&m.argv?.[0]==='preview')
+      window.__hsOrders.push(m.argv.filter(x=>typeof x==='string'&&(x.startsWith('--')||x.startsWith('previa-'))));
+      return original.call(this,m,...rest)};return true})()`);
+  await js(`return document.querySelector('.pestana-vista[data-vista="crear"]')?.click()`);
+  const abrirHotSwap = await js(`return (()=>{
+    const f=document.querySelector('#form [name="name"]');
+    const p=document.querySelector('#form [name="package"]');
+    const t=document.getElementById('plantilla');
+    const b=document.getElementById('crear-proyecto');
+    if(!f||!p||!t||!b)return false;
+    f.value='HotSwap Firefox';p.value='com.clayton.hotswap';t.value='contador';b.click();return true;
+  })()`);
+  let creada=false;
+  for(let i=0;i<100;i++){
+    creada=await js(`return document.body.dataset.vista==='pestana'&&!!document.getElementById('codigo')`);
+    if(creada)break;await esperar(100);
+  }
+  comprueba("Firefox creates the HotSwap counter through the project form",!!abrirHotSwap&&creada);
+  const javaHot="/proyecto/src/com/clayton/hotswap/MainActivity.java";
+  const xmlHot="/proyecto/res/layout/main.xml";
+  const abrirEditor=async ruta=>{
+    // El clic del emulador cambia la pestaña visible a Vista. Volver a Editor por su control
+    // real antes de abrir el fichero evita leer el buffer oculto/anterior de `#codigo`.
+    await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
+    await js(`return (async p=>{await window.abrir(p);return true})(arguments[0])`,[ruta]);
+    for(let i=0;i<100;i++){
+      const visible=await js(`return document.getElementById('codigo')?.offsetParent!==null`);
+      if(visible)break;await esperar(100);
+    }
+    const value=await js(`return document.getElementById('codigo')?.value||''`);
+    return value;
+  };
+  const editarYGuardar=async(ruta,antes,despues)=>{
+    const old=await abrirEditor(ruta);
+    if(!old.includes(antes))return {ok:false,old:old.slice(0,240)};
+    const nuevo=old.replace(antes,despues);
+    // WebDriver coloca el texto en `arguments[0]`; invocar la flecha sin ese argumento asignaba
+    // el literal "undefined" al textarea y pisaba la fuente pese a que guardar() terminaba bien.
+    await js(`return (s=>{const e=document.getElementById('codigo');e.value=s;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));document.getElementById('guardar-fichero').click();return true})(arguments[0])`,[nuevo]);
+    let guardado="",persistido=false;
+    for(let i=0;i<100;i++){
+      guardado=await js(`return document.getElementById('codigo')?.value||''`);
+      persistido=await js(`return (async (p,esperado)=>{const b=await window.hospedador.bytes(p);return !!b&&new TextDecoder().decode(b)===esperado})(arguments[0],arguments[1])`,[ruta,nuevo]);
+      if(persistido)break;await esperar(100);
+    }
+    return {ok:guardado===nuevo&&persistido,old,nuevo,persistido};
+  };
+  const stateHot=()=>js(`return ({sesion:PREVIA_PANEL.idSesion(),instancias:PREVIA_PANEL.estado().instanciasSesion,
+    wasm:PREVIA_PANEL.estado().instanciasWasm,guion:PREVIA_PANEL.estado().guion})`);
+  const waitHotText=async n=>{
+    let result=null;
+    for(let i=0;i<160;i++){
+      result=await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let hit=false;const go=x=>{if(!x||hit)return;if(x.id==='id/total'&&(x.textoDinamico??x.texto)==='Pulsos: ${n}')hit=true;for(const h of x.hijos||[])go(h)};go(m?.raiz);return {hit,package:m?.paquete||''}})()`);
+      if(result.hit&&result.package==='com.clayton.hotswap')return result;
+      await esperar(100);
+    }
+    return result;
+  };
+  const actualCanvasClick=async expected=>{
+    await js(`return document.querySelector('.pestana-vista[data-vista="vista"]')?.click()`);
+    await js(`return document.getElementById('vista-modo-emulador')?.click()`);
+    let pos=null;
+    for(let i=0;i<100;i++){
+      pos=await js(`return (async()=>{const c=document.getElementById('vista-previa');if(!c?.__espacio)return null;
+        const b=c.getBoundingClientRect(),e=c.__espacio,v=await import('./vista-previa.js');
+        const r=v.rectsEscalados(c.__modeloPintado||PREVIA_PANEL.modeloCrudo(),e.ancho,e.alto).find(x=>x.id==='id/pulsar');
+        return r?{x:b.left+(r.x+r.ancho/2)*b.width/e.ancho,y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto}:null})()`);
+      if(pos)break;await esperar(100);
+    }
+    if(!pos)return false;
+    await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+      {type:"pointerMove",x:Math.round(pos.x),y:Math.round(pos.y),duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
+    const got=await waitHotText(expected);
+    return got?.hit===true;
+  };
+  const compilarHot=async(hot,recursos=false)=>{
+    await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
+    const panelAbierto=await js(`return !!document.getElementById('panel-tab-compilar')?.offsetParent`);
+    if(!panelAbierto)await js(`return document.getElementById('alternar-panel')?.click()`);
+    await js(`return document.getElementById('panel-tab-compilar')?.click()`);
+    const selected=await js(`return (()=>{const c=document.getElementById('hotswap-compilar');if(!c)return false;c.checked=${hot?'true':'false'};c.dispatchEvent(new Event('change',{bubbles:true}));return c.checked})()`);
+    const before=await stateHot();
+    await js(`return document.getElementById('${recursos ? "hotswap-recursos" : "compilar-debug"}')?.click()`);
+    let done=false,reason="timeout";
+    for(let i=0;i<180;i++){
+      const now=await stateHot();
+      const swapped=now.guion.filter(x=>String(x).startsWith('intercambiar:')).length>
+        before.guion.filter(x=>String(x).startsWith('intercambiar:')).length;
+      const model=await js(`return PREVIA_PANEL.modeloCrudo()?.paquete||''`);
+      const xmlReady=recursos&&await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let hit=false;const go=x=>{if(!x||hit)return;if(x.id==='id/pulsar'&&(x.textoDinamico??x.texto)==='HOTSWAP XML')hit=true;for(const h of x.hijos||[])go(h)};go(m?.raiz);return hit})()`);
+      if((hot&&!recursos&&swapped)||(recursos&&xmlReady)||(!hot&&model==='com.clayton.hotswap')){done=true;reason=recursos?'resource-swap':hot?'code-swap':'full';break;}
+      const error=await js(`return document.getElementById('ultimo-codigo')?.textContent||''`);
+      if(error&&error!=='0'&&/compilaci[oó]n fall[oó]|fall[oó]/i.test(await js(`return document.getElementById('estado-pestana')?.textContent||''`))){reason=error;break;}
+      await esperar(250);
+    }
+    return {selected,done,reason,before,after:await stateHot(),code:await js(`return document.getElementById('ultimo-codigo')?.textContent||''`)};
+  };
+  const hotInitial=await compilarHot(false);
+  const hotZero=await waitHotText(0);
+  let clicksOk=true;
+  for(let i=1;i<=5;i++)clicksOk=await actualCanvasClick(i)&&clicksOk;
+  const hotBase=await stateHot();
+  comprueba("Firefox first full counter build and five real canvas clicks",hotInitial.done&&hotZero?.hit&&clicksOk&&hotBase.instancias===1,
+    JSON.stringify({build:hotInitial.done,zero:hotZero,clicksOk,state:hotBase}));
+  const editTwo=await editarYGuardar(javaHot,"pulsos + 1;","pulsos + 2;");
+  const swapTwo=await compilarHot(true);
+  const fiveStill=await waitHotText(5);
+  const seven=await actualCanvasClick(7);
+  const stateTwo=await stateHot();
+  comprueba("Firefox actual UI source +2 HotSwap preserves count 5, instance, then click reaches 7",
+    editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias,
+    JSON.stringify({edit:editTwo,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo}));
+  const editSeven=await editarYGuardar(javaHot,"pulsos + 2;","pulsos + 7;");
+  const swapSeven=await compilarHot(true);
+  const sevenStill=await waitHotText(7);
+  const fourteen=await actualCanvasClick(14);
+  const stateSeven=await stateHot();
+  comprueba("Firefox actual UI source +7 HotSwap preserves count 7, instance, then click reaches 14",
+    editSeven.ok&&swapSeven.done&&sevenStill?.hit&&fourteen&&stateSeven.sesion===hotBase.sesion&&stateSeven.instancias===hotBase.instancias,
+    JSON.stringify({edit:editSeven,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven}));
+  const editXml=await editarYGuardar(xmlHot,'android:text="Pulsar"','android:text="HOTSWAP XML"');
+  const swapXml=await compilarHot(true,true);
+  const fourteenStill=await waitHotText(14);
+  const twentyOne=await actualCanvasClick(21);
+  const finalHot=await stateHot();
+  const paintedHotButton=await js(`return (()=>{const c=document.getElementById('vista-previa'),m=c?.__modeloPintado;let found=null;
+    const go=n=>{if(!n||found)return;if(n.id==='id/pulsar')found=n;for(const h of n.hijos||[])go(h)};go(m?.raiz);
+    return found?{text:found.textoDinamico??found.texto,rect:found.rect,lines:found.lineas||[],measure:found.medidaTexto||null}:null})()`);
+  const hotOrders=await js(`return window.__hsOrders||[]`);
+  comprueba("Firefox actual UI XML HotSwap changes label, preserves count 14 and same guest, then click reaches 21",
+    editXml.ok&&swapXml.done&&fourteenStill?.hit&&twentyOne&&finalHot.sesion===hotBase.sesion&&finalHot.instancias===hotBase.instancias&&
+      paintedHotButton?.text==='HOTSWAP XML',
+    JSON.stringify({edit:editXml,build:swapXml,priorCount:fourteenStill,click:twentyOne,state:finalHot,button:paintedHotButton,notice:await js(`return document.getElementById("estado-pestana")?.textContent`)}));
+  // Two code builds deliberately replace code + resources. The third operation
+  // is explicit resource-only HotSwap; require ordered commands and no DEX swap.
+  const hotClick=["--sesion",hotBase.sesion,"--pulsar"];
+  const hotSwap=["--sesion",hotBase.sesion,"--intercambiar","--intercambiar-recursos"];
+  const xmlSwap=["--sesion",hotBase.sesion,"--intercambiar-recursos"];
+  const hotExpected=[[],hotClick,hotClick,hotClick,hotClick,hotClick,
+    hotSwap,hotClick,hotSwap,hotClick,xmlSwap,hotClick];
+  const hotswapOrdersValid=JSON.stringify(hotOrders)===JSON.stringify(hotExpected);
+  comprueba("Firefox HotSwap dispatches exactly two code/resource swaps and one XML-only swap in the same guest",
+    hotswapOrdersValid,JSON.stringify(hotOrders));
+
+  // Reuse the real running counter, not the static pencil or a synthetic click.
+  await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
+  await js(`return window.abrir(${JSON.stringify(xmlHot)})`);
+  await js(`return (()=>{if(!document.getElementById('previa-lateral')?.offsetParent)document.getElementById('previa-alternar')?.click();
+    document.getElementById('previa-modo-emulador')?.click();document.getElementById('previa-editar-ejecucion')?.click();return true})()`);
+  const lateralPos=async (id)=>js(`return (async()=>{const c=document.getElementById('previa-lateral-canvas'),b=c.getBoundingClientRect(),e=c.__espacio;
+    if(!e||!b.width||!b.height)return null;const mod=await import('./vista-previa.js');const r=mod.rectsEscalados(c.__modeloPintado,e.ancho,e.alto).find(x=>x.id===${JSON.stringify(id)});
+    return r?{x:b.left+(r.x+r.ancho/2)*b.width/e.ancho,y:b.top+(r.y+r.alto/2+(c.__bajada||0))*b.height/e.alto,top:b.top+(r.y+(c.__bajada||0))*b.height/e.alto}:null})()`);
+  await esperar(250);
+  const livePos=await lateralPos("id/pulsar");
+  if(!livePos)throw Error("Firefox live editor has no visible guest button");
+  await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+    {type:"pointerMove",x:Math.round(livePos.x),y:Math.round(livePos.y),duration:0},{type:"pointerDown",button:0},{type:"pointerUp",button:0}]}]});
+  const visualBefore=await stateHot();
+  const visualEdited=await js(`return (()=>{const s=document.getElementById('previa-editar-ejecucion-propiedad'),v=document.getElementById('previa-editar-ejecucion-valor'),b=document.getElementById('previa-editar-ejecucion-cambiar');
+    if(b.disabled)return false;s.value='android:text';s.dispatchEvent(new Event('change',{bubbles:true}));v.value='VISUAL XML';b.click();return document.getElementById('codigo').value.includes('VISUAL XML')})()`);
+  await js(`return document.getElementById('guardar-fichero')?.click()`);
+  await js(`return document.getElementById('previa-aplicar-recursos')?.click()`);
+  let visualLabel=false;
+  for(let i=0;i<150;i++){visualLabel=await js(`return (()=>{let n=PREVIA_PANEL.modeloCrudo()?.raiz?.hijos?.find(x=>x.id==='id/pulsar');return (n?.textoDinamico??n?.texto)==='VISUAL XML'})()`);if(visualLabel)break;await esperar(100)}
+  const visualAfter=await stateHot();
+  comprueba("Firefox visual XML property edit targets the running guest without delivering a click",
+    visualEdited&&visualLabel&&JSON.stringify(visualBefore.guion)===JSON.stringify(finalHot.guion)&&visualAfter.sesion===hotBase.sesion&&
+    visualAfter.instancias===hotBase.instancias&&(await waitHotText(21))?.hit&&visualAfter.guion.at(-1)==="intercambiar-recursos",
+    JSON.stringify({visualEdited,visualLabel,before:visualBefore,after:visualAfter}));
+  const from=await lateralPos("id/pulsar"),to=await lateralPos("id/total");
+  if(!from||!to)throw Error("Firefox live editor drag targets missing");
+  await wd("POST",S+"/actions",{actions:[{type:"pointer",id:"hotswap-pointer",parameters:{pointerType:"mouse"},actions:[
+    {type:"pointerMove",x:Math.round(from.x),y:Math.round(from.y),duration:0},{type:"pointerDown",button:0},
+    {type:"pointerMove",x:Math.round(from.x),y:Math.round(to.top-4),duration:350},{type:"pointerUp",button:0}]}]});
+  const reordered=await js(`return (()=>{const t=document.getElementById('codigo').value;return t.indexOf('<Button')>=0&&t.indexOf('<Button')<t.indexOf('<TextView')})()`);
+  const noClick=JSON.stringify((await stateHot()).guion)===JSON.stringify(visualAfter.guion);
+  await js(`return document.getElementById('guardar-fichero')?.click()`);
+  await js(`return document.getElementById('previa-aplicar-recursos')?.click()`);
+  let moved=false;
+  for(let i=0;i<150;i++){moved=await js(`return PREVIA_PANEL.modeloCrudo()?.raiz?.hijos?.[0]?.id==='id/pulsar'`);if(moved)break;await esperar(100)}
+  const afterDrag=await stateHot();
+  await js(`return document.getElementById('previa-editar-ejecucion')?.click()`);
+  const click28=await actualCanvasClick(28);
+  const fullOrders=await js(`return window.__hsOrders||[]`);
+  comprueba("Firefox dragging reorders the XML and preserves the current guest, then normal click adds seven",
+    reordered&&noClick&&moved&&afterDrag.sesion===hotBase.sesion&&afterDrag.instancias===hotBase.instancias&&click28&&
+    JSON.stringify(fullOrders)===JSON.stringify([...hotExpected,xmlSwap,xmlSwap,hotClick]),
+    JSON.stringify({reordered,noClick,moved,afterDrag,click28,fullOrders}));
 
   // `__redAjena` ve los sockets y los fetch que hicimos en las acciones anteriores; Resource
   // Timing cubre las peticiones HTTP de la carga inicial, que ocurrieron antes de inyectar.
