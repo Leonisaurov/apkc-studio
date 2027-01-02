@@ -251,10 +251,18 @@ async function baselineScenario(browser, url) {
     await navigateSource(page, "MainActivity$4.onTextChanged", 22, "(Ljava/lang/CharSequence;III)V");
     await navigateSource(page, "MainActivity.xmlClick", 27, "(Landroid/view/View;)V");
 
+    if (await page.evaluate(() => document.body.dataset.vista !== "pestana")) {
+      await page.locator('.actividad button[data-vista="pestana"]').click();
+      await page.waitForFunction(() => document.body.dataset.vista === "pestana");
+    }
+    const previewPane = page.locator("#previa-lateral");
+    if (!await previewPane.isVisible()) await page.locator("#previa-alternar").click();
+    await previewPane.waitFor({ state: "visible" });
+    await page.locator("#previa-modo-emulador").click();
     await clickView(page, { id: "id/target", text: "Target" });
+    const afterProgramClick = await waitStatus(page, "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0");
     assert("the effective programmatic click changes real guest state, not the overridden XML callback",
-      await waitStatus(page, "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0") ===
-        "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0");
+      afterProgramClick === "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0", afterProgramClick);
     await clickView(page, { text: "No ID" });
     assert("the static no-ID XML view dispatches through the actual DEX guest",
       await waitStatus(page, "FIRST 0 SECOND 1 XML 1 WATCHA 0 WATCHB 0") ===
