@@ -4712,6 +4712,20 @@ if (!enBoton || enBoton.idRef !== "0x7f010000" || enBoton.oyente !== true) {
       f(src, guest, { id: "id/send/row", tipo: "Button" }) !== null) {
     mal("emulator visual editing must reject absent, ambiguous, or synthetic identity");
   }
+  const noIdSource = { raiz: { tipo: "LinearLayout", hijos: [
+    { tipo: "Button", id: "", hijos: [] }, { tipo: "Button", id: "", hijos: [] },
+  ] } };
+  const noIdGuest = structuredClone(noIdSource);
+  if (JSON.stringify(f(noIdSource, noIdGuest, { id: "", tipo: "Button", ruta: [1] })) !== "[1]") {
+    mal("editor must map a no-id view by its exact hit-tested path when both trees match");
+  }
+  const changedNoIdGuest = { raiz: { tipo: "LinearLayout", hijos: [
+    { tipo: "Button", id: "", hijos: [] }, { tipo: "TextView", id: "", hijos: [] },
+  ] } };
+  if (f(noIdSource, changedNoIdGuest, { id: "", tipo: "Button", ruta: [1] }) !== null ||
+      f(noIdSource, noIdGuest, { id: "", tipo: "Button", ruta: [2] }) !== null) {
+    mal("editor must reject no-id paths when the runtime shape or hit path differs");
+  }
 }
 const enTexto = previaPanel.nodoEnPunto(modeloEmulador, 270, 480, 20, 5);
 if (!enTexto || enTexto.idRef !== "0x7f010001" || enTexto.oyente !== false) {

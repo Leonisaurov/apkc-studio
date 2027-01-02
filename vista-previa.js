@@ -314,20 +314,22 @@ function visitarNodo(nodo, visitados, profundidad) {
   return true;
 }
 
-// Recorre el árbol en el orden del XML (padre antes que hijos) y devuelve pares
-// {nodo, profundidad}. La cota evita que un JSON hostil con un ciclo deje la pestaña colgada.
+// Recorre el árbol en el orden del XML (padre antes que hijos) y devuelve nodos, profundidad y
+// ruta estructural. La cota evita que un JSON hostil con un ciclo deje la pestaña colgada.
 export function nodosAplanados(modelo) {
   const salida = [];
   if (!modelo || !modelo.raiz || typeof modelo.raiz !== "object") return salida;
   const visitados = new Set();
-  const pila = [{ nodo: modelo.raiz, profundidad: 0 }];
+  const pila = [{ nodo: modelo.raiz, profundidad: 0, ruta: [] }];
   while (pila.length && salida.length < NODOS_MAXIMOS) {
-    const { nodo, profundidad } = pila.pop();
+    const { nodo, profundidad, ruta } = pila.pop();
     if (!visitarNodo(nodo, visitados, profundidad)) continue;
-    salida.push({ nodo, profundidad });
+    salida.push({ nodo, profundidad, ruta });
     const hijos = Array.isArray(nodo.hijos) ? nodo.hijos : [];
     // al revés para que el primero del XML sea el primero en pintarse
-    for (let i = hijos.length - 1; i >= 0; i--) pila.push({ nodo: hijos[i], profundidad: profundidad + 1 });
+    for (let i = hijos.length - 1; i >= 0; i--) {
+      pila.push({ nodo: hijos[i], profundidad: profundidad + 1, ruta: [...ruta, i] });
+    }
   }
   return salida;
 }
@@ -1745,7 +1747,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     for (const h of hijos) marcarCabecera(h, esCabecera, profundidad + 1);
   };
   marcarCabecera(modelo.raiz, false, 0);
-  for (const { nodo, profundidad } of nodosAplanados(modelo)) {
+  for (const { nodo, profundidad, ruta } of nodosAplanados(modelo)) {
     const r = nodo.rect;
     if (!r || typeof r !== "object") continue;
     // una vista que la app puso gone o invisible no se pinta ni responde al clic: el nodo sigue en
@@ -1782,6 +1784,9 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       oyente: nodo.oyente === true ||
         (!!sintetico && (idRefsOyentes.has(sintetico) || conOyenteDeCodigo)),
       texto: textoDeNodo(nodo),
+      // Identidad estructural de la instancia dentro del árbol publicado. El editor de XML solo
+      // la usa para vistas sin id si la forma completa del XML coincide con la del guest.
+      ruta: ruta.slice(),
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
       // que `textoDeNodo` siga sin confundirla con lo que la app escribió.
       pista: typeof nodo.pista === "string" ? nodo.pista : "",

@@ -1,0 +1,7 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+ <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="idle"/>
+ <Button android:id="@+id/target" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Target" android:onClick="xmlClick"/>
+ <Button android:id="@+id/remove" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Remove"/>
+ <Button android:id="@+id/xmlonly" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="XML only" android:onClick="xmlClick"/>
+ <EditText android:id="@+id/input" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Write"/>
+</LinearLayout>

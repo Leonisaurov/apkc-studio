@@ -2266,6 +2266,11 @@ async function conductor() {
       '        android:layout_height="wrap_content"',
       '        android:text="Pulsar"',
       '        android:onClick="sumar"/>',
+      '    <Button',
+      '        android:layout_width="wrap_content"',
+      '        android:layout_height="wrap_content"',
+      '        android:text="Sin id"',
+      '        android:onClick="sumar"/>',
       '</LinearLayout>',
       "",
     ].join("\n");
@@ -2387,6 +2392,21 @@ async function conductor() {
         x: emulador.caja.left + (emulador.rect.x + emulador.rect.ancho / 2) * (emulador.caja.width / emulador.ancho),
         y: emulador.caja.top + (emulador.rect.y + emulador.rect.alto / 2 + emulador.bajada) * (emulador.caja.height / emulador.alto),
       } : null;
+    const puntoSinId = await evaluar(`(async () => {
+      const vp = await import("/vista-previa.js");
+      const c = document.getElementById("previa-lateral-canvas");
+      const m = c?.__modeloPintado || vp.modeloActual();
+      const e = c?.__espacio || { ancho: c?.clientWidth || 0, alto: c?.clientHeight || 0 };
+      const caja = c?.getBoundingClientRect();
+      const r = m && c && caja ? vp.rectsEscalados(m, e.ancho, e.alto).find(x => x.texto === "Sin id" && !x.id) : null;
+      if (!r) return null;
+      return { x: caja.left + (r.x + r.ancho / 2) * caja.width / e.ancho,
+        y: caja.top + (r.y + r.alto / 2 + (c.__bajada || 0)) * caja.height / e.alto,
+        ruta: r.ruta, tipo: r.tipo, id: r.id };
+    })()`);
+    comprueba("el DEX fixture publica una segunda instancia XML sin id con ruta de árbol exacta",
+      puntoSinId && puntoSinId.id === "" && Array.isArray(puntoSinId.ruta) && puntoSinId.ruta.length > 0,
+      JSON.stringify(puntoSinId));
     // un puntero de verdad sobre el canvas: el mismo evento que produce un dedo o un ratón
     const pulsarCanvas = async (esperado) => {
       // sonda: cuenta los `pointerdown` que llegan al canvas, para distinguir «el clic no llegó»
@@ -2471,7 +2491,7 @@ async function conductor() {
 
       // Cambio por controles visibles del editor de la sesión, luego el botón real de recursos
       // vivos. La DEX no cambia: el mismo objeto Java conserva Pulsos 2 y el XML rebindea el método.
-      const cambiarCallbackVisible = async (metodo) => {
+      const cambiarCallbackVisible = async (metodo, punto = puntoClic) => {
         const abierto = await evaluar(`(async () => {
           if (!(await abrir("/proyecto/res/layout/main.xml"))) return { error: "no abrió el layout" };
           const editar = document.getElementById("previa-editar-ejecucion");
@@ -2480,10 +2500,10 @@ async function conductor() {
           return { activo: editar.getAttribute("aria-pressed") === "true" };
         })()`);
         if (!abierto?.activo) return { error: abierto?.error || "no entró al editor XML de ejecución" };
-        await exec("Input.dispatchMouseEvent", { type: "mousePressed", x: puntoClic.x,
-          y: puntoClic.y, button: "left", clickCount: 1 });
-        await exec("Input.dispatchMouseEvent", { type: "mouseReleased", x: puntoClic.x,
-          y: puntoClic.y, button: "left", clickCount: 1 });
+        await exec("Input.dispatchMouseEvent", { type: "mousePressed", x: punto.x,
+          y: punto.y, button: "left", clickCount: 1 });
+        await exec("Input.dispatchMouseEvent", { type: "mouseReleased", x: punto.x,
+          y: punto.y, button: "left", clickCount: 1 });
         return evaluar(`(async () => {
           const lista = document.getElementById("previa-editar-ejecucion-propiedad");
           const valor = document.getElementById("previa-editar-ejecucion-valor");
@@ -2538,6 +2558,40 @@ async function conductor() {
         trasQuitar?.texto === "Pulsos: 12",
         JSON.stringify(trasQuitar && { texto: trasQuitar.texto, interacciones: trasQuitar.interacciones,
           pulsaciones: trasQuitar.pulsaciones }).slice(0, 400));
+
+      if (puntoSinId) {
+        const clickSinId = async (esperado) => {
+          await exec("Input.dispatchMouseEvent", { type: "mousePressed", x: puntoSinId.x,
+            y: puntoSinId.y, button: "left", clickCount: 1 });
+          await exec("Input.dispatchMouseEvent", { type: "mouseReleased", x: puntoSinId.x,
+            y: puntoSinId.y, button: "left", clickCount: 1 });
+          return evaluar(`(async () => {
+            const vp = await import("/vista-previa.js");
+            for (let i = 0; i < 150; i++) {
+              const m = vp.modeloActual();
+              const t = (m?.raiz?.hijos || []).find(x => x.id === "id/total");
+              if ((t?.textoDinamico || "") === ${JSON.stringify(esperado)}) return t.textoDinamico;
+              await new Promise(r => setTimeout(r, 100));
+            }
+            return null;
+          })()`);
+        };
+        const sinIdAntes = await clickSinId("Pulsos: 13");
+        comprueba("el callback DEX real de la vista sin id responde al clic visible: Pulsos 12→13",
+          sinIdAntes === "Pulsos: 13", String(sinIdAntes));
+        const sinIdRebind = await cambiarCallbackVisible("sumarDiez", puntoSinId);
+        comprueba("el editor vivo selecciona la vista sin id y rebindea su android:onClick exacto",
+          sinIdRebind && sinIdRebind.fila?.metodo === "sumarDiez" && sinIdRebind.estado === "Pulsos: 13",
+          JSON.stringify(sinIdRebind));
+        const sinIdDespues = await clickSinId("Pulsos: 23");
+        comprueba("la vista sin id ejecuta el callback rebindeado sin reiniciar estado: Pulsos 13→23",
+          sinIdDespues === "Pulsos: 23", String(sinIdDespues));
+        const sinIdQuitar = await cambiarCallbackVisible("", puntoSinId);
+        const sinIdTrasQuitar = await clickSinId("Pulsos: 23");
+        comprueba("quitar el callback XML de la vista sin id la deja sin despacho y conserva Pulsos 23",
+          sinIdQuitar && !sinIdQuitar.error && sinIdTrasQuitar === "Pulsos: 23",
+          JSON.stringify({ sinIdQuitar, sinIdTrasQuitar }));
+      }
 
       // 12a-ter-septies-bis. las cuatro secciones del emulador alternan
       // como las del panel de compilación: una visible cada vez y el contenido de la que se oculta

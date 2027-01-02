@@ -1108,7 +1108,32 @@ export function nodoEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, despl
 // widget type identify exactly one node in BOTH trees. Adapter rows, synthetic
 // nodes and duplicate ids are deliberately not guessed from their positions.
 export function rutaEditableEmulador(modeloFuente, modeloEjecutado, golpe) {
-  if (!golpe || !/^id\/[A-Za-z_][A-Za-z_0-9]*$/.test(golpe.id || "") || !golpe.tipo) return null;
+  if (!golpe || !golpe.tipo) return null;
+  // A no-id view has no stable Android resource key. Accept its hit-test tree path only when the
+  // complete source/runtime shapes match by type, resource id, and child order. This keeps the
+  // path tied to the same XML node and rejects dynamic/reordered trees instead of guessing.
+  if (!golpe.id) {
+    if (!Array.isArray(golpe.ruta) || !Array.isArray(modeloFuente?.raiz?.hijos) ||
+        !Array.isArray(modeloEjecutado?.raiz?.hijos)) return null;
+    const mismaForma = (a, b, vistos = new Set()) => {
+      if (!a || !b || typeof a !== "object" || typeof b !== "object" || vistos.has(a)) return false;
+      vistos.add(a);
+      if (String(a.tipo || "") !== String(b.tipo || "") || String(a.id || "") !== String(b.id || "")) return false;
+      const ah = Array.isArray(a.hijos) ? a.hijos : [], bh = Array.isArray(b.hijos) ? b.hijos : [];
+      if (ah.length !== bh.length) return false;
+      return ah.every((h, i) => mismaForma(h, bh[i], vistos));
+    };
+    if (!mismaForma(modeloFuente.raiz, modeloEjecutado.raiz)) return null;
+    let fuente = modeloFuente.raiz, ejecutado = modeloEjecutado.raiz;
+    for (const i of golpe.ruta) {
+      if (!Number.isInteger(i) || i < 0 || !fuente.hijos?.[i] || !ejecutado.hijos?.[i]) return null;
+      fuente = fuente.hijos[i]; ejecutado = ejecutado.hijos[i];
+    }
+    if (fuente.id || ejecutado.id || String(fuente.tipo || "") !== golpe.tipo ||
+        String(ejecutado.tipo || "") !== golpe.tipo) return null;
+    return golpe.ruta.slice();
+  }
+  if (!/^id\/[A-Za-z_][A-Za-z_0-9]*$/.test(golpe.id)) return null;
   const buscar = (raiz) => {
     const hallados = [];
     const visitar = (n, ruta) => {
@@ -8194,7 +8219,7 @@ export function crearPreviaPanel({
     lista.replaceChildren(); valor.value = ""; cambiar.disabled = lista.disabled = valor.disabled = true;
     const fuente = fuenteEnEjecucion();
     const ruta = fuente && rutaEditableEmulador(fuente.modelo, modeloActual(), golpe);
-    if (!ruta) { estadoEdicionEjecucion("Selecciona una vista con id XML único en el emulador; los toques no llegan a la app."); return; }
+    if (!ruta) { estadoEdicionEjecucion("Selecciona una vista con id XML único o una vista sin id en un árbol coincidente; los toques no llegan a la app."); return; }
     const propiedades = leerPropiedades(fuente.texto, ruta);
     if (!propiedades.ok) return;
     // Resource-only edits must not rename an id used by compiled guest bytecode.
@@ -8203,11 +8228,12 @@ export function crearPreviaPanel({
       const opt = document.createElement("option"); opt.value = d.nombre; opt.textContent = d.etiqueta; lista.appendChild(opt);
     }
     if (!defs.length) return;
-    edicionEjecucion.objetivo = { id: golpe.id, tipo: golpe.tipo };
+    edicionEjecucion.objetivo = { id: golpe.id || "", tipo: golpe.tipo,
+      ruta: Array.isArray(golpe.ruta) ? golpe.ruta.slice() : null };
     edicionEjecucion.valores = propiedades.valores;
     valor.value = propiedades.valores[lista.value] || "";
     cambiar.disabled = lista.disabled = valor.disabled = false;
-    estadoEdicionEjecucion(golpe.id + ": cambia una propiedad o arrastra; luego pulsa Aplicar XML.");
+    estadoEdicionEjecucion((golpe.id || "Vista sin id") + ": cambia una propiedad o arrastra; luego pulsa Aplicar XML.");
     programarPintado();
   }
 
@@ -8216,7 +8242,8 @@ export function crearPreviaPanel({
     if (!espacio || !modelo || !objetivo) return null;
     const rects = rectsEscalados(modelo, espacio.ancho, espacio.alto, null,
       desplazamientoDe(canvas), desplazamientoXDe(canvas));
-    const encontrados = rects.filter(r => r.id === objetivo.id && r.tipo === objetivo.tipo);
+    const encontrados = rects.filter(r => r.id === objetivo.id && r.tipo === objetivo.tipo &&
+      (!Array.isArray(objetivo.ruta) || JSON.stringify(r.ruta) === JSON.stringify(objetivo.ruta)));
     return encontrados.length === 1 ? encontrados[0] : null;
   }
 
