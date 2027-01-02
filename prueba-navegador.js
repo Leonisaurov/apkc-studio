@@ -1078,8 +1078,19 @@ const conductor = `(async () => {
             document.getElementById("storepass-compilar").value = "android";
           }
           campoAuto.value = "";
-          // El perfil de navegador es nuevo: este primer HotSwap crea la clave de depuración y
-          // cubre el camino frío antes de arrancar la sesión inicial del emulador.
+          // This is the first build of this counter, not necessarily a cold debug keystore:
+          // the earlier menu fixture compiled in the same browser profile.
+          const claveAntesPrimerBuild = !!(await hospedador.leer("/sdk/debug.keystore")).bytes;
+          const sesionAntesPrimerBuild = PREVIA_PANEL.tieneSesion();
+          const politicaPrimerBuild = document.getElementById("previa-hotswap-consola");
+          if (politicaPrimerBuild) {
+            politicaPrimerBuild.value = "solo-errores";
+            politicaPrimerBuild.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          if (!document.getElementById("panel-inferior").hidden) {
+            document.getElementById("previa-hotswap-consola-toggle")?.click();
+          }
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           casillaAuto.checked = true;
           const geometriaFria = [];
           const monitorFrio = iniciarMedicion(geometriaFria);
@@ -1097,6 +1108,10 @@ const conductor = `(async () => {
             }
             await new Promise((ok) => setTimeout(ok, 200));
           }
+          // Measure the build, verification and automatic apply, not a separate explicit import.
+          clearInterval(monitorFrio.reloj);
+          monitorFrio.observador.disconnect();
+          const llamadasPrimerBuild = r.swapAuto.llamadasAutomaticas.slice();
           let aperturaInicialSwap = null;
           if (apkInicialSwap) {
             aperturaInicialSwap = await PREVIA_PANEL.abrirApkSoltada(new File([apkInicialSwap], "hotswap-inicial.apk", {
@@ -1109,8 +1124,6 @@ const conductor = `(async () => {
             if (leido.oyentes.some((o) => o.id === "id/pulsar")) { inicialSwap = leido; break; }
             await new Promise((ok) => setTimeout(ok, 200));
           }
-          clearInterval(monitorFrio.reloj);
-          monitorFrio.observador.disconnect();
           const botonSwapContador = inicialSwap
             ? inicialSwap.oyentes.find((o) => o.id === "id/pulsar") : null;
           const timelineSwap = ["Pulsos: 0"];
@@ -1125,6 +1138,7 @@ const conductor = `(async () => {
           // el método cambia en la máquina que ya tenía cuatro clics, sin reproducción del guion.
           await escribirJavaSwap(fuenteContadorSwap(5));
           r.swapAuto.llamadas = [];
+          r.swapAuto.llamadasAutomaticas = [];
           campoAuto.value = "";
           casillaAuto.checked = true;
           const selectorConsola = document.getElementById("previa-hotswap-consola");
@@ -1199,6 +1213,7 @@ const conductor = `(async () => {
             sesionInicial: PREVIA_PANEL.tieneSesion(),
             llamadasAutomaticas,
             geometria: { fria: geometriaFria, caliente: geometriaCaliente,
+              claveAntesPrimerBuild, sesionAntesPrimerBuild, llamadasPrimerBuild,
               friaEstable: geoFriaEstable, calienteEstable: geoCalienteEstable,
               consolaSiempreVisible: panelSiempreVisible,
               registroCompleto: consolaCompleta.includes("apkc build") },
@@ -1225,6 +1240,14 @@ const conductor = `(async () => {
             contarPreview(argv);
             return ejecutarCompartidoAntesCancel.call(hospedador, argv, ...resto);
           };
+          if (selectorConsola) {
+            selectorConsola.value = "solo-errores";
+            selectorConsola.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          if (!document.getElementById("panel-inferior").hidden) {
+            document.getElementById("previa-hotswap-consola-toggle")?.click();
+          }
+          const ocultaAntesCancel = document.getElementById("panel-inferior").hidden;
           let cancelacionVerificacion;
           try {
             cancelacionVerificacion = await compilarCon(DEBUG_KEY, "debug", {
@@ -1257,6 +1280,7 @@ const conductor = `(async () => {
             sesionIgual: estadoAntesCancel.sesion === estadoDespuesCancel.sesion,
             guionIgual: estadoAntesCancel.guion.length === estadoDespuesCancel.guion.length,
             consolaDiceCancelado: /cancelad[oa]/i.test(document.getElementById("previa-hotswap-estado").textContent),
+            consolaSigueOculta: ocultaAntesCancel && document.getElementById("panel-inferior").hidden,
           };
           if (selectorConsola) {
             selectorConsola.value = modoConsolaAntes;
@@ -2088,11 +2112,17 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
           "HotSwap frío/caliente mantiene la geometría durante sus fases y conserva el log: " +
           JSON.stringify({ fria: geo.friaEstable, caliente: geo.calienteEstable,
             consola: geo.consolaSiempreVisible, registro: geo.registroCompleto,
+             claveAntesPrimerBuild: geo.claveAntesPrimerBuild, sesionAntesPrimerBuild: geo.sesionAntesPrimerBuild,
+             llamadasPrimerBuild: geo.llamadasPrimerBuild,
+             inicial: geo.fria?.[0],
+             primeraDiferencia: geo.fria?.find((m) => !m.consolaOculta ||
+               Math.abs(m.x - geo.fria[0].x) > 1 || Math.abs(m.y - geo.fria[0].y) > 1 ||
+               Math.abs(m.ancho - geo.fria[0].ancho) > 1 || Math.abs(m.alto - geo.fria[0].alto) > 1),
             estados: fasesGeo.slice(-500) }));
         const cv = sa.cancelacionVerificacion || {};
         comprueba(cv.cancelada && cv.fase === "verificacion" && cv.verificacion === "cancelada" &&
           cv.ultimaIgual && cv.previewsDespuesCancelacion === 0 && cv.sesionIgual && cv.guionIgual &&
-          cv.consolaDiceCancelado,
+          cv.consolaDiceCancelado && cv.consolaSigueOculta,
           "cancelar verificación no sustituye la última APK ni aplica el HotSwap: " + JSON.stringify(cv));
         // Una sola instancia wasm viva antes y después del swap: el dex nuevo entra en la máquina
         // existente, no en otra. Para falsarlo, el disparador concreto es
