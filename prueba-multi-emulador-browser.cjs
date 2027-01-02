@@ -105,7 +105,9 @@ try{
   assert.equal(await page.locator("#multi-emulador-vincular").isDisabled(),true,"private radios must not be pairable");
   for(const c of [isolatedServer,isolatedClient]){await check(c,"Radio Bluetooth");await check(c,"Permiso de búsqueda");await check(c,"Permiso de conexión");await check(c,"Permiso de anuncio");}
   await open(isolatedServer);await open(isolatedClient);
-  assert.match(await text(isolatedServer,/PEER LISTEN 0/),/PEER LISTEN 0/);
+  // The first-party server APK reports its own bonded-device count with the
+  // literal SERVER LISTEN label. Keep this assertion tied to that real DEX UI.
+  assert.match(await text(isolatedServer,/SERVER LISTEN 0/),/SERVER LISTEN 0/);
   await tap(isolatedClient,50);
   assert.match(await text(isolatedClient,/ERROR/),/ERROR/);
   assert.doesNotMatch(await isolatedClient.locator(".multi-emulador-texto-pantalla").innerText(),/CONNECTED/);
@@ -135,12 +137,12 @@ try{
   await relation("Intermedio B","Servidor C","#multi-emulador-acercar");
   await relation("Cliente A","Servidor C","#multi-emulador-vincular");
   await open(appB);await open(appC);await open(appA);
-  assert.match(await text(appB,/PEER LISTEN 0/),/PEER LISTEN 0/);
-  assert.match(await text(appC,/PEER LISTEN 1/),/PEER LISTEN 1/);
+  assert.match(await text(appB,/SERVER LISTEN 0/),/SERVER LISTEN 0/);
+  assert.match(await text(appC,/SERVER LISTEN 1/),/SERVER LISTEN 1/);
   await tap(appA,50);
   assert.match(await text(appA,/destino-no-cercano/),/destino-no-cercano/);
   assert.doesNotMatch(await appA.locator(".multi-emulador-texto-pantalla").innerText(),/CONNECTED/);
-  assert.match(await text(appC,/PEER LISTEN 1/),/PEER LISTEN 1/,"C's listener must remain intact after denied direct connect");
+  assert.match(await text(appC,/SERVER LISTEN 1/),/SERVER LISTEN 1/,"C's listener must remain intact after denied direct connect");
   await relation("Cliente A","Servidor C","#multi-emulador-acercar");
   await tap(appA,50);await tap(appC,50);
   assert.match(await text(appA,/CONNECTED/),/CONNECTED/);
@@ -152,8 +154,8 @@ try{
   await relation("Cliente A","Servidor C","#multi-emulador-alejar");
   await text(appA,/CLOSED/);
   await tap(appC,50);
-  assert.match(await text(appC,/PEER LISTEN 1/),/PEER LISTEN 1/);
-  assert.match(await text(appB,/PEER LISTEN 0/),/PEER LISTEN 0/,"unrelated B must keep independent app state");
+  assert.match(await text(appC,/SERVER LISTEN 1/),/SERVER LISTEN 1/);
+  assert.match(await text(appB,/SERVER LISTEN 0/),/SERVER LISTEN 0/,"unrelated B must keep independent app state");
   await relation("Cliente A","Servidor C","#multi-emulador-acercar");
   await tap(appA,50);await tap(appC,50);
   assert.match(await text(appA,/CONNECTED/),/CONNECTED/);
@@ -174,7 +176,7 @@ try{
   await page.locator("#multi-emulador-acercar").click();
   await page.locator("#multi-emulador-vincular").click();
   await open(client);await open(peer);
-  assert.match(await text(peer,/PEER LISTEN 1/),/PEER LISTEN 1/);
+  assert.match(await text(peer,/SERVER LISTEN 1/),/SERVER LISTEN 1/);
   await tap(client,50);await tap(peer,50);
   assert.match(await text(client,/CONNECTED/),/CONNECTED/);
   assert.match(await text(peer,/PEER CONNECTED/),/PEER CONNECTED/);
@@ -189,7 +191,7 @@ try{
   await tap(peer,50);
   assert.match(await text(client,/CLOSED 11/),/CLOSED 11/);
   assert.match(await text(peer,/PEER CLOSED/),/PEER CLOSED/);
-  await tap(peer,50);assert.match(await text(peer,/PEER LISTEN 1/),/PEER LISTEN 1/);
+  await tap(peer,50);assert.match(await text(peer,/SERVER LISTEN 1/),/SERVER LISTEN 1/);
   await tap(client,50);await tap(peer,50);
   assert.match(await text(client,/CONNECTED/),/CONNECTED/);
   await tap(client,98);await tap(peer,50);
