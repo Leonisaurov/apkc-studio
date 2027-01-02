@@ -128,7 +128,8 @@ jobs:
           key="$RUNNER_TEMP/apkc-test.keystore"
           keytool -genkeypair -noprompt -keystore "$key" -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=APKC review test only' -keyalg RSA -keysize 2048 -validity 30
-          APKC_BIN="$APKC_NATIVE" APKC_TEST_KEYSTORE="$key" sh prueba-red-local-guest-fixtures/build.sh
+          APKC_BIN="$APKC_NATIVE" APKC_ANDROID_JAR="$APKC_ANDROID_JAR" \
+            APKC_TEST_KEYSTORE="$key" sh prueba-red-local-guest-fixtures/build.sh
           mkdir -p "$RUNNER_TEMP/radio-guests"
           APKC_NATIVE="$APKC_NATIVE" APKC_ANDROID_JAR="$APKC_ANDROID_JAR" \
             sh prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-guests"
