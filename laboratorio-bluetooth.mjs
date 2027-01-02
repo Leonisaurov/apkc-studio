@@ -238,7 +238,8 @@ async function prepararSlot(l,k,dir,archivo){
       // navegación normal; permite que el test compare el modelo que realmente
       // se pintó con el hit-test del canvas, sin inventar estado de huésped.
       if(globalThis.__APKC_LAB_TEST_TRACE__===true){
-        const estado=s.superficie?.estado?.();
+        c.__apkcLeerEstado=()=>s.superficie?.estado?.()||null;
+        const estado=c.__apkcLeerEstado();
         c.__apkcTrazaPintado={modelo,sesion:estado?.sesion||null,fase:estado?.fase||null,ocupada:estado?.ocupada===true,
           instante:performance.now()};
       }
