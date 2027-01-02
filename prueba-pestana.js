@@ -6993,6 +6993,16 @@ async function conductor() {
     const vistaClasificada = separarArranque(solicitudesVista, origenVista);
     const soloArranqueEsperado = vistaClasificada.otros.length === 0;
     const espejosSw = vistaClasificada.espejos;
+    const resumenVista = solicitudesVista.map((d) => ({
+      path: rutaModuloDe(d), target: d.tipoTarget, method: d.method, status: d.status,
+      initiator: d.initiatorUrl ? rutaModuloDe({ url: d.initiatorUrl }) : "",
+      stack: (d.initiatorStack || []).slice(0, 2).map((f) =>
+        `${rutaModuloDe({ url: f.url })}:${f.functionName || ""}`),
+      terminal: d.finishedTimestamp !== null || !!d.failed,
+      bootstrap: moduloValido(d, origenVista),
+      pendingServiceWorkerMirror: d.tipoTarget === "page" && d.status == null &&
+        !d.failed && rutaModuloDe(d) === "/hospedador.js",
+    }));
     console.log("  TRACE deps after-view " + JSON.stringify({ at: Date.now(), count: peticiones.length,
       delta: peticiones.length - antesAbrir }));
     console.log("  TRACE deps view-request-details " + JSON.stringify(solicitudesVista
@@ -7005,9 +7015,13 @@ async function conductor() {
       abierta.coordenada === "com.google.code.gson:gson:2.10.1" &&
       cuantasDeps() === antesAbrirDeps && espejosSw.length <= 1 && soloArranqueEsperado &&
       peticiones.length - antesAbrir === solicitudesVista.length,
-      JSON.stringify({ abierta, delta: peticiones.length - antesAbrir, solicitudesVista,
+      JSON.stringify({ abierta, delta: peticiones.length - antesAbrir,
+        solicitudesVista: resumenVista, arranque: vistaClasificada.arranque.length,
         espejosSw: espejosSw.length, otros: vistaClasificada.otros.length,
-        deltaDeps: cuantasDeps() - antesAbrirDeps }).slice(0, 1200));
+        deltaDeps: cuantasDeps() - antesAbrirDeps,
+        condiciones: { depsSinCambio: cuantasDeps() === antesAbrirDeps,
+          unSoloEspejo: espejosSw.length <= 1, soloArranqueEsperado,
+          peticionesCompletas: peticiones.length - antesAbrir === solicitudesVista.length } }));
 
     // un clic ya no va directo a la red: con el módulo WISP sin decidir, abre su aviso. Sin
     // opt-in el selector de relays ni se ve y el panel dice que está apagado.
