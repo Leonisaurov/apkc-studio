@@ -670,6 +670,7 @@ async function wd(method, ruta, cuerpo) {
   const stateTwo=await stateHot();
   const geometryTwo=swapTwo.geometry||[];
   const geometryTwoStable=geometryTwo.length>3&&geometryTwo.every(m=>m.hidden&&
+    m.toolbar?.flexWrap==="nowrap"&&m.toolbar?.overflowX==="auto"&&
     Math.abs(m.x-geometryTwo[0].x)<=1&&Math.abs(m.y-geometryTwo[0].y)<=1&&
     Math.abs(m.width-geometryTwo[0].width)<=1&&Math.abs(m.height-geometryTwo[0].height)<=1);
   const geometrySummary=xs=>{const first=xs[0]||null,last=xs[xs.length-1]||null;
@@ -687,6 +688,7 @@ async function wd(method, ruta, cuerpo) {
   const stateSeven=await stateHot();
   const geometrySeven=swapSeven.geometry||[];
   const geometrySevenStable=geometrySeven.length>3&&geometrySeven.every(m=>m.hidden&&
+    m.toolbar?.flexWrap==="nowrap"&&m.toolbar?.overflowX==="auto"&&
     Math.abs(m.x-geometrySeven[0].x)<=1&&Math.abs(m.y-geometrySeven[0].y)<=1&&
     Math.abs(m.width-geometrySeven[0].width)<=1&&Math.abs(m.height-geometrySeven[0].height)<=1);
   comprueba("Firefox actual UI source +7 HotSwap preserves count 7, instance, then click reaches 14",

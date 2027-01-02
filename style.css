@@ -788,6 +788,17 @@ kbd {
   border-radius: 6px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
 }
+/* La barra de Pantalla conserva una sola fila cuando el progreso HotSwap y Cancelar aparecen.
+   Con wrap, esos dos controles añadían una fila a mitad de compilación y desplazaban el canvas
+   aunque la consola siguiera plegada. El desplazamiento horizontal mantiene accesibles los
+   controles sin cambiar el alto visible del emulador durante una orden. */
+#vista-emulador-controles {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
 .previa-controles[hidden] { display: none; }
 .previa-control {
   display: inline-flex;
