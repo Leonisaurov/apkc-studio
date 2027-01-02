@@ -39,7 +39,11 @@ async function pasoReloj(l){
     const pasos=await Promise.all(l.slots.map(s=>s.superficie.avanzarGatt(100)));
     return pasos.every(Boolean);
   }catch{
-    if(!l.cerrado)pausarReloj(l,"No se pudo avanzar el reloj. Comprueba las sesiones.");
+    if(!l.cerrado){
+      // The intentional closure of a guest aborts its pending tick.
+      if(l.slots.some(s=>s.retirado||s.superficie?.estado().fase!=="lista"))pausarReloj(l);
+      else pausarReloj(l,"No se pudo avanzar el reloj. Comprueba las sesiones.");
+    }
     return false;
   }finally{l.relojOcupado=false;controlesReloj(l);}
 }
@@ -216,7 +220,19 @@ async function prepararSlot(l,k,dir,archivo){
   }
   const transporte={
     abrir(o){return serial(async()=>{if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");try{return await interior.abrir(o);}catch(e){retirar(l,s);throw e;}});},
-    orden(o){return serial(()=>{if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");return interior.orden(o);});},
+    orden(o){return serial(async()=>{if(s.retirado||l.cerrado)throw Error("Dispositivo retirado.");
+       const resultado=await interior.orden(o);
+       if(globalThis.__APKC_LAB_TEST_TRACE__===true&&k==="b"){
+         if(o.accion==="pulsar")globalThis.__APKC_ACTUAL_PULSAR=(globalThis.__APKC_ACTUAL_PULSAR||0)+1;
+         if(o.accion==="avanzar-gatt"&&globalThis.__APKC_DELAY_NEXT_GATT===true){
+           globalThis.__APKC_DELAY_NEXT_GATT=false;
+           await new Promise((resolve,reject)=>{
+             const t=setTimeout(()=>reject(Error("controlled timing probe release timed out")),10000);
+             globalThis.__APKC_RELEASE_GATT=()=>{clearTimeout(t);globalThis.__APKC_RELEASE_GATT=null;resolve();};
+           });
+         }
+       }
+       return resultado;});},
     async cerrar(o){
       if(!l.cooperativa||s.retirado){retirar(l,s);return;}
       s.cerrando=true;
@@ -240,7 +256,7 @@ async function prepararSlot(l,k,dir,archivo){
       if(globalThis.__APKC_LAB_TEST_TRACE__===true){
         c.__apkcLeerEstado=()=>s.superficie?.estado?.()||null;
         const estado=c.__apkcLeerEstado();
-        c.__apkcTrazaPintado={modelo,sesion:estado?.sesion||null,fase:estado?.fase||null,ocupada:estado?.ocupada===true,
+        c.__apkcTrazaPintado={modelo,fuente:m,sesion:estado?.sesion||null,fase:estado?.fase||null,ocupada:estado?.ocupada===true,
           instante:performance.now()};
       }
       // Lectura accesible de textos del modelo real, no datos simulados por la UI.

@@ -112,7 +112,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
-  let disposing=null, referenciaActiva=null, radioEnVuelo=null;
+  let disposing=null, referenciaActiva=null, radioEnVuelo=null, gattEnVuelo=null;
   let focoTexto=null, escritura=null, timerTexto=0, componiendo=false, toqueTexto=false;
   function puedePasoRadio(s=controller.estado()){
     return radioCooperativa===true&&!disposing&&!pending&&!toqueTexto&&!radioEnVuelo&&
@@ -419,11 +419,12 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     const identidad=vista&&identidadPulsable?.(antes,vista);
     trazaToque("objetivo",{idRef:rect?.idRef||null,vista:vista||null,identidad:identidad||null,
       x,y,sesion,ocupada:s.ocupada,pending});
-    // A background reader pump never acquires the user's click. Preserve the
-    // painted target, wait for the single in-flight pump, then revalidate.
-    if(radioEnVuelo) {
+    // A background reader or GATT tick must not acquire the user's click.
+    // Preserve the painted target, await the in-flight order, then revalidate.
+    const fondoEnVuelo=radioEnVuelo||gattEnVuelo;
+    if(fondoEnVuelo) {
       toqueTexto=true;
-      try {await radioEnVuelo;s=controller.estado();}
+      try {await fondoEnVuelo;s=controller.estado();}
       catch{return;}
       finally{toqueTexto=false;avisarRadio();}
       if(s.sesion!==sesion||!s.visible||s.fase!=="lista")return;
@@ -492,9 +493,10 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     ...(relojGatt===true?{async avanzarGatt(ms){
       if(!Number.isSafeInteger(ms)||ms<1||ms>250)throw TypeError("Paso GATT inválido.");
       const s=controller.estado();
-      if(disposing||pending||s.ocupada||!s.visible||s.fase!=="lista")return false;
-      await controller.ordenar(s.sesion,"avanzar-gatt",{ms});
-      return true;
+      if(disposing||pending||toqueTexto||radioEnVuelo||gattEnVuelo||s.ocupada||!s.visible||s.fase!=="lista")return false;
+      const p=controller.ordenar(s.sesion,"avanzar-gatt",{ms});
+      gattEnVuelo=p;
+      try{await p;return true;}finally{if(gattEnVuelo===p)gattEnVuelo=null;}
     }}:{}),
     dispose(){
       if(disposing)return disposing;

@@ -50,39 +50,36 @@ try{
  async function pulsar(p,k){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(50/640)}});}
  async function tocar(p,k,yDp,expectedId){
   const selector="#superficie-"+k+" canvas",c=p.locator(selector);await c.scrollIntoViewIfNeeded();
-  // Wait for the live Android session, not the host's close button or the last
-  // painted snapshot (which can precede the session's busy=false publication).
-  await p.waitForFunction(({selector})=>{const state=document.querySelector(selector)?.__apkcLeerEstado?.();
-   return state?.fase==="lista"&&!state.ocupada;},{selector},{timeout:30000});
-  const before=await p.evaluate(({selector})=>{const canvas=document.querySelector(selector),paint=canvas?.__apkcTrazaPintado,state=canvas?.__apkcLeerEstado?.(),model=state?.modelo;
-   if(!model)throw Error("no hay modelo real pintado para inspeccionar el hit-test");
-   return {modelSig:JSON.stringify(model),package:model.paquete||"",activity:model.actividad||"",session:paint.sesion,phase:paint.fase,
-    occupied:state.ocupada,paintAt:paint.instante,text:document.querySelector("#lectura-"+selector.match(/superficie-([ab])/)[1])?.textContent||""};},{selector});
-  const target=await p.evaluate(async({selector,yDp})=>{
-   const canvas=document.querySelector(selector),box=canvas?.getBoundingClientRect(),space=canvas?.__espacio;
-   if(!canvas||!box||!space||!box.width||!box.height)throw Error("sin geometría pintada para el toque");
-   const x=box.width/2,y=box.height*yDp/space.alto,clientX=box.left+x,clientY=box.top+y;
+  // Sample source and normalized paint together after the renderer import.
+  // The GATT clock may be busy; a trusted user tap must not be silently lost
+  // during a background tick. No click is retried.
+  const {before,target}=await p.evaluate(async({selector,yDp})=>{
    const painter=await import(new URL("vista-previa.js",document.baseURI));
-   const paint=canvas.__apkcTrazaPintado,state=canvas.__apkcLeerEstado?.(),model=paint?.modelo;
-   if(!state?.modelo||state.ocupada)throw Error("el huésped está ocupado antes del hit-test");
-   const current=painter.modeloConMinimos(state.modelo);
-   if(JSON.stringify(current)!==JSON.stringify(model))throw Error("la sesión Android no coincide con el último modelo pintado");
+   const canvas=document.querySelector(selector),box=canvas?.getBoundingClientRect(),space=canvas?.__espacio;
+   const paint=canvas?.__apkcTrazaPintado,state=canvas?.__apkcLeerEstado?.(),model=paint?.modelo,raw=state?.modelo;
+   if(!canvas||!box||!space||!box.width||!box.height||!raw||!model||raw!==paint.fuente||state.sesion!==paint.sesion||state.fase!=="lista")throw Error("sin modelo actual, fuente pintada o geometría");
+   const k=selector.match(/superficie-([ab])/)[1];
+   const before={modelSig:JSON.stringify(raw),package:raw.paquete||"",activity:raw.actividad||"",session:state.sesion,phase:state.fase,
+    occupied:state.ocupada,pulseCount:raw.ejecucion?.pulsaciones?.length||0,paintAt:paint.instante,text:document.querySelector("#lectura-"+k)?.textContent||""};
+   const x=box.width/2,y=box.height*yDp/space.alto,clientX=box.left+x,clientY=box.top+y;
    const rects=painter.rectsEscalados(model,space.ancho,space.alto,undefined,space.desplazamiento,space.desplazamientoX);
    const logicalX=x*space.ancho/box.width,logicalY=y*space.alto/box.height;
    const rect=rects.filter(r=>logicalX>=r.x&&logicalY>=r.y&&logicalX<r.x+r.ancho&&logicalY<r.y+r.alto).at(-1)||null;
    const node=rect&&(()=>{const seen=new Set(),walk=n=>{if(!n||seen.has(n))return null;seen.add(n);if(n.id===rect.id)return n;for(const child of n.hijos||[]){const found=walk(child);if(found)return found}return null};return walk(model.raiz)})();
    const top=document.elementFromPoint(clientX,clientY);
-   return {id:rect?.id||null,tipo:rect?.tipo||null,texto:node?.textoDinamico??node?.texto??null,
+   const target={id:rect?.id||null,idRef:rect?.idRef||null,tipo:rect?.tipo||null,texto:node?.textoDinamico??node?.texto??null,
     logical:{x:logicalX,y:logicalY,ancho:space.ancho,alto:space.alto},css:{x:clientX,y:clientY,left:box.left,top:box.top,width:box.width,height:box.height},
-    topmost:top===canvas,top:top?.id||top?.className||top?.tagName||null,package:model.paquete||"",session:paint?.sesion||null,
-    phase:state?.fase||null,occupied:state?.ocupada===true,paintAt:paint?.instante??null};
+    topmost:top===canvas,top:top?.id||top?.className||top?.tagName||null,package:model.paquete||"",session:paint.sesion,
+    phase:state.fase,occupied:state.ocupada,paintAt:paint.instante};
+   return {before,target};
   },{selector,yDp});
   assert.equal(target.topmost,true,"el punto pintado no estaba sobre el canvas: "+JSON.stringify(target));
   if(expectedId)assert.equal(target.id,expectedId,"el punto pintado no corresponde al control previsto: "+JSON.stringify(target));
-  await p.evaluate(({selector})=>{const canvas=document.querySelector(selector);window.__apkcTouchTrace ||= [];
-   const listener=e=>window.__apkcTouchTrace.push({trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target?.id||e.target?.tagName||null,
+  await p.evaluate(async({selector})=>{const painter=await import(new URL("vista-previa.js",document.baseURI));const canvas=document.querySelector(selector);window.__apkcTouchTrace ||= [];
+   const listener=e=>{const box=canvas.getBoundingClientRect(),sp=canvas.__espacio;const x=(e.clientX-box.left)*sp.ancho/box.width,y=(e.clientY-box.top)*sp.alto/box.height;const actualHit=painter.rectsEscalados(canvas.__apkcTrazaPintado.modelo,sp.ancho,sp.alto,undefined,sp.desplazamiento,sp.desplazamientoX).filter(r=>x>=r.x&&y>=r.y&&x<r.x+r.ancho&&y<r.y+r.alto).at(-1)?.id||null;window.__apkcTouchTrace.push({actualHit,trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target?.id||e.target?.tagName||null,
     paintedModel:canvas.__apkcTrazaPintado?.modelo?.paquete||null,session:canvas.__apkcTrazaPintado?.sesion||null,
-    space:canvas.__espacio?{ancho:canvas.__espacio.ancho,alto:canvas.__espacio.alto}:null});
+    liveBusy:canvas.__apkcLeerEstado?.()?.ocupada===true,liveRawMatchesPaint:canvas.__apkcLeerEstado?.()?.modelo===canvas.__apkcTrazaPintado?.fuente,
+    space:canvas.__espacio?{ancho:canvas.__espacio.ancho,alto:canvas.__espacio.alto}:null});};
    canvas.addEventListener("click",listener,{capture:true,once:true});},{selector});
   await c.click({position:{x:target.css.x-target.css.left,y:target.css.y-target.css.top}});
   try{await p.waitForFunction(({selector,before})=>{
@@ -93,15 +90,18 @@ try{
    const diagnostic=await p.evaluate(({selector})=>{const k=selector.match(/superficie-([ab])/)[1],canvas=document.querySelector(selector),paint=canvas?.__apkcTrazaPintado,state=canvas?.__apkcLeerEstado?.(),model=state?.modelo;
     return {package:model?.paquete||"",activity:model?.actividad||"",text:document.querySelector("#lectura-"+k)?.textContent||"",
      session:state?.sesion||null,phase:state?.fase||null,occupied:state?.ocupada===true,paintAt:paint?.instante??null,
-     click:window.__apkcTouchTrace?.at(-1)||null,decision:canvas?.__apkcTrazaDecision||null,
-     canvas:canvas?{rect:(()=>{const r=canvas.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),space:canvas.__espacio||null}:null};},{selector});
+     click:window.__apkcTouchTrace?.at(-1)||null,decision:canvas?.__apkcTrazaDecision||null,canvas:canvas?{rect:(()=>{const r=canvas.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),space:canvas.__espacio||null}:null};},{selector});
    throw Error(`toque no completó una acción del huésped: ${JSON.stringify({target,before,diagnostic,error:e.message})}`);
   }
   const after=await p.evaluate(({selector})=>{const k=selector.match(/superficie-([ab])/)[1],paint=document.querySelector(selector)?.__apkcTrazaPintado,state=document.querySelector(selector)?.__apkcLeerEstado?.(),model=state?.modelo;
    return {package:model?.paquete||"",activity:model?.actividad||"",session:state?.sesion||null,phase:state?.fase||null,occupied:state?.ocupada===true,
-    paintAt:paint?.instante??null,text:document.querySelector("#lectura-"+k)?.textContent||""};},{selector});
+    paintAt:paint?.instante??null,pulseCount:model?.ejecucion?.pulsaciones?.length||0,lastPulse:model?.ejecucion?.pulsaciones?.at(-1)||null,text:document.querySelector("#lectura-"+k)?.textContent||""};},{selector});
   const trace=await p.evaluate(()=>window.__apkcTouchTrace?.at(-1)||null);
+  assert.equal(trace?.actualHit,target.id,"the trusted event landed on a different painted control");
+  assert.equal(trace?.liveRawMatchesPaint,true,"the trusted event did not match the live model source");
   assert.equal(trace?.trusted,true,"el evento canvas no fue un clic confiable: "+JSON.stringify({target,before,after,trace}));
+  assert.equal(after.pulseCount,before.pulseCount+1,"expected exactly one guest pulse");
+  assert.equal(after.lastPulse,target.idRef,"guest pulse target was not the painted view");
   assert.equal(after.package,before.package,"cambió el huésped durante el toque");
   assert.equal(after.session,before.session,"cambió la sesión de transporte durante el toque");
   return {target,before,after,trace,completed:true};
@@ -216,9 +216,9 @@ try{
    assert.doesNotMatch(offline,/Confirmado/);
 
    // Reconnect through Android scan/GATT and read the lamp's own surviving state.
-   await tocar(page,"b",56);
+   await tocar(page,"b",56,"id/connect");
    await lectura(page,"b",/Conectado con la lámpara/);
-   await tocar(page,"b",152);
+   await tocar(page,"b",152,"id/read");
    console.log("state after reconnect:",await lectura(page,"b",/Leído: apagada · azul · 50%/));
    if(process.env.APKC_LAB_SCREENSHOT)await page.screenshot({path:process.env.APKC_LAB_SCREENSHOT+".lamp.png",fullPage:true});
    await page.locator("#pausar-gatt").click();
