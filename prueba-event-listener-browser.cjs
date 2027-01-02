@@ -102,10 +102,13 @@ async function seedProject(page, files) {
 }
 
 async function compileThroughPreview(page) {
-  // The preview controls live inside the Pantalla activity; enter it through the visible
-  // primary navigation before using its Emulador tab.
-  await page.locator('.actividad button[data-vista="vista"]').click();
-  await page.waitForFunction(() => document.body.dataset.vista === "vista");
+  // The DEX preview runs in the editor's phone pane. Enter the visible Editor activity,
+  // open that pane through its toolbar if needed, then select its Emulador tab.
+  await page.locator('.actividad button[data-vista="pestana"]').click();
+  await page.waitForFunction(() => document.body.dataset.vista === "pestana");
+  const previewPane = page.locator("#previa-lateral");
+  if (!await previewPane.isVisible()) await page.locator("#previa-alternar").click();
+  await previewPane.waitFor({ state: "visible" });
   await page.locator("#previa-modo-emulador").click();
   await page.locator("#previa-compilar-debug").click();
   await page.waitForFunction(async () => {
