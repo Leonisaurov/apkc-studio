@@ -4285,7 +4285,9 @@ async function intercambiarTrasCompilar() {
   nota(aplicado
     ? "intercambio en caliente aplicado: " + firma
     : "intercambio en caliente rechazado: " + firma + "; el motivo está en el registro del emulador");
-  return aplicado;
+  // The live panel returns its rendered model on success (truthy), or null on rejection.
+  // Keep null reserved for the earlier no-session/initial-build path.
+  return !!aplicado;
 }
 
 // Por defecto la página compila con `--inc`: saltarse el enlace de recursos cuando `res/` no
