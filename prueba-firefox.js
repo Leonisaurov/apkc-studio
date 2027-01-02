@@ -355,6 +355,25 @@ async function wd(method, ruta, cuerpo) {
     const opened=await js(`return (()=>{const b=[...document.querySelectorAll('#apps-lista button[data-paquete]')].find(x=>x.dataset.paquete===arguments[0]);if(!b)return false;b.click();return true})()`,[p]);
     return !!opened&&await waitPackage(p);
   };
+  // A package's model identity becomes visible before its first Activity has
+  // finished inflating and painting. Wait for the actual FileProvider control
+  // in both authoritative and painted trees; do not mistake a too-early test
+  // lookup for a delivered guest tap.
+  const waitGuestControl=async(packageName,text)=>{
+    let state;
+    for(let i=0;i<120;i++){
+      state=await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo(),s=PREVIA_PANEL.estado(),c=document.getElementById('vista-previa');
+        const has=(root)=>{const seen=new Set();let found=false;const walk=n=>{if(!n||typeof n!=='object'||seen.has(n))return;seen.add(n);
+          if((n.textoDinamico??n.texto)===arguments[0])found=true;for(const h of n.hijos||[])walk(h)};walk(root?.raiz||root);return found};
+        const painted=c?.__modeloPintado;
+        return {package:m?.paquete||'',phase:s?.fase||'',visible:!!s?.visible,occupied:!!s?.ocupada,
+          raw:has(m),painted:has(painted),sameModel:!!m&&s?.modelo===m,canvasVisible:!!c&&!c.hidden&&!!c.getClientRects().length}})()`,[text]);
+      if(state.package===packageName&&state.phase==='lista'&&state.visible&&!state.occupied&&state.raw&&state.painted&&state.sameModel&&state.canvasVisible)
+        return {...state,ready:true};
+      await esperar(100);
+    }
+    return {...(state||{}),ready:false};
+  };
   const clickGuestText=async text=>{
     const position=await js(`return (async s=>{const m=PREVIA_PANEL.modeloCrudo();if(!m)return null;
       const seen=new Set();let target=null;const walk=n=>{if(!n||seen.has(n))return;seen.add(n);if((n.textoDinamico??n.texto)===s)target=n;for(const h of n.hijos||[])walk(h)};walk(m.raiz);
@@ -399,7 +418,8 @@ async function wd(method, ruta, cuerpo) {
     return {ok:exact,filename,bytes:bytes.length,sha256:actualHash};
   };
   let openedA=await openPackage("org.apkc.synthetic.alpha");
-  let tappedA=openedA&&await clickGuestText("Share installed APK");
+  const readyA=openedA&&await waitGuestControl("org.apkc.synthetic.alpha","Share installed APK");
+  let tappedA=readyA?.ready&&await clickGuestText("Share installed APK");
   let cancelledOffer=await waitSharePanel("alpha offer before cancel");
   const cancelReady=cancelledOffer?.name==="alpha.apk";
   const noAutoTransfer=fs.readdirSync(DOWNLOADS).length===0;
@@ -407,13 +427,14 @@ async function wd(method, ruta, cuerpo) {
   const reopened=tappedA?.accepted&&await clickGuestText("Share installed APK");
   const reopenedOffer=await waitSharePanel("alpha offer after cancel/reopen");
   const alphaDownload=reopenedOffer?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",reopenedOffer};
-  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes only after consent",!!sharesInstalled&&openedA&&tappedA?.accepted&&cancelReady&&
-    noAutoTransfer&&reopened?.accepted&&alphaDownload.ok,JSON.stringify({openedA,tappedA,cancelReady,noAutoTransfer,reopened,reopenedOffer,alphaDownload}));
-  const openedB=await openPackage("org.apkc.synthetic.beta"),tappedB=openedB&&await clickGuestText("Share installed APK");
+  comprueba("Firefox FileProvider chooser cancel/reopen downloads exact APK A bytes only after consent",!!sharesInstalled&&openedA&&readyA?.ready&&tappedA?.accepted&&cancelReady&&
+    noAutoTransfer&&reopened?.accepted&&alphaDownload.ok,JSON.stringify({openedA,readyA,tappedA,cancelReady,noAutoTransfer,reopened,reopenedOffer,alphaDownload}));
+  const openedB=await openPackage("org.apkc.synthetic.beta"),readyB=openedB&&await waitGuestControl("org.apkc.synthetic.beta","Share installed APK"),
+    tappedB=readyB?.ready&&await clickGuestText("Share installed APK");
   const offerB=tappedB?.accepted&&await waitSharePanel("beta offer");
   const betaDownload=offerB?.name==="beta.apk"?await downloadShare("beta.apk",shareBSha,shareBBytes.length):{ok:false,stage:"offer",offerB};
-  comprueba("Firefox A→B chooser transition downloads exact B bytes without cross-package data",!!openedB&&tappedB?.accepted&&
-    offerB?.name==="beta.apk"&&betaDownload.ok,JSON.stringify({openedB,tappedB,offerB,betaDownload}));
+  comprueba("Firefox A→B chooser transition downloads exact B bytes without cross-package data",!!openedB&&readyB?.ready&&tappedB?.accepted&&
+    offerB?.name==="beta.apk"&&betaDownload.ok,JSON.stringify({openedB,readyB,tappedB,offerB,betaDownload}));
   const reopenedA=await openPackage("org.apkc.synthetic.alpha"),tappedAgain=reopenedA&&await clickGuestText("Share installed APK");
   const offerAgain=tappedAgain?.accepted&&await waitSharePanel("alpha after beta");
   const alphaAgain=offerAgain?.name==="alpha.apk"?await downloadShare("alpha.apk",shareASha,shareABytes.length):{ok:false,stage:"offer",offerAgain};
