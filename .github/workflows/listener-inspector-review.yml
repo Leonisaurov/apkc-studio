@@ -1,0 +1,104 @@
+name: listener inspector review
+
+on:
+  push:
+    branches:
+      - work/event-listener-inspector-ui-20270103
+    paths:
+      - '.github/workflows/listener-inspector-review.yml'
+      - 'apkc-emulador/**'
+      - 'listener-source-map.js'
+      - 'pestana.js'
+      - 'previa-panel.js'
+      - 'prueba-event-listener-browser.cjs'
+      - 'prueba-event-listener-fixtures/**'
+      - 'servidor.js'
+      - 'sw.js'
+      - 'vista-previa.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  listener-dex:
+    name: ${{ matrix.browser }} normal SW and actual listener DEX
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    env:
+      APKC_BROWSER: ${{ matrix.browser }}
+      GOFLAGS: -buildvcs=false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5, Web staging Go pin
+        with:
+          go-version: '1.24.0'
+
+      - name: verify Studio and Emulator review pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:apkc-emulador)" = d211e280360f691265580ca24f8303d0c915c3a2
+          test "$(git -C apkc-emulador rev-parse HEAD)" = d211e280360f691265580ca24f8303d0c915c3a2
+          test "$(go version)" = 'go version go1.24.0 linux/amd64'
+          javac -version
+          test -x "$JAVA_HOME/bin/javac"
+
+      - name: fetch and verify official API 34 android.jar
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/official-sdk"
+          curl -fLsS --max-time 180 https://dl.google.com/android/repository/platform-34-ext7_r03.zip \
+            -o "$RUNNER_TEMP/official-sdk/platform.zip"
+          echo '16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3  '"$RUNNER_TEMP/official-sdk/platform.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/official-sdk/platform.zip" android-34/android.jar -d "$RUNNER_TEMP/official-sdk"
+          jar="$RUNNER_TEMP/official-sdk/android-34/android.jar"
+          echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
+          test "$(sha256sum "$jar" | cut -d' ' -f1)" = 6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad
+
+      - name: checkout exact APKC web compiler source
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: 9656216604e617766a9079a48e917d8b30e4c8c0
+          path: web-source
+          persist-credentials: false
+
+      - name: materialize pinned Emulator and build exact APKC WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C web-source rev-parse HEAD)" = 9656216604e617766a9079a48e917d8b30e4c8c0
+          test "$(sha256sum web-source/apkc/go.mod | cut -d' ' -f1)" = 6868c3584625185f1591b4d24bc42d48a2544d17c9602d027c8bdd7df5d0f925
+          test "$(sha256sum web-source/apkc/go.sum | cut -d' ' -f1)" = e16bb481e72c4651a3982db59fe7dd7bb252cc980ef9dc3f71ed0ba013e9d5b6
+          sh web-source/tools/materializar-emulador.sh web-source apkc-emulador
+          mkdir -p "$RUNNER_TEMP/listener-apkc"
+          cd web-source/apkc
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/listener-apkc/apkc.wasm" .
+          echo "APKC_WASM=$RUNNER_TEMP/listener-apkc/apkc.wasm" >> "$GITHUB_ENV"
+          echo "APKC_WASM_EXEC=$(go env GOROOT)/lib/wasm/wasm_exec.js" >> "$GITHUB_ENV"
+          test "$(sha256sum "$(go env GOROOT)/lib/wasm/wasm_exec.js" | cut -d' ' -f1)" = 0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14
+
+      - name: install pinned Playwright browser
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          npx playwright install --with-deps "${{ matrix.browser }}"
+
+      - name: rebuild and exercise listener fixtures through Studio UI
+        run: node prueba-event-listener-browser.cjs
