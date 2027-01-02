@@ -2900,14 +2900,14 @@ if (!fs.existsSync(rutaGate)) {
     }
     const guion = [{ tipo: "pulsar", valor: "a" }];
     const antesGuion = JSON.stringify(guion);
-    const fabricar = new Function("guion", "textosEscritos", "apagado", "pulsando", "idSesion", "ejecutaGuion",
-      "const modeloVisibleEsDeSesion=()=>true;\n" + fuente.slice(inicio, fin) +
+    const fabricar = new Function("guion", "textosEscritos", "apagado", "pulsando", "idSesion", "ejecutaGuion", "modeloVisible",
+      "const modeloVisibleEsDeSesion=()=>modeloVisible(); const mensajeVistaPreviaRender=()=>{};\n" + fuente.slice(inicio, fin) +
       "\nreturn {enviar:enviarEscritura, setSesion(v){idSesion=v}};");
     const control = fabricar(guion, new Map(), false, false, "previa-a", async (desde,mensaje,opciones) => {
       if (opciones.sesionEsperada!=="previa-a") mal("escritura no conserva identidad de sesión");
       guion.length = desde;
       return false;
-    });
+    }, () => true);
     await control.enviar("0x2", "mal");
     if (JSON.stringify(guion) !== antesGuion) {
       mal("un --escribir rechazado se reinserta en el guion: " + JSON.stringify(guion));
@@ -2915,9 +2915,13 @@ if (!fs.existsSync(rutaGate)) {
     const nuevo=[{tipo:"pulsar",valor:"nuevo"}];
     const otro=fabricar(guion,new Map(),false,false,"previa-a",async()=>{
       otro.setSesion("previa-b");guion.splice(0,guion.length,...nuevo);return false;
-    });
+    }, () => true);
     await otro.enviar("0x2","antiguo");
     if(JSON.stringify(guion)!==JSON.stringify(nuevo)) mal("escritura tardía sobrescribe el guion de la nueva sesión");
+    let dispatches = 0;
+    const stale=fabricar(guion,new Map(),false,false,"previa-b",async()=>{dispatches++;return true;},()=>false);
+    await stale.enviar("0x2","sintético");
+    if(dispatches!==0||JSON.stringify(guion)!==JSON.stringify(nuevo)) mal("un modelo sintético llegó al intérprete o alteró el guion activo");
   }
 }
 
