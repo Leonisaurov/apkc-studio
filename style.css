@@ -685,6 +685,25 @@ kbd {
 .previa-log { flex: 1 1 auto; }
 .vista-lado > .previa-seccion { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
+/* Callbacks efectivos del runtime: filas legibles sin alterar el tamaño ni el hit-test del canvas. */
+.previa-eventos-oyentes {
+  margin: 8px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--borde);
+  color: var(--texto);
+  font-size: 11px;
+}
+.previa-eventos-oyentes > summary { cursor: pointer; font-weight: 600; }
+.previa-eventos-oyentes-lista { margin: 6px 0 0; padding-left: 18px; }
+.previa-evento-oyente { margin: 0 0 9px; overflow-wrap: anywhere; }
+.previa-evento-oyente p { margin: 2px 0; line-height: 1.35; }
+.previa-evento-oyente-identidad, .previa-evento-oyente-posicion { color: var(--texto-medio); }
+.previa-evento-oyente-fuente { margin-top: 3px; font: inherit; }
+.previa-evento-oyente-fuente:disabled { opacity: .6; cursor: not-allowed; }
+.previa-evento-oyente-estado { display: block; min-height: 1.3em; color: var(--texto-medio); }
+.previa-eventos-oyentes button:focus-visible,
+.previa-eventos-oyentes summary:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+
 /* ---- secciones del emulador ---------------------------------------------
    El registro, la consola de la app y los controles de pulsar no son tres bloques apilados: son
    tres pestañas, como las del panel inferior de compilación. Cada panel sigue en el DOM y solo se

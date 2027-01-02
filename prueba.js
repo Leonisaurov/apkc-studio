@@ -4154,6 +4154,15 @@ if (!idEscrito.ok || !/android:id="@\+id\/viejo"/.test(idEscrito.xml)) {
 if (layoutEditor.escribirPropiedad(conProps, [0], "android:id", "1 dos").ok) {
   mal("escribirPropiedad acepta un id que no es un identificador");
 }
+const clickXml = layoutEditor.escribirPropiedad(conProps, [0], "android:onClick", "sumar");
+if (!clickXml.ok || !/android:onClick="sumar"/.test(clickXml.xml) ||
+    layoutEditor.leerPropiedades(clickXml.xml, [0]).valores["android:onClick"] !== "sumar") {
+  mal("la ficha XML no lee/escribe android:onClick: " + (clickXml.error || clickXml.xml));
+}
+const clickSinId = layoutEditor.escribirPropiedad(conProps, [], "android:onClick", "sumar");
+if (!clickSinId.ok || !/android:onClick="sumar"/.test(clickSinId.xml)) {
+  mal("android:onClick se rechazó en una vista sin id, aunque Android identifica la vista en runtime");
+}
 const colorEscrito = layoutEditor.escribirPropiedad(conProps, [0], "android:background", "#00ff00");
 if (!colorEscrito.ok) mal("escribirPropiedad rechaza un color #RRGGBB: " + colorEscrito.error);
 else {
@@ -4665,6 +4674,26 @@ if (oyentes.length !== 1 || oyentes[0].idRef !== "0x7f010000" || oyentes[0].tipo
   mal("oyentesDeModelo no cruza el idRef con el árbol: " + JSON.stringify(oyentes));
 }
 if (previaPanel.oyentesDeModelo({ raiz: {} }).length !== 0) mal("oyentesDeModelo inventa oyentes sin ejecución");
+const filasListener = [
+  { instanciaVista: 7, evento: "click", origen: "android:onClick", clase: "Lcom/demo/MainActivity;",
+    metodo: "sumar", proto: "(Landroid/view/View;)V", archivo: "MainActivity.java", linea: 20,
+    destinoSeleccion: "vista-codigo-0.0", seleccionable: true },
+  { instanciaVista: 8, evento: "click", origen: "setOnClickListener", clase: "Lcom/demo/MainActivity$2;",
+    metodo: "onClick", proto: "(Landroid/view/View;)V", seleccionable: false,
+    motivoNoSeleccion: "vista-sin-ruta-activa" },
+  { instanciaVista: 9, evento: "onTextChanged", origen: "addTextChangedListener",
+    clase: "Lcom/demo/MainActivity$3;", metodo: "onTextChanged",
+    proto: "(Ljava/lang/CharSequence;III)V", archivo: "MainActivity.java", linea: 22,
+    destinoSeleccion: "0x7f010002", seleccionable: true },
+];
+const eventosListener = previaPanel.eventosDeOyentes({ ejecucion: { oyentes_evento: filasListener } });
+if (eventosListener.length !== 3 || eventosListener[0].instanciaVista !== 7 ||
+    eventosListener[1].seleccionable !== false || eventosListener[2].metodo !== "onTextChanged") {
+  mal("el inspector no conserva callback, instancia o estado de selección real: " + JSON.stringify(eventosListener));
+}
+if (previaPanel.eventosDeOyentes({ ejecucion: { oyentes: [{ id: "id/falso" }] } }).length !== 0) {
+  mal("el inspector sintetiza callbacks desde el resumen del árbol");
+}
 // el lienzo mide 270x480: la escala es 0,75 y el botón cae en y 18..54, x 0..72
 const enBoton = previaPanel.nodoEnPunto(modeloEmulador, 270, 480, 20, 30);
 if (!enBoton || enBoton.idRef !== "0x7f010000" || enBoton.oyente !== true) {

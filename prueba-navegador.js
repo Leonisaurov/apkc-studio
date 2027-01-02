@@ -133,7 +133,7 @@ const borrarPerfil = () => {
 borrarPerfil();
 
 const navegador = spawn(CHROME, [
-  "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
+  "--headless=new", "--disable-gpu",
   "--disable-dev-shm-usage", "--remote-allow-origins=*",
   "--no-first-run", "--disable-extensions", "--disable-sync", "--user-data-dir=" + PERFIL,
   // la vista dividida reserva 240..900 px al panel: en la ventana mínima de headless el editor no

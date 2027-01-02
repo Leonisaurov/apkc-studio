@@ -14,7 +14,8 @@ import { analizarXml } from "./vista-xml.js";
 import { crearPreviaPanel, claseOyenteDe } from "./previa-panel.js";
 import { crearPanelDeps } from "./deps.js";
 import { crearNucleoGeneral, conectarBotonRedGeneral, conectarAtajoWispEmulador } from "./red-general.js";
-import { guardarUltimaApk, EVENTO_ULTIMA_APK } from "./ultima-apk.js";
+import { guardarUltimaApk, EVENTO_ULTIMA_APK, hashSha256 } from "./ultima-apk.js";
+import { capturarFuentesJava, crearMapaFuenteDeBuild } from "./listener-source-map.js";
 import { SESION_INSTALADAS } from "./instaladas-sesion.js";
 import { CONTRATO_NUCLEO } from "./wisp.js";
 import { instalarPuenteWisp } from "./wisp-puente.js";
@@ -676,10 +677,38 @@ const EDITOR = {
 // estado del editor ni del modelo de la vista previa.
 const PREVIA_PANEL = crearPreviaPanel({
   hospedador, proyecto: PROYECTO, estadoPestana, editor: EDITOR, conBloqueo,
+  navegarFuenteOyente,
   // VENTANA sigue siendo la identidad del editor y su undo tree; el registro de apps apunta al
   // origen compartido cuando la clave de migración está escrita.
   sesion: SESION_INSTALADAS,
 });
+
+async function navegarFuenteOyente(evento, fuente) {
+  if (!evento || !fuente || !fuente.ruta || !Number.isInteger(fuente.linea) || fuente.linea < 1) {
+    return { ok: false, motivo: "La ubicación de callback no está completa." };
+  }
+  if (hayDocumentosSucios()) {
+    return { ok: false, motivo: "Guarda o descarta los cambios del editor antes de abrir una ubicación vinculada al APK." };
+  }
+  const doc = documentoDe(fuente.ruta);
+  if (doc?.sucio) {
+    return { ok: false, motivo: "El documento ya no coincide con la fuente compilada." };
+  }
+  let actual;
+  try { actual = await hospedador.bytes(fuente.ruta); }
+  catch (e) { return { ok: false, motivo: "No se pudo releer la fuente del proyecto." }; }
+  if (!actual || await hashSha256(actual) !== fuente.sha256) {
+    return { ok: false, motivo: "La fuente cambió desde la compilación; no abrí una línea posiblemente distinta." };
+  }
+  if (DOCUMENTOS.activa === fuente.ruta &&
+      await hashSha256(new TextEncoder().encode(EDITOR.texto())) !== fuente.sha256) {
+    return { ok: false, motivo: "El buffer del editor no coincide con la fuente compilada." };
+  }
+  if (!await saltarALinea(fuente.ruta, fuente.linea)) {
+    return { ok: false, motivo: "No se pudo abrir la fuente vinculada." };
+  }
+  return { ok: true };
+}
 
 // Ln/Col del cursor, en la barra de estado. Se cuenta sobre el valor real, no sobre el HTML
 // resaltado: el resaltado tiene spans y no sirve para medir posiciones.
@@ -4420,6 +4449,10 @@ async function compilarCon(k, tipo, opciones = {}) {
     // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
     if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
+    // La fuente navegable se ata a este snapshot pre-build y se acepta solo si el árbol Java
+    // completo sigue idéntico después de compilar. Si falla la lectura, el build continúa pero
+    // los enlaces de fuente quedan cerrados.
+    const fuentesAntesBuild = await capturarFuentesJava(hospedador, PROYECTO).catch(() => null);
     try {
       const manifiesto=await hospedador.texto(PROYECTO+"/AndroidManifest.xml");
       if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
@@ -4488,6 +4521,8 @@ async function compilarCon(k, tipo, opciones = {}) {
           if (!bytesCompanera || !bytesCompanera.length) {
             nota("el AAB salió bien, pero no se encontró build/app-companion.apk");
           } else {
+            const mapaFuente = await crearMapaFuenteDeBuild(hospedador, PROYECTO, bytesCompanera, fuentesAntesBuild);
+            PREVIA_PANEL.registrarMapaDeFuentes(mapaFuente);
             await descargar(rutaCompanera, "descargar-apk-compilada");
             const estado = document.getElementById("estado-verificacion");
             const veredictoAAB = estado ? estado.textContent : "AAB firmado";
@@ -4542,6 +4577,11 @@ async function compilarCon(k, tipo, opciones = {}) {
           nota("el build salió bien, pero no se pudo guardar la última apk: " +
             (e && e.message ? e.message : e));
         }
+        const bytesBuild = await hospedador.bytes(PROYECTO + "/build/app.apk").catch(() => null);
+        const mapaFuente = bytesBuild
+          ? await crearMapaFuenteDeBuild(hospedador, PROYECTO, bytesBuild, fuentesAntesBuild)
+          : null;
+        PREVIA_PANEL.registrarMapaDeFuentes(mapaFuente);
         // el build ya está bien; la vista previa es un extra y su fallo no puede convertirlo en fallo.
         // Con el modo intercambio encendido no se reinicia la sesión: el dex recién compilado entra
         // en el guion vivo y el resultado se lee en `ejecucion.intercambios` y en el registro.

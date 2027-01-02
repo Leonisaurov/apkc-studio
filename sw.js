@@ -141,7 +141,7 @@ const SHELL = [
   "./android-diseno/geometria.mjs", "./android-diseno/layout-editor.mjs",
   "./android-diseno/xml-editor.mjs", "./android-diseno/autocompletado-datos.mjs",
   "./instaladas-sesion.js", "./instaladas.js", "./launcher.js", "./layout-editor.js",
-  "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js",
+  "./lienzo.js", "./paleta.js", "./paneles.js", "./permisos.js", "./pestana.js", "./listener-source-map.js",
   "./previa-panel.js", "./metodo-exacto-studio.js", "./metodos-dex.mjs", "./proyecto.js", "./recursos-proyecto.js", "./red-general.js",
   "./registro-sesion.js", "./reparar.js", "./tt.js", "./ultima-apk.js",
   "./visor-recurso.js", "./vista-previa.js", "./vista-xml.js", "./vistas.js",

@@ -38,6 +38,7 @@ import { analizarXml, atributoLocal, tipoDeContenedor } from "./vista-xml.js";
 // el campo de la ficha cuando nadie consume lo que escribe (O7 del plan).
 const PROPIEDADES = [
   { nombre: "android:id", etiqueta: "id", tipo: "id", ayuda: "nombre del recurso: nuevo → @+id/nuevo" },
+  { nombre: "android:onClick", etiqueta: "Clic XML", tipo: "texto", ayuda: "método public void metodo(View); la vista necesita id" },
   { nombre: "android:text", etiqueta: "Texto", tipo: "texto", ayuda: "texto literal o @string/nombre", soloTexto: true },
   { nombre: "android:textColor", etiqueta: "Color del texto", tipo: "color", ayuda: "#RRGGBB o @color/nombre", soloTexto: true },
   { nombre: "android:hint", etiqueta: "Pista", tipo: "texto", ayuda: "texto literal o @string/nombre del campo vacío", soloPista: true },

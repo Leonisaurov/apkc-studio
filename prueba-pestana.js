@@ -184,7 +184,7 @@ servidor.stderr.on("data", (d) => { salidaServidor += d; });
 const PERFIL = path.join(TMP, "pestana-chrome-perfil");
 fs.rmSync(PERFIL, { recursive: true, force: true });
 const navegador = spawn(CHROME, [
-  "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
+  "--headless=new", "--disable-gpu",
   "--disable-dev-shm-usage", "--remote-allow-origins=*",
   "--no-first-run", "--disable-extensions", "--disable-sync",
   "--window-size=1440,900",
@@ -2264,7 +2264,8 @@ async function conductor() {
       '        android:id="@+id/pulsar"',
       '        android:layout_width="wrap_content"',
       '        android:layout_height="wrap_content"',
-      '        android:text="Pulsar"/>',
+      '        android:text="Pulsar"',
+      '        android:onClick="sumar"/>',
       '</LinearLayout>',
       "",
     ].join("\n");
@@ -2286,14 +2287,16 @@ async function conductor() {
       "        super.onCreate(savedInstanceState);",
       "        setContentView(R.layout.main);",
       "        total = (TextView) findViewById(R.id.total);",
-      "        findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {",
-      "            public void onClick(View v) {",
-      "                pulsos = pulsos + 1;",
-      "                total.setText(\"Pulsos: \" + pulsos);",
-      "                Log.d(\"Contador\", \"pulso \" + pulsos);",
-      "                System.out.println(\"contador: pulso \" + pulsos);",
-      "            }",
-      "        });",
+      "    }",
+      "    public void sumar(View v) {",
+      "        pulsos = pulsos + 1;",
+      "        total.setText(\"Pulsos: \" + pulsos);",
+      "        Log.d(\"Contador\", \"pulso \" + pulsos);",
+      "        System.out.println(\"contador: pulso \" + pulsos);",
+      "    }",
+      "    public void sumarDiez(View v) {",
+      "        pulsos = pulsos + 10;",
+      "        total.setText(\"Pulsos: \" + pulsos);",
       "    }",
       "}",
       "",
@@ -2331,6 +2334,10 @@ async function conductor() {
         textoDeclarado: total ? (total.texto || "") : null,
         interacciones: modelo && modelo.ejecucion ? (modelo.ejecucion.interacciones || 0) : -1,
         oyentes: modelo && modelo.ejecucion ? (modelo.ejecucion.oyentes || []).map((o) => o.id) : [],
+        callbacks: modelo && modelo.ejecucion ? (modelo.ejecucion.oyentes_evento || []) : [],
+        inspector: [...document.querySelectorAll(".previa-evento-oyente")].map((item) => ({
+          texto: item.textContent, botonDeshabilitado: !!item.querySelector(".previa-evento-oyente-fuente")?.disabled,
+        })),
         rect: rect ? { x: rect.x, y: rect.y, ancho: rect.ancho, alto: rect.alto, oyente: rect.oyente } : null,
         encima,
         ancho, alto, bajada,
@@ -2349,6 +2356,32 @@ async function conductor() {
       emulador.rect && emulador.rect.oyente === true && /Pulsa/i.test(String(emulador.estado)),
       JSON.stringify({ reposo: emulador.reposo, interacciones: emulador.interacciones,
         oyentes: emulador.oyentes, rect: emulador.rect }).slice(0, 320));
+    const callbackXml = (emulador.callbacks || []).find((x) => x.origen === "android:onClick");
+    comprueba("el DEX real publica el callback XML efectivo con proto y línea de fuente",
+      callbackXml && callbackXml.metodo === "sumar" && callbackXml.proto === "(Landroid/view/View;)V" &&
+      callbackXml.archivo === "MainActivity.java" && callbackXml.linea > 0 && callbackXml.seleccionable === true,
+      JSON.stringify(callbackXml || emulador.callbacks));
+    comprueba("el inspector visible ofrece navegación habilitada al método exacto del APK actual",
+      (emulador.inspector || []).some((r) => /sumar/.test(r.texto) && /android:onClick/.test(r.texto) &&
+        r.botonDeshabilitado === false), JSON.stringify(emulador.inspector).slice(0, 500));
+    const fuenteAbierta = await evaluar(`(async () => {
+      const boton = [...document.querySelectorAll(".previa-evento-oyente-fuente")]
+        .find((e) => !e.disabled && e.getClientRects().length);
+      if (!boton) return null;
+      boton.click();
+      for (let i = 0; i < 100; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        const area = document.getElementById("codigo");
+        if (area && document.activeElement === area && area.value.slice(area.selectionStart, area.selectionEnd).includes("sumar")) {
+          return { ruta: documentoActivo()?.ruta || "", seleccion: area.value.slice(area.selectionStart, area.selectionEnd), linea: area.value.slice(0, area.selectionStart).split("\\n").length };
+        }
+      }
+      return null;
+    })()`);
+    comprueba("Abrir fuente comprueba el APK y enfoca la línea real del callback Java",
+      fuenteAbierta && /MainActivity\.java$/.test(fuenteAbierta.ruta) && /sumar/.test(fuenteAbierta.seleccion) &&
+      fuenteAbierta.linea === callbackXml?.linea,
+      JSON.stringify(fuenteAbierta));
     const puntoClic = (emulador.rect && emulador.caja && emulador.ancho > 0 && emulador.alto > 0)
       ? {
         x: emulador.caja.left + (emulador.rect.x + emulador.rect.ancho / 2) * (emulador.caja.width / emulador.ancho),
@@ -2435,6 +2468,76 @@ async function conductor() {
         /pulso 2/.test(String(segundoClic.consola[3])) && /2 clics/.test(String(segundoClic.cuentaPulsos)),
         JSON.stringify({ texto: segundoClic.texto, interacciones: segundoClic.interacciones,
           consola: segundoClic.consola, cuenta: segundoClic.cuentaPulsos }).slice(0, 400));
+
+      // Cambio por controles visibles del editor de la sesión, luego el botón real de recursos
+      // vivos. La DEX no cambia: el mismo objeto Java conserva Pulsos 2 y el XML rebindea el método.
+      const cambiarCallbackVisible = async (metodo) => {
+        const abierto = await evaluar(`(async () => {
+          if (!(await abrir("/proyecto/res/layout/main.xml"))) return { error: "no abrió el layout" };
+          const editar = document.getElementById("previa-editar-ejecucion");
+          if (!editar) return { error: "falta el control de edición de sesión" };
+          if (editar.getAttribute("aria-pressed") !== "true") editar.click();
+          return { activo: editar.getAttribute("aria-pressed") === "true" };
+        })()`);
+        if (!abierto?.activo) return { error: abierto?.error || "no entró al editor XML de ejecución" };
+        await exec("Input.dispatchMouseEvent", { type: "mousePressed", x: puntoClic.x,
+          y: puntoClic.y, button: "left", clickCount: 1 });
+        await exec("Input.dispatchMouseEvent", { type: "mouseReleased", x: puntoClic.x,
+          y: puntoClic.y, button: "left", clickCount: 1 });
+        return evaluar(`(async () => {
+          const lista = document.getElementById("previa-editar-ejecucion-propiedad");
+          const valor = document.getElementById("previa-editar-ejecucion-valor");
+          const cambiar = document.getElementById("previa-editar-ejecucion-cambiar");
+          for (let i = 0; i < 100 && (!lista || lista.disabled); i++) await new Promise((r) => setTimeout(r, 20));
+          if (!lista || lista.disabled || ![...lista.options].some((o) => o.value === "android:onClick")) {
+            return { error: "android:onClick no se ofreció para la vista seleccionada" };
+          }
+          lista.value = "android:onClick";
+          lista.dispatchEvent(new Event("change", { bubbles: true }));
+          valor.value = ${JSON.stringify(metodo)};
+          valor.dispatchEvent(new Event("input", { bubbles: true }));
+          valor.dispatchEvent(new Event("change", { bubbles: true }));
+          cambiar.click();
+          const estado = document.getElementById("previa-editar-ejecucion-estado")?.textContent || "";
+          if (!/XML modificado/.test(estado)) return { error: estado || "el editor no aceptó la propiedad" };
+          const aplicar = document.getElementById("hotswap-recursos");
+          if (!aplicar || aplicar.disabled) return { error: "el botón visible de recursos vivos no está disponible" };
+          aplicar.click();
+          const vp = await import("/vista-previa.js");
+          for (let i = 0; i < 400; i++) {
+            const m = vp.modeloActual();
+            const fila = (m?.ejecucion?.oyentes_evento || []).find((x) => x.origen === "android:onClick");
+            if (${JSON.stringify(metodo)} ? fila?.metodo === ${JSON.stringify(metodo)} : !fila) {
+              const editar = document.getElementById("previa-editar-ejecucion");
+              if (editar?.getAttribute("aria-pressed") === "true") editar.click();
+              return { fila: fila || null, callbacks: m?.ejecucion?.oyentes_evento || [],
+                estado: (m.raiz?.hijos || []).find((x) => x.id === "id/total")?.textoDinamico || "" };
+            }
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          return { error: "el callback efectivo no adoptó el XML dentro del plazo" };
+        })()`);
+      };
+      const aplicarCallbackDiez = await cambiarCallbackVisible("sumarDiez");
+      comprueba("el botón de recursos vivos rebindea android:onClick a sumarDiez en la misma sesión",
+        aplicarCallbackDiez && aplicarCallbackDiez.fila?.metodo === "sumarDiez" &&
+        aplicarCallbackDiez.estado === "Pulsos: 2",
+        JSON.stringify(aplicarCallbackDiez));
+      const despuesDeRebind = puntoClic ? await pulsarCanvas("Pulsos: 12") : null;
+      comprueba("el clic real tras el rebind conserva el objeto Java y suma diez: Pulsos 2→12",
+        despuesDeRebind?.texto === "Pulsos: 12" && despuesDeRebind.interacciones === 3,
+        JSON.stringify(despuesDeRebind && { texto: despuesDeRebind.texto,
+          interacciones: despuesDeRebind.interacciones, pulsaciones: despuesDeRebind.pulsaciones }).slice(0, 400));
+
+      const quitarCallback = await cambiarCallbackVisible("");
+      comprueba("quitar android:onClick por recursos vivos elimina el callback efectivo",
+        quitarCallback && !quitarCallback.error && quitarCallback.texto === "Pulsos: 12",
+        JSON.stringify(quitarCallback));
+      const trasQuitar = puntoClic ? await pulsarCanvas("Pulsos: 12") : null;
+      comprueba("el canvas ya no despacha el callback quitado ni altera Pulsos 12",
+        trasQuitar?.texto === "Pulsos: 12",
+        JSON.stringify(trasQuitar && { texto: trasQuitar.texto, interacciones: trasQuitar.interacciones,
+          pulsaciones: trasQuitar.pulsaciones }).slice(0, 400));
 
       // 12a-ter-septies-bis. las cuatro secciones del emulador alternan
       // como las del panel de compilación: una visible cada vez y el contenido de la que se oculta

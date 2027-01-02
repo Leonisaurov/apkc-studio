@@ -50,6 +50,7 @@ import {
 } from "./layout-editor.js";
 import { RUTA_ULTIMA_APK, leerUltimaApk, fechaDeMeta, EVENTO_ULTIMA_APK,
   hashSha256, guardarUltimaApkBytes } from "./ultima-apk.js";
+import { fuenteDeOyente, mapaDeFuentesSigueVigente } from "./listener-source-map.js";
 // Los SVG de los botones son literales de aquí, pero la CSP exige TrustedHTML también para ellos.
 import { htmlConfiable } from "./tt.js";
 // Los permisos se leen del manifiesto real y se entregan al motor como banderas `--permiso`.
@@ -1062,6 +1063,15 @@ export function oyentesDeModelo(modelo) {
   });
 }
 
+// Descripciones efectivas publicadas por el runtime. No se sintetizan listeners desde el árbol:
+// una fila solo existe si el intérprete resolvió el callback real.
+export function eventosDeOyentes(modelo) {
+  const ejecucion = modelo && typeof modelo === "object" && modelo.ejecucion &&
+    typeof modelo.ejecucion === "object" ? modelo.ejecucion : null;
+  return ejecucion && Array.isArray(ejecucion.oyentes_evento)
+    ? ejecucion.oyentes_evento.filter((fila) => fila && typeof fila === "object") : [];
+}
+
 // Anclaje del hot swap sobre la ejecución, no sobre el fuente. `ejecucion.oyentes` trae cada vista
 // con su `oyenteRegistrado.oyente.clase`: esa clase es la que la máquina tiene realmente en memoria
 // y NO cambia cuando `javac` renumera las anónimas al borrar una intermedia. Se busca por `idRef`
@@ -1564,7 +1574,7 @@ export function textoDeIntercambio(cambio) {
 }
 
 export function crearPreviaPanel({
-  hospedador, proyecto, estadoPestana, editor, conBloqueo, sesion,
+  hospedador, proyecto, estadoPestana, editor, conBloqueo, sesion, navegarFuenteOyente,
 } = {}) {
   const carpeta = typeof proyecto === "string" && proyecto ? proyecto : "/proyecto";
   // El bloqueo entre ventanas lo pone `pestana.js`; sin él (la prueba de node) la tarea corre
@@ -1841,6 +1851,7 @@ export function crearPreviaPanel({
   // visualViewport, que encoge al abrirse el teclado virtual.
   const telefono = { activo: false, superficie: null, vv: null, foco: null };
   let ultimaMeta = null;
+  let mapaFuenteListeners = null;
   // el apk que respalda el modelo en pantalla: el del build o la copia estable. Los clics repiten
   // `apkc preview` sobre el mismo fichero, así no dependen de que `build/app.apk` siga ahí.
   let apkActual = "build/app.apk";
@@ -2932,6 +2943,92 @@ export function crearPreviaPanel({
     }
   }
 
+  async function saltarAOyente(row) {
+    const origen = fuenteDeOyente(mapaFuenteListeners, row);
+    if (!origen || typeof navegarFuenteOyente !== "function") return false;
+    try {
+      const rutaApk = apkActual.startsWith("/") ? apkActual : carpeta + "/" + apkActual;
+      const bytesApk = await hospedador.bytes(rutaApk);
+      if (!bytesApk || !await mapaDeFuentesSigueVigente(hospedador, mapaFuenteListeners, bytesApk)) {
+        return { ok: false, motivo: "El APK o el código cambió desde la compilación que respalda esta ubicación." };
+      }
+      return await navegarFuenteOyente(row, origen);
+    } catch (e) {
+      return { ok: false, motivo: "No se pudo verificar la ubicación de fuente: " + String(e?.message || e) };
+    }
+  }
+
+  function pintarEventosOyentes(caja, modelo) {
+    const eventos = eventosDeOyentes(modelo);
+    if (!eventos.length) return;
+    const details = document.createElement("details");
+    details.className = "previa-eventos-oyentes";
+    const summary = document.createElement("summary");
+    summary.textContent = "Callbacks efectivos (" + eventos.length + ")";
+    details.appendChild(summary);
+    const lista = document.createElement("ul");
+    lista.className = "previa-eventos-oyentes-lista";
+    for (const row of eventos) {
+      const item = document.createElement("li");
+      item.className = "previa-evento-oyente";
+      const instancia = Number.isSafeInteger(Number(row.instanciaVista)) && Number(row.instanciaVista) > 0
+        ? "Vista #" + Number(row.instanciaVista) : "Vista sin identidad";
+      const target = row.seleccionable === true && row.destinoSeleccion
+        ? " · destino " + String(row.destinoSeleccion)
+        : " · no seleccionable" + (row.motivoNoSeleccion ? ": " + String(row.motivoNoSeleccion) : "");
+      const identidad = document.createElement("p");
+      identidad.className = "previa-evento-oyente-identidad";
+      identidad.textContent = instancia + (row.idRef ? " · " + String(row.idRef) : " · sin ID de recurso") + target;
+      item.appendChild(identidad);
+      const callback = document.createElement("p");
+      callback.className = "previa-evento-oyente-callback";
+      const partes = [String(row.evento || "evento"), String(row.origen || "origen desconocido")];
+      if (row.claseOyente) partes.push("listener " + String(row.claseOyente));
+      if (row.clase && row.metodo) partes.push(String(row.clase) + "." + String(row.metodo) + String(row.proto || ""));
+      callback.textContent = partes.join(" · ");
+      item.appendChild(callback);
+      if (row.archivo && Number.isInteger(Number(row.linea)) && Number(row.linea) > 0) {
+        const posicion = document.createElement("p");
+        posicion.className = "previa-evento-oyente-posicion";
+        posicion.textContent = String(row.archivo) + ":" + Number(row.linea);
+        item.appendChild(posicion);
+      }
+      const origen = fuenteDeOyente(mapaFuenteListeners, row);
+      const navegar = document.createElement("button");
+      navegar.type = "button";
+      navegar.className = "previa-evento-oyente-fuente";
+      navegar.textContent = "Abrir fuente";
+      const noDisponible = !row.archivo || !Number(row.linea)
+          ? "El DEX no publica una línea de fuente"
+          : !origen
+            ? "No hay una ruta única de proyecto para esta clase y archivo"
+            : !mapaFuenteListeners
+              ? "No hay un mapa de fuente de esta compilación"
+              : "";
+      navegar.disabled = !!noDisponible || typeof navegarFuenteOyente !== "function";
+      if (noDisponible) navegar.title = noDisponible;
+      navegar.addEventListener("click", async () => {
+        navegar.disabled = true;
+        const estado = item.querySelector("[data-listener-fuente-estado]");
+        if (estado) estado.textContent = "Verificando APK y fuente…";
+        const resultado = await saltarAOyente(row);
+        if (estado) estado.textContent = resultado === true || resultado?.ok === true
+          ? "Ubicación abierta en el editor."
+          : (resultado?.motivo || "No se pudo abrir la ubicación de fuente.");
+        navegar.disabled = !!noDisponible || typeof navegarFuenteOyente !== "function";
+      });
+      item.appendChild(navegar);
+      const estado = document.createElement("span");
+      estado.dataset.listenerFuenteEstado = "";
+      estado.className = "previa-evento-oyente-estado";
+      estado.setAttribute("role", "status");
+      item.appendChild(estado);
+      lista.appendChild(item);
+    }
+    details.appendChild(lista);
+    caja.appendChild(details);
+  }
+
   // Las vistas que responden a un clic, en las dos superficies. El botón de cada una pide el mismo
   // `--pulsar` que un toque sobre el canvas. Cuando no hay ejecución no se puede decir que la app
   // «no registró ningún OnClickListener»: eso solo se sabe después de ejecutar `onCreate`, así que
@@ -2964,6 +3061,7 @@ export function crearPreviaPanel({
         });
         caja.appendChild(boton);
       }
+      pintarEventosOyentes(caja, modelo);
       nota.hidden = oyentes.length > 0;
       if (oyentes.length) continue;
       if (!resumen) nota.textContent = MENSAJE_SIN_PULSOS;
@@ -8887,6 +8985,13 @@ export function crearPreviaPanel({
     // conversión Go/WASM y apertura del módulo base de un AAB soltado en el emulador
     abrirAABSoltado,
     esArchivoAAB,
+    // El mapa se produce solo tras un build con el snapshot de fuentes íntegro. La pantalla vuelve
+    // a comprobar digest del APK y todas las fuentes antes de abrir una ubicación.
+    registrarMapaDeFuentes: (mapa) => {
+      mapaFuenteListeners = mapa && mapa.version === 1 ? mapa : null;
+      if (typeof document !== "undefined") pintarOyentes(modeloActual());
+      return !!mapaFuenteListeners;
+    },
     // un clic desde fuera (la prueba de chromium): la misma orden que el puntero del canvas
     pulsar,
     // avanzar el reloj a mano sobre la sesión viva, sin tocar el guion de clics
