@@ -132,6 +132,22 @@ jobs:
           test "$(git -C web-source/studio rev-parse HEAD)" = a0285f909758e5e3a7b590cce4646cbe1b729a05
           test -f web-source/studio/cas-wisp.js
 
+      - name: expose the exact Emulator gitlink to nested Studio tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          studio_pin="$(git -C web-source/studio ls-tree HEAD apkc-emulador | awk '{print $3}')"
+          web_pin="$(git -C web-source ls-tree HEAD apkc-emulador | awk '{print $3}')"
+          test "$studio_pin" = d493e3b377bbf8d9f5546d0021de9db620c71431
+          test "$web_pin" = "$studio_pin"
+          test "$(git -C apkc-emulador rev-parse HEAD)" = "$studio_pin"
+          test -d web-source/studio/apkc-emulador
+          test -z "$(find web-source/studio/apkc-emulador -mindepth 1 -maxdepth 1 -print -quit)"
+          rmdir web-source/studio/apkc-emulador
+          ln -s "$GITHUB_WORKSPACE/apkc-emulador" web-source/studio/apkc-emulador
+          test -f web-source/studio/apkc-emulador/rom.json
+          cmp apkc-emulador/rom.json web-source/studio/apkc-emulador/rom.json
+
       - name: full native APKC Go tests
         working-directory: web-source/apkc
         run: go test -buildvcs=false ./...
