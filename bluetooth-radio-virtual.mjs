@@ -145,9 +145,20 @@ export function crearRadioBluetoothVirtual({
   function conexionGatt(d,id){
     if(typeof id!=="string"||id.length!==36)throw fallo("gatt-invalido");
     const g=d.gattClientes.get(id);
-    if(!g||!d.vinculos.has(g.servidor))throw fallo("gatt-invalido");
+    if(!g||!d.vinculos.has(g.servidor)||!estaCerca(d,g.servidor))throw fallo("gatt-invalido");
     exigir(g.servidor,"connect");
     return g;
+  }
+  function estaCerca(a,b){return a.proximos.has(b)&&b.proximos.has(a);}
+  function cerrarEntre(a,b){
+    for(const l of [...enlaces])if(l.lados.some(s=>s.dispositivo===a)&&l.lados.some(s=>s.dispositivo===b))abortar(l);
+    for(const g of [...conexionesGatt])if((g.cliente===a&&g.servidor===b)||(g.cliente===b&&g.servidor===a))cerrarGatt(g);
+  }
+  function titularesDePar(a,b){
+    const da=titulares.get(a),db=titulares.get(b);
+    if(!da||!db||da===db)throw fallo("dispositivo-invalido");
+    if(cerrado||!da.activoSesion||!db.activoSesion)throw fallo("sesion-cerrada");
+    return [da,db];
   }
   function datosGatt(datos){
     if(!(datos instanceof Uint8Array)||!(datos.buffer instanceof ArrayBuffer))throw fallo("bytes-invalidos");
@@ -181,6 +192,8 @@ export function crearRadioBluetoothVirtual({
     invalidarRadio(d);
     for(const p of d.vinculos)p.vinculos.delete(d);
     d.vinculos.clear();
+    for(const p of d.proximos)p.proximos.delete(d);
+    d.proximos.clear();
     dispositivos.delete(d.direccion);
     d.port.removeEventListener("message",d.mensaje);
     d.port.removeEventListener("messageerror",d.error);
@@ -210,7 +223,7 @@ export function crearRadioBluetoothVirtual({
         return {...descripcion(d),radio:d.radio,permisos:{...d.permisos},...(gatt?{gatt:true}:{})};
       case "descubrir":
         exigir(d,"scan");
-        return [...dispositivos.values()].filter(p=>p!==d&&p.radio&&p.visible&&p.permisos.advertise).map(descripcion);
+        return [...dispositivos.values()].filter(p=>p!==d&&estaCerca(d,p)&&p.radio&&p.visible&&p.permisos.advertise).map(descripcion);
       case "vinculados":
         exigir(d,"connect");
         return [...d.vinculos].filter(p=>p.activoSesion).map(descripcion);
@@ -247,11 +260,12 @@ export function crearRadioBluetoothVirtual({
         d.publicidadGatt=m.activo;return {activo:d.publicidadGatt};
       case "gattDescubrir": {
         exigir(d,"scan");const filtro=m.servicio===undefined?null:servicio(m.servicio);
-        return [...dispositivos.values()].filter(p=>p!==d&&p.radio&&p.visible&&p.permisos.advertise&&p.permisos.connect&&p.publicidadGatt&&(!filtro||p.serviciosGatt.has(filtro)))
+        return [...dispositivos.values()].filter(p=>p!==d&&estaCerca(d,p)&&p.radio&&p.visible&&p.permisos.advertise&&p.permisos.connect&&p.publicidadGatt&&(!filtro||p.serviciosGatt.has(filtro)))
           .map(p=>({...descripcion(p),servicios:[...p.serviciosGatt.keys()]}));
       }
       case "gattConectar": {
         exigir(d,"connect");const p=dispositivos.get(direccion(m.destino));
+        if(!p||p===d||!estaCerca(d,p))throw fallo("destino-no-cercano");
         if(!p||p===d||!d.vinculos.has(p))throw fallo("destino-no-vinculado");
         exigir(p,"connect");
         if(!p.publicidadGatt||!p.visible||!p.permisos.advertise||!p.serviciosGatt.size)throw fallo("servicio-inactivo");
@@ -359,6 +373,7 @@ export function crearRadioBluetoothVirtual({
       }
       case "conectar": {
         exigir(d,"connect");const p=dispositivos.get(direccion(m.destino)),uuid=servicio(m.servicio);
+        if(!p||p===d||!estaCerca(d,p))throw fallo("destino-no-cercano");
         if(!p||p===d||!d.vinculos.has(p))throw fallo("destino-no-vinculado");
         exigir(p,"connect");
         const e=p.escuchas.get(uuid);if(!e)throw fallo("servicio-inactivo");
@@ -416,7 +431,7 @@ export function crearRadioBluetoothVirtual({
        typeof port.removeEventListener!=="function"||typeof port.start!=="function"||typeof port.close!=="function"||
        puertos.has(port)||typeof nombre!=="string"||nombre.trim().length===0||nombre.length>80)
       throw fallo("dispositivo-invalido");
-    const d={port,nombre,avisoLectura,avisoEnCola:false,direccion:nuevaDireccion(),activoSesion:true,ultimoId:0,vinculos:new Set(),escuchas:new Map(),sockets:new Map(),serviciosGatt:new Map(),gattClientes:new Map(),publicidadGatt:false};
+    const d={port,nombre,avisoLectura,avisoEnCola:false,direccion:nuevaDireccion(),activoSesion:true,ultimoId:0,vinculos:new Set(),proximos:new Set(),escuchas:new Map(),sockets:new Map(),serviciosGatt:new Map(),gattClientes:new Map(),publicidadGatt:false};
     configurar(d,{radio,visible,permisos});
     const titular=Object.freeze({direccion:d.direccion,configurar:c=>configurar(d,c),cerrar:()=>quitar(d)});
     titulares.set(titular,d);puertos.add(port);dispositivos.set(d.direccion,d);
@@ -445,19 +460,25 @@ export function crearRadioBluetoothVirtual({
   }
   function vincular(a,b) {
     // Acción de consentimiento del anfitrión, no una orden del invitado.
-    const da=titulares.get(a),db=titulares.get(b);
-    if(!da||!db||da===db)throw fallo("dispositivo-invalido");
+    const [da,db]=titularesDePar(a,b);
     exigir(da,"connect");exigir(db,"connect");
     da.vinculos.add(db);db.vinculos.add(da);
   }
-  function desvincular(a,b) {
-    const da=titulares.get(a),db=titulares.get(b);
-    if(!da||!db||da===db)throw fallo("dispositivo-invalido");
-    da.vinculos.delete(db);db.vinculos.delete(da);
-    for(const l of [...enlaces])if(l.lados.some(s=>s.dispositivo===da)&&l.lados.some(s=>s.dispositivo===db))abortar(l);
-    for(const g of [...conexionesGatt])if((g.cliente===da&&g.servidor===db)||(g.cliente===db&&g.servidor===da))cerrarGatt(g);
+  function establecerProximidad(a,b) {
+    const [da,db]=titularesDePar(a,b);
+    da.proximos.add(db);db.proximos.add(da);
   }
-  return Object.freeze({registrar,vincular,desvincular,
+  function retirarProximidad(a,b) {
+    const [da,db]=titularesDePar(a,b);
+    da.proximos.delete(db);db.proximos.delete(da);
+    cerrarEntre(da,db);
+  }
+  function desvincular(a,b) {
+    const [da,db]=titularesDePar(a,b);
+    da.vinculos.delete(db);db.vinculos.delete(da);
+    cerrarEntre(da,db);
+  }
+  return Object.freeze({registrar,establecerProximidad,retirarProximidad,vincular,desvincular,
     estado:()=>({dispositivos:dispositivos.size,enlaces:enlaces.size,...(gatt?{enlacesGatt:conexionesGatt.size,pendientesGatt:[...conexionesGatt].filter(g=>g.solicitud!==null).length}:{})}),
     cerrar(){if(cerrado)return;cerrado=true;for(const d of [...dispositivos.values()])quitar(d);},
   });

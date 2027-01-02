@@ -55,7 +55,7 @@ try{
   }
   try{
    const a=await preparar("server"),b=await preparar("client");
-   radio.vincular(a.titular,b.titular);
+   radio.establecerProximidad(a.titular,b.titular);radio.vincular(a.titular,b.titular);
    const abrir=x=>x.t.abrir({sesion:x.role,referencia:{ruta:"/app.apk"},signal:x.signal});
    const modeloA=await abrir(a);console.log("server opened");
    const modeloB=await abrir(b);console.log("client opened");
@@ -68,7 +68,7 @@ try{
    const hd=await abrir(hostDen);console.log("host denial complete");hostDen.h.cerrar();
    const before=radio.estado();
    const a3=await preparar("revoked-server","server"),b3=await preparar("revoked-client","client");
-   radio.vincular(a3.titular,b3.titular);
+   radio.establecerProximidad(a3.titular,b3.titular);radio.vincular(a3.titular,b3.titular);
    await abrir(a3);console.log("revocation server opened");await abrir(b3);console.log("revocation client opened");await pulsar(a3);
    b3.titular.configurar({radio:true,visible:true,permisos:{scan:true,connect:false,advertise:true}});
    const revoked=await pulsar(b3);console.log("revocation complete");

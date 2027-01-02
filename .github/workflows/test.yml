@@ -13,6 +13,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5, same Go pin as Web staging
+        with:
+          go-version: "1.24.0"
+      - name: suministrar wasm_exec.js fijado solo a las pruebas
+        run: |
+          set -eu
+          GOROOT_ACTIVO="$(go env GOROOT)"
+          WASM_EXEC="$GOROOT_ACTIVO/lib/wasm/wasm_exec.js"
+          test -f "$WASM_EXEC"
+          SHA_ACTIVA="$(sha256sum "$WASM_EXEC" | cut -d' ' -f1)"
+          test "$SHA_ACTIVA" = "0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14"
+          printf 'APKC_WASM_EXEC=%s\n' "$WASM_EXEC" >> "$GITHUB_ENV"
       - name: sintaxis
         run: for f in *.js; do node --check "$f"; done
       - name: pruebas puras

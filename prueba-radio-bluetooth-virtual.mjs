@@ -42,6 +42,7 @@ async function laboratorio(t,config={}){
 test("dos workers independientes descubren únicamente pares reales y requieren consentimiento",async t=>{
   const {r,crear}=await laboratorio(t);
   const a=crear("A"),b=crear("B"),c=crear("C",{visible:false}),d=crear("D",{radio:false});
+  r.establecerProximidad(a.host,b.host);
   assert.match(a.host.direccion,/^02:|^[0-9A-F][26AE]:/);
   assert.equal(new Set([a.host.direccion,b.host.direccion,c.host.direccion,d.host.direccion]).size,4);
   assert.deepEqual((await a.ok("descubrir")).map(x=>x.nombre),["B"]);
@@ -65,9 +66,74 @@ test("dos workers independientes descubren únicamente pares reales y requieren 
   const propio=await a.ok("estado",{remitente:b.host.direccion});assert.equal(propio.direccion,a.host.direccion);
 });
 
+test("proximidad Bluetooth es por arista, separada del vínculo, y limpia conexiones al alejar",async t=>{
+  const {r,crear}=await laboratorio(t,{maxDispositivos:4,gatt:true});
+  const a=crear("A"),b=crear("B"),c=crear("C"),d=crear("D");
+  const {r:otra,crear:crearOtro}=await laboratorio(t);
+  const externo=crearOtro("Externo");
+
+  // C conserva un vínculo previo con A, pero al quitar esa arista de proximidad
+  // no aparece en el descubrimiento y tampoco acepta una conexión por dirección.
+  r.establecerProximidad(a.host,c.host);r.vincular(a.host,c.host);
+  r.retirarProximidad(a.host,c.host);
+  r.establecerProximidad(a.host,b.host);r.establecerProximidad(b.host,c.host);
+  const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
+  const anuncio={servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(7)}]};
+  for(const peer of [a,b,c]){await peer.ok("gattPublicar",anuncio);await peer.ok("gattAnunciar",{activo:true});}
+  assert.deepEqual((await a.ok("descubrir")).map(x=>x.nombre),["B"]);
+  assert.deepEqual((await b.ok("descubrir")).map(x=>x.nombre),["A","C"]);
+  assert.deepEqual((await c.ok("descubrir")).map(x=>x.nombre),["B"]);
+  assert.deepEqual(await d.ok("descubrir"),[]);
+  assert.deepEqual((await a.ok("gattDescubrir")).map(x=>x.nombre),["B"]);
+  assert.deepEqual((await b.ok("gattDescubrir")).map(x=>x.nombre),["A","C"]);
+  assert.deepEqual((await c.ok("gattDescubrir")).map(x=>x.nombre),["B"]);
+  await a.rechaza("gattConectar",{destino:c.host.direccion},"destino-no-cercano");
+  await a.rechaza("conectar",{destino:c.host.direccion,servicio:uuid},"destino-no-cercano");
+  assert.throws(()=>r.establecerProximidad(a.host,externo.host),/dispositivo-invalido/);
+  assert.deepEqual(await a.ok("descubrir"),[{direccion:b.host.direccion,nombre:"B",virtual:true}]);
+
+  await b.ok("escuchar",{servicio:uuid});
+  await a.rechaza("conectar",{destino:b.host.direccion,servicio:uuid},"destino-no-vinculado");
+  r.vincular(a.host,b.host);r.vincular(b.host,c.host);
+  const gatt=(await c.ok("gattConectar",{destino:b.host.direccion})).enlace;
+  async function exchange(client,bytes){
+    const x=(await client.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
+    const y=(await b.ok("aceptar",{servicio:uuid})).enlace;
+    assert.deepEqual((await client.ok("escribir",{enlace:x,datos:Uint8Array.from(bytes)})).escritos,bytes.length);
+    assert.deepEqual((await b.ok("leer",{enlace:y,maximo:32})).datos,Uint8Array.from(bytes));
+    return [x,y];
+  }
+  let [ax,by]=await exchange(a,[0,127,255,65,0,254]);
+  await a.ok("cerrar",{enlace:ax});await b.ok("cerrar",{enlace:by});
+  let [cx,cy]=await exchange(c,[16,4,1,128,66]);
+  r.retirarProximidad(b.host,c.host);
+  assert.equal(r.estado().enlaces,0);
+  await c.rechaza("gattServicios",{enlace:gatt},"gatt-invalido");
+  await c.rechaza("leer",{enlace:cx,maximo:8},"enlace-invalido");
+  await b.rechaza("leer",{enlace:cy,maximo:8},"enlace-invalido");
+  assert.deepEqual((await c.ok("descubrir")).map(x=>x.nombre),[]);
+
+  // Proximity changes do not erase a saved bond; radio reconfiguration closes
+  // the live socket and restoring the radio leaves only the direct edge visible.
+  r.establecerProximidad(b.host,c.host);
+  [cx,cy]=await exchange(c,[67,0,253]);
+  c.host.configurar({radio:false,visible:true,permisos});
+  assert.equal(r.estado().enlaces,0);
+  await b.rechaza("leer",{enlace:cy,maximo:8},"enlace-invalido");
+  c.host.configurar({radio:true,visible:true,permisos});
+  assert.deepEqual((await c.ok("descubrir")).map(x=>x.nombre),["B"]);
+  r.desvincular(b.host,c.host);
+  await c.rechaza("conectar",{destino:b.host.direccion,servicio:uuid},"destino-no-vinculado");
+  assert.deepEqual((await c.ok("descubrir")).map(x=>x.nombre),["B"]);
+
+  r.retirarProximidad(b.host,c.host);
+  r.establecerProximidad(b.host,d.host);d.host.cerrar();
+  assert.deepEqual((await b.ok("descubrir")).map(x=>x.nombre),["A"]);
+});
+
 test("RFCOMM binario bidireccional, FIFO, wrap, backpressure y EOF ordenado",async t=>{
   const {r,crear}=await laboratorio(t,{maxColaBytes:8,maxBloqueBytes:8});
-  const a=crear("A"),b=crear("B");r.vincular(a.host,b.host);
+  const a=crear("A"),b=crear("B");r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   await b.ok("escuchar",{servicio:uuid});
   const x=(await a.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
   // El servidor todavía no aceptó: la cola conserva bytes, no se inventa eco.
@@ -95,7 +161,7 @@ test("RFCOMM binario bidireccional, FIFO, wrap, backpressure y EOF ordenado",asy
 
 test("revocación, apagado, cierre de listener y sesión invalidan enlaces y no dejan bytes",async t=>{
   const {r,crear}=await laboratorio(t,{maxEnlaces:1,maxServicios:1});
-  const a=crear("A"),b=crear("B");r.vincular(a.host,b.host);
+  const a=crear("A"),b=crear("B");r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   await b.ok("escuchar",{servicio:uuid});
   await b.rechaza("escuchar",{servicio:otro},"limite-servicios");
   let x=(await a.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
@@ -144,7 +210,7 @@ test("permiso scan y advertise, límites y ámbitos privados independientes",asy
 
 test("oráculo independiente: mil lecturas y escrituras binarias reproducibles en ambas direcciones",async t=>{
   const {r,crear}=await laboratorio(t,{maxColaBytes:31,maxBloqueBytes:15});
-  const a=crear("A"),b=crear("B");r.vincular(a.host,b.host);
+  const a=crear("A"),b=crear("B");r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   await b.ok("escuchar",{servicio:uuid});
   const x=(await a.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
   const y=(await b.ok("aceptar",{servicio:uuid})).enlace;
@@ -183,11 +249,12 @@ test("GATT: publicidad explícita, servicios y características reales entre wor
   await b.rechaza("gattValorPropio",{servicio:le,caracteristica:lectura},"caracteristica-inactiva");
   await b.ok("gattPublicar",{servicio:le,caracteristicas:lista});
   assert.deepEqual(await a.ok("gattDescubrir"),[]);
+  r.establecerProximidad(a.host,b.host);
   await b.ok("gattAnunciar",{activo:true});
   assert.deepEqual((await a.ok("gattDescubrir",{servicio:le})).map(x=>({nombre:x.nombre,servicios:x.servicios})),[{nombre:"servidor",servicios:[le]}]);
   assert.deepEqual(await a.ok("gattDescubrir",{servicio:otro}),[]);
   await a.rechaza("gattConectar",{destino:b.host.direccion},"destino-no-vinculado");
-  r.vincular(a.host,b.host);
+  r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   const {enlace}=await a.ok("gattConectar",{destino:b.host.direccion});
   await a.rechaza("gattConectar",{destino:b.host.direccion},"gatt-ocupado");
   assert.deepEqual(await a.ok("gattServicios",{enlace}),[{uuid:le,caracteristicas:[{uuid:lectura,lectura:true,escritura:false},{uuid:escritura,lectura:false,escritura:true}]}]);
@@ -216,7 +283,7 @@ test("GATT: revocar permisos, desvincular o apagar invalida capacidades y respet
   const a=crear("cliente"),b=crear("servidor");
   const le="0000180f-0000-1000-8000-00805f9b34fb", ch="00002a19-0000-1000-8000-00805f9b34fb";
   const registro={servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(17)}]};
-  r.vincular(a.host,b.host);await b.ok("gattPublicar",registro);await b.ok("gattAnunciar",{activo:true});
+  r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);await b.ok("gattPublicar",registro);await b.ok("gattAnunciar",{activo:true});
   let x=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace;
   await b.ok("escuchar",{servicio:uuid});
   await a.rechaza("conectar",{destino:b.host.direccion,servicio:uuid},"limite-enlaces");
@@ -261,7 +328,7 @@ test("GATT: valores binarios, límites atómicos, aislamiento y revocación",asy
   await b.rechaza("gattPublicar",{...registro,servicio:otro},"limite-servicios");
   await b.ok("gattAnunciar",{activo:true});
   assert.deepEqual(await d.ok("gattDescubrir"),[]);
-  r.vincular(a.host,b.host);r.vincular(c.host,b.host);
+  r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);r.establecerProximidad(c.host,b.host);r.vincular(c.host,b.host);
   const x=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,y=(await c.ok("gattConectar",{destino:b.host.direccion})).enlace;
   const ref={servicio:le,caracteristica:ch,enlace:x},ref2={...ref,enlace:y};
   await d.rechaza("gattLeer",ref,"gatt-invalido");
@@ -293,7 +360,7 @@ test("GATT: solicitudes asíncronas requieren respuesta del servidor, no eco del
   const a=crear("cliente"),b=crear("servidor"),c=crear("ajeno");
   const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
   await b.ok("gattPublicar",{servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:true,datos:Uint8Array.of(1)}]});
-  await b.ok("gattAnunciar",{activo:true});r.vincular(a.host,b.host);
+  await b.ok("gattAnunciar",{activo:true});r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   const enlace=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,ref={enlace,servicio:le,caracteristica:ch};
   let q=await a.ok("gattSolicitar",{...ref,tipo:"leer"}),resultado={enlace,...q};
   assert.deepEqual(await a.ok("gattResultado",resultado),{estado:"espera"});
@@ -332,7 +399,7 @@ test("GATT: vencimiento invalida respuesta tardía y permite nueva solicitud",as
   const a=crear("cliente"),b=crear("servidor");
   const le="0000180f-0000-1000-8000-00805f9b34fb",ch="00002a19-0000-1000-8000-00805f9b34fb";
   await b.ok("gattPublicar",{servicio:le,caracteristicas:[{uuid:ch,lectura:true,escritura:false,datos:Uint8Array.of(1)}]});
-  await b.ok("gattAnunciar",{activo:true});r.vincular(a.host,b.host);
+  await b.ok("gattAnunciar",{activo:true});r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   const enlace=(await a.ok("gattConectar",{destino:b.host.direccion})).enlace,ref={enlace,servicio:le,caracteristica:ch};
   const q=await a.ok("gattSolicitar",{...ref,tipo:"leer"}),pedido=await b.ok("gattSolicitud");
   await new Promise(r=>setTimeout(r,650));
@@ -354,7 +421,7 @@ test("frontera JSON/WASM conserva GATT binario, rechaza atajos y valida tamaños
     hosts.push(host);clientes.push(c);
     return async(op,args={})=>JSON.parse(await c.rpc(op,JSON.stringify(args)));
   }
-  const a=crear("A"),b=crear("B");r.vincular(hosts[0],hosts[1]);
+  const a=crear("A"),b=crear("B");r.establecerProximidad(hosts[0],hosts[1]);r.vincular(hosts[0],hosts[1]);
   const ok=async(p,op,args)=>{const q=await p(op,args);assert.equal(q.ok,true,JSON.stringify(q));return q.resultado;};
   const no=async(p,op,args,codigo)=>assert.deepEqual(await p(op,args),{ok:false,codigo});
   assert.equal((await ok(a,"estado")).gatt,true);
@@ -383,7 +450,7 @@ test("RFCOMM readiness: atomic arm, nonempty edge, FIFO, terminal and retired ge
   const {r,crear}=await laboratorio(t);
   let aAvisos=0,bAvisos=0;
   const a=crear("A",{avisoLectura:()=>aAvisos++}),b=crear("B",{avisoLectura:()=>bAvisos++});
-  r.vincular(a.host,b.host);
+  r.establecerProximidad(a.host,b.host);r.vincular(a.host,b.host);
   await b.ok("escuchar",{servicio:uuid});
   async function par(){
     const x=(await a.ok("conectar",{destino:b.host.direccion,servicio:uuid})).enlace;
@@ -420,7 +487,7 @@ test("RFCOMM readiness: atomic arm, nonempty edge, FIFO, terminal and retired ge
   await a.rechaza("leer",{enlace:x,maximo:8},"enlace-invalido");
   await a.rechaza("leer",{enlace:z,maximo:8},"enlace-invalido");
   const b2=crear("B2",{avisoLectura:()=>bAvisos++});
-  r.vincular(a.host,b2.host);await b2.ok("escuchar",{servicio:uuid});
+  r.establecerProximidad(a.host,b2.host);r.vincular(a.host,b2.host);await b2.ok("escuchar",{servicio:uuid});
   const nuevo=(await a.ok("conectar",{destino:b2.host.direccion,servicio:uuid})).enlace;
   const remoto=(await b2.ok("aceptar",{servicio:uuid})).enlace;
   assert.equal((await b2.ok("leer",{enlace:remoto,maximo:8})).estado,"espera");

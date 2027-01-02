@@ -347,9 +347,9 @@
           </section>
 
           <section class="copias-proyecto-inicio" aria-labelledby="laboratorio-bluetooth-titulo">
-            <h2 id="laboratorio-bluetooth-titulo">Bluetooth virtual (experimental)</h2>
-            <p>Prueba dos APK locales con dispositivos independientes y vinculación explícita.</p>
-            <a href="./laboratorio-bluetooth.html">Abrir laboratorio Bluetooth</a>
+            <h2 id="laboratorio-bluetooth-titulo">Laboratorio avanzado: Bluetooth virtual</h2>
+            <p>El laboratorio avanzado conserva sus pruebas de RFCOMM/GATT, permisos y emparejamiento entre dos invitados.</p>
+            <a href="./laboratorio-bluetooth.html">Abrir laboratorio avanzado</a>
           </section>
 
           <form id="form" class="crear-minimo">
@@ -1344,6 +1344,46 @@
               </div>
               <div id="vista-emulador" class="previa-modo-vista" role="tabpanel"
                    aria-labelledby="vista-modo-emulador" hidden>
+                <section id="multi-emulador" class="multi-emulador" aria-labelledby="multi-emulador-titulo">
+                  <div class="multi-emulador-cabecera">
+                    <div><h2 id="multi-emulador-titulo">Instancias del emulador</h2>
+                      <p>Agrega y quita dispositivos Android independientes. Cada instancia tiene su propia APK, controles y salida de la app.</p></div>
+                    <label><input id="multi-emulador-entorno" type="checkbox"> Compartir entorno virtual Bluetooth (experimental)</label>
+                  </div>
+                  <p class="nota">El Bluetooth compartido es opcional. Cada dispositivo queda aislado de red por defecto; una LAN virtual local no activa WISP ni Internet.</p>
+                  <div class="multi-emulador-form">
+                    <label>Nombre <input id="multi-emulador-nombre" type="text" value="Dispositivo" maxlength="40" autocomplete="off"></label>
+                    <label>APK local <input id="multi-emulador-apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>
+                    <label for="multi-emulador-lan">LAN para este dispositivo <select id="multi-emulador-lan"><option value="">Sin LAN (aislado)</option></select></label>
+                    <button id="multi-emulador-anadir" type="button">Añadir dispositivo</button>
+                  </div>
+                  <fieldset class="multi-emulador-vinculos" aria-describedby="multi-emulador-lan-ayuda">
+                    <legend>Redes LAN virtuales</legend>
+                    <p id="multi-emulador-lan-ayuda">Crea una red local cerrada y selecciónala al añadir cada dispositivo. No enruta hacia el anfitrión, WISP ni Internet. Para cambiar de red, quita y vuelve a añadir la instancia.</p>
+                    <label for="multi-emulador-lan-nombre">Nombre de la red <input id="multi-emulador-lan-nombre" type="text" maxlength="40" autocomplete="off"></label>
+                    <button id="multi-emulador-lan-crear" type="button">Crear LAN virtual</button>
+                    <button id="multi-emulador-lan-quitar" type="button" disabled>Eliminar LAN vacía</button>
+                  </fieldset>
+                  <fieldset class="multi-emulador-vinculos" aria-describedby="multi-emulador-relaciones-ayuda">
+                    <legend>Relaciones Bluetooth entre dispositivos</legend>
+                    <p id="multi-emulador-relaciones-ayuda">La proximidad controla quién aparece al descubrir. Vincular guarda consentimiento de conexión; ambas relaciones son por pareja directa.</p>
+                    <label for="multi-emulador-par-a">Dispositivo A <select id="multi-emulador-par-a"></select></label>
+                    <label for="multi-emulador-par-b">Dispositivo B <select id="multi-emulador-par-b"></select></label>
+                    <button id="multi-emulador-acercar" type="button" disabled>Añadir proximidad</button>
+                    <button id="multi-emulador-alejar" type="button" disabled>Quitar proximidad</button>
+                    <button id="multi-emulador-vincular" type="button" disabled>Vincular</button>
+                    <button id="multi-emulador-desvincular" type="button" disabled>Desvincular</button>
+                    <p id="multi-emulador-topologia" class="nota">Proximidad: ninguna. Vínculos: ninguno.</p>
+                  </fieldset>
+                  <section id="multi-emulador-radio-panel" class="multi-emulador-radio-panel" hidden aria-labelledby="multi-emulador-radio-titulo">
+                    <h3 id="multi-emulador-radio-titulo">Bluetooth compartido</h3>
+                    <p>Las lecturas RFCOMM avanzan por eventos de los invitados; no se consulta la radio en bucle.</p>
+                    <button id="multi-emulador-radio-pausa" type="button">Pausar avance automático</button>
+                    <p id="multi-emulador-radio-estado" role="status" aria-live="polite"></p>
+                  </section>
+                  <p id="multi-emulador-estado" class="nota" role="status" aria-live="polite">Añade una APK para crear la primera instancia.</p>
+                  <div id="multi-emulador-lista" class="multi-emulador-lista"></div>
+                </section>
                 <div id="vista-emulador-controles" class="previa-controles" role="toolbar"
                      aria-label="Controles del emulador">
                   <label class="previa-hotswap-modo" title="Con HotSwap, compilar actualiza la sesión existente sin reiniciarla">

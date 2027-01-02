@@ -12,8 +12,10 @@ import { crearFs } from "./fs-fragmento.js";
 import { crearPuenteArchivosInvitado, ordenDeArchivoReservada } from "./archivo-compartido.mjs";
 import { evaluarIntegridadWasm } from "./integridad-wasm.js";
 import { crearClienteRadioBluetoothVirtual } from "./bluetooth-radio-cliente.mjs";
+import { crearClienteRedLocalVirtual } from "./red-local-virtual-cliente.mjs";
 let radioCooperativa=false; // local experimental opt-in only
 let radioVirtual=null, radioVirtualMontada=false;
+let redLocalVirtual=null, redLocalVirtualMontada=false;
 
 let sistema = null;            // { fs, montar, extraer, lista, ... } — se asigna AL FINAL del init
 let arranque = null;           // la promesa del init en curso: ver iniciar()
@@ -590,6 +592,14 @@ self.onmessage = async (evento) => {
       }});
       globalThis.apkcRadioVirtual=Object.freeze({rpc:radioVirtual.rpc});
       return void postMessage({id:m.id,tipo:"radio-virtual-montada"});
+    }
+    if(m.tipo==="red-local-virtual-montar"){
+      if(redLocalVirtualMontada||arranque||sesion||!(m.port instanceof MessagePort))
+        return void postMessage({id:m.id,tipo:"error",error:"red-local-virtual-montaje-invalido"});
+      redLocalVirtualMontada=true;
+      redLocalVirtual=crearClienteRedLocalVirtual(m.port,{alCerrar:motivo=>postMessage({tipo:"red-local-virtual-cerrada",motivo})});
+      globalThis.apkcRedLocalVirtual=Object.freeze({rpc:redLocalVirtual.rpc});
+      return void postMessage({id:m.id,tipo:"red-local-virtual-montada"});
     }
     await iniciar();
     if (m.tipo === "android-sesion-capacidad") {
