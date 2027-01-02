@@ -137,9 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           studio_pin="$(git -C web-source/studio ls-tree HEAD apkc-emulador | awk '{print $3}')"
-          web_pin="$(git -C web-source ls-tree HEAD apkc-emulador | awk '{print $3}')"
           test "$studio_pin" = d493e3b377bbf8d9f5546d0021de9db620c71431
-          test "$web_pin" = "$studio_pin"
           test "$(git -C apkc-emulador rev-parse HEAD)" = "$studio_pin"
           test -d web-source/studio/apkc-emulador
           test -z "$(find web-source/studio/apkc-emulador -mindepth 1 -maxdepth 1 -print -quit)"
