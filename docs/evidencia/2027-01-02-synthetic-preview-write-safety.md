@@ -13,7 +13,7 @@ The synthetic regression now uses Chromium `Input.insertText` plus Enter key eve
 ## Evidence
 
 - PASS — `node --check previa-panel.js`, `node --check prueba-navegador.js`, and `node --check prueba-pestana.js`.
-- PASS — `node prueba.js` (`prueba: todo en orden`).
+- PASS — `node prueba.js` (`prueba: todo en orden`), including identity checks for the same-object repaint, a copied/synthetic model, a session transition, and the new session’s real model.
 - PASS — workflow YAML parses; the review browser job uses the normal Chromium sandbox (no `--no-sandbox` or `--disable-setuid-sandbox`).
 - NOT RUN locally — Chromium launch with default sandbox failed because this worker’s `/usr/lib/chromium/chrome-sandbox` is not setuid/root-owned. The test was not retried with sandbox disabled. A hosted Chromium review workflow was added to run the real WASM path and normal service worker.
 - NOT RUN — the real-APK positive `prueba-pestana.js` path was updated to send Enter, but no compatible APK plus translation fixture pair was available in this isolated checkout to execute that full suite. Existing tests cover two real EditText values and distinct IDs; hosted proof of that positive path remains outstanding.

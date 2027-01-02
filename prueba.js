@@ -2921,6 +2921,33 @@ if (!fs.existsSync(rutaGate)) {
   }
 }
 
+// A session-authorized model remains writable across a same-object repaint, while a copied or
+// synthetic preview and an old-session render cannot authorize writes into the active guest.
+{
+  const fuente = fs.readFileSync(path.join(__dirname, "previa-panel.js"), "utf8");
+  const inicio = fuente.indexOf("  let modeloSesion = null;");
+  const fin = fuente.indexOf("\n  // La ROM de las apps instaladas", inicio);
+  if (inicio < 0 || fin < 0) mal("no se encontró el guard de identidad del modelo de sesión");
+  else {
+    let idSesion = "guest-a", visible = null;
+    const crear = new Function("modeloActual", "pintarVistaPrevia", "idSesion",
+      fuente.slice(inicio, fin) + "\nreturn { pinta:pintarModeloDeSesion, valida:modeloVisibleEsDeSesion, set(v){idSesion=v} };");
+    const control = crear(() => visible, (m) => { visible = m; return true; }, idSesion);
+    const real = { paquete: "com.test.a", actividad: "MainActivity" };
+    control.pinta(real);
+    if (!control.valida()) mal("el modelo real de la sesión se rechazó tras pintarlo");
+    visible = real;
+    if (!control.valida()) mal("un repintado de la misma respuesta legítima perdió su identidad");
+    visible = { ...real };
+    if (control.valida()) mal("un modelo copiado/sintético autorizó escritura en el guest");
+    control.set("guest-b");
+    if (control.valida()) mal("el modelo del guest anterior autorizó escritura tras cambiar sesión");
+    const nuevo = { paquete: "com.test.b", actividad: "MainActivity" };
+    control.pinta(nuevo);
+    if (!control.valida()) mal("el modelo real del guest nuevo no se autorizó");
+  }
+}
+
 // Firefox y Chromium entregan `input` mientras una orden previa aún ocupa el worker. El debounce
 // no debe borrar ese último texto: una vez libre el worker debe emitir exactamente una escritura.
 {
