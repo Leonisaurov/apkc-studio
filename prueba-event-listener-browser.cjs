@@ -110,20 +110,22 @@ async function compileThroughPreview(page) {
   if (!await previewPane.isVisible()) await page.locator("#previa-alternar").click();
   await previewPane.waitFor({ state: "visible" });
   await page.locator("#previa-modo-emulador").click();
+  await page.evaluate(() => { delete document.documentElement.dataset.listenerBuildProof; });
   await page.locator("#previa-compilar-debug").click();
-  const proofHandle = await page.waitForFunction(async () => {
+  await page.waitForFunction(async () => {
     const { modeloActual } = await import("/vista-previa.js");
     const model = modeloActual();
     const apk = await window.hospedador.bytes("/proyecto/build/app.apk").catch(() => null);
     const bytes = apk?.byteLength || apk?.length || 0;
     const callbacks = model?.ejecucion?.oyentes_evento;
     if (model?.paquete === "com.apkc.listeners" && Array.isArray(callbacks) && callbacks.length > 0 && bytes > 1000) {
-      return { bytes, package: model.paquete, callbacks: [...callbacks] };
+      document.documentElement.dataset.listenerBuildProof = JSON.stringify({ bytes, package: model.paquete,
+        callbacks: [...callbacks] });
+      return true;
     }
     return false;
   }, null, { timeout: 180000 });
-  const proof = await proofHandle.jsonValue();
-  await proofHandle.dispose();
+  const proof = JSON.parse(await page.locator("html").getAttribute("data-listener-build-proof"));
   const result = { apkBytes: proof.bytes, modelPackage: proof.package, events: proof.callbacks };
   assert("APKC built and launched the actual synthetic DEX APK", result.apkBytes > 1000,
     `APK bytes=${result.apkBytes}; package=${result.modelPackage}; callbacks=${result.events.length}`);
