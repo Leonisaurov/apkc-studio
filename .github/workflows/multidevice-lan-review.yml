@@ -107,14 +107,30 @@ jobs:
           test -z "$(git -C web-source ls-tree HEAD apkc/previewinterprete.go apkc/previewsesion_js.go)"
           sh web-source/tools/materializar-emulador.sh web-source apkc-emulador
 
-      - name: expose exact Studio checkout to sibling-path Go tests
+      - name: verify and clear only the empty Studio gitlink placeholder
         shell: bash
         run: |
           set -euo pipefail
-          test -f cas-wisp.js
-          test ! -e web-source/studio
-          ln -s "$GITHUB_WORKSPACE" web-source/studio
-          test "$(sha256sum web-source/studio/cas-wisp.js | cut -d' ' -f1)" = "$(sha256sum cas-wisp.js | cut -d' ' -f1)"
+          expected="$(git -C web-source ls-tree HEAD studio | awk '{print $3}')"
+          test "$expected" = a0285f909758e5e3a7b590cce4646cbe1b729a05
+          test -d web-source/studio
+          test -z "$(find web-source/studio -mindepth 1 -maxdepth 1 -print -quit)"
+          rmdir web-source/studio
+
+      - name: checkout Web-pinned Studio source for sibling-path Go tests
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-studio
+          ref: a0285f909758e5e3a7b590cce4646cbe1b729a05
+          path: web-source/studio
+          persist-credentials: false
+
+      - name: verify exact nested Studio source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C web-source/studio rev-parse HEAD)" = a0285f909758e5e3a7b590cce4646cbe1b729a05
+          test -f web-source/studio/cas-wisp.js
 
       - name: full native APKC Go tests
         working-directory: web-source/apkc
