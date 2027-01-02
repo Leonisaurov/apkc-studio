@@ -110,22 +110,24 @@ async function compileThroughPreview(page) {
   if (!await previewPane.isVisible()) await page.locator("#previa-alternar").click();
   await previewPane.waitFor({ state: "visible" });
   await page.locator("#previa-modo-emulador").click();
-  await page.evaluate(() => { delete document.documentElement.dataset.listenerBuildProof; });
   await page.locator("#previa-compilar-debug").click();
-  await page.waitForFunction(async () => {
-    const { modeloActual } = await import("/vista-previa.js");
-    const model = modeloActual();
-    const apk = await window.hospedador.bytes("/proyecto/build/app.apk").catch(() => null);
-    const bytes = apk?.byteLength || apk?.length || 0;
-    const callbacks = model?.ejecucion?.oyentes_evento;
-    if (model?.paquete === "com.apkc.listeners" && Array.isArray(callbacks) && callbacks.length > 0 && bytes > 1000) {
-      document.documentElement.dataset.listenerBuildProof = JSON.stringify({ bytes, package: model.paquete,
-        callbacks: [...callbacks] });
-      return true;
-    }
-    return false;
-  }, null, { timeout: 180000 });
-  const proof = JSON.parse(await page.locator("html").getAttribute("data-listener-build-proof"));
+  const deadline = Date.now() + 180000;
+  let proof = null;
+  while (Date.now() < deadline) {
+    proof = await page.evaluate(async () => {
+      const { modeloActual } = await import("/vista-previa.js");
+      const model = modeloActual();
+      const apk = await window.hospedador.bytes("/proyecto/build/app.apk").catch(() => null);
+      const callbacks = model?.ejecucion?.oyentes_evento;
+      return { bytes: apk?.byteLength || apk?.length || 0, package: model?.paquete || "",
+        callbacks: Array.isArray(callbacks) ? callbacks : [] };
+    });
+    if (proof.package === "com.apkc.listeners" && proof.callbacks.length > 0 && proof.bytes > 1000) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  if (!(proof?.package === "com.apkc.listeners" && proof.callbacks.length > 0 && proof.bytes > 1000)) {
+    throw new Error(`APKC build did not produce the listener APK: bytes=${proof?.bytes || 0}; package=${proof?.package || ""}; callbacks=${proof?.callbacks?.length || 0}`);
+  }
   const result = { apkBytes: proof.bytes, modelPackage: proof.package, events: proof.callbacks };
   assert("APKC built and launched the actual synthetic DEX APK", result.apkBytes > 1000,
     `APK bytes=${result.apkBytes}; package=${result.modelPackage}; callbacks=${result.events.length}`);
