@@ -204,7 +204,10 @@ async function navigateSource(page, method, expectedLine, proto) {
   }
   await button.click();
   await page.waitForFunction(() => [...document.querySelectorAll(".previa-evento-oyente-estado")]
-    .some(e => e.textContent.includes("Ubicación abierta en el editor.")), null, { timeout: 15000 });
+    .some(e => { const text = e.textContent.trim(); return text && text !== "Verificando APK y fuente…"; }),
+    null, { timeout: 30000 });
+  const sourceStatus = await card.locator(".previa-evento-oyente-estado").innerText();
+  assert(`${method} reports a resolved source navigation`, sourceStatus.includes("Ubicación abierta en el editor."), sourceStatus);
   const state = await page.evaluate(() => {
     const area = document.getElementById("codigo");
     const route = window.documentoActivo()?.ruta || "";
