@@ -143,7 +143,9 @@ async function centerOf(page, selector) {
     const space = canvas.__espacio;
     if (!model || !space?.ancho || !space?.alto) return null;
     const box = canvas.getBoundingClientRect();
-    const all = rectsEscalados(model, space.ancho, space.alto);
+    const scrollY = Number(canvas.dataset.desplazamiento || 0);
+    const scrollX = Number(space.desplazamientoX || 0);
+    const all = rectsEscalados(model, space.ancho, space.alto, null, scrollY, scrollX);
     const found = all.filter((r) => which.id !== undefined ? r.id === which.id &&
       (which.text === undefined || r.texto === which.text) : r.texto === which.text);
     const index = which.nth || 0;
@@ -198,6 +200,7 @@ async function previewProof(page, point = null) {
       renderHidden: document.getElementById("previa-render")?.hidden,
       canvasBox: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
       canvasModel: model ? { package: model.paquete, listeners: model.ejecucion?.oyentes_evento?.length || 0 } : null,
+      canvasScroll: space ? { y: Number(canvas?.dataset.desplazamiento || 0), x: Number(space.desplazamientoX || 0) } : null,
       hit: hit ? { id: hit.id, idRef: hit.idRef, text: hit.texto, listener: hit.oyente, viewInstance: hit.instanciaVista } : null,
       renderStatus: document.getElementById("previa-render-estado")?.textContent || "",
       status: await (async () => {
