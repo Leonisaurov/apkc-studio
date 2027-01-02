@@ -56,7 +56,6 @@ try{
    return state?.fase==="lista"&&!state.ocupada;},{selector},{timeout:30000});
   const before=await p.evaluate(({selector})=>{const canvas=document.querySelector(selector),paint=canvas?.__apkcTrazaPintado,state=canvas?.__apkcLeerEstado?.(),model=state?.modelo;
    if(!model)throw Error("no hay modelo real pintado para inspeccionar el hit-test");
-   if(model!==paint?.modelo)throw Error("la sesión Android no coincide con el último modelo pintado");
    return {modelSig:JSON.stringify(model),package:model.paquete||"",activity:model.actividad||"",session:paint.sesion,phase:paint.fase,
     occupied:state.ocupada,paintAt:paint.instante,text:document.querySelector("#lectura-"+selector.match(/superficie-([ab])/)[1])?.textContent||""};},{selector});
   const target=await p.evaluate(async({selector,yDp})=>{
@@ -64,8 +63,10 @@ try{
    if(!canvas||!box||!space||!box.width||!box.height)throw Error("sin geometría pintada para el toque");
    const x=box.width/2,y=box.height*yDp/space.alto,clientX=box.left+x,clientY=box.top+y;
    const painter=await import(new URL("vista-previa.js",document.baseURI));
-   const paint=canvas.__apkcTrazaPintado,state=canvas.__apkcLeerEstado?.(),model=state?.modelo;
-   if(model!==paint?.modelo||state?.ocupada)throw Error("el modelo real cambió o el huésped está ocupado antes del hit-test");
+   const paint=canvas.__apkcTrazaPintado,state=canvas.__apkcLeerEstado?.(),model=paint?.modelo;
+   if(!state?.modelo||state.ocupada)throw Error("el huésped está ocupado antes del hit-test");
+   const current=painter.modeloConMinimos(state.modelo);
+   if(JSON.stringify(current)!==JSON.stringify(model))throw Error("la sesión Android no coincide con el último modelo pintado");
    const rects=painter.rectsEscalados(model,space.ancho,space.alto,undefined,space.desplazamiento,space.desplazamientoX);
    const logicalX=x*space.ancho/box.width,logicalY=y*space.alto/box.height;
    const rect=rects.filter(r=>logicalX>=r.x&&logicalY>=r.y&&logicalX<r.x+r.ancho&&logicalY<r.y+r.alto).at(-1)||null;
