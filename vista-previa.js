@@ -1103,6 +1103,20 @@ function propagaMinimos(nodo, cambios, originales) {
       const a = originales?.get(crecido), b = originales?.get(h);
       if (a && b && a.x < b.x + b.ancho && b.x < a.x + a.ancho &&
           (a.y + a.alto <= b.y || b.y + b.alto <= a.y)) {
+        if (textoCrecido) {
+          // A taller wrap_content child consumes the same extra height in every later
+          // vertical band. Place each sibling at its original position plus that growth;
+          // aligning every sibling to the grown child's bottom collapses multi-row layouts.
+          const crecimiento = Math.max(0, crecido.rect.alto - a.alto);
+          if (b.y >= a.y + a.alto && crecimiento > 0) {
+            const desplazar = (n) => {
+              if (n.rect) n.rect.y += crecimiento;
+              for (const hijo of n.hijos || []) desplazar(hijo);
+            };
+            desplazar(h);
+          }
+          continue;
+        }
         const arriba = a.y <= b.y ? crecido : h;
         const abajo = arriba === crecido ? h : crecido;
         const delta = arriba.rect.y + arriba.rect.alto - abajo.rect.y;

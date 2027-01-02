@@ -217,7 +217,7 @@ async function previewProof(page, point = null) {
     const targetRects = box && space && model ? await import("/vista-previa.js").then(({ rectsEscalados }) =>
       rectsEscalados(model, space.ancho, space.alto, null,
         Number(canvas.dataset.desplazamiento || 0), Number(space.desplazamientoX || 0))
-        .filter(r => ["id/target", "id/xmlonly"].includes(r.id))
+        .filter(r => ["id/target", "id/remove", "id/xmlonly"].includes(r.id))
         .map(r => ({ id: r.id, text: r.texto, x: r.x, y: r.y, width: r.ancho, height: r.alto, depth: r.profundidad, listener: r.oyente }))) : [];
     return {
       activity: document.body.dataset.vista,
@@ -326,6 +326,11 @@ async function baselineScenario(browser, url) {
     await previewPane.waitFor({ state: "visible" });
     await page.locator("#previa-modo-emulador").click();
     const beforeProgramClick = await previewProof(page);
+    const clickRows = beforeProgramClick.targetRects || [];
+    assert("Studio reflow preserves distinct rows after measuring a grown wrap_content sibling",
+      clickRows.length === 3 && clickRows.every((r, i) => i === 0 ||
+        clickRows[i - 1].y + clickRows[i - 1].height <= r.y + 0.001),
+      JSON.stringify({ workerTree: beforeProgramClick.workerTree, painted: clickRows }));
     const programClickPoint = await clickView(page, { id: "id/target", text: "Target" });
     const afterProgramClick = await waitStatus(page, "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0");
     assert("the effective programmatic click changes real guest state, not the overridden XML callback",
