@@ -4561,8 +4561,8 @@ async function compilarCon(k, tipo, opciones = {}) {
   } finally {
     if (politicaConsolaHotswap) {
       const cancelada = !!(accion?.cancelada || r?.canceladaPorUsuario);
-      const falloHotSwap = (!compilacionCorrecta && !cancelada) ||
-        (compilacionCorrecta && !verificacionCorrecta) || resultadoIntercambioHotswap === false;
+      const falloHotSwap = !cancelada && (!compilacionCorrecta ||
+        !verificacionCorrecta || resultadoIntercambioHotswap === false);
       if (falloHotSwap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
         abrirConsolaCompilacion();
       }
@@ -4664,7 +4664,7 @@ async function compilarDebug() {
       // returns, so a user cancellation never gets announced as a failed build.
       const cancelada = !!(accion.cancelada || resultado?.canceladaPorUsuario);
       const verificacionFallida = correcto && resultado.verificacion === "fallida";
-      if (((!correcto && !cancelada) || intercambioRechazado) &&
+      if (!cancelada && (!correcto || verificacionFallida || intercambioRechazado) &&
           mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
         abrirConsolaCompilacion();
       }
