@@ -186,6 +186,11 @@ async function previewProof(page, point = null) {
     const canvas = document.getElementById("previa-lateral-canvas");
     const box = canvas?.getBoundingClientRect();
     const model = canvas?.__modeloPintado;
+    // `canvas.__modeloPintado` is already normalized/measured for rendering. Keep the
+    // exact parsed `apkc preview` tree alongside it so geometry failures can be assigned
+    // to the native model or to a Studio transformation without guessing from scaled dp.
+    const { modeloActual } = await import("/vista-previa.js");
+    const workerModel = modeloActual();
     const space = canvas?.__espacio;
     const rawTree = [];
     const stack = model?.raiz ? [{ node: model.raiz, depth: 0 }] : [];
@@ -194,6 +199,14 @@ async function previewProof(page, point = null) {
       rawTree.push({ depth, type: node?.tipo, id: node?.id, idRef: node?.idRef, text: node?.texto,
         rect: node?.rect, width: node?.ancho, height: node?.alto, children: node?.hijos?.length || 0 });
       for (let i = (node?.hijos?.length || 0) - 1; i >= 0; i--) stack.push({ node: node.hijos[i], depth: depth + 1 });
+    }
+    const workerTree = [];
+    const workerStack = workerModel?.raiz ? [{ node: workerModel.raiz, depth: 0 }] : [];
+    while (workerStack.length && workerTree.length < 32) {
+      const { node, depth } = workerStack.pop();
+      workerTree.push({ depth, type: node?.tipo, id: node?.id, idRef: node?.idRef, text: node?.texto,
+        rect: node?.rect, width: node?.ancho, height: node?.alto, children: node?.hijos?.length || 0 });
+      for (let i = (node?.hijos?.length || 0) - 1; i >= 0; i--) workerStack.push({ node: node.hijos[i], depth: depth + 1 });
     }
     const hit = point && box && space ? await import("/previa-panel.js").then(({ oyenteEnPunto }) => {
       return oyenteEnPunto(model, space.ancho, space.alto,
@@ -213,6 +226,8 @@ async function previewProof(page, point = null) {
       renderHidden: document.getElementById("previa-render")?.hidden,
       canvasBox: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
       canvasModel: model ? { package: model.paquete, listeners: model.ejecucion?.oyentes_evento?.length || 0 } : null,
+      workerModel: workerModel ? { package: workerModel.paquete, nodes: workerModel.nodos || 0 } : null,
+      workerTree,
       rawTree,
       canvasScroll: space ? { y: Number(canvas?.dataset.desplazamiento || 0), x: Number(space.desplazamientoX || 0) } : null,
       canvasSpace: space ? { width: space.ancho, height: space.alto, decorTop: canvas?.__bajada || 0 } : null,
