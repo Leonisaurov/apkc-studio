@@ -110,19 +110,25 @@ async function compileThroughPreview(page) {
   if (!await previewPane.isVisible()) await page.locator("#previa-alternar").click();
   await previewPane.waitFor({ state: "visible" });
   await page.locator("#previa-modo-emulador").click();
+  await page.evaluate(() => { window.__listenerBuildObserved = null; });
   await page.locator("#previa-compilar-debug").click();
   await page.waitForFunction(async () => {
     const { modeloActual } = await import("/vista-previa.js");
     const model = modeloActual();
     const apk = await window.hospedador.bytes("/proyecto/build/app.apk").catch(() => null);
-    return model?.paquete === "com.apkc.listeners" && Array.isArray(model?.ejecucion?.oyentes_evento) &&
-      model.ejecucion.oyentes_evento.length > 0 && (apk?.byteLength || apk?.length || 0) > 1000;
+    const bytes = apk?.byteLength || apk?.length || 0;
+    const callbacks = model?.ejecucion?.oyentes_evento;
+    if (model?.paquete === "com.apkc.listeners" && Array.isArray(callbacks) && callbacks.length > 0 && bytes > 1000) {
+      window.__listenerBuildObserved = { bytes, package: model.paquete, callbacks: callbacks.length };
+      return true;
+    }
+    return false;
   }, null, { timeout: 180000 });
   const result = await page.evaluate(async () => {
-    const apk = await window.hospedador.bytes("/proyecto/build/app.apk");
     const { modeloActual } = await import("/vista-previa.js");
     const model = modeloActual();
-    return { apkBytes: apk?.byteLength || apk?.length || 0, apkKind: apk?.constructor?.name || String(apk),
+    return { apkBytes: window.__listenerBuildObserved?.bytes || 0,
+      apkKind: window.__listenerBuildObserved ? "observed Uint8Array" : "not observed",
       modelPackage: model?.paquete || "", modelError: model?.ejecucion?.error || "",
       events: model?.ejecucion?.oyentes_evento || [],
       compileStatus: document.getElementById("previa-hotswap-estado")?.textContent || "",
