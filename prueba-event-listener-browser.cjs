@@ -231,6 +231,8 @@ async function baselineScenario(browser, url) {
     assert("XML listener and TextWatcher callbacks carry DEX source locations", !!xml && xml.linea === 27 && !!watcher && watcher.linea === 22,
       JSON.stringify({ xml, watcher }));
 
+    const openInspector = page.locator("#previa-inspector-abrir");
+    if (await openInspector.isVisible()) await openInspector.click();
     await page.locator("#previa-seccion-pulsos").click();
     await page.locator("#previa-oyentes .previa-eventos-oyentes > summary").click();
     await navigateSource(page, "MainActivity$2.onClick", 20, "(Landroid/view/View;)V");
