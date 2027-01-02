@@ -231,7 +231,7 @@ async function baselineScenario(browser, url) {
     assert("XML listener and TextWatcher callbacks carry DEX source locations", !!xml && xml.linea === 27 && !!watcher && watcher.linea === 22,
       JSON.stringify({ xml, watcher }));
 
-    await page.locator(".previa-eventos-oyentes > summary").click();
+    await page.locator(".previa-eventos-oyentes:visible > summary").click();
     await navigateSource(page, "MainActivity$2.onClick", 20, "(Landroid/view/View;)V");
     await navigateSource(page, "MainActivity$4.onTextChanged", 22, "(Ljava/lang/CharSequence;III)V");
     await navigateSource(page, "MainActivity.xmlClick", 27, "(Landroid/view/View;)V");
