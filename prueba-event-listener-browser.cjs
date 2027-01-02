@@ -203,11 +203,12 @@ async function navigateSource(page, method, expectedLine, proto) {
     throw new Error(`source navigation disabled for ${method}: ${await button.getAttribute("title") || "no title"}; card=${await card.innerText()}`);
   }
   await button.click();
-  await page.waitForFunction(() => [...document.querySelectorAll(".previa-evento-oyente-estado")]
-    .some(e => { const text = e.textContent.trim(); return text && text !== "Verificando APK y fuente…"; }),
-    null, { timeout: 30000 });
-  const sourceStatus = await card.locator(".previa-evento-oyente-estado").innerText();
-  assert(`${method} reports a resolved source navigation`, sourceStatus.includes("Ubicación abierta en el editor."), sourceStatus);
+  await page.waitForFunction((expectedLine) => {
+    const area = document.getElementById("codigo");
+    const route = window.documentoActivo?.()?.ruta || "";
+    const line = area ? area.value.slice(0, area.selectionStart).split("\n").length : 0;
+    return route === "/proyecto/src/com/apkc/listeners/MainActivity.java" && line === expectedLine;
+  }, expectedLine, { timeout: 15000 });
   const state = await page.evaluate(() => {
     const area = document.getElementById("codigo");
     const route = window.documentoActivo()?.ruta || "";
