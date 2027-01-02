@@ -193,6 +193,11 @@ async function previewProof(page, point = null) {
         (point.y - box.top) * (space.alto / box.height) - (canvas.__bajada || 0),
         Number(canvas.dataset.desplazamiento || 0), 0);
     }) : null;
+    const targetRects = box && space && model ? await import("/vista-previa.js").then(({ rectsEscalados }) =>
+      rectsEscalados(model, space.ancho, space.alto, null,
+        Number(canvas.dataset.desplazamiento || 0), Number(space.desplazamientoX || 0))
+        .filter(r => ["id/target", "id/xmlonly"].includes(r.id))
+        .map(r => ({ id: r.id, text: r.texto, x: r.x, y: r.y, width: r.ancho, height: r.alto, depth: r.profundidad, listener: r.oyente }))) : [];
     return {
       activity: document.body.dataset.vista,
       paneVisible: !!document.getElementById("previa-lateral") && !document.getElementById("previa-lateral").hidden,
@@ -201,6 +206,8 @@ async function previewProof(page, point = null) {
       canvasBox: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
       canvasModel: model ? { package: model.paquete, listeners: model.ejecucion?.oyentes_evento?.length || 0 } : null,
       canvasScroll: space ? { y: Number(canvas?.dataset.desplazamiento || 0), x: Number(space.desplazamientoX || 0) } : null,
+      canvasSpace: space ? { width: space.ancho, height: space.alto, decorTop: canvas?.__bajada || 0 } : null,
+      targetRects,
       hit: hit ? { id: hit.id, idRef: hit.idRef, text: hit.texto, listener: hit.oyente, viewInstance: hit.instanciaVista } : null,
       renderStatus: document.getElementById("previa-render-estado")?.textContent || "",
       status: await (async () => {
