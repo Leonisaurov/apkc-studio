@@ -114,13 +114,14 @@ async function compileThroughPreview(page) {
   await page.waitForFunction(async () => {
     const { modeloActual } = await import("/vista-previa.js");
     const model = modeloActual();
+    const apk = await window.hospedador.bytes("/proyecto/build/app.apk").catch(() => null);
     return model?.paquete === "com.apkc.listeners" && Array.isArray(model?.ejecucion?.oyentes_evento) &&
-      model.ejecucion.oyentes_evento.length > 0;
+      model.ejecucion.oyentes_evento.length > 0 && (apk?.byteLength || apk?.length || 0) > 1000;
   }, null, { timeout: 180000 });
   const result = await page.evaluate(async () => {
-    const apk = await window.hospedador.leer("/proyecto/build/app.apk");
+    const apk = await window.hospedador.bytes("/proyecto/build/app.apk");
     const { modeloActual } = await import("/vista-previa.js");
-    return { apkBytes: apk?.bytes || 0, events: modeloActual()?.ejecucion?.oyentes_evento || [] };
+    return { apkBytes: apk?.byteLength || apk?.length || 0, events: modeloActual()?.ejecucion?.oyentes_evento || [] };
   });
   assert("APKC built and launched the actual synthetic DEX APK", result.apkBytes > 1000,
     `APK bytes=${result.apkBytes}; callbacks=${result.events.length}`);
