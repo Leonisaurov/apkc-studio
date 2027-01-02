@@ -121,10 +121,15 @@ async function compileThroughPreview(page) {
   const result = await page.evaluate(async () => {
     const apk = await window.hospedador.bytes("/proyecto/build/app.apk");
     const { modeloActual } = await import("/vista-previa.js");
-    return { apkBytes: apk?.byteLength || apk?.length || 0, events: modeloActual()?.ejecucion?.oyentes_evento || [] };
+    const model = modeloActual();
+    return { apkBytes: apk?.byteLength || apk?.length || 0, apkKind: apk?.constructor?.name || String(apk),
+      modelPackage: model?.paquete || "", modelError: model?.ejecucion?.error || "",
+      events: model?.ejecucion?.oyentes_evento || [],
+      compileStatus: document.getElementById("previa-hotswap-estado")?.textContent || "",
+      console: document.getElementById("salida-apkc")?.value?.slice(-1200) || "" };
   });
   assert("APKC built and launched the actual synthetic DEX APK", result.apkBytes > 1000,
-    `APK bytes=${result.apkBytes}; callbacks=${result.events.length}`);
+    `APK bytes=${result.apkBytes}; kind=${result.apkKind}; package=${result.modelPackage}; callbacks=${result.events.length}; error=${result.modelError}; compile=${result.compileStatus}; console=${result.console}`);
   return result.events;
 }
 
