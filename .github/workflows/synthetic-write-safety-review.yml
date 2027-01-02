@@ -74,6 +74,22 @@ jobs:
         with:
           chrome-version: stable
 
+      - name: configure the Chromium setuid sandbox helper
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(readlink -f "$CHROME_BIN")"
+          test -x "$chrome"
+          helper="$(dirname "$chrome")/chrome-sandbox"
+          test -f "$helper"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          test "$(stat -c '%u:%a' "$helper")" = '0:4755'
+          stat -c '%A %U:%G %a %n' "$helper"
+          "$chrome" --version
+
       - name: pure gates
         run: node prueba.js
 
