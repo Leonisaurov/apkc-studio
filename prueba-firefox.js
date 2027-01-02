@@ -595,8 +595,9 @@ async function wd(method, ruta, cuerpo) {
       window.__firefoxHotGeometry=[];
       const medir=()=>{const canvas=document.getElementById("vista-previa");const panel=document.getElementById("panel-inferior");
         const r=canvas?.getBoundingClientRect();if(!r||r.width<1||r.height<1)return;window.__firefoxHotGeometry.push({
-          state:document.getElementById("previa-hotswap-estado")?.textContent||"",
-          hidden:!!panel?.hidden,x:r?.x||0,y:r?.y||0,width:r?.width||0,height:r?.height||0});};
+          stage:document.getElementById("previa-hotswap-estado")?.textContent||"",
+          visible:document.body.dataset.vista==="vista",hidden:!!panel?.hidden,
+          x:r.x,y:r.y,width:r.width,height:r.height});};
       medir();window.__firefoxHotMeasure=medir;
       window.__firefoxHotObserver=new MutationObserver(medir);
       for(const id of ["previa-hotswap-estado","vista-hotswap-estado"]){const e=document.getElementById(id);
@@ -619,11 +620,14 @@ async function wd(method, ruta, cuerpo) {
       const now=await stateHot();
       const swapped=now.guion.filter(x=>String(x).startsWith('intercambiar:')).length>
         before.guion.filter(x=>String(x).startsWith('intercambiar:')).length;
+      const terminal=hot&&!recursos?await js(`return (()=>{const p=document.getElementById('vista-hotswap-progreso'),s=document.getElementById('vista-hotswap-estado')?.textContent||'';
+        return {done:!!p?.hidden&&/^HotSwap terminado;/.test(s),status:s,progressHidden:!!p?.hidden}})()`):null;
       const model=await js(`return PREVIA_PANEL.modeloCrudo()?.paquete||''`);
       const xmlReady=recursos&&await js(`return (()=>{const m=PREVIA_PANEL.modeloCrudo();let hit=false;const go=x=>{if(!x||hit)return;if(x.id==='id/pulsar'&&(x.textoDinamico??x.texto)==='HOTSWAP XML')hit=true;for(const h of x.hijos||[])go(h)};go(m?.raiz);return hit})()`);
-      if((hot&&!recursos&&swapped)||(recursos&&xmlReady)||(!hot&&model==='com.clayton.hotswap'&&now.sesion!==before.sesion)){done=true;reason=recursos?'resource-swap':hot?'code-swap':'full';break;}
+      if((hot&&!recursos&&swapped&&terminal?.done)||(recursos&&xmlReady)||(!hot&&model==='com.clayton.hotswap'&&now.sesion!==before.sesion)){done=true;reason=recursos?'resource-swap':hot?'code-swap':'full';break;}
       const error=await js(`return document.getElementById('ultimo-codigo')?.textContent||''`);
       if(error&&error!=='0'&&/compilaci[oó]n fall[oó]|fall[oó]/i.test(await js(`return document.getElementById('estado-pestana')?.textContent||''`))){reason=error;break;}
+      if(hot&&!recursos&&swapped&&terminal&&!terminal.done)reason='awaiting terminal HotSwap state: '+terminal.status;
       await esperar(250);
     }
     const geometry=hot&&!recursos?await js(`return (()=>{clearInterval(window.__firefoxHotTimer);window.__firefoxHotObserver?.disconnect();
@@ -649,10 +653,13 @@ async function wd(method, ruta, cuerpo) {
   const geometryTwoStable=geometryTwo.length>3&&geometryTwo.every(m=>m.hidden&&
     Math.abs(m.x-geometryTwo[0].x)<=1&&Math.abs(m.y-geometryTwo[0].y)<=1&&
     Math.abs(m.width-geometryTwo[0].width)<=1&&Math.abs(m.height-geometryTwo[0].height)<=1);
+  const geometrySummary=xs=>{const first=xs[0]||null,last=xs[xs.length-1]||null;
+    const different=first?xs.find(x=>x.hidden!==first.hidden||x.visible!==first.visible||Math.abs(x.x-first.x)>1||Math.abs(x.y-first.y)>1||Math.abs(x.width-first.width)>1||Math.abs(x.height-first.height)>1)||null:null;
+    return {samples:xs.length,first,last,firstDifferent:different};};
   comprueba("Firefox actual UI source +2 HotSwap preserves count 5, instance, then click reaches 7",
     editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias&&geometryTwoStable,
     JSON.stringify({edit:editTwo,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo,
-      geometryStable:geometryTwoStable,samples:geometryTwo.length}));
+      geometryStable:geometryTwoStable,geometry:geometrySummary(geometryTwo)}));
   const editSeven=await editarYGuardar(javaHot,"pulsos + 2;","pulsos + 7;");
   const swapSeven=await compilarHot(true);
   const sevenStill=await waitHotText(7);
@@ -665,7 +672,7 @@ async function wd(method, ruta, cuerpo) {
   comprueba("Firefox actual UI source +7 HotSwap preserves count 7, instance, then click reaches 14",
     editSeven.ok&&swapSeven.done&&sevenStill?.hit&&fourteen&&stateSeven.sesion===hotBase.sesion&&stateSeven.instancias===hotBase.instancias&&geometrySevenStable,
     JSON.stringify({edit:editSeven,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven,
-      geometryStable:geometrySevenStable,samples:geometrySeven.length}));
+      geometryStable:geometrySevenStable,geometry:geometrySummary(geometrySeven)}));
 
   const verifyCancelStart=await js(`return (async()=>{
     const bytes=await window.hospedador.bytes("/sdk/ultimo.apk");
