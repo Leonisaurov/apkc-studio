@@ -199,6 +199,9 @@ async function navigateSource(page, method, expectedLine, proto) {
   const card = cards.filter({ hasText: className }).filter({ hasText: methodName })
     .filter({ hasText: proto }).first();
   const button = card.locator("button.previa-evento-oyente-fuente");
+  if (!await button.isEnabled()) {
+    throw new Error(`source navigation disabled for ${method}: ${await button.getAttribute("title") || "no title"}; card=${await card.innerText()}`);
+  }
   await button.click();
   await page.waitForFunction(() => [...document.querySelectorAll(".previa-evento-oyente-estado")]
     .some(e => e.textContent.includes("Ubicación abierta en el editor.")), null, { timeout: 15000 });
