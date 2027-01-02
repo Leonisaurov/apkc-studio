@@ -187,6 +187,14 @@ async function previewProof(page, point = null) {
     const box = canvas?.getBoundingClientRect();
     const model = canvas?.__modeloPintado;
     const space = canvas?.__espacio;
+    const rawTree = [];
+    const stack = model?.raiz ? [{ node: model.raiz, depth: 0 }] : [];
+    while (stack.length && rawTree.length < 32) {
+      const { node, depth } = stack.pop();
+      rawTree.push({ depth, type: node?.tipo, id: node?.id, idRef: node?.idRef, text: node?.texto,
+        rect: node?.rect, width: node?.ancho, height: node?.alto, children: node?.hijos?.length || 0 });
+      for (let i = (node?.hijos?.length || 0) - 1; i >= 0; i--) stack.push({ node: node.hijos[i], depth: depth + 1 });
+    }
     const hit = point && box && space ? await import("/previa-panel.js").then(({ oyenteEnPunto }) => {
       return oyenteEnPunto(model, space.ancho, space.alto,
         (point.x - box.left) * (space.ancho / box.width),
@@ -205,6 +213,7 @@ async function previewProof(page, point = null) {
       renderHidden: document.getElementById("previa-render")?.hidden,
       canvasBox: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
       canvasModel: model ? { package: model.paquete, listeners: model.ejecucion?.oyentes_evento?.length || 0 } : null,
+      rawTree,
       canvasScroll: space ? { y: Number(canvas?.dataset.desplazamiento || 0), x: Number(space.desplazamientoX || 0) } : null,
       canvasSpace: space ? { width: space.ancho, height: space.alto, decorTop: canvas?.__bajada || 0 } : null,
       targetRects,
