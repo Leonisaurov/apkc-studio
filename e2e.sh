@@ -512,7 +512,11 @@ preflight_pestana
 #    localStorage bajo file:// son justo lo que node no puede ejercitar
 if [ -z "${STUDIO_NO_BROWSER:-}" ] && [ -n "$CHROME" ]; then
   if ! node "$AQUI/prueba-navegador.js" >"$TMP/studio-navegador.log" 2>&1; then
-    falla "la pagina en chromium"; tail -8 "$TMP/studio-navegador.log"
+    falla "la pagina en chromium"
+    # Keep every failed assertion in the hosted job log. The compact tail below is useful for
+    # context, but it can omit the actual browser failure when later diagnostics are verbose.
+    grep -nE 'FALLO:|FALLA ' "$TMP/studio-navegador.log" || true
+    tail -8 "$TMP/studio-navegador.log"
   else
     avisa "$(grep -m1 '^  ui' "$TMP/studio-navegador.log")"
   fi
