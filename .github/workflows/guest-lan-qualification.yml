@@ -66,11 +66,12 @@ jobs:
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc-lan.wasm" .
       - name: install exact target SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
       - name: build synthetic API 34 APK fixtures
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
           key="$RUNNER_TEMP/apkc-lan-test.keystore"
           keytool -genkeypair -noprompt -keystore "$key" -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=APKC LAN test only' -keyalg RSA -keysize 2048 -validity 30
