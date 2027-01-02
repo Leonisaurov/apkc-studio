@@ -2983,11 +2983,12 @@ export function crearPreviaPanel({
     }
   }
 
-  function pintarEventosOyentes(caja, modelo) {
+  function pintarEventosOyentes(caja, modelo, abiertoAnterior = false) {
     const eventos = eventosDeOyentes(modelo);
     if (!eventos.length) return;
     const details = document.createElement("details");
     details.className = "previa-eventos-oyentes";
+    details.open = !!abiertoAnterior;
     const summary = document.createElement("summary");
     summary.textContent = "Callbacks efectivos (" + eventos.length + ")";
     details.appendChild(summary);
@@ -3071,6 +3072,7 @@ export function crearPreviaPanel({
       const cuenta = el(superficie.pulsos.cuenta);
       const nota = el(superficie.pulsos.nota);
       if (!caja || !cuenta || !nota) continue;
+      const eventosAbiertos = caja.querySelector(".previa-eventos-oyentes")?.open === true;
       caja.textContent = "";
       cuenta.textContent = entregados === 0 ? "sin clics"
         : entregados + (entregados === 1 ? " clic" : " clics");
@@ -3088,7 +3090,7 @@ export function crearPreviaPanel({
         });
         caja.appendChild(boton);
       }
-      pintarEventosOyentes(caja, modelo);
+      pintarEventosOyentes(caja, modelo, eventosAbiertos);
       nota.hidden = oyentes.length > 0;
       if (oyentes.length) continue;
       if (!resumen) nota.textContent = MENSAJE_SIN_PULSOS;
