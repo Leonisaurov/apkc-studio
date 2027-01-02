@@ -1728,7 +1728,7 @@ export function crearPreviaPanel({
       puenteArchivo.actualizar(modelo, r);
       // es el MISMO modelo de la MISMA sesión: no reinicia `pulsos` ni el id al repintar
       modeloDeClics = modelo;
-      pintarVistaPrevia(modelo);
+      pintarModeloDeSesion(modelo);
       return true;
     },
   });
@@ -2984,6 +2984,20 @@ export function crearPreviaPanel({
     if (r && Number.isFinite(Number(r.instanciasSesion))) instanciasSesion = Number(r.instanciasSesion);
   }
 
+  // Only a model returned by this session's interpreter may authorize an EditText write. Tests,
+  // designers, or stale render callbacks can paint another model while the old guest still lives.
+  // Keep the exact returned object alongside its session id; comparing package/id alone could let
+  // an unrelated preview with recycled Android resource ids write into the active guest.
+  let modeloSesion = null;
+  function pintarModeloDeSesion(modelo) {
+    modeloSesion = { id: idSesion, modelo };
+    return pintarVistaPrevia(modelo);
+  }
+
+  function modeloVisibleEsDeSesion() {
+    return !!modeloSesion && modeloSesion.id === idSesion && modeloActual() === modeloSesion.modelo;
+  }
+
   // La ROM de las apps instaladas se escribe en OPFS al NACER el intérprete: `--rom` solo la lee
   // en el arranque, no en los pasos de una sesión ya viva. Un registro ilegible aborta el arranque:
   // omitir `--rom` activa la lista de compatibilidad antigua y fingiría instalaciones.
@@ -3038,7 +3052,7 @@ export function crearPreviaPanel({
       // identidad se guarda ANTES de avisar: el listener del evento ya puede reconocerlo como
       // «modelo de un clic» y no reiniciar `pulsos`, ni siquiera si el repintado llega más tarde.
       modeloDeClics = modelo;
-      const pintado = pintarVistaPrevia(modelo);
+      const pintado = pintarModeloDeSesion(modelo);
       // el clic que arranca un Runnable pendiente enciende el pulso de pared; si la app no tiene
       // tareas vivas, `arrancar` no programa ningún golpe
       bombeoReloj.arrancar();
@@ -3317,7 +3331,7 @@ export function crearPreviaPanel({
       // que podría reproducirse al abrir otro APK ni se escribe un DEX en OPFS.
       modeloDeClics = modelo;
       ultimoMetodoExacto = deshacer ? null : {ficha, firma};
-      pintarVistaPrevia(modelo);
+      pintarModeloDeSesion(modelo);
       bombeoReloj.arrancar();
       registrarSwap(deshacer ? "Código anterior restaurado; el estado de la app se conserva."
         : "Solo el método seleccionado cambió; la APK y el proyecto siguen intactos.");
@@ -3888,7 +3902,7 @@ export function crearPreviaPanel({
       if (!modelo) return null;
       puenteArchivo.actualizar(modelo, r);
       modeloDeClics = modelo;
-      const pintado = pintarVistaPrevia(modelo);
+      const pintado = pintarModeloDeSesion(modelo);
       bombeoReloj.arrancar();
       return pintado;
     } catch (e) {
@@ -4232,7 +4246,7 @@ export function crearPreviaPanel({
       // La apk ejecutada ES la que respalda el modelo: reescribirla a `build/app.apk` cambiaba la
       // clave de permisos y el manifiesto leídos tras conceder un permiso a una apk instalada.
       apkActual = ruta;
-      return pintarVistaPrevia(modelo);
+      return pintarModeloDeSesion(modelo);
     } catch (e) {
       fallarPreview("no se pudo leer la última apk: " + (e && e.message ? e.message : e));
       return null;
@@ -4379,7 +4393,7 @@ export function crearPreviaPanel({
         const porque = lineas.length ? lineas[lineas.length - 1].trim() : "no devolvió un modelo legible";
         return fallar("no se pudo abrir " + nombre + ": " + porque);
       }
-      const pintado = pintarVistaPrevia(modelo);
+      const pintado = pintarModeloDeSesion(modelo);
       // El arrastre aún no conocía el paquete y usó `sin-paquete|sha256`. En cuanto el primer modelo
       // lo publica, se migra la decisión a la clave canónica de la ficha de instaladas: si no, la
       // misma apk tendría dos claves y el permiso concedido no viajaría al abrirla desde el launcher.
@@ -5307,6 +5321,10 @@ export function crearPreviaPanel({
   // la escritura por delante del clic, y dos EditText distintos conservan cada uno su texto.
   async function enviarEscritura(idRef, valor) {
     if (apagado || pulsando || typeof idRef !== "string" || !idRef) return null;
+    if (!modeloVisibleEsDeSesion()) {
+      mensajeVistaPreviaRender("No se envió el texto: la vista ya no corresponde a la sesión activa.");
+      return null;
+    }
     // La copia se toma ANTES de tocar el guion: si el intérprete rechaza el paso, `ejecutaGuion`
     // lo vacía y hay que devolver los pasos anteriores sin el paso rechazado.
     const sesion = idSesion;
@@ -5877,7 +5895,7 @@ export function crearPreviaPanel({
         throw new Error(motivo || "la escritura PTY no devolvió un modelo legible");
       }
       modeloDeClics = modelo;
-      pintarVistaPrevia(modelo);
+      pintarModeloDeSesion(modelo);
       // La respuesta WASM repinta el panel y puede dejar el foco en body. Si la persona estaba
       // escribiendo en esta terminal, conserva el campo para que la siguiente tecla siga llegando.
       if (restaurarFoco && document.activeElement !== entrada) entrada.focus({ preventScroll: true });
@@ -5949,7 +5967,7 @@ export function crearPreviaPanel({
       }
       dimensionesPTYEnviadas.set(clave, firma);
       modeloDeClics = modelo;
-      pintarVistaPrevia(modelo);
+      pintarModeloDeSesion(modelo);
       if (restaurarFoco) {
         const entrada = el(ui.entrada);
         if (entrada && document.activeElement !== entrada) entrada.focus({ preventScroll: true });
@@ -6101,7 +6119,7 @@ export function crearPreviaPanel({
             return;
           }
           modeloDeClics = modelo;
-          pintarVistaPrevia(modelo);
+          pintarModeloDeSesion(modelo);
           const actual = resumenEjecucion(modelo);
           if (estado && !(actual && actual.terminales.length)) {
             estado.textContent = "la sesión está activa, pero la app no abrió una PTY";

@@ -2901,7 +2901,8 @@ if (!fs.existsSync(rutaGate)) {
     const guion = [{ tipo: "pulsar", valor: "a" }];
     const antesGuion = JSON.stringify(guion);
     const fabricar = new Function("guion", "textosEscritos", "apagado", "pulsando", "idSesion", "ejecutaGuion",
-      fuente.slice(inicio, fin) + "\nreturn {enviar:enviarEscritura, setSesion(v){idSesion=v}};");
+      "const modeloVisibleEsDeSesion=()=>true;\n" + fuente.slice(inicio, fin) +
+      "\nreturn {enviar:enviarEscritura, setSesion(v){idSesion=v}};");
     const control = fabricar(guion, new Map(), false, false, "previa-a", async (desde,mensaje,opciones) => {
       if (opciones.sesionEsperada!=="previa-a") mal("escritura no conserva identidad de sesión");
       guion.length = desde;

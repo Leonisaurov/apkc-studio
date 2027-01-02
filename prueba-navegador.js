@@ -109,8 +109,10 @@ URL_PAGINA = "http://127.0.0.1:" + HTTP_PORT + "/index.html";
 // muere con SIGKILL y un perfil fijo compartido arrastra el OPFS del intento anterior (su proyecto
 // creado), que es justo lo que falsea el arranque «sin proyecto» de la vista previa.
 // El fallback es disco: /tmp es tmpfs con cuota y falla aunque df muestre espacio libre.
-const TMP = process.env.STUDIO_TEST_TMP || (process.env.PREFIX ? process.env.PREFIX + "/tmp"
-  : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "navegador"));
+const TMP = process.env.STUDIO_TEST_TMP || (process.env.XDG_CACHE_HOME
+  ? path.join(process.env.XDG_CACHE_HOME, "apkc-web", "navegador")
+  : process.env.PREFIX ? process.env.PREFIX + "/tmp"
+    : path.join(process.env.HOME || os.homedir(), ".cache", "apkc-web", "navegador"));
 fs.mkdirSync(TMP, { recursive: true });
 const PERFIL = path.join(TMP, "studio-chrome-perfil-" + process.pid);
 // brave deja procesos hijos vivos un instante después del SIGKILL y siguen escribiendo en el
@@ -133,7 +135,7 @@ const borrarPerfil = () => {
 borrarPerfil();
 
 const navegador = spawn(CHROME, [
-  "--headless=new", "--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu",
+  "--headless=new", "--disable-gpu",
   "--disable-dev-shm-usage", "--remote-allow-origins=*",
   "--no-first-run", "--disable-extensions", "--disable-sync", "--user-data-dir=" + PERFIL,
   // la vista dividida reserva 240..900 px al panel: en la ventana mínima de headless el editor no
@@ -1670,8 +1672,7 @@ const conductor = `(async () => {
         campo: { x: rc.left, y: rc.top, ancho: rc.width, alto: rc.height },
         lienzo: { x: rl.left, y: rl.top, ancho: rl.width, alto: rl.height },
       };
-      campo.value = "  hola  ";
-      campo.dispatchEvent(new Event("input", { bubbles: true }));
+      await exec("Input.insertText", { text: "  hola  " });
       r.fidelidadTeclado.valor = campo.value;
       // This model is intentionally drawn without launching a matching guest.
       // The actual whitespace round trip is required by prueba-pestana.js on a

@@ -1,0 +1,84 @@
+name: synthetic preview write safety review
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/synthetic-enter-session-safety-20270102
+    paths:
+      - '.github/workflows/synthetic-write-safety-review.yml'
+      - 'previa-panel.js'
+      - 'prueba-navegador.js'
+      - 'prueba.js'
+      - 'prueba-pestana.js'
+      - 'apkc-emulador/**'
+
+permissions:
+  contents: read
+
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # Go 1.24.0
+        with:
+          go-version: '1.24.0'
+
+      - name: verify exact Web and Emulator pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-tree HEAD apkc-emulador | awk '{print $3}')" = ceeab1732662a20d45aa96b437e203edbac8e62a
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: 9656216604e617766a9079a48e917d8b30e4c8c0
+          path: web-source
+
+      - name: materialize and build exact WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C web-source rev-parse HEAD)" = 9656216604e617766a9079a48e917d8b30e4c8c0
+          sh web-source/tools/materializar-emulador.sh web-source apkc-emulador
+          (cd web-source/apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/apkc.wasm" .)
+          echo "APKC_WASM=$RUNNER_TEMP/apkc.wasm" >> "$GITHUB_ENV"
+          echo "GOROOT=$(go env GOROOT)" >> "$GITHUB_ENV"
+
+      - name: provide pinned API 34 SDK metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/platforms/android-34"
+          curl -fLsS --max-time 180 https://dl.google.com/android/repository/platform-34-ext7_r03.zip \
+            -o "$RUNNER_TEMP/platform-34.zip"
+          echo '16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3  '"$RUNNER_TEMP/platform-34.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/platform-34.zip" android-34/android.jar > "$sdk/platforms/android-34/android.jar"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          test "$(sha256sum "$sdk/platforms/android-34/android.jar" | cut -d' ' -f1)" = 6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad
+
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+        with:
+          chrome-version: stable
+
+      - name: pure gates
+        run: node prueba.js
+
+      - name: real Chromium service worker synthetic-versus-session regression
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          STUDIO_TEST_TMP: ${{ runner.temp }}/studio-synthetic-safety
+        run: node prueba-navegador.js

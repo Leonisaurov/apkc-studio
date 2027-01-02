@@ -2717,6 +2717,10 @@ async function conductor() {
       comprueba("el EditText no usa el tema del editor: borde " + abierto.borde,
         abierto.borde === "rgba(0,0,0,0)");
       await exec("Input.insertText", { text: "  Ana Peña/Os  " });
+      await exec("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter",
+        windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await exec("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter",
+        windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
       const escrito = await evaluar(`(async () => {
         const vp = await import("/vista-previa.js");
         const nodo = () => {
