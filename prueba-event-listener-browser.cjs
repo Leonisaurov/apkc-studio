@@ -240,7 +240,9 @@ async function baselineScenario(browser, url) {
     const openInspector = page.locator("#vista-inspector-abrir");
     if (await openInspector.isVisible()) await openInspector.click();
     await page.locator("#vista-seccion-pulsos").click();
-    await page.locator("#vista-oyentes .previa-eventos-oyentes > summary").click();
+    const listenerDetails = page.locator("#vista-oyentes .previa-eventos-oyentes");
+    if (!await listenerDetails.evaluate(node => node.open)) await listenerDetails.locator("summary").click();
+    await page.waitForFunction(() => document.querySelector("#vista-oyentes .previa-eventos-oyentes")?.open === true);
     await navigateSource(page, "MainActivity$2.onClick", 20, "(Landroid/view/View;)V");
     await navigateSource(page, "MainActivity$4.onTextChanged", 22, "(Ljava/lang/CharSequence;III)V");
     await navigateSource(page, "MainActivity.xmlClick", 27, "(Landroid/view/View;)V");
