@@ -1,4 +1,5 @@
 import { crearRadioBluetoothVirtual } from "./bluetooth-radio-virtual.mjs";
+import { crearRedLocalVirtual } from "./red-local-virtual.mjs";
 import { crearEntornosMultidispositivo, crearControlInstancias } from "./laboratorio-entornos.mjs";
 import { abrirHospedadorCopia } from "./hospedador-copia.mjs";
 import { crearTransporteAndroidStudio } from "./android-transporte-studio.mjs";
@@ -14,12 +15,14 @@ const el=id=>document.getElementById(id);
 export function iniciarMultiEmulador(){
   const lista=el("multi-emulador-lista"), status=el("multi-emulador-estado");
   const shared=el("multi-emulador-entorno"), name=el("multi-emulador-nombre"), apk=el("multi-emulador-apk");
+  const lanSelect=el("multi-emulador-lan"),lanName=el("multi-emulador-lan-nombre");
+  const lanCreate=el("multi-emulador-lan-crear"),lanRemove=el("multi-emulador-lan-quitar");
   const add=el("multi-emulador-anadir"), a=el("multi-emulador-par-a"), b=el("multi-emulador-par-b");
   const approach=el("multi-emulador-acercar"), away=el("multi-emulador-alejar"), topology=el("multi-emulador-topologia");
   const pair=el("multi-emulador-vincular"), unpair=el("multi-emulador-desvincular");
   const radioPanel=el("multi-emulador-radio-panel"), radioButton=el("multi-emulador-radio-pausa"), radioStatus=el("multi-emulador-radio-estado");
   if(!lista||!status||!add)return;
-  const devices=new Map(), proximidades=new Set(), vinculos=new Set(), control=crearControlInstancias(MAX); let envs=null, basePromise=null, seq=0, listo=false;
+  const devices=new Map(), redes=new Map(), proximidades=new Set(), vinculos=new Set(), control=crearControlInstancias(MAX); let envs=null, basePromise=null, seq=0, lanSeq=0, listo=false;
   let radioAutomatico=false,radioOcupada=false,radioTimer=null,radioVuelo=Promise.resolve();
   const say=t=>{status.textContent=t;};
   async function base(){
@@ -99,6 +102,14 @@ export function iniciarMultiEmulador(){
     topology.textContent=`Proximidad: ${resumenPares(proximidades)}. Vínculos autorizados: ${resumenPares(vinculos)}.`;
     shared.disabled=control.cantidad()>0;
     add.disabled=!listo||control.ocupado()||control.cantidad()>=MAX;
+    if(lanSelect){
+      const actual=lanSelect.value,none=document.createElement("option");
+      none.value="";none.textContent="Sin LAN (aislado)";lanSelect.replaceChildren(none);
+      for(const [id,r] of redes){const o=document.createElement("option");o.value=id;o.textContent=`${r.nombre} (${r.red.cidr})`;lanSelect.append(o);}
+      if(redes.has(actual))lanSelect.value=actual;
+      const seleccion=redes.get(lanSelect.value);
+      if(lanRemove)lanRemove.disabled=!seleccion||seleccion.miembros.size>0||control.ocupado();
+    }
   }
   function configurar(s){
     try{s.owner?.configurar({radio:s.radio.checked,visible:s.visible.checked,permisos:{scan:s.scan.checked,connect:s.connect.checked,advertise:s.advertise.checked}});}
@@ -110,7 +121,9 @@ export function iniciarMultiEmulador(){
     s.remove.disabled=true;
     await radioVuelo.catch(()=>{});
     try{await s.surface?.dispose();}catch{}
-    s.owner?.cerrar();s.worker?.cerrar();
+    s.owner?.cerrar();
+    if(s.lanOwner){try{s.lanOwner.cerrar();}catch{}s.redLAN?.miembros.delete(s.id);s.lanOwner=null;}
+    s.worker?.cerrar();
     try{envs?.retirar(s.id);}catch{}
     if(s.dir)try{await (await base()).removeEntry(s.dir,{recursive:true});}catch{}
     await s.lock?.cerrar();
@@ -133,7 +146,8 @@ export function iniciarMultiEmulador(){
     const screenLabel=document.createElement("p");screenLabel.textContent="Texto actual en pantalla";
     const screenText=document.createElement("pre");screenText.className="multi-emulador-texto-pantalla";screenText.setAttribute("aria-label",`Texto actual en pantalla de ${s.name}`);
     const remove=document.createElement("button");remove.type="button";remove.textContent="Quitar dispositivo";remove.addEventListener("click",()=>void retirar(s));s.remove=remove;
-    section.append(h,controls,remove,screenLabel,screenText,logLabel,log);const mount=document.createElement("div");mount.className="multi-emulador-superficie";section.append(mount);lista.append(section);s.card=section;
+    const lanText=document.createElement("p");lanText.className="multi-emulador-lan-estado";lanText.textContent=s.redLAN?`LAN virtual: ${s.redLAN.nombre} · ${s.lanOwner.ip}`:"LAN virtual: sin adjuntar";s.lanText=lanText;
+    section.append(h,controls,lanText,remove,screenLabel,screenText,logLabel,log);const mount=document.createElement("div");mount.className="multi-emulador-superficie";section.append(mount);lista.append(section);s.card=section;
     s.surface=montarSuperficieAndroid(mount,{clave:s.id,transporte:s.transport,radioCooperativa:control.modo()===true,
       avisoRadioDisponible:()=>{if(!s.retirado){s.radioAvisada=true;programarRadio();}},obtenerReferencia:()=>({ruta:"/app.apk"}),
       pintar:(canvas,model,t)=>{const lines=Array.isArray(model?.ejecucion?.consola)?model.ejecucion.consola:[];const output=lines.map(l=>`${String(l.origen||"app")}: ${String(l.texto||"")}`).join("\n");log.textContent=output.slice(-12000)||"La aplicación no publicó texto de consola.";screenText.textContent=render.nodosAplanados(model).map(({nodo})=>render.textoDeNodo(nodo)).filter(Boolean).slice(0,32).join("\n").slice(0,4096);return render.pintarModelo(canvas,render.modeloConMinimos(model),t);},
@@ -156,12 +170,14 @@ export function iniciarMultiEmulador(){
     const file=apk.files?.[0],label=name.value.trim();
     if(!file||!label){say("Indica un nombre y selecciona una APK local.");return;}
     if(file.size<1||file.size>LIMITE_APK){say("La APK debe medir entre 1 byte y 64 MiB.");return;}
+    const redId=lanSelect?.value||"",redLAN=redId?redes.get(redId):null;
+    if(redId&&!redLAN){say("Selecciona una LAN virtual que siga disponible.");return;}
     const id=`instancia-${++seq}`;
     let reserva;
     try{reserva=control.reservar(id,shared.checked);}catch(e){say(e.message);rebuildPairs();return;}
     rebuildPairs();
     say(`Preparando ${label}; la creación de instancias está bloqueada hasta terminar.`);
-    const dir=crypto.randomUUID(),s={id,name:label.slice(0,40),dir,worker:null,owner:null,surface:null,lock:null};
+    const dir=crypto.randomUUID(),s={id,name:label.slice(0,40),dir,worker:null,owner:null,lanOwner:null,redLAN,surface:null,lock:null};
     try{
       s.lock=await retenerLock(dir);
       if(!envs)envs=crearEntornosMultidispositivo([id],{compartido:reserva.compartido,crearEntorno:()=>crearRadioBluetoothVirtual({maxDispositivos:MAX})});
@@ -173,15 +189,44 @@ export function iniciarMultiEmulador(){
       try{s.owner=envs.obtener(id).registrar({port:port1,nombre:s.name,...(reserva.compartido?{avisoLectura:()=>{if(!s.retirado){s.radioAvisada=true;programarRadio();}}}:{}),radio:false,visible:false,permisos:{scan:false,connect:false,advertise:false}});}
       catch(error){port1.close();port2.close();throw error;}
       await s.worker.montarRadio(port2,()=>{void retirar(s);},{cooperativa:reserva.compartido});
+      if(redLAN){
+        const {port1:redPort1,port2:redPort2}=new MessageChannel();
+        try{
+          s.lanOwner=redLAN.red.registrar({port:redPort1,nombre:s.name});
+          await s.worker.montarRedLocal(redPort2,()=>{void retirar(s);});
+          redLAN.miembros.add(id);
+        }catch(error){try{s.lanOwner?.cerrar();}catch{}redPort1.close();redPort2.close();throw error;}
+      }
       if((await s.worker.enviar({tipo:"raiz",raiz:folder})).tipo!=="raiz-recibida")throw Error("El runtime no confirmó el almacenamiento privado de la instancia.");
       const interior=crearTransporteAndroidStudio({enviar:s.worker.enviar,modeloDeSalida:render.modeloDeSalida,radioCooperativa:reserva.compartido});
       s.transport={abrir:async o=>{const model=await interior.abrir(o);say(`${s.name}: APK abierta en una sesión Android independiente.`);return model;},orden:o=>interior.orden(o),cerrar:o=>interior.cerrar(o)};
-      devices.set(id,s);reserva.confirmar();card(s);if(reserva.compartido)configurarRadioAutomatico(true);rebuildPairs();say(`Instancia ${s.name} añadida. Radio y permisos empiezan apagados.`);
+      devices.set(id,s);reserva.confirmar();card(s);if(reserva.compartido)configurarRadioAutomatico(true);rebuildPairs();say(redLAN?`Instancia ${s.name} añadida en ${redLAN.nombre} (${s.lanOwner.ip}). Bluetooth sigue apagado; WISP/Internet no forma parte de la LAN.`:`Instancia ${s.name} añadida aislada, sin LAN. Radio y permisos empiezan apagados.`);
       name.value=`Dispositivo ${devices.size+1}`;apk.value="";
-    }catch(e){reserva.cancelar();s.owner?.cerrar();s.worker?.cerrar();try{envs?.retirar(id);}catch{};try{await (await base()).removeEntry(dir,{recursive:true});}catch{};await s.lock?.cerrar();say(`No se pudo crear ${label}: ${e.message}`);}
+    }catch(e){reserva.cancelar();s.owner?.cerrar();if(s.lanOwner){try{s.lanOwner.cerrar();}catch{}redLAN?.miembros.delete(id);s.lanOwner=null;}s.worker?.cerrar();try{envs?.retirar(id);}catch{};try{await (await base()).removeEntry(dir,{recursive:true});}catch{};await s.lock?.cerrar();say(`No se pudo crear ${label}: ${e.message}`);}
     finally{rebuildPairs();if(!devices.size&&!control.ocupado()){envs?.cerrar();envs=null;}}
   }
   add.addEventListener("click",()=>void addDevice());
+  lanCreate?.addEventListener("click",()=>{
+    const nombre=lanName.value.trim();
+    if(!nombre){say("Escribe un nombre para la LAN virtual.");lanName.focus();return;}
+    if([...redes.values()].some(r=>r.nombre.toLocaleLowerCase()===nombre.toLocaleLowerCase())){say("Ya existe una LAN virtual con ese nombre.");lanName.focus();return;}
+    try{
+      const id=`lan-${++lanSeq}`,red=crearRedLocalVirtual({nombre});
+      redes.set(id,{nombre,red,miembros:new Set()});
+      rebuildPairs();lanSelect.value=id;rebuildPairs();lanName.value="";
+      say(`LAN virtual ${nombre} creada (${red.cidr}). Selecciónala al añadir cada dispositivo.`);
+    }catch(error){say(`No se pudo crear la LAN: ${error.message}`);}
+  });
+  lanRemove?.addEventListener("click",()=>{
+    const id=lanSelect?.value,r=redes.get(id);
+    if(!r||r.miembros.size||control.ocupado()){say("Quita primero los dispositivos de esta LAN o espera a que termine el alta.");rebuildPairs();return;}
+    r.red.cerrar();redes.delete(id);rebuildPairs();say(`LAN virtual ${r.nombre} eliminada.`);
+  });
+  lanSelect?.addEventListener("change",()=>{
+    rebuildPairs();
+    const r=redes.get(lanSelect.value);
+    say(r?`La próxima instancia se unirá a ${r.nombre} (${r.red.cidr}). WISP permanece independiente.`:"La próxima instancia quedará aislada de LAN.");
+  });
   shared.addEventListener("change",()=>{if(control.modo()!==null){shared.checked=control.modo()===true;say("El entorno se eligió antes del primer alta y no se cambia mientras haya una instancia activa.");}rebuildPairs();});
   approach.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).establecerProximidad(x.owner,y.owner);proximidades.add(clavePar(x,y));rebuildPairs();say(`${x.name} y ${y.name} ahora son vecinos Bluetooth directos.`);}catch(e){say(`No se pudo añadir proximidad: ${e.message}`);}});
   away.addEventListener("click",()=>{const x=devices.get(a.value),y=devices.get(b.value);if(!x||!y||x===y)return;try{envs.obtener(x.id).retirarProximidad(x.owner,y.owner);proximidades.delete(clavePar(x,y));rebuildPairs();say(`${x.name} y ${y.name} ya no están al alcance; cualquier enlace entre ambos se cerró.`);}catch(e){say(`No se pudo quitar proximidad: ${e.message}`);}});
@@ -196,7 +241,7 @@ export function iniciarMultiEmulador(){
     listo=true;rebuildPairs();
     say(borrados===null?"Limpieza entre recargas no disponible en este navegador.":borrados?`Se limpiaron ${borrados} carpeta(s) temporal(es) de sesiones terminadas.`:"No hay carpetas temporales huérfanas.");
   }).catch(error=>{listo=true;rebuildPairs();say(`No se pudo revisar el almacenamiento temporal: ${error.message}`);});
-  return Object.freeze({cantidad:()=>devices.size, cerrar:async()=>{await Promise.all([...devices.values()].map(retirar));}});
+  return Object.freeze({cantidad:()=>devices.size, cerrar:async()=>{await Promise.all([...devices.values()].map(retirar));for(const r of redes.values())r.red.cerrar();redes.clear();rebuildPairs();}});
 }
 
 if(typeof document!=="undefined"&&document.getElementById("multi-emulador"))iniciarMultiEmulador();
