@@ -47,7 +47,45 @@ try{
  async function abrir(p,k){await p.locator("#superficie-"+k).getByRole("button",{name:"Abrir APK "+k.toUpperCase()}).click();await p.locator("#superficie-"+k+" canvas").waitFor({state:"visible",timeout:120000});}
  async function lectura(p,k,regex){try{await p.waitForFunction(([k,re])=>new RegExp(re).test(document.querySelector("#lectura-"+k).textContent),[k,regex.source],{timeout:30000});}catch(e){const actual=await p.locator("#lectura-"+k).innerText().catch(()=>"<sin superficie>");console.error(`lectura de ${k} agotó plazo; se esperaba ${regex}; texto actual=${JSON.stringify(actual)}`);throw e;}return await p.locator("#lectura-"+k).innerText();}
  async function pulsar(p,k){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(50/640)}});}
- async function tocar(p,k,yDp){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(yDp/640)}});await p.waitForFunction(k=>{const cerrar=[...document.querySelectorAll(`#superficie-${k} button`)].find(x=>x.textContent.trim()==="Cerrar Android");return !!cerrar&&!cerrar.disabled;},k,{timeout:30000});}
+ async function tocar(p,k,yDp,expectedId){
+  const selector="#superficie-"+k+" canvas",c=p.locator(selector);await c.scrollIntoViewIfNeeded();
+  const before=await p.evaluate(()=>({pulsos:PREVIA_PANEL.estado().pulsos.length,guion:PREVIA_PANEL.estado().guion.length,
+   paquete:PREVIA_PANEL.modeloCrudo()?.paquete||""}));
+  const target=await p.evaluate(async({selector,yDp})=>{
+   const canvas=document.querySelector(selector),box=canvas?.getBoundingClientRect(),space=canvas?.__espacio;
+   if(!canvas||!box||!space||!box.width||!box.height)throw Error("sin geometría pintada para el toque");
+   const x=box.width/2,y=box.height*yDp/space.alto,clientX=box.left+x,clientY=box.top+y;
+   const painter=await import(new URL("vista-previa.js",document.baseURI));
+   const model=PREVIA_PANEL.modeloCrudo(),rects=painter.rectsEscalados(model,space.ancho,space.alto,undefined,space.desplazamiento,space.desplazamientoX);
+   const logicalX=x*space.ancho/box.width,logicalY=y*space.alto/box.height;
+   const rect=rects.filter(r=>logicalX>=r.x&&logicalY>=r.y&&logicalX<r.x+r.ancho&&logicalY<r.y+r.alto).at(-1)||null;
+   const node=rect&&(()=>{const seen=new Set(),walk=n=>{if(!n||seen.has(n))return null;seen.add(n);if(n.id===rect.id)return n;for(const child of n.hijos||[]){const found=walk(child);if(found)return found}return null};return walk(model.raiz)})();
+   const top=document.elementFromPoint(clientX,clientY);
+   return {id:rect?.id||null,tipo:rect?.tipo||null,texto:node?.textoDinamico??node?.texto??null,
+    logical:{x:logicalX,y:logicalY,ancho:space.ancho,alto:space.alto},css:{x:clientX,y:clientY,left:box.left,top:box.top,width:box.width,height:box.height},
+    topmost:top===canvas,top:top?.id||top?.className||top?.tagName||null,package:model.paquete||""};
+  },{selector,yDp});
+  assert.equal(target.topmost,true,"el punto pintado no estaba sobre el canvas: "+JSON.stringify(target));
+  if(expectedId)assert.equal(target.id,expectedId,"el punto pintado no corresponde al control previsto: "+JSON.stringify(target));
+  await p.evaluate(({selector})=>{const canvas=document.querySelector(selector);window.__apkcTouchTrace ||= [];
+   const listener=e=>window.__apkcTouchTrace.push({trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target?.id||e.target?.tagName||null});
+   canvas.addEventListener("click",listener,{capture:true,once:true});},{selector});
+  await c.click({position:{x:target.css.x-target.css.left,y:target.css.y-target.css.top}});
+  try{await p.waitForFunction(({k,before})=>{
+   const state=PREVIA_PANEL.estado(),cerrar=[...document.querySelectorAll(`#superficie-${k} button`)].find(x=>x.textContent.trim()==="Cerrar Android");
+   return state.pulsos.length>before.pulsos&&state.guion.length>before.guion&&!!cerrar&&!cerrar.disabled;
+  },{k,before},{timeout:30000});}catch(e){
+   const diagnostic=await p.evaluate(()=>({pulsos:PREVIA_PANEL.estado().pulsos.length,guion:PREVIA_PANEL.estado().guion.slice(-3),
+    package:PREVIA_PANEL.modeloCrudo()?.paquete||"",click:window.__apkcTouchTrace?.at(-1)||null}));
+   throw Error(`toque no completó una acción del huésped: ${JSON.stringify({target,before,diagnostic,error:e.message})}`);
+  }
+  const after=await p.evaluate(()=>({pulsos:PREVIA_PANEL.estado().pulsos.length,guion:PREVIA_PANEL.estado().guion.slice(-2),
+   paquete:PREVIA_PANEL.modeloCrudo()?.paquete||""}));
+  const trace=await p.evaluate(()=>window.__apkcTouchTrace?.at(-1)||null);
+  assert.equal(trace?.trusted,true,"el evento canvas no fue un clic confiable: "+JSON.stringify({target,before,after,trace}));
+  assert.equal(after.paquete,before.paquete,"cambió el huésped durante el toque");
+  return {target,before,after,trace,completed:true};
+ }
  async function cerrar(p){await p.locator("#finalizar").click();await p.locator("#laboratorio").waitFor({state:"hidden"});assert.match(await p.locator("#estado-lab").innerText(),/Archivos temporales eliminados/);
    assert.equal(await p.evaluate(async()=>{const root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle("laboratorio-bluetooth-temporal-v1");let n=0;for await(const _ of d.entries())n++;return n;}),0);}
  // Discovery from a real APK before any pairing: exactly one visible peer.
@@ -135,22 +173,25 @@ try{
    await page.waitForFunction(()=>document.querySelector("#estado-reloj").textContent!=="Reloj pausado.");
 
    // Controller's visible Android button starts real guest scanning/connection.
-   await tocar(page,"b",56);
+   await tocar(page,"b",56,"id/connect");
    console.log("lamp connected:",await lectura(page,"b",/Conectado con la lámpara/));
-   await tocar(page,"b",104);
+   await tocar(page,"b",104,"id/blue50");
    console.log("lamp write + fresh read:",await lectura(page,"b",/Confirmado: Azul · 50% · encendida/));
    console.log("server after acknowledged write:",await lectura(page,"a",/Lámpara encendida · azul · 50%/));
 
    // Toggle the lamp from the server APK itself, then ask the client to read again.
-   await tocar(page,"a",24);
+   await tocar(page,"a",24,"id/power");
    console.log("lamp local switch:",await lectura(page,"a",/Lámpara apagada · azul · 50%/));
-   await tocar(page,"b",152);
+   await tocar(page,"b",152,"id/read");
    console.log("fresh state read:",await lectura(page,"b",/Leído: apagada · azul · 50%/));
 
    // A disconnected write must not retain or display a previous success claim.
-   await tocar(page,"b",200);
+   await tocar(page,"b",200,"id/disconnect");
    await lectura(page,"b",/Desconectado/);
-   await tocar(page,"b",104);
+   const offlineTouch=await tocar(page,"b",104,"id/blue50");
+   console.log("offline write guest-hit trace:",JSON.stringify({touch:offlineTouch,
+    binding:await page.locator("#estado-vinculo").innerText(),client:await page.locator("#lectura-b").innerText(),
+    server:await page.locator("#lectura-a").innerText()}));
    const offline=await lectura(page,"b",/Sin conexión: no se envió el cambio/);
    assert.doesNotMatch(offline,/Confirmado/);
 
