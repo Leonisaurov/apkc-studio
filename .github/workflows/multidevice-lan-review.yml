@@ -39,7 +39,6 @@ jobs:
       matrix:
         browser: [chromium, firefox]
     env:
-      XDG_CACHE_HOME: ${{ runner.temp }}/apkc-cache
       APKC_BROWSER: ${{ matrix.browser }}
       APKC_LAN_PORT: '8872'
     steps:
@@ -55,6 +54,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: configure writable Go cache
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/apkc-cache"
+          echo "XDG_CACHE_HOME=$RUNNER_TEMP/apkc-cache" >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5, exact Web staging toolchain
         with:
