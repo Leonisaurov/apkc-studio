@@ -396,8 +396,18 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     await controller.cerrar();
   },"No se confirmó el cierre."),{signal:listeners.signal});
   canvas.addEventListener("click",async event=>{
+    // Opt-in test trace only: expose the production click guard without changing
+    // dispatch. Ordinary app sessions do not create this diagnostic property.
+    const trazaToque=(fase,detalle={})=>{
+      if(globalThis.__APKC_LAB_TEST_TRACE__===true)
+        canvas.__apkcTrazaDecision={fase,instante:performance.now(),...detalle};
+    };
     let s=controller.estado();
-    if(!event.isTrusted||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo||toqueTexto)return;
+    if(!event.isTrusted||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo||toqueTexto) {
+      trazaToque("rechazado-inicial",{trusted:event.isTrusted,visible:s.visible,hidden:canvas.hidden,
+        tieneDibujo:!!dibujo,modeloCoincide:modeloDibujado===s.modelo,toqueTexto});
+      return;
+    }
     const sesion=s.sesion, clientX=event.clientX, clientY=event.clientY;
     const bounds=canvas.getBoundingClientRect();
     if(!bounds.width||!bounds.height)return;
@@ -407,6 +417,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     let rect=campo&&camposTexto(antes).filter(r=>x>=r.x&&y>=r.y&&x<r.x+r.ancho&&y<r.y+r.alto).at(-1);
     const vista=rect?null:vistaEnPunto(antes,x,y);
     const identidad=vista&&identidadPulsable?.(antes,vista);
+    trazaToque("objetivo",{idRef:rect?.idRef||null,vista:vista||null,identidad:identidad||null,
+      x,y,sesion,ocupada:s.ocupada,pending});
     // A background reader pump never acquires the user's click. Preserve the
     // painted target, wait for the single in-flight pump, then revalidate.
     if(radioEnVuelo) {
@@ -431,7 +443,11 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
         if(focoTexto&&(controller.estado().ocupada||pending))programarTexto();
       }
     }
-    if(s.sesion!==sesion||!s.visible||s.ocupada||pending||!dibujo||modeloDibujado!==s.modelo)return;
+    if(s.sesion!==sesion||!s.visible||s.ocupada||pending||!dibujo||modeloDibujado!==s.modelo) {
+      trazaToque("rechazado-final",{mismaSesion:s.sesion===sesion,visible:s.visible,ocupada:s.ocupada,
+        pending,tieneDibujo:!!dibujo,modeloCoincide:modeloDibujado===s.modelo});
+      return;
+    }
     if(antes!==dibujo) {
       if(antes.modelo?.paquete!==dibujo.modelo?.paquete||antes.modelo?.actividad!==dibujo.modelo?.actividad)return;
       if(rect) {
@@ -450,8 +466,14 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       campo.focus({preventScroll:true});campo.setSelectionRange(caret,caret);
       return;
     }
-    if(typeof vista==="string"&&vista)
+    if(typeof vista==="string"&&vista) {
+      trazaToque("despachado",{vista,sesion,paquete:s.modelo?.paquete||""});
       void operar(()=>controller.ordenar(s.sesion,"pulsar",{vista}),"Android no respondió al toque.");
+    } else {
+      trazaToque("sin-accion",{vista:vista||null,identidad:identidad||null,sesion,
+        mismaSesion:controller.estado().sesion===sesion,visible:controller.estado().visible,
+        ocupada:controller.estado().ocupada,pending,modeloCoincide:modeloDibujado===controller.estado().modelo});
+    }
   },{signal:listeners.signal});
   const Resize=doc.defaultView.ResizeObserver;
   const observe=Resize?new Resize(()=>{if(!disposing){pintarAhora();colocarTexto();}}):null;

@@ -1174,11 +1174,12 @@ const conductor = `(async () => {
           const despuesSwap = await esperarCapturaSwap("Pulsos: 4");
           timelineSwap.push(despuesSwap.totales.length
             ? despuesSwap.totales[despuesSwap.totales.length - 1] : "?");
+          let despuesClicSwap = null;
           if (botonSwapContador) {
             await PREVIA_PANEL.pulsar(botonSwapContador.idRef);
-            const despuesClic = await esperarCapturaSwap("Pulsos: 9");
-            timelineSwap.push(despuesClic.totales.length
-              ? despuesClic.totales[despuesClic.totales.length - 1] : "?");
+            despuesClicSwap = await esperarCapturaSwap("Pulsos: 9");
+            timelineSwap.push(despuesClicSwap.totales.length
+              ? despuesClicSwap.totales[despuesClicSwap.totales.length - 1] : "?");
           }
           const estadoAuto = PREVIA_PANEL.estado();
           const panelSiempreVisible = document.getElementById("panel-inferior").hidden === false;
@@ -1212,12 +1213,38 @@ const conductor = `(async () => {
             aperturaInicial: !!aperturaInicialSwap,
             sesionInicial: PREVIA_PANEL.tieneSesion(),
             llamadasAutomaticas,
+            capturasDespuesClic: despuesClicSwap?.totales || [],
             geometria: { fria: geometriaFria, caliente: geometriaCaliente,
               claveAntesPrimerBuild, sesionAntesPrimerBuild, llamadasPrimerBuild,
               friaEstable: geoFriaEstable, calienteEstable: geoCalienteEstable,
               consolaSiempreVisible: panelSiempreVisible,
               registroCompleto: consolaCompleta.includes("apkc build") },
           });
+          const modeloInvitadoSwap = (await import("./vista-previa.js")).modeloActual();
+          const ejecucionInvitadoSwap = modeloInvitadoSwap?.ejecucion || {};
+          console.log("  HOTSWAP_COUNTER_TRACE:", JSON.stringify({
+            timeline: timelineSwap,
+            firmaDerivada: campoAuto.value,
+            ordenesAuto: llamadasAutomaticas,
+            filasAuto: filasAuto.slice(-12),
+            estadoRender: document.getElementById("previa-render-estado")?.textContent || "",
+            codigoBuild: (document.getElementById("ultimo-codigo")?.textContent || "").trim(),
+            sesion: { antes: sesionAntesSwap, despues: estadoAuto.sesion },
+            instancias: { antes: instanciasAntesSwap, despues: estadoAuto.instanciasSesion },
+            invitado: {
+              paquete: modeloInvitadoSwap?.paquete || "",
+              actividad: ejecucionInvitadoSwap.actividad || "",
+              pasos: ejecucionInvitadoSwap.pasos ?? null,
+              interacciones: ejecucionInvitadoSwap.interacciones ?? null,
+              pulsaciones: ejecucionInvitadoSwap.pulsaciones || [],
+              totales: Array.isArray(ejecucionInvitadoSwap.capturas)
+                ? ejecucionInvitadoSwap.capturas.filter((c) => c?.id === "id/total").map((c) => c.texto) : [],
+              oyentes: ejecucionInvitadoSwap.oyentes || [],
+              intercambios: ejecucionInvitadoSwap.intercambios || [],
+            },
+            guionFinal: estadoAuto.guion.slice(-8),
+            cambiosRegistrados: PREVIA_PANEL.intercambios(),
+          }));
           PREVIA_PANEL.intercambiarDelBuild = intercambiarDelBuildReal;
           const digestBytesSwap = async (bytes) => {
             const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -1803,6 +1830,9 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     console.log("  FALLO: excepcion en la pagina:", JSON.stringify(r.result.exceptionDetails.exception || r.result.exceptionDetails).slice(0, 300));
   if (!v) { console.log("  FALLO: el conductor no devolvio nada", JSON.stringify(r).slice(0, 300)); fallos++; }
   else {
+    if (v.swapAuto) {
+      console.log("  HOTSWAP_COUNTER_TRACE:", JSON.stringify(v.swapAuto).slice(0, 7000));
+    }
     console.log("  ui:", v.titulo, "| pestañas:", JSON.stringify(v.vistas), "| actividad:", JSON.stringify(v.actividad));
     console.log("  inicio:", v.tituloTrasNombre, "|", v.paqueteLateral, "| editor:", v.editorVisible,
       "| aviso:", String(v.avisoCrear).slice(0, 120));

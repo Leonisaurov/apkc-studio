@@ -93,7 +93,8 @@ try{
    const diagnostic=await p.evaluate(({selector})=>{const k=selector.match(/superficie-([ab])/)[1],canvas=document.querySelector(selector),paint=canvas?.__apkcTrazaPintado,state=canvas?.__apkcLeerEstado?.(),model=state?.modelo;
     return {package:model?.paquete||"",activity:model?.actividad||"",text:document.querySelector("#lectura-"+k)?.textContent||"",
      session:state?.sesion||null,phase:state?.fase||null,occupied:state?.ocupada===true,paintAt:paint?.instante??null,
-     click:window.__apkcTouchTrace?.at(-1)||null,canvas:canvas?{rect:(()=>{const r=canvas.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),space:canvas.__espacio||null}:null};},{selector});
+     click:window.__apkcTouchTrace?.at(-1)||null,decision:canvas?.__apkcTrazaDecision||null,
+     canvas:canvas?{rect:(()=>{const r=canvas.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),space:canvas.__espacio||null}:null};},{selector});
    throw Error(`toque no completó una acción del huésped: ${JSON.stringify({target,before,diagnostic,error:e.message})}`);
   }
   const after=await p.evaluate(({selector})=>{const k=selector.match(/superficie-([ab])/)[1],paint=document.querySelector(selector)?.__apkcTrazaPintado,state=document.querySelector(selector)?.__apkcLeerEstado?.(),model=state?.modelo;
