@@ -913,11 +913,10 @@ const conductor = `(async () => {
         filas: filasRegistro(),
       };
       // el transporte que lanza también tiene que dejar el rechazo en el registro, con el nombre.
-      // El envoltorio sigue vivo durante el intercambio automático para guardar el argv enviado al
-      // intérprete; el fallo del transporte se apaga antes de esa parte, porque allí sí se necesita
-      // que preview corra de verdad.
+      // El fallo se apaga antes del build de HotSwap, porque allí sí hace falta un transporte vivo.
       const ejecutarReal = hospedador.ejecutar;
       const ejecutarCompartidoReal = hospedador.ejecutarParaArchivoCompartido;
+      const intercambiarDelBuildReal = PREVIA_PANEL.intercambiarDelBuild;
       let romperPreview = true;
       r.swapAuto = { llamadas: [], llamadasAutomaticas: [] };
       const registrarOrden = (argv) => {
@@ -935,6 +934,16 @@ const conductor = `(async () => {
         registrarOrden(argv);
         if (romperPreview && argv && argv[0] === "preview") throw new Error("transporte roto");
         return ejecutarCompartidoReal.call(hospedador, argv, ...resto);
+      };
+      // Automatic HotSwap goes through the live-session API, which appends a guest command; it
+      // does not issue a top-level preview/intercambiar host argv. Observe the actual production
+      // boundary and delegate unchanged, so a manual follow-up cannot fake success.
+      PREVIA_PANEL.intercambiarDelBuild = async (...args) => {
+        r.swapAuto.llamadasAutomaticas.push({
+          firma: String(args[1] || ""), dexBytes: args[0]?.length || 0,
+          apkBytes: args[2]?.length || 0,
+        });
+        return intercambiarDelBuildReal(...args);
       };
       try {
         const antesCaida = PREVIA_PANEL.estado().guion.length;
@@ -1040,7 +1049,11 @@ const conductor = `(async () => {
             await guardar();
           };
           const medirHotSwap = () => {
-            const lienzo = document.getElementById("vista-previa");
+            // Measure the surface in the active tab: vista-previa is hidden while editing and
+            // has a zero rect, so it cannot prove the emulator stayed the same size.
+            const lienzo = document.getElementById("pestana")?.classList.contains("activa")
+              ? document.getElementById("previa-lateral-canvas")
+              : document.getElementById("vista-previa");
             const panel = document.getElementById("panel-inferior");
             const rect = lienzo?.getBoundingClientRect();
             const estado = document.getElementById("previa-hotswap-estado")?.textContent || "";
@@ -1071,6 +1084,25 @@ const conductor = `(async () => {
           const geometriaFria = [];
           const monitorFrio = iniciarMedicion(geometriaFria);
           document.getElementById("compilar-debug").click();
+          // The first (cold-key) compile only prepares a preview when no guest is running. Open
+          // the resulting APK through the same import/open entry point as the emulator before
+          // asserting guest counters or the next build's live-session HotSwap.
+          let apkInicialSwap = null;
+          for (let i = 0; i < 160; i++) {
+            const bytes = await hospedador.bytes("/proyecto/build/app.apk");
+            const botonBuild = document.getElementById("compilar-debug");
+            if (bytes && bytes.length && botonBuild && !botonBuild.disabled) {
+              apkInicialSwap = bytes;
+              break;
+            }
+            await new Promise((ok) => setTimeout(ok, 200));
+          }
+          let aperturaInicialSwap = null;
+          if (apkInicialSwap) {
+            aperturaInicialSwap = await PREVIA_PANEL.abrirApkSoltada(new File([apkInicialSwap], "hotswap-inicial.apk", {
+              type: "application/vnd.android.package-archive",
+            }));
+          }
           let inicialSwap = null;
           for (let i = 0; i < 120; i++) {
             const leido = await capturasSwap();
@@ -1122,19 +1154,9 @@ const conductor = `(async () => {
           // Compilar despachó el intercambio automático por la API de sesión. La llamada manual
           // existe como control de recuperación del timeline y no puede convertir un fallo de
           // dispatch del checkbox en un falso positivo.
-          const llamadasAutomaticas = r.swapAuto.llamadas.filter((argv) =>
-            Array.isArray(argv) && argv[0] === "preview" && argv.some((p) => p === "--intercambiar"));
-          // El dex del build +5 entra como UNA orden nueva en la sesión viva: los cuatro clics
-          // siguen dando 4 sin reejecutarse y el cuerpo +5 solo actúa a partir del quinto.
-          let dexCincoSwap = null;
-          try {
-            const entradasCinco = await leerZip(await hospedador.bytes("/proyecto/build/app.apk"));
-            const entradaDex = entradasCinco.find((e) => !e.dir && e.ruta === "classes.dex");
-            dexCincoSwap = entradaDex ? entradaDex.datos : null;
-          } catch (e) { dexCincoSwap = null; }
-          if (dexCincoSwap) {
-            await PREVIA_PANEL.intercambiarDelBuild(dexCincoSwap, campoAuto.value);
-          }
+          const llamadasAutomaticas = r.swapAuto.llamadasAutomaticas.slice();
+          // No manually apply the new dex here: the captured API call above is the checkbox path
+          // under test, and only that call may satisfy the output/counter assertions.
           const despuesSwap = await esperarCapturaSwap("Pulsos: 4");
           timelineSwap.push(despuesSwap.totales.length
             ? despuesSwap.totales[despuesSwap.totales.length - 1] : "?");
@@ -1147,7 +1169,8 @@ const conductor = `(async () => {
           const estadoAuto = PREVIA_PANEL.estado();
           const panelSiempreVisible = document.getElementById("panel-inferior").hidden === false;
           const consolaCompleta = String(document.getElementById("consola-pestana")?.textContent || "");
-          const geoFriaEstable = geometriaFria.length > 2 && geometriaFria.every((m) =>
+          const geoFriaEstable = geometriaFria.length > 2 && geometriaFria[0].ancho > 0 &&
+            geometriaFria[0].alto > 0 && geometriaFria.every((m) =>
             Math.abs(m.x - geometriaFria[0].x) <= 1 && Math.abs(m.y - geometriaFria[0].y) <= 1 &&
             Math.abs(m.ancho - geometriaFria[0].ancho) <= 1 &&
             Math.abs(m.alto - geometriaFria[0].alto) <= 1 && m.consolaOculta);
@@ -1171,12 +1194,16 @@ const conductor = `(async () => {
             timeline: timelineSwap,
             capturas: despuesSwap.totales,
             idRef: botonSwapContador ? botonSwapContador.idRef : "",
+            apkInicialDisponible: !!apkInicialSwap,
+            aperturaInicial: !!aperturaInicialSwap,
+            sesionInicial: PREVIA_PANEL.tieneSesion(),
             llamadasAutomaticas,
             geometria: { fria: geometriaFria, caliente: geometriaCaliente,
               friaEstable: geoFriaEstable, calienteEstable: geoCalienteEstable,
               consolaSiempreVisible: panelSiempreVisible,
               registroCompleto: consolaCompleta.includes("apkc build") },
           });
+          PREVIA_PANEL.intercambiarDelBuild = intercambiarDelBuildReal;
           const digestBytesSwap = async (bytes) => {
             const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
             return Array.from(d).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -1243,6 +1270,7 @@ const conductor = `(async () => {
       } finally {
         hospedador.ejecutar = ejecutarReal;
         hospedador.ejecutarParaArchivoCompartido = ejecutarCompartidoReal;
+        PREVIA_PANEL.intercambiarDelBuild = intercambiarDelBuildReal;
       }
     }
   }
@@ -2076,10 +2104,10 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
         comprueba(sa.sesion && sa.sesion.antes === sa.sesion.despues,
           "el intercambio cambió el id de sesión y por eso se repitió el guion: " +
           JSON.stringify(sa.sesion));
-        comprueba(Array.isArray(sa.llamadasAutomaticas) && sa.llamadasAutomaticas.some((argv) =>
-          Array.isArray(argv) && argv.some((p, i) => String(p) === "--intercambiar" &&
-            String(argv[i + 1] || "").indexOf(sa.derivada + "=") === 0)),
-          "el intérprete no recibió --intercambiar con la firma del anónimo: " +
+        comprueba(Array.isArray(sa.llamadasAutomaticas) && sa.llamadasAutomaticas.length === 1 &&
+          sa.llamadasAutomaticas[0].firma === sa.derivada &&
+          sa.llamadasAutomaticas[0].dexBytes > 0 && sa.llamadasAutomaticas[0].apkBytes > 0,
+          "Compilar no despachó una sola sustitución verificada al API de sesión: " +
           JSON.stringify(sa.llamadasAutomaticas).slice(0, 500));
         comprueba(sa.casilla === true && sa.guion.length > sa.antes &&
           Array.isArray(sa.guion) && sa.guion.some((p) =>
