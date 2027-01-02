@@ -3022,6 +3022,8 @@ export function crearPreviaPanel({
       estado.dataset.listenerFuenteEstado = "";
       estado.className = "previa-evento-oyente-estado";
       estado.setAttribute("role", "status");
+      estado.textContent = noDisponible || (typeof navegarFuenteOyente !== "function"
+        ? "La navegación a fuente no está disponible en esta sesión." : "");
       item.appendChild(estado);
       lista.appendChild(item);
     }
