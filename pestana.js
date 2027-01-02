@@ -42,6 +42,39 @@ const PROYECTO = "/proyecto";
 let comandosDelUsuario = 0;
 let politicaConsolaHotSwapEnCurso = null;
 let comandoActual = null;
+let accionHotswapActual = null;
+
+function crearAccionHotswap() {
+  return { cancelada: false, etapa: "preflight", faseCancelacion: null, terminada: false };
+}
+
+function marcarCancelacionHotswap(accion, etapa) {
+  if (!accion || accion.terminada || accion.cancelada ||
+      accion.etapa === "publicacion" || accion.etapa === "aplicacion") return false;
+  accion.cancelada = true;
+  accion.faseCancelacion = String(etapa || accion.etapa || "preflight");
+  return true;
+}
+
+function resultadoCanceladoHotswap(accion, base) {
+  const r = base && typeof base === "object" ? { ...base } : { tipo: "cancelado", codigo: null, consola: "" };
+  r.canceladaPorUsuario = true;
+  r.faseCancelacion = accion?.faseCancelacion || accion?.etapa || "preflight";
+  return r;
+}
+
+function solicitarCancelacionHotswap({ accion = null, ejecucion = null, cancelarComando } = {}) {
+  if (ejecucion) {
+    if (ejecucion.canceladaPorUsuario || (ejecucion.accion || accion)?.cancelada) return false;
+    if (typeof cancelarComando !== "function" || !cancelarComando()) return false;
+    ejecucion.canceladaPorUsuario = true;
+    marcarCancelacionHotswap(ejecucion.accion || accion, ejecucion.etapa);
+    return true;
+  }
+  // No active worker means no worker cancellation call. This prevents a delayed click from
+  // killing a later command; it can only stop the current HotSwap action between its phases.
+  return marcarCancelacionHotswap(accion, accion?.etapa);
+}
 
 // Un fallo que se deja a propósito sin mensaje visible no puede ser invisible del todo: el `.catch`
 // de las cáscaras de refresco y de historial lo deja por aquí con su contexto, en vez de tragárselo.
@@ -3116,7 +3149,7 @@ function alternarConsolaDesdeEmulador() {
   return !panel.hidden;
 }
 
-function estadoHotswap(texto, trabajando = false) {
+function estadoHotswap(texto, trabajando = false, cancelable = trabajando) {
   for (const id of ["previa-hotswap", "vista-hotswap"]) {
     const estado = document.getElementById(id + "-estado");
     const progreso = document.getElementById(id + "-progreso");
@@ -3124,7 +3157,7 @@ function estadoHotswap(texto, trabajando = false) {
     const cancelar = document.getElementById(id + "-cancelar");
     if (estado) estado.textContent = texto;
     if (progreso) progreso.hidden = !trabajando;
-    if (cancelar) cancelar.hidden = !trabajando;
+    if (cancelar) cancelar.hidden = !trabajando || !cancelable;
     if (modo) modo.disabled = trabajando;
   }
 }
@@ -3223,7 +3256,12 @@ async function correr(argv, opciones = {}) {
   if (botonDetener) botonDetener.hidden = false;
   let r;
   let recibido = 0;
-  const ejecucion = { canceladaPorUsuario: false };
+  const ejecucion = {
+    canceladaPorUsuario: false,
+    accion: opciones.accion || null,
+    etapa: String(opciones.etapa || "comando"),
+  };
+  if (ejecucion.accion) ejecucion.accion.etapa = ejecucion.etapa;
   comandoActual = ejecucion;
   // la salida llega trozo a trozo: se pinta ya y la última línea hace de fase en la barra, sin
   // inventar porcentajes que apkc no imprime
@@ -3250,9 +3288,14 @@ async function correr(argv, opciones = {}) {
     if (botonDetener) botonDetener.hidden = true;
   }
   const completa = String(r.consola || "");
-  CONSOLA.escribir(completa.slice(recibido) + (r.error ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
+  CONSOLA.escribir(completa.slice(recibido) +
+    (r.error && !ejecucion.canceladaPorUsuario ? "FALLO DEL HOSPEDADOR: " + r.error + "\n" : ""));
   if (recordar && r.tipo === "terminado") codigoUltimo(r.codigo);
-  if (r && typeof r === "object") r.canceladaPorUsuario = ejecucion.canceladaPorUsuario;
+  if (ejecucion.canceladaPorUsuario) {
+    r = resultadoCanceladoHotswap(ejecucion.accion, r);
+    r.faseCancelacion = ejecucion.etapa;
+  }
+  if (r && typeof r === "object") r.canceladaPorUsuario = !!ejecucion.canceladaPorUsuario;
   const falloVisible = !r || (r.tipo !== "terminado" || r.codigo !== 0);
   if (politicaConsolaHotswap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap,
       falloVisible && !ejecucion.canceladaPorUsuario)) {
@@ -3265,15 +3308,17 @@ async function correr(argv, opciones = {}) {
 // Go wasm no se puede matar por dentro: se termina el worker y el siguiente comando arranca
 // otro. Es honesto avisar de que el build puede quedar a medias.
 function detener() {
-  if (!hospedador.cancelar()) return;
-  if (comandoActual) comandoActual.canceladaPorUsuario = true;
-  CONSOLA.escribir("\ncomando detenido; el build puede quedar a medias (apkc clean para empezar de cero).\n");
+  const ejecucion = comandoActual;
+  if (!solicitarCancelacionHotswap({ accion: accionHotswapActual, ejecucion,
+    cancelarComando: () => hospedador.cancelar() })) return false;
+  CONSOLA.escribir("\nHotSwap cancelado; no se iniciará otra fase y se conserva el último APK verificado.\n");
   const codigo = document.getElementById("ultimo-codigo");
   if (codigo) codigo.textContent = "(detenido)";
   const ocupado = document.getElementById("ocupado");
   if (ocupado) ocupado.hidden = true;
   const boton = document.getElementById("detener-comando");
   if (boton) boton.hidden = true;
+  return true;
 }
 
 function nota(texto) {
@@ -4048,17 +4093,24 @@ async function asegurarJarDelProyecto() {
 // de la anterior.
 const DEBUG_KEY = { ruta: "/sdk/debug.keystore", pass: "android", alias: "androiddebugkey" };
 
-async function asegurarDebugKeystore() {
+async function asegurarDebugKeystore(accion = null) {
+  if (accion?.cancelada) return null;
   const existente = await hospedador.leer(DEBUG_KEY.ruta);
+  if (accion?.cancelada) return null;
   if (existente.bytes) { decirEstadoDepuracion(); return DEBUG_KEY; }
   nota("creando la clave de depuración en esta pestaña…");
   const r = await correr(["debug-keystore", "--out", DEBUG_KEY.ruta,
-    "--storepass", DEBUG_KEY.pass, "--keyalias", DEBUG_KEY.alias]);
+    "--storepass", DEBUG_KEY.pass, "--keyalias", DEBUG_KEY.alias], {
+    accion, etapa: accion ? "clave" : "comando",
+  });
+  if (r?.canceladaPorUsuario || accion?.cancelada) return null;
   if (!r || r.codigo !== 0) {
     nota("no se pudo crear la clave de depuración; revisa la salida");
     return null;
   }
-  if (!(await hospedador.leer(DEBUG_KEY.ruta)).bytes) {
+  const guardada = await hospedador.leer(DEBUG_KEY.ruta);
+  if (accion?.cancelada) return null;
+  if (!guardada.bytes) {
     nota("la clave de depuración no quedó en OPFS");
     return null;
   }
@@ -4324,7 +4376,11 @@ export function paqueteManifiestoRecursos(texto) {
 async function compilarCon(k, tipo, opciones = {}) {
   let politicaConsolaHotswap = null;
   let compilacionCorrecta = false;
+  let verificacionCorrecta = false;
   let resultadoIntercambioHotswap = null;
+  let accion = opciones.accion || null;
+  let accionPropia = false;
+  let r = null;
   // La contraseña de release se borra en `finally`: un fallo antes o después de `correr()`
   // (inclusive un `refrescarArbol()` que lanza) no puede dejar `#storepass-compilar` escrito.
   // La rama `debug` no toca el campo, igual que antes.
@@ -4333,6 +4389,12 @@ async function compilarCon(k, tipo, opciones = {}) {
     const esAab = artefacto === "aab";
     const aplicarHotswap = !esAab && (opciones.hotswap ?? !!document.getElementById("hotswap-compilar")?.checked);
     politicaConsolaHotswap = aplicarHotswap ? leerModoConsolaHotSwap() : null;
+    if (aplicarHotswap && !accion) {
+      accion = crearAccionHotswap();
+      accionPropia = true;
+      if (!accionHotswapActual) accionHotswapActual = accion;
+    }
+    if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
     if (aplicarHotswap) estadoHotswap("Preparando la compilación HotSwap…", true);
     if (opciones.soloRecursos && esAab) { noCompile("Selecciona APK para aplicar recursos en caliente."); return null; }
     const companion = document.getElementById("aab-apk-companion");
@@ -4347,12 +4409,18 @@ async function compilarCon(k, tipo, opciones = {}) {
       : opciones.incremental !== false;
     // lo que se ve en el editor es lo que se compila: el build no lee el textarea (ver
     // guardarParaCompilar). El motivo de un fallo al guardar ya lo dejó en la barra.
+    if (accion) {
+      accion.etapa = "preflight";
+      estadoHotswap("Guardando y validando el proyecto antes de compilar…", true);
+    }
     const guardados = await guardarParaCompilar();
+    if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
     // C1: un build que no llega a empezar no puede dejar el `0` del anterior en la barra
     if (guardados < 0) { noCompile("no se pudieron guardar los cambios"); return null; }
     if (guardados > 0) CONSOLA.escribir("guardados " + guardados + " fichero(s) con cambios antes de compilar\n");
     try {
       const manifiesto=await hospedador.texto(PROYECTO+"/AndroidManifest.xml");
+      if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
       if (opciones.soloRecursos) {
         const paquete = paqueteManifiestoRecursos(manifiesto);
         if (paquete !== opciones.paquete || !PREVIA_PANEL.puedeIntercambiarRecursos(opciones.sesion, paquete)) {
@@ -4361,6 +4429,7 @@ async function compilarCon(k, tipo, opciones = {}) {
       }
       validarSdkParaCompilar(manifiesto,version);
       const actual=await leerIdentidadJar();
+      if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
       const plan=decidirSdkInstalado({actual,meta:actual?.meta,seleccion:version,publicado:JAR_SDK});
       if (plan.accion!=="conservar") throw Error(plan.motivo || "El SDK cambió antes de compilar; vuelve a intentar.");
     } catch (e) {
@@ -4373,6 +4442,7 @@ async function compilarCon(k, tipo, opciones = {}) {
       ocultarEnlaceDescarga(id);
     }
     await hospedador.cwd(PROYECTO);
+    if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
     const argv = ["build"];
     if (inc) argv.push("--inc");
     argv.push("--linker", "go", "--compiler", "go");
@@ -4385,7 +4455,13 @@ async function compilarCon(k, tipo, opciones = {}) {
       "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
       "--v4=" + (v4 ? "true" : "false"));
     // `build: tipo` deja a Ctrl+Enter repetir por el camino real (C3) sin guardar la contraseña (C4)
-    const r = await correr(argv, { build: tipo, consolaHotswap: politicaConsolaHotswap });
+    if (accion) {
+      accion.etapa = "build";
+      estadoHotswap("Compilando y firmando el APK…", true);
+    }
+    r = await correr(argv, { build: tipo, consolaHotswap: politicaConsolaHotswap,
+      accion, etapa: "build" });
+    if (r?.canceladaPorUsuario || accion?.cancelada) return resultadoCanceladoHotswap(accion, r);
     compilacionCorrecta = !!(r && r.tipo === "terminado" && r.codigo === 0);
     // el estado de la barra no se puede quedar en «compilando» para siempre: al terminar dice el
     // resultado, que es lo que la persona mira cuando vuelve a la pestaña. Una orden que no
@@ -4429,9 +4505,30 @@ async function compilarCon(k, tipo, opciones = {}) {
           }
         }
       } else {
+        if (aplicarHotswap) {
+          if (accion.cancelada) return resultadoCanceladoHotswap(accion, r);
+          accion.etapa = "verificacion";
+          estadoHotswap("Verificando el APK firmado…", true);
+          const validar = typeof opciones.validar === "function" ? opciones.validar : verificarLoCompilado;
+          const validacion = await validar("apk", { accion });
+          if (validacion?.canceladaPorUsuario || accion.cancelada) {
+            return resultadoCanceladoHotswap(accion, { ...r, verificacion: "cancelada" });
+          }
+          if (validacion?.verificacion !== "verificada") {
+            r.verificacion = "fallida";
+            nota("la verificación no terminó bien; HotSwap no guardó ni aplicó el APK y conserva el anterior");
+            return r;
+          }
+          verificacionCorrecta = true;
+          r.verificacion = "verificada";
+          // Después de validar comienza el guardado de la última APK y el intercambio. Esas dos
+          // operaciones no son cancelables a medias: se oculta Cancelar antes de escribir.
+          accion.etapa = "publicacion";
+          estadoHotswap("APK verificado; guardando la última copia…", true, false);
+        }
         await descargar(PROYECTO + "/build/app.apk", "descargar-apk-compilada");
         await ofrecerDescarga(PROYECTO + "/build/app.apk.idsig", "descargar-idsig-compilada");
-        await verificarLoCompilado("apk");
+        if (!aplicarHotswap) await verificarLoCompilado("apk");
         // la copia estable es lo que permite encender el emulador después sin compilar; si OPFS
         // falla se dice en la barra, pero no se invalida un build que ya salió bien
         try {
@@ -4452,6 +4549,9 @@ async function compilarCon(k, tipo, opciones = {}) {
           nota(aplicado ? "recursos aplicados a la sesión en vivo" : "recursos no aplicados; se conserva la sesión anterior");
           r.recursosAplicados = !!aplicado;
         } else if (aplicarHotswap) {
+          accion.etapa = "aplicacion";
+          if (accion.cancelada) return resultadoCanceladoHotswap(accion, r);
+          estadoHotswap("Aplicando el APK verificado al emulador…", true, false);
           resultadoIntercambioHotswap = await intercambiarTrasCompilar();
           if (resultadoIntercambioHotswap !== null) r.hotswapAplicado = resultadoIntercambioHotswap === true;
         } else if (!esAab) await previsualizarLoCompilado();
@@ -4460,20 +4560,28 @@ async function compilarCon(k, tipo, opciones = {}) {
     return r;
   } finally {
     if (politicaConsolaHotswap) {
-      const cancelada = !!(typeof r === "object" && r && r.canceladaPorUsuario);
-      const falloHotSwap = (!compilacionCorrecta && !cancelada) || resultadoIntercambioHotswap === false;
+      const cancelada = !!(accion?.cancelada || r?.canceladaPorUsuario);
+      const falloHotSwap = (!compilacionCorrecta && !cancelada) ||
+        (compilacionCorrecta && !verificacionCorrecta) || resultadoIntercambioHotswap === false;
       if (falloHotSwap && mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
         abrirConsolaCompilacion();
       }
       estadoHotswap(cancelada
-        ? "HotSwap cancelado; se conserva el último APK."
+        ? "HotSwap cancelado durante " + (accion?.faseCancelacion || accion?.etapa || "preflight") +
+          "; se conserva el último APK verificado."
         : !compilacionCorrecta
           ? "HotSwap no completado; el último APK se conserva."
+        : !verificacionCorrecta
+          ? "Verificación no completada; se conserva el último APK verificado."
         : resultadoIntercambioHotswap === false
           ? "APK compilada, pero el intercambio fue rechazado; revisa el registro del emulador."
           : resultadoIntercambioHotswap === null
             ? "APK compilada; la sesión inicial está lista."
             : "HotSwap terminado; la consola conserva todo el registro.", false);
+    }
+    if (accionPropia) {
+      accion.terminada = true;
+      if (accionHotswapActual === accion) accionHotswapActual = null;
     }
     if (tipo !== "debug") {
       const campoPass = document.getElementById(KEYSTORES.compilar.pass);
@@ -4517,8 +4625,10 @@ async function compilarDebug() {
   const hotswap = !!document.getElementById("hotswap-compilar")?.checked;
   const politicaConsolaHotswap = hotswap ? leerModoConsolaHotSwap() : null;
   const politicaAnterior = politicaConsolaHotSwapEnCurso;
+  const accion = hotswap ? crearAccionHotswap() : null;
   let resultado = null;
   if (hotswap) {
+    accionHotswapActual = accion;
     politicaConsolaHotSwapEnCurso = politicaConsolaHotswap;
     estadoHotswap("Preparando la compilación HotSwap…", true);
   }
@@ -4526,11 +4636,22 @@ async function compilarDebug() {
   actualizarBotonesDebug(); sincronizarModoHotswap();
   try {
     // C1: jar o clave que faltan son «no compilé», no el código del build anterior
-    if (!(await asegurarJarDelProyecto())) { noCompile(motivoSdkNoCompilado || "falta el android.jar"); return null; }
-    const k = await asegurarDebugKeystore();
+    if (accion) {
+      accion.etapa = "sdk";
+      estadoHotswap("Comprobando SDK para HotSwap…", true);
+    }
+    const jarDisponible = await asegurarJarDelProyecto();
+    if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
+    if (!jarDisponible) { noCompile(motivoSdkNoCompilado || "falta el android.jar"); return null; }
+    if (accion) {
+      accion.etapa = "clave";
+      estadoHotswap("Comprobando la clave de firma…", true);
+    }
+    const k = await asegurarDebugKeystore(accion);
+    if (accion?.cancelada) return resultadoCanceladoHotswap(accion);
     if (!k) { noCompile("no hay clave de depuración"); return null; }
     nota("compilando debug con la clave de esta pestaña (no hace falta keystore)");
-    resultado = await compilarCon(k, "debug", { hotswap });
+    resultado = await compilarCon(k, "debug", { hotswap, accion });
     return resultado;
   } finally {
     compilandoDebug = false;
@@ -4538,21 +4659,30 @@ async function compilarDebug() {
     if (hotswap) {
       const correcto = !!(resultado && resultado.tipo === "terminado" && resultado.codigo === 0);
       const intercambioRechazado = correcto && resultado.hotswapAplicado === false;
-      const cancelada = !!(resultado && resultado.canceladaPorUsuario);
+      // Preflight and key-generation can be canceled before compilarCon assigns `resultado`.
+      // The action token is the authoritative source across every phase, including those early
+      // returns, so a user cancellation never gets announced as a failed build.
+      const cancelada = !!(accion.cancelada || resultado?.canceladaPorUsuario);
+      const verificacionFallida = correcto && resultado.verificacion === "fallida";
       if (((!correcto && !cancelada) || intercambioRechazado) &&
           mostrarConsolaHotSwapAlTerminar(politicaConsolaHotswap, true)) {
         abrirConsolaCompilacion();
       }
       estadoHotswap(cancelada
-        ? "HotSwap cancelado; se conserva el último APK."
+        ? "HotSwap cancelado durante " + (accion.faseCancelacion || accion.etapa || "preflight") +
+          "; se conserva el último APK verificado."
         : !correcto
           ? "HotSwap no completado; el último APK se conserva."
+        : verificacionFallida
+          ? "Verificación no completada; se conserva el último APK verificado."
         : intercambioRechazado
           ? "APK compilada, pero el intercambio fue rechazado; revisa el registro del emulador."
           : resultado.hotswapAplicado === undefined
             ? "APK compilada; la sesión inicial está lista."
             : "HotSwap terminado; la consola conserva todo el registro.", false);
       politicaConsolaHotSwapEnCurso = politicaAnterior;
+      accion.terminada = true;
+      if (accionHotswapActual === accion) accionHotswapActual = null;
     }
   }
 }
@@ -4594,20 +4724,34 @@ async function compilarDelTodo() {
 
 // Verifica la salida seleccionada con el lector del binario en la pestaña, sin apksigner ni red.
 // Es un paso interno: no pisa `#ultimo-codigo` (C2) ni lo que repite Ctrl+Enter.
-async function verificarLoCompilado(artefacto = tipoArtefactoSeleccionado()) {
+async function verificarLoCompilado(artefacto = tipoArtefactoSeleccionado(), opciones = {}) {
   const aviso = document.getElementById("estado-verificacion");
   await hospedador.cwd(PROYECTO);
+  if (opciones.accion?.cancelada) {
+    return resultadoCanceladoHotswap(opciones.accion, { tipo: "cancelado", codigo: null, consola: "" });
+  }
   const ruta = artefacto === "companion" ? "build/app-companion.apk"
     : "build/app." + (artefacto === "aab" ? "aab" : "apk");
-  const r = await correr(["verify", ruta], { recordar: false });
+  const r = await correr(["verify", ruta], {
+    recordar: false, accion: opciones.accion || null, etapa: opciones.accion ? "verificacion" : "comando",
+  });
+  if (r?.canceladaPorUsuario || opciones.accion?.cancelada) {
+    if (aviso) aviso.textContent = "Verificación cancelada; se conserva el último APK verificado.";
+    return { ...(r && typeof r === "object" ? r : {}), verificacion: "cancelada",
+      canceladaPorUsuario: true,
+      faseCancelacion: opciones.accion?.faseCancelacion || "verificacion" };
+  }
   const lineas = String(r.consola || "")
     .replace(/\u001b\[[0-9]*m/g, "")
     .split("\n")
     .map((l) => l.replace("[verify] ", "").trim())
     .filter((l) => l.startsWith("v1 (JAR signing)") || l.startsWith("v2 (APK Signature Scheme v2)") ||
       l.startsWith("certificado") || l.startsWith("par desconocido"));
-  if (aviso) aviso.textContent = lineas.length ? lineas.join(" · ") : "apkc no devolvió ningún veredicto";
-  return r;
+  const verificacion = r && r.tipo === "terminado" && r.codigo === 0 ? "verificada" : "fallida";
+  if (aviso) aviso.textContent = verificacion === "verificada"
+    ? (lineas.length ? lineas.join(" · ") : "apkc verify terminó bien")
+    : (lineas.length ? lineas.join(" · ") : "apkc no validó el artefacto");
+  return { ...(r && typeof r === "object" ? r : {}), verificacion };
 }
 
 // --- ajustes del proyecto ------------------------------------------------------------------
@@ -5105,6 +5249,7 @@ export {
   pintarConsola, KEYSTORES, DEBUG_KEY, RUTA_JAR, RUTA_LINAJE, RUTA_VIEJO,
   PREVIA_PANEL,
   firmar, asegurarDebugKeystore, compilarCon, firmaPorDefectoDe, firmaDeHotswap,
+  crearAccionHotswap, solicitarCancelacionHotswap,
   actualizarFirmaAutomatica, nuevoFichero,
   renombrarRuta, borrarRuta, abrirMenuArchivo, decirEstadoJar,
   consultarJarDelSdk, traerJarDelSdk, asegurarJarDelProyecto,
@@ -5137,6 +5282,7 @@ if (typeof window !== "undefined") {
     mostrarCarga, ocultarCarga, pintarConsola, KEYSTORES, DEBUG_KEY,
     RUTA_JAR, RUTA_LINAJE, RUTA_VIEJO, firmar,
     asegurarDebugKeystore, compilarCon, firmaPorDefectoDe, firmaDeHotswap,
+    crearAccionHotswap, solicitarCancelacionHotswap,
     actualizarFirmaAutomatica, nuevoFichero, renombrarRuta,
     borrarRuta, abrirMenuArchivo, decirEstadoJar, consultarJarDelSdk,
     traerJarDelSdk, asegurarJarDelProyecto, conBloqueo, publicar, recibirRemoto,

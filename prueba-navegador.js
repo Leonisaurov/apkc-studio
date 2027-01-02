@@ -1039,6 +1039,24 @@ const conductor = `(async () => {
             EDITOR.cambiar(0, (area.value || "").length, fuente, [0, 0]);
             await guardar();
           };
+          const medirHotSwap = () => {
+            const lienzo = document.getElementById("vista-previa");
+            const panel = document.getElementById("panel-inferior");
+            const rect = lienzo?.getBoundingClientRect();
+            const estado = document.getElementById("previa-hotswap-estado")?.textContent || "";
+            return { estado, consolaOculta: !!panel?.hidden,
+              x: rect ? rect.x : 0, y: rect ? rect.y : 0,
+              ancho: rect ? rect.width : 0, alto: rect ? rect.height : 0 };
+          };
+          const iniciarMedicion = (destino) => {
+            destino.push(medirHotSwap());
+            const observador = new MutationObserver(() => destino.push(medirHotSwap()));
+            for (const id of ["previa-hotswap-estado", "vista-hotswap-estado"]) {
+              const estado = document.getElementById(id);
+              if (estado) observador.observe(estado, { childList: true, characterData: true, subtree: true });
+            }
+            return { observador, reloj: setInterval(() => destino.push(medirHotSwap()), 35) };
+          };
           await escribirJavaSwap(fuenteContadorSwap(1));
           await hospedador.escribir("/proyecto/res/layout/main.xml",
             new TextEncoder().encode(layoutContadorSwap));
@@ -1047,7 +1065,11 @@ const conductor = `(async () => {
             document.getElementById("storepass-compilar").value = "android";
           }
           campoAuto.value = "";
-          casillaAuto.checked = false;
+          // El perfil de navegador es nuevo: este primer HotSwap crea la clave de depuración y
+          // cubre el camino frío antes de arrancar la sesión inicial del emulador.
+          casillaAuto.checked = true;
+          const geometriaFria = [];
+          const monitorFrio = iniciarMedicion(geometriaFria);
           document.getElementById("compilar-debug").click();
           let inicialSwap = null;
           for (let i = 0; i < 120; i++) {
@@ -1055,6 +1077,8 @@ const conductor = `(async () => {
             if (leido.oyentes.some((o) => o.id === "id/pulsar")) { inicialSwap = leido; break; }
             await new Promise((ok) => setTimeout(ok, 200));
           }
+          clearInterval(monitorFrio.reloj);
+          monitorFrio.observador.disconnect();
           const botonSwapContador = inicialSwap
             ? inicialSwap.oyentes.find((o) => o.id === "id/pulsar") : null;
           const timelineSwap = ["Pulsos: 0"];
@@ -1071,6 +1095,14 @@ const conductor = `(async () => {
           r.swapAuto.llamadas = [];
           campoAuto.value = "";
           casillaAuto.checked = true;
+          const selectorConsola = document.getElementById("previa-hotswap-consola");
+          const modoConsolaAntes = selectorConsola?.value || "solo-errores";
+          if (selectorConsola) {
+            selectorConsola.value = "siempre";
+            selectorConsola.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          const geometriaCaliente = [];
+          const monitorCaliente = iniciarMedicion(geometriaCaliente);
           document.getElementById("compilar-debug").click();
           const estadoAntesAuto = PREVIA_PANEL.estado();
           const antesAuto = estadoAntesAuto.guion.length;
@@ -1084,6 +1116,8 @@ const conductor = `(async () => {
             const codigo = (document.getElementById("ultimo-codigo").textContent || "").trim();
             if (i > 20 && codigo && /falló|error/i.test(codigo)) break;
           }
+          clearInterval(monitorCaliente.reloj);
+          monitorCaliente.observador.disconnect();
           // Se conserva la captura antes del control manual de abajo: solo esta lista prueba que
           // Compilar despachó el intercambio automático por la API de sesión. La llamada manual
           // existe como control de recuperación del timeline y no puede convertir un fallo de
@@ -1111,6 +1145,17 @@ const conductor = `(async () => {
               ? despuesClic.totales[despuesClic.totales.length - 1] : "?");
           }
           const estadoAuto = PREVIA_PANEL.estado();
+          const panelSiempreVisible = document.getElementById("panel-inferior").hidden === false;
+          const consolaCompleta = String(document.getElementById("consola-pestana")?.textContent || "");
+          const geoFriaEstable = geometriaFria.length > 2 && geometriaFria.every((m) =>
+            Math.abs(m.x - geometriaFria[0].x) <= 1 && Math.abs(m.y - geometriaFria[0].y) <= 1 &&
+            Math.abs(m.ancho - geometriaFria[0].ancho) <= 1 &&
+            Math.abs(m.alto - geometriaFria[0].alto) <= 1 && m.consolaOculta);
+          const muestrasConsola = geometriaCaliente.filter((m) => !m.consolaOculta);
+          const geoCalienteEstable = muestrasConsola.length > 2 && muestrasConsola.every((m) =>
+            Math.abs(m.x - muestrasConsola[0].x) <= 1 && Math.abs(m.y - muestrasConsola[0].y) <= 1 &&
+            Math.abs(m.ancho - muestrasConsola[0].ancho) <= 1 &&
+            Math.abs(m.alto - muestrasConsola[0].alto) <= 1);
           Object.assign(r.swapAuto, {
             derivada: campoAuto.value,
             casilla: casillaAuto.checked,
@@ -1127,7 +1172,72 @@ const conductor = `(async () => {
             capturas: despuesSwap.totales,
             idRef: botonSwapContador ? botonSwapContador.idRef : "",
             llamadasAutomaticas,
+            geometria: { fria: geometriaFria, caliente: geometriaCaliente,
+              friaEstable: geoFriaEstable, calienteEstable: geoCalienteEstable,
+              consolaSiempreVisible: panelSiempreVisible,
+              registroCompleto: consolaCompleta.includes("apkc build") },
           });
+          const digestBytesSwap = async (bytes) => {
+            const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+            return Array.from(d).map((b) => b.toString(16).padStart(2, "0")).join("");
+          };
+          const ultimaAntesCancel = await hospedador.bytes("/sdk/ultimo.apk");
+          const hashUltimaAntesCancel = ultimaAntesCancel ? await digestBytesSwap(ultimaAntesCancel) : "";
+          const estadoAntesCancel = PREVIA_PANEL.estado();
+          const ejecutarAntesCancel = hospedador.ejecutar;
+          const ejecutarCompartidoAntesCancel = hospedador.ejecutarParaArchivoCompartido;
+          let previewsDespuesCancelacion = 0;
+          const contarPreview = (argv) => {
+            if (Array.isArray(argv) && argv[0] === "preview") previewsDespuesCancelacion++;
+          };
+          hospedador.ejecutar = async (argv, ...resto) => {
+            contarPreview(argv);
+            return ejecutarAntesCancel.call(hospedador, argv, ...resto);
+          };
+          hospedador.ejecutarParaArchivoCompartido = async (argv, ...resto) => {
+            contarPreview(argv);
+            return ejecutarCompartidoAntesCancel.call(hospedador, argv, ...resto);
+          };
+          let cancelacionVerificacion;
+          try {
+            cancelacionVerificacion = await compilarCon(DEBUG_KEY, "debug", {
+              hotswap: true, incremental: true,
+              // Keep the real UI Cancel control live while validation is pending between
+              // worker commands. This exercises the no-active-command path without replacing
+              // the verifier or touching the last published APK.
+              validar: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 30));
+                document.getElementById("previa-hotswap-cancelar")?.click();
+                return { tipo: "cancelado", codigo: null, consola: "",
+                  canceladaPorUsuario: true, verificacion: "cancelada" };
+              },
+            });
+          } finally {
+            hospedador.ejecutar = ejecutarAntesCancel;
+            hospedador.ejecutarParaArchivoCompartido = ejecutarCompartidoAntesCancel;
+          }
+          const ultimaDespuesCancel = await hospedador.bytes("/sdk/ultimo.apk");
+          const hashUltimaDespuesCancel = ultimaDespuesCancel ? await digestBytesSwap(ultimaDespuesCancel) : "";
+          const estadoDespuesCancel = PREVIA_PANEL.estado();
+          r.swapAuto.cancelacionVerificacion = {
+            cancelada: !!cancelacionVerificacion?.canceladaPorUsuario,
+            fase: cancelacionVerificacion?.faseCancelacion || "",
+            verificacion: cancelacionVerificacion?.verificacion || "",
+            ultimaIgual: !!hashUltimaAntesCancel && hashUltimaAntesCancel === hashUltimaDespuesCancel,
+            hashUltimaAntes: hashUltimaAntesCancel,
+            hashUltimaDespues: hashUltimaDespuesCancel,
+            previewsDespuesCancelacion,
+            sesionIgual: estadoAntesCancel.sesion === estadoDespuesCancel.sesion,
+            guionIgual: estadoAntesCancel.guion.length === estadoDespuesCancel.guion.length,
+            consolaDiceCancelado: /cancelad[oa]/i.test(document.getElementById("previa-hotswap-estado").textContent),
+          };
+          if (selectorConsola) {
+            selectorConsola.value = modoConsolaAntes;
+            selectorConsola.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          if (modoConsolaAntes !== "siempre" && !document.getElementById("panel-inferior").hidden) {
+            document.getElementById("previa-hotswap-consola-toggle")?.click();
+          }
           casillaAuto.checked = false;
         }
       } finally {
@@ -1942,6 +2052,20 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
           "Pulsos: 4", "Pulsos: 4", "Pulsos: 9"];
         comprueba(JSON.stringify(sa.timeline) === JSON.stringify(timelineEsperado),
           "el contador del hot swap no va 0,1,2,3,4,4,9: " + JSON.stringify(sa.timeline));
+        const geo = sa.geometria || {};
+        const fasesGeo = [...(geo.fria || []), ...(geo.caliente || [])].map((m) => m.estado).join(" · ");
+        comprueba(geo.friaEstable && geo.calienteEstable && geo.consolaSiempreVisible && geo.registroCompleto &&
+          /Compilando/.test(fasesGeo) && /Verificando/.test(fasesGeo) && /APK verificado/.test(fasesGeo) &&
+          /Aplicando/.test(fasesGeo),
+          "HotSwap frío/caliente mantiene la geometría durante sus fases y conserva el log: " +
+          JSON.stringify({ fria: geo.friaEstable, caliente: geo.calienteEstable,
+            consola: geo.consolaSiempreVisible, registro: geo.registroCompleto,
+            estados: fasesGeo.slice(-500) }));
+        const cv = sa.cancelacionVerificacion || {};
+        comprueba(cv.cancelada && cv.fase === "verificacion" && cv.verificacion === "cancelada" &&
+          cv.ultimaIgual && cv.previewsDespuesCancelacion === 0 && cv.sesionIgual && cv.guionIgual &&
+          cv.consolaDiceCancelado,
+          "cancelar verificación no sustituye la última APK ni aplica el HotSwap: " + JSON.stringify(cv));
         // Una sola instancia wasm viva antes y después del swap: el dex nuevo entra en la máquina
         // existente, no en otra. Para falsarlo, el disparador concreto es
         // `PREVIA_PANEL.forzarNuevaInstancia()` antes de la orden: cierra la sesión y la siguiente
@@ -2329,6 +2453,63 @@ const pixelCercano = (pix, esperado) => Array.isArray(pix) && pix.length === 3 &
     documentos: documentosDos.length }));
   console.log("  política apkc-sw:", JSON.stringify({ creaciones: creacionesValor,
     errores: erroresPolitica.length }));
+  const wispGate = await exec("Runtime.evaluate", {
+    expression: `(async () => {
+      const campo = document.getElementById("vista-red-url");
+      const dialogo = document.getElementById("wisp-general-aviso");
+      const cancelar = document.getElementById("wisp-general-cancelar");
+      const host = window.hospedador;
+      if (!campo || !dialogo || !cancelar || !host) return { disponible: false };
+      const clave = "apkc-studio/wisp/general";
+      const decisionAntes = localStorage.getItem(clave);
+      const urlAntes = campo.value;
+      const ejecutarAntes = host.ejecutar;
+      const wispAntes = host.wispLlamar;
+      const reposoAntes = host.wispEnReposo;
+      let llamadasWisp = 0;
+      try {
+        localStorage.removeItem(clave);
+        host.ejecutar = function (argv, ...args) {
+          if (Array.isArray(argv) && String(argv[0] || "").startsWith("wisp")) llamadasWisp++;
+          return ejecutarAntes.call(this, argv, ...args);
+        };
+        host.wispLlamar = function (...args) { llamadasWisp++; return wispAntes.apply(this, args); };
+        host.wispEnReposo = function (...args) { llamadasWisp++; return reposoAntes.apply(this, args); };
+        document.getElementById("previa-abrir-wisp")?.click();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const ruta = document.body.dataset.vista === "vista" && document.activeElement === campo;
+        campo.value = "https://example.com/";
+        document.getElementById("vista-pedir-red")?.click();
+        for (let i = 0; i < 30 && !dialogo.open; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+        const consentimiento = dialogo.open && /Antes de dar acceso general a internet/.test(
+          document.getElementById("wisp-general-titulo")?.textContent || "");
+        const llamadasAntesDeAceptar = llamadasWisp;
+        if (dialogo.open) cancelar.click();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { disponible: true, ruta, consentimiento, llamadasAntesDeAceptar,
+          llamadasTrasCancelar: llamadasWisp, dialogoCerrado: !dialogo.open };
+      } finally {
+        host.ejecutar = ejecutarAntes;
+        host.wispLlamar = wispAntes;
+        host.wispEnReposo = reposoAntes;
+        if (decisionAntes === null) localStorage.removeItem(clave);
+        else localStorage.setItem(clave, decisionAntes);
+        campo.value = urlAntes;
+        if (dialogo.open) cancelar.click();
+        document.querySelector('button[data-vista="pestana"]')?.click();
+      }
+    })()` , awaitPromise: true, returnByValue: true,
+  });
+  let wispValor = null;
+  try {
+    const valor = wispGate.result?.result?.value;
+    wispValor = typeof valor === "string" ? JSON.parse(valor) : (valor || null);
+  } catch (e) { wispValor = null; }
+  comprueba(wispValor && wispValor.disponible && wispValor.ruta && wispValor.consentimiento &&
+    wispValor.llamadasAntesDeAceptar === 0 && wispValor.llamadasTrasCancelar === 0 &&
+    wispValor.dialogoCerrado,
+    "Internet real · WISP lleva al aviso de consentimiento sin llamada de red previa: " + JSON.stringify(wispValor));
+  console.log("  control WISP:", JSON.stringify(wispValor));
   // La flotante nace apagada en móvil y en escritorio: se recarga con métricas de teléfono, sin
   // preferencia guardada, y se lee su estado. Antes nacía tapando el código del editor.
   await exec("Emulation.setDeviceMetricsOverride",

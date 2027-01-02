@@ -46,6 +46,34 @@ if (estado.kotlin) estado.package = "com.hola.apkcstudio.kt";
 let fallos = 0, omitidos = 0;
 const mal = (msg) => { fallos++; console.log("  FALLO:", msg); };
 {
+  const accion = pestanaMod.crearAccionHotswap();
+  let llamadasWorker = 0;
+  const entreFases = pestanaMod.solicitarCancelacionHotswap({ accion,
+    cancelarComando: () => { llamadasWorker++; return true; } });
+  const segunda = pestanaMod.crearAccionHotswap();
+  const nuevaSinArrastre = !segunda.cancelada && segunda !== accion;
+  if (!entreFases || accion.faseCancelacion !== "preflight" || llamadasWorker !== 0 || !nuevaSinArrastre ||
+      pestanaMod.solicitarCancelacionHotswap({ accion }) || llamadasWorker !== 0) {
+    mal("HotSwap cancela entre fases sin tocar el worker ni filtrar estado a la siguiente ejecución");
+  }
+  const ejecucion = { canceladaPorUsuario: false, accion: segunda, etapa: "verificacion" };
+  const activa = pestanaMod.solicitarCancelacionHotswap({ accion: segunda, ejecucion,
+    cancelarComando: () => { llamadasWorker++; return true; } });
+  if (!activa || llamadasWorker !== 1 || !ejecucion.canceladaPorUsuario ||
+      segunda.faseCancelacion !== "verificacion") {
+    mal("HotSwap cancela el comando activo de verificación y conserva la fase exacta");
+  }
+  if (pestanaMod.solicitarCancelacionHotswap({ accion: segunda, ejecucion,
+      cancelarComando: () => { llamadasWorker++; return true; } }) || llamadasWorker !== 1) {
+    mal("dos clics rápidos en Cancelar no matan ni cuentan el mismo worker dos veces");
+  }
+  const aplicando = pestanaMod.crearAccionHotswap();
+  aplicando.etapa = "aplicacion";
+  if (pestanaMod.solicitarCancelacionHotswap({ accion: aplicando }) || aplicando.cancelada) {
+    mal("HotSwap no ofrece cancelación falsa cuando el intercambio ya está aplicándose");
+  }
+}
+{
   const datos = new Map();
   const almacen = {
     getItem: (clave) => datos.has(clave) ? datos.get(clave) : null,
@@ -2942,7 +2970,7 @@ if (!fs.existsSync(rutaGate)) {
 {
   const fuentePestana = fs.readFileSync(path.join(__dirname, "pestana.js"), "utf8");
   const inicioCompilar = fuentePestana.indexOf(
-    "const r = await correr(argv, { build: tipo, consolaHotswap: politicaConsolaHotswap });");
+    "r = await correr(argv, { build: tipo, consolaHotswap: politicaConsolaHotswap,");
   const bloqueCompilar = fuentePestana.slice(
     inicioCompilar,
     fuentePestana.indexOf("if (r && r.codigo === 0)", inicioCompilar));

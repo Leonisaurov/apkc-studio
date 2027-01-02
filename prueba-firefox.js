@@ -196,6 +196,49 @@ async function wd(method, ruta, cuerpo) {
   })()`);
   comprueba("el worker escribe y lee OPFS en Firefox", opfs.bytes === 3, JSON.stringify(opfs));
 
+  const wisp = await js(`return (() => {
+    const campo = document.getElementById("vista-red-url");
+    const dialogo = document.getElementById("wisp-general-aviso");
+    const cancelar = document.getElementById("wisp-general-cancelar");
+    const host = window.hospedador;
+    if (!campo || !dialogo || !cancelar || !host) return { disponible: false };
+    const clave = "apkc-studio/wisp/general";
+    const decisionAntes = localStorage.getItem(clave);
+    const urlAntes = campo.value;
+    const ejecutarAntes = host.ejecutar;
+    const wispAntes = host.wispLlamar;
+    const reposoAntes = host.wispEnReposo;
+    let llamadas = 0;
+    try {
+      localStorage.removeItem(clave);
+      host.ejecutar = function(argv, ...args) {
+        if (Array.isArray(argv) && String(argv[0] || "").startsWith("wisp")) llamadas++;
+        return ejecutarAntes.call(this, argv, ...args);
+      };
+      host.wispLlamar = function(...args) { llamadas++; return wispAntes.apply(this, args); };
+      host.wispEnReposo = function(...args) { llamadas++; return reposoAntes.apply(this, args); };
+      document.getElementById("previa-abrir-wisp")?.click();
+      campo.value = "https://example.com/";
+      document.getElementById("vista-pedir-red")?.click();
+      const pideConsentimiento = dialogo.open && /Antes de dar acceso general a internet/.test(
+        document.getElementById("wisp-general-titulo")?.textContent || "");
+      const antesAceptar = llamadas;
+      if (dialogo.open) cancelar.click();
+      return { disponible: true, pideConsentimiento, antesAceptar, despuesCancelar: llamadas,
+        dialogoCerrado: !dialogo.open };
+    } finally {
+      host.ejecutar = ejecutarAntes; host.wispLlamar = wispAntes; host.wispEnReposo = reposoAntes;
+      if (decisionAntes === null) localStorage.removeItem(clave);
+      else localStorage.setItem(clave, decisionAntes);
+      campo.value = urlAntes;
+      if (dialogo.open) cancelar.click();
+      document.querySelector('button[data-vista="pestana"]')?.click();
+    }
+  })()`);
+  comprueba("Firefox muestra el consentimiento WISP sin iniciar una petición ni comando antes de aceptar",
+    wisp.disponible && wisp.pideConsentimiento && wisp.antesAceptar === 0 &&
+      wisp.despuesCancelar === 0 && wisp.dialogoCerrado, JSON.stringify(wisp));
+
   // La aceptación del inventario usa APKs first-party de este mismo gate. Cada una entra por el
   // selector normal (FileList + change); no llama al helper de registro ni a refrescos manuales.
   const selfBytes = fs.readFileSync(FIXTURE_SELF);
@@ -434,6 +477,18 @@ async function wd(method, ruta, cuerpo) {
     if(!panelAbierto)await js(`return document.getElementById('alternar-panel')?.click()`);
     await js(`return document.getElementById('panel-tab-compilar')?.click()`);
     const before=await stateHot();
+    if(hot&&!recursos)await js(`return (()=>{
+      window.__firefoxHotGeometry=[];
+      const medir=()=>{const canvas=document.getElementById("vista-previa");const panel=document.getElementById("panel-inferior");
+        const r=canvas?.getBoundingClientRect();if(!r||r.width<1||r.height<1)return;window.__firefoxHotGeometry.push({
+          state:document.getElementById("previa-hotswap-estado")?.textContent||"",
+          hidden:!!panel?.hidden,x:r?.x||0,y:r?.y||0,width:r?.width||0,height:r?.height||0});};
+      medir();window.__firefoxHotMeasure=medir;
+      window.__firefoxHotObserver=new MutationObserver(medir);
+      for(const id of ["previa-hotswap-estado","vista-hotswap-estado"]){const e=document.getElementById(id);
+        if(e)window.__firefoxHotObserver.observe(e,{childList:true,characterData:true,subtree:true});}
+      window.__firefoxHotTimer=setInterval(medir,30);return true;
+    })()`);
     let selected;
     if(hot&&!recursos){
       // Real user-visible controls, not a hidden panel or synthetic value change.
@@ -459,7 +514,10 @@ async function wd(method, ruta, cuerpo) {
       if(error&&error!=='0'&&/compilaci[oó]n fall[oó]|fall[oó]/i.test(await js(`return document.getElementById('estado-pestana')?.textContent||''`))){reason=error;break;}
       await esperar(250);
     }
-    return {selected,done,reason,before,after:await stateHot(),code:await js(`return document.getElementById('ultimo-codigo')?.textContent||''`)};
+    const geometry=hot&&!recursos?await js(`return (()=>{clearInterval(window.__firefoxHotTimer);window.__firefoxHotObserver?.disconnect();
+      return window.__firefoxHotGeometry||[]})()`):[];
+    return {selected,done,reason,before,after:await stateHot(),
+      code:await js(`return document.getElementById('ultimo-codigo')?.textContent||''`),geometry};
   };
   const modos=await js(`return (()=>{const ids=['hotswap-compilar','previa-hotswap-compilar','vista-hotswap-compilar'];const cs=ids.map(id=>document.getElementById(id)); const a=document.getElementById('tipo-artefacto-compilar');const cambio=c=>c.dispatchEvent(new Event('change',{bubbles:true}));cs[1].checked=true;cambio(cs[1]);const desdeEditor=cs.every(c=>c.checked);cs[0].checked=false;cambio(cs[0]);const desdeCompilar=cs.every(c=>!c.checked);cs[2].checked=true;cambio(cs[2]);const desdePantalla=cs.every(c=>c.checked);a.value='aab';cambio(a);const aab=cs.every(c=>c.disabled&&!c.checked)&&document.getElementById('vista-compilar-debug').disabled&&document.getElementById('previa-compilar-debug').disabled;a.value='apk';cambio(a);return {desdeEditor,desdeCompilar,desdePantalla,aab,apk:cs.every(c=>!c.disabled&&!c.checked)};})()`);
   comprueba("Firefox synchronizes HotSwap controls in both emulator toolbars and build panel, AAB disables them",Object.values(modos).every(Boolean),JSON.stringify(modos));
@@ -475,17 +533,69 @@ async function wd(method, ruta, cuerpo) {
   const fiveStill=await waitHotText(5);
   const seven=await actualCanvasClick(7);
   const stateTwo=await stateHot();
+  const geometryTwo=swapTwo.geometry||[];
+  const geometryTwoStable=geometryTwo.length>3&&geometryTwo.every(m=>m.hidden&&
+    Math.abs(m.x-geometryTwo[0].x)<=1&&Math.abs(m.y-geometryTwo[0].y)<=1&&
+    Math.abs(m.width-geometryTwo[0].width)<=1&&Math.abs(m.height-geometryTwo[0].height)<=1);
   comprueba("Firefox actual UI source +2 HotSwap preserves count 5, instance, then click reaches 7",
-    editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias,
-    JSON.stringify({edit:editTwo,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo}));
+    editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias&&geometryTwoStable,
+    JSON.stringify({edit:editTwo,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo,
+      geometryStable:geometryTwoStable,samples:geometryTwo.length}));
   const editSeven=await editarYGuardar(javaHot,"pulsos + 2;","pulsos + 7;");
   const swapSeven=await compilarHot(true);
   const sevenStill=await waitHotText(7);
   const fourteen=await actualCanvasClick(14);
   const stateSeven=await stateHot();
+  const geometrySeven=swapSeven.geometry||[];
+  const geometrySevenStable=geometrySeven.length>3&&geometrySeven.every(m=>m.hidden&&
+    Math.abs(m.x-geometrySeven[0].x)<=1&&Math.abs(m.y-geometrySeven[0].y)<=1&&
+    Math.abs(m.width-geometrySeven[0].width)<=1&&Math.abs(m.height-geometrySeven[0].height)<=1);
   comprueba("Firefox actual UI source +7 HotSwap preserves count 7, instance, then click reaches 14",
-    editSeven.ok&&swapSeven.done&&sevenStill?.hit&&fourteen&&stateSeven.sesion===hotBase.sesion&&stateSeven.instancias===hotBase.instancias,
-    JSON.stringify({edit:editSeven,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven}));
+    editSeven.ok&&swapSeven.done&&sevenStill?.hit&&fourteen&&stateSeven.sesion===hotBase.sesion&&stateSeven.instancias===hotBase.instancias&&geometrySevenStable,
+    JSON.stringify({edit:editSeven,build:swapSeven.done,priorCount:sevenStill,click:fourteen,state:stateSeven,
+      geometryStable:geometrySevenStable,samples:geometrySeven.length}));
+
+  const verifyCancelStart=await js(`return (async()=>{
+    const bytes=await window.hospedador.bytes("/sdk/ultimo.apk");
+    window.__verifyCancelHash=bytes&&[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))]
+      .map(x=>x.toString(16).padStart(2,"0")).join("");
+    window.__verifyCancelState=PREVIA_PANEL.estado();window.__verifyCancelPreviews=0;
+    window.__verifyCancelExecute=window.hospedador.ejecutar;
+    window.hospedador.ejecutar=function(argv,...args){if(Array.isArray(argv)&&argv[0]==="preview")window.__verifyCancelPreviews++;
+      return window.__verifyCancelExecute.call(this,argv,...args);};
+    window.__verifyCancelFinish=null;window.__verifyCancelResult=null;
+    window.__verifyCancelPromise=window.compilarCon(window.DEBUG_KEY,"debug",{hotswap:true,incremental:true,
+      validar:()=>new Promise(resolve=>{window.__verifyCancelFinish=resolve;})})
+      .then(result=>{window.__verifyCancelResult=result;});return true;
+  })()`);
+  let verifyPending=false;
+  for(let i=0;i<180;i++){
+    verifyPending=await js(`return /Verificando el APK firmado/.test(document.getElementById("previa-hotswap-estado")?.textContent||"")&&
+      typeof window.__verifyCancelFinish==="function"`);
+    if(verifyPending)break;
+    await esperar(100);
+  }
+  const visibleCancel=await js(`return !document.getElementById("vista-hotswap-cancelar")?.hidden&&
+    document.getElementById("vista-hotswap-cancelar")?.offsetParent?"vista-hotswap-cancelar":"previa-hotswap-cancelar"`);
+  if(verifyPending)await clickControl(visibleCancel);
+  await js(`return window.__verifyCancelFinish?.({tipo:"terminado",codigo:0,consola:"",verificacion:"verificada"})`);
+  let verifyResultReady=false;
+  for(let i=0;i<120;i++){
+    verifyResultReady=await js(`return !!window.__verifyCancelResult`);if(verifyResultReady)break;await esperar(100);
+  }
+  const verifyCancelResult=await js(`return (async()=>{const bytes=await window.hospedador.bytes("/sdk/ultimo.apk");
+    const hash=bytes&&[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(x=>x.toString(16).padStart(2,"0")).join("");
+    const after=PREVIA_PANEL.estado();window.hospedador.ejecutar=window.__verifyCancelExecute;
+    return {cancelled:!!window.__verifyCancelResult?.canceladaPorUsuario,phase:window.__verifyCancelResult?.faseCancelacion||"",
+      verification:window.__verifyCancelResult?.verificacion||"",lastApkUnchanged:!!window.__verifyCancelHash&&hash===window.__verifyCancelHash,
+      noPreview:window.__verifyCancelPreviews===0,sameSession:after.sesion===window.__verifyCancelState?.sesion,
+      sameGuion:after.guion.length===window.__verifyCancelState?.guion.length,
+      status:document.getElementById("previa-hotswap-estado")?.textContent||""};})()`);
+  comprueba("Firefox UI cancela entre build y verify sin publicar ni aplicar el APK",
+    verifyCancelStart&&verifyPending&&verifyResultReady&&verifyCancelResult.cancelled&&
+      verifyCancelResult.phase==="verificacion"&&verifyCancelResult.verification==="cancelada"&&
+      verifyCancelResult.lastApkUnchanged&&verifyCancelResult.noPreview&&verifyCancelResult.sameSession&&
+      verifyCancelResult.sameGuion&&/cancelado/i.test(verifyCancelResult.status),JSON.stringify(verifyCancelResult));
   const editXml=await editarYGuardar(xmlHot,'android:text="Pulsar"','android:text="HOTSWAP XML"');
   const swapXml=await compilarHot(true,true);
   const fourteenStill=await waitHotText(14);
@@ -499,6 +609,64 @@ async function wd(method, ruta, cuerpo) {
     editXml.ok&&swapXml.done&&fourteenStill?.hit&&twentyOne&&finalHot.sesion===hotBase.sesion&&finalHot.instancias===hotBase.instancias&&
       paintedHotButton?.text==='HOTSWAP XML',
     JSON.stringify({edit:editXml,build:swapXml,priorCount:fourteenStill,click:twentyOne,state:finalHot,button:paintedHotButton,notice:await js(`return document.getElementById("estado-pestana")?.textContent`)}));
+
+  // A real UI cancel between the build and verify worker commands must stop publication and
+  // application. The verifier is held open only to make this boundary deterministic; the
+  // Cancel button itself is clicked through WebDriver, and the build/OPFS/service worker are real.
+  const verifyCancelStarted = await js(`return (async()=>{
+    const before=await window.hospedador.bytes("/sdk/ultimo.apk");
+    const digest=async bytes=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))]
+      .map(x=>x.toString(16).padStart(2,"0")).join("");
+    window.__verifyCancelBefore={hash:before&&await digest(before),state:PREVIA_PANEL.estado(),previews:0};
+    const original=window.hospedador.ejecutar;
+    window.__verifyCancelOriginal=original;
+    window.hospedador.ejecutar=function(argv,...args){
+      if(Array.isArray(argv)&&argv[0]==="preview")window.__verifyCancelBefore.previews++;
+      return original.call(this,argv,...args);
+    };
+    window.__verifyCancelFinish=null;
+    window.__verifyCancelResult=null;
+    window.__verifyCancelPromise=window.compilarCon(window.DEBUG_KEY,"debug",{
+      hotswap:true,incremental:true,
+      validar:()=>new Promise(resolve=>{window.__verifyCancelFinish=resolve;})
+    }).then(result=>{window.__verifyCancelResult=result;});
+    return true;
+  })()`);
+  let waitingForVerify=false;
+  for(let i=0;i<180;i++){
+    waitingForVerify=await js(`return /Verificando el APK firmado/.test(
+      document.getElementById("previa-hotswap-estado")?.textContent||"") &&
+      typeof window.__verifyCancelFinish==="function"`);
+    if(waitingForVerify)break;
+    await esperar(100);
+  }
+  const cancelId=await js(`return !document.getElementById("vista-hotswap-cancelar")?.hidden &&
+    document.getElementById("vista-hotswap-cancelar")?.offsetParent ? "vista-hotswap-cancelar" : "previa-hotswap-cancelar"`);
+  if(waitingForVerify)await clickControl(cancelId);
+  await js(`return window.__verifyCancelFinish?.({tipo:"terminado",codigo:0,consola:"",verificacion:"verificada"})`);
+  for(let i=0;i<120;i++){
+    if(await js(`return !!window.__verifyCancelResult`))break;
+    await esperar(100);
+  }
+  const verifyCancel = await js(`return (async()=>{
+    const bytes=await window.hospedador.bytes("/sdk/ultimo.apk");
+    const hash=bytes&&[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))]
+      .map(x=>x.toString(16).padStart(2,"0")).join("");
+    const after=PREVIA_PANEL.estado();
+    window.hospedador.ejecutar=window.__verifyCancelOriginal;
+    return {started:!!window.__verifyCancelResult,cancelled:!!window.__verifyCancelResult?.canceladaPorUsuario,
+      phase:window.__verifyCancelResult?.faseCancelacion||"",verified:window.__verifyCancelResult?.verificacion||"",
+      oldApkUnchanged:!!window.__verifyCancelBefore?.hash&&window.__verifyCancelBefore.hash===hash,
+      previews:window.__verifyCancelBefore?.previews??-1,
+      sameSession:window.__verifyCancelBefore?.state.sesion===after.sesion,
+      sameGuion:window.__verifyCancelBefore?.state.guion.length===after.guion.length,
+      status:document.getElementById("previa-hotswap-estado")?.textContent||""};
+  })()`);
+  comprueba("Firefox real Cancelar durante verificación conserva la última APK y no aplica el build",
+    verifyCancelStarted && waitingForVerify && verifyCancel.cancelled && verifyCancel.phase==="verificacion" &&
+      verifyCancel.verified==="cancelada" && verifyCancel.oldApkUnchanged && verifyCancel.previews===0 &&
+      verifyCancel.sameSession && verifyCancel.sameGuion && /cancelado/i.test(verifyCancel.status),
+    JSON.stringify(verifyCancel));
   // Two code builds deliberately replace code + resources. The third operation
   // is explicit resource-only HotSwap; require ordered commands and no DEX swap.
   const hotClick=["--sesion",hotBase.sesion,"--pulsar"];
