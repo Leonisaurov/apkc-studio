@@ -594,10 +594,22 @@ async function wd(method, ruta, cuerpo) {
     if(hot&&!recursos)await js(`return (()=>{
       window.__firefoxHotGeometry=[];
       const medir=()=>{const canvas=document.getElementById("vista-previa");const panel=document.getElementById("panel-inferior");
-        const r=canvas?.getBoundingClientRect();if(!r||r.width<1||r.height<1)return;window.__firefoxHotGeometry.push({
+        const button=document.getElementById("vista-compilar-debug"),toolbar=document.getElementById("vista-emulador-controles");
+        const r=canvas?.getBoundingClientRect(),p=panel?.getBoundingClientRect(),b=button?.getBoundingClientRect(),t=toolbar?.getBoundingClientRect();
+        if(!r||r.width<1||r.height<1)return;const v=window.visualViewport;
+        window.__firefoxHotGeometry.push({
           stage:document.getElementById("previa-hotswap-estado")?.textContent||"",
           visible:document.body.dataset.vista==="vista",hidden:!!panel?.hidden,
-          x:r.x,y:r.y,width:r.width,height:r.height});};
+          x:r.x,y:r.y,width:r.width,height:r.height,
+          viewport:{innerWidth:innerWidth,innerHeight:innerHeight,outerWidth:outerWidth,outerHeight:outerHeight,
+            scrollX:scrollX,scrollY:scrollY,visualPageLeft:v?.pageLeft??null,visualPageTop:v?.pageTop??null,
+            visualWidth:v?.width??null,visualHeight:v?.height??null,dpr:devicePixelRatio,
+            documentHeight:document.documentElement.scrollHeight,documentWidth:document.documentElement.scrollWidth},
+          panel:{x:p?.x??null,y:p?.y??null,width:p?.width??null,height:p?.height??null,
+            display:panel?getComputedStyle(panel).display:null},
+          toolbar:{x:t?.x??null,y:t?.y??null,width:t?.width??null,height:t?.height??null},
+          compileButton:{x:b?.x??null,y:b?.y??null,width:b?.width??null,height:b?.height??null,
+            disabled:!!button?.disabled,activeElement:document.activeElement?.id||""}});};
       medir();window.__firefoxHotMeasure=medir;
       window.__firefoxHotObserver=new MutationObserver(medir);
       for(const id of ["previa-hotswap-estado","vista-hotswap-estado"]){const e=document.getElementById(id);
@@ -655,7 +667,8 @@ async function wd(method, ruta, cuerpo) {
     Math.abs(m.width-geometryTwo[0].width)<=1&&Math.abs(m.height-geometryTwo[0].height)<=1);
   const geometrySummary=xs=>{const first=xs[0]||null,last=xs[xs.length-1]||null;
     const different=first?xs.find(x=>x.hidden!==first.hidden||x.visible!==first.visible||Math.abs(x.x-first.x)>1||Math.abs(x.y-first.y)>1||Math.abs(x.width-first.width)>1||Math.abs(x.height-first.height)>1)||null:null;
-    return {samples:xs.length,first,last,firstDifferent:different};};
+    const viewportDifferent=first?xs.find(x=>JSON.stringify(x.viewport)!==JSON.stringify(first.viewport))||null:null;
+    return {samples:xs.length,first,last,firstDifferent:different,firstViewportDifferent:viewportDifferent};};
   comprueba("Firefox actual UI source +2 HotSwap preserves count 5, instance, then click reaches 7",
     editTwo.ok&&swapTwo.done&&fiveStill?.hit&&seven&&stateTwo.sesion===hotBase.sesion&&stateTwo.instancias===hotBase.instancias&&geometryTwoStable,
     JSON.stringify({edit:editTwo,build:swapTwo.done,priorCount:fiveStill,click:seven,state:stateTwo,
