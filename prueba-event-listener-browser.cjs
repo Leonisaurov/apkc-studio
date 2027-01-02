@@ -240,6 +240,7 @@ async function previewProof(page, point = null) {
         while (stack.length) { const n = stack.pop(); if (n?.id === "id/status") return n.textoDinamico || n.texto || ""; stack.push(...(n?.hijos || [])); }
         return "";
       })(),
+      hostProbe: await window.hospedador?.sondear?.().catch(error => ({ error: String(error) })) || null,
       geometry: window.__geometriaLienzo ? { ...window.__geometriaLienzo } : null,
     };
   }, point);
