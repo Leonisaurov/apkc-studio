@@ -54,10 +54,12 @@ jobs:
           test "$(sha256sum web-source/apkc/go.mod | cut -d' ' -f1)" = 6868c3584625185f1591b4d24bc42d48a2544d17c9602d027c8bdd7df5d0f925
           test "$(sha256sum web-source/apkc/go.sum | cut -d' ' -f1)" = e16bb481e72c4651a3982db59fe7dd7bb252cc980ef9dc3f71ed0ba013e9d5b6
           test -z "$(git -C web-source ls-tree HEAD apkc/previewinterprete.go apkc/previewsesion_js.go)"
-          # The pinned Web tree intentionally omits the interpreter; the Studio submodule owns it.
-          cp apkc-emulador/previewinterprete.go web-source/apkc/previewinterprete.go
-          cp apkc-emulador/previewsesion_js.go web-source/apkc/previewsesion_js.go
-          cp apkc-emulador/previewinterprete_lan_exception_test.go web-source/apkc/previewinterprete_lan_exception_test.go
+          # The pinned Web tree intentionally omits the runtime sources; Studio's submodule owns them.
+          cp apkc-emulador/preview*.go web-source/apkc/
+          mkdir -p web-source/apkc/assets web-source/apkc/LICENSES
+          test "$(sha256sum apkc-emulador/assets/android-default-app-icon-api34.png | cut -d' ' -f1)" = a399738300083452e72249db2cc716702618196711037199b6b3b7f9d1de3fa9
+          cp apkc-emulador/assets/android-default-app-icon-api34.png web-source/apkc/assets/
+          cp apkc-emulador/LICENSES/android-default-app-icon.txt web-source/apkc/LICENSES/
           cd web-source/apkc
           go test -run 'TestLAN(SocketRequiresInternetAndExplicitAttachment|ConnectExceptionIsCaughtByJavaException)|TestUnconnectedSocketLifecycleDoesNotRequireInternetOrLAN' .
           go build -o "$RUNNER_TEMP/apkc-lan-native" .
