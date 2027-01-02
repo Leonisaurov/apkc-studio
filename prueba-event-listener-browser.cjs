@@ -241,6 +241,7 @@ async function previewProof(page, point = null) {
         return "";
       })(),
       hostProbe: await window.hospedador?.sondear?.().catch(error => ({ error: String(error) })) || null,
+      hostCommandTrace: window.__listenerCommandTrace || [],
       geometry: window.__geometriaLienzo ? { ...window.__geometriaLienzo } : null,
     };
   }, point);
@@ -332,6 +333,25 @@ async function baselineScenario(browser, url) {
       clickRows.length === 3 && clickRows.every((r, i) => i === 0 ||
         clickRows[i - 1].y + clickRows[i - 1].height <= r.y + 0.001),
       JSON.stringify({ workerTree: beforeProgramClick.workerTree, painted: clickRows }));
+    await page.evaluate(() => {
+      const host = window.hospedador;
+      if (!host || typeof host.ejecutar !== "function") throw new Error("Studio host execute API is unavailable");
+      if (window.__listenerCommandTrace) return;
+      const trace = [];
+      const ejecutar = host.ejecutar.bind(host);
+      host.ejecutar = async (...args) => {
+        const item = { argv: Array.isArray(args[0]) ? [...args[0]] : args[0], state: "pending" };
+        trace.push(item);
+        try {
+          const result = await ejecutar(...args);
+          item.result = { codigo: result?.codigo, ok: result?.ok, consoleTail: String(result?.consola || "").slice(-600) };
+          item.state = "resolved";
+          return result;
+        }
+        catch (error) { item.state = "rejected"; item.error = String(error); throw error; }
+      };
+      window.__listenerCommandTrace = trace;
+    });
     const programClickPoint = await clickView(page, { id: "id/target", text: "Target" });
     const afterProgramClick = await waitStatus(page, "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0");
     assert("the effective programmatic click changes real guest state, not the overridden XML callback",
