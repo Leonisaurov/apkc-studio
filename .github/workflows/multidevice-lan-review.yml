@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   guests:
@@ -41,6 +42,7 @@ jobs:
     env:
       APKC_BROWSER: ${{ matrix.browser }}
       APKC_LAN_PORT: '8872'
+      GOFLAGS: -buildvcs=false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,6 +91,22 @@ jobs:
           echo "APKC_ANDROID_JAR=$APKC_ANDROID_JAR" >> "$GITHUB_ENV"
           test "$(sha256sum "$APKC_ANDROID_JAR" | cut -d' ' -f1)" = 6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad
           mkdir -p "$XDG_CACHE_HOME"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34-qualified
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
+          github-token: ${{ github.token }}
+
+      - name: verify the pinned API 34 test stub
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          echo "APKC_STUB_JAR=$jar" >> "$GITHUB_ENV"
 
       - name: checkout exact Web compiler source
         uses: actions/checkout@v4
@@ -145,10 +163,21 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/apkc-emulador" web-source/studio/apkc-emulador
           test -f web-source/studio/apkc-emulador/rom.json
           cmp apkc-emulador/rom.json web-source/studio/apkc-emulador/rom.json
+          echo 'APKC_LAN_EMULATOR_LINK=1' >> "$GITHUB_ENV"
 
       - name: full native APKC Go tests
         working-directory: web-source/apkc
         run: go test -buildvcs=false ./...
+
+      - name: remove temporary nested Emulator symlink
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          link=web-source/studio/apkc-emulador
+          if [[ "${APKC_LAN_EMULATOR_LINK:-}" == 1 && -L "$link" ]]; then
+            rm -- "$link"
+          fi
 
       - name: build exact native and WASM APKC
         working-directory: web-source/apkc
