@@ -139,12 +139,14 @@ try{
   await open(appB);await open(appC);await open(appA);
   assert.match(await text(appB,/SERVER LISTEN 0/),/SERVER LISTEN 0/);
   assert.match(await text(appC,/SERVER LISTEN 1/),/SERVER LISTEN 1/);
-  await tap(appA,50);
+  // Opening the APK performs the first DEX connect attempt. A click here
+  // would instead invoke its receive action with a null socket and replace
+  // the platform-facing non-neighbor result with the fixture's own NPE.
   assert.match(await text(appA,/destino-no-cercano/),/destino-no-cercano/);
   assert.doesNotMatch(await appA.locator(".multi-emulador-texto-pantalla").innerText(),/CONNECTED/);
   assert.match(await text(appC,/SERVER LISTEN 1/),/SERVER LISTEN 1/,"C's listener must remain intact after denied direct connect");
   await relation("Cliente A","Servidor C","#multi-emulador-acercar");
-  await tap(appA,50);await tap(appC,50);
+  await open(appA);await tap(appC,50);
   assert.match(await text(appA,/CONNECTED/),/CONNECTED/);
   assert.match(await text(appC,/PEER CONNECTED/),/PEER CONNECTED/);
   // This fixture leaves its client status at CONNECTED after writing. The server's
