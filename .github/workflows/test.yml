@@ -43,6 +43,16 @@ jobs:
         uses: browser-actions/setup-chrome@v1
         with:
           chrome-version: stable
+      - name: configure the Chrome SUID sandbox helper
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          set -eu
+          sandbox="$(dirname "$CHROME_BIN")/chrome-sandbox"
+          test -f "$sandbox"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+          test "$(stat -c '%u:%a' "$sandbox")" = "0:4755"
       - name: vistas y formulario en Chrome
         env:
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
