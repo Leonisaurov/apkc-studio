@@ -234,6 +234,14 @@ async function prepararSlot(l,k,dir,archivo){
     clave:"bluetooth-"+k,transporte,relojGatt:l.gatt,radioCooperativa:l.cooperativa,avisoRadioDisponible:()=>programarRadio(l),obtenerReferencia:()=>({ruta:"/app.apk"}),
     pintar:(c,m,t)=>{
       const modelo=render.modeloConMinimos(m);
+      // Instrumentación opt-in para pruebas de interacción. No se activa en
+      // navegación normal; permite que el test compare el modelo que realmente
+      // se pintó con el hit-test del canvas, sin inventar estado de huésped.
+      if(globalThis.__APKC_LAB_TEST_TRACE__===true){
+        const estado=s.superficie?.estado?.();
+        c.__apkcTrazaPintado={modelo,sesion:estado?.sesion||null,fase:estado?.fase||null,ocupada:estado?.ocupada===true,
+          instante:performance.now()};
+      }
       // Lectura accesible de textos del modelo real, no datos simulados por la UI.
       const texto=render.nodosAplanados(modelo).map(({nodo})=>render.textoDeNodo(nodo)).filter(Boolean).slice(0,32).join("\n").slice(0,4096);
       if(el("lectura-"+k).textContent!==texto)el("lectura-"+k).textContent=texto;

@@ -26,6 +26,7 @@ try{
   contexto=await navegador.newContext({viewport:{width:1280,height:900}});
  }
  const page=await contexto.newPage(),errores=[],externas=[];
+ await page.addInitScript(()=>{window.__APKC_LAB_TEST_TRACE__=true;});
  contexto.on("request",r=>{const u=new URL(r.url());if(u.origin!==origin&&!['data:','blob:'].includes(u.protocol))externas.push(r.url());});
  page.on("pageerror",e=>errores.push(e.message));
  await page.goto(url,{waitUntil:"domcontentloaded"});
@@ -49,41 +50,51 @@ try{
  async function pulsar(p,k){const c=p.locator("#superficie-"+k+" canvas");await c.scrollIntoViewIfNeeded();const b=await c.boundingBox();await c.click({position:{x:b.width/2,y:b.height*(50/640)}});}
  async function tocar(p,k,yDp,expectedId){
   const selector="#superficie-"+k+" canvas",c=p.locator(selector);await c.scrollIntoViewIfNeeded();
-  const before=await p.evaluate(()=>({pulsos:PREVIA_PANEL.estado().pulsos.length,guion:PREVIA_PANEL.estado().guion.length,
-   paquete:PREVIA_PANEL.modeloCrudo()?.paquete||""}));
+  const before=await p.evaluate(({selector})=>{const canvas=document.querySelector(selector),paint=canvas?.__apkcTrazaPintado,model=paint?.modelo;
+   if(!model)throw Error("no hay modelo real pintado para inspeccionar el hit-test");
+   return {modelSig:JSON.stringify(model),package:model.paquete||"",activity:model.actividad||"",session:paint.sesion,phase:paint.fase,
+    occupied:paint.ocupada,paintAt:paint.instante,text:document.querySelector("#lectura-"+selector.match(/superficie-([ab])/)[1])?.textContent||""};},{selector});
   const target=await p.evaluate(async({selector,yDp})=>{
    const canvas=document.querySelector(selector),box=canvas?.getBoundingClientRect(),space=canvas?.__espacio;
    if(!canvas||!box||!space||!box.width||!box.height)throw Error("sin geometría pintada para el toque");
    const x=box.width/2,y=box.height*yDp/space.alto,clientX=box.left+x,clientY=box.top+y;
    const painter=await import(new URL("vista-previa.js",document.baseURI));
-   const model=PREVIA_PANEL.modeloCrudo(),rects=painter.rectsEscalados(model,space.ancho,space.alto,undefined,space.desplazamiento,space.desplazamientoX);
+   const paint=canvas.__apkcTrazaPintado,model=paint?.modelo,rects=painter.rectsEscalados(model,space.ancho,space.alto,undefined,space.desplazamiento,space.desplazamientoX);
    const logicalX=x*space.ancho/box.width,logicalY=y*space.alto/box.height;
    const rect=rects.filter(r=>logicalX>=r.x&&logicalY>=r.y&&logicalX<r.x+r.ancho&&logicalY<r.y+r.alto).at(-1)||null;
    const node=rect&&(()=>{const seen=new Set(),walk=n=>{if(!n||seen.has(n))return null;seen.add(n);if(n.id===rect.id)return n;for(const child of n.hijos||[]){const found=walk(child);if(found)return found}return null};return walk(model.raiz)})();
    const top=document.elementFromPoint(clientX,clientY);
    return {id:rect?.id||null,tipo:rect?.tipo||null,texto:node?.textoDinamico??node?.texto??null,
     logical:{x:logicalX,y:logicalY,ancho:space.ancho,alto:space.alto},css:{x:clientX,y:clientY,left:box.left,top:box.top,width:box.width,height:box.height},
-    topmost:top===canvas,top:top?.id||top?.className||top?.tagName||null,package:model.paquete||""};
+    topmost:top===canvas,top:top?.id||top?.className||top?.tagName||null,package:model.paquete||"",session:paint?.sesion||null,
+    phase:paint?.fase||null,occupied:paint?.ocupada===true,paintAt:paint?.instante??null};
   },{selector,yDp});
   assert.equal(target.topmost,true,"el punto pintado no estaba sobre el canvas: "+JSON.stringify(target));
   if(expectedId)assert.equal(target.id,expectedId,"el punto pintado no corresponde al control previsto: "+JSON.stringify(target));
   await p.evaluate(({selector})=>{const canvas=document.querySelector(selector);window.__apkcTouchTrace ||= [];
-   const listener=e=>window.__apkcTouchTrace.push({trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target?.id||e.target?.tagName||null});
+   const listener=e=>window.__apkcTouchTrace.push({trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target?.id||e.target?.tagName||null,
+    paintedModel:canvas.__apkcTrazaPintado?.modelo?.paquete||null,session:canvas.__apkcTrazaPintado?.sesion||null,
+    space:canvas.__espacio?{ancho:canvas.__espacio.ancho,alto:canvas.__espacio.alto}:null});
    canvas.addEventListener("click",listener,{capture:true,once:true});},{selector});
   await c.click({position:{x:target.css.x-target.css.left,y:target.css.y-target.css.top}});
-  try{await p.waitForFunction(({k,before})=>{
-   const state=PREVIA_PANEL.estado(),cerrar=[...document.querySelectorAll(`#superficie-${k} button`)].find(x=>x.textContent.trim()==="Cerrar Android");
-   return state.pulsos.length>before.pulsos&&state.guion.length>before.guion&&!!cerrar&&!cerrar.disabled;
-  },{k,before},{timeout:30000});}catch(e){
-   const diagnostic=await p.evaluate(()=>({pulsos:PREVIA_PANEL.estado().pulsos.length,guion:PREVIA_PANEL.estado().guion.slice(-3),
-    package:PREVIA_PANEL.modeloCrudo()?.paquete||"",click:window.__apkcTouchTrace?.at(-1)||null}));
+  try{await p.waitForFunction(({selector,before})=>{
+   const paint=document.querySelector(selector)?.__apkcTrazaPintado,model=paint?.modelo,k=selector.match(/superficie-([ab])/)[1];
+   const text=document.querySelector("#lectura-"+k)?.textContent||"";
+   return !!model&&JSON.stringify(model)!==before.modelSig&&model.paquete===before.package&&paint.sesion===before.session&&text!==before.text;
+  },{selector,before},{timeout:30000});}catch(e){
+   const diagnostic=await p.evaluate(({selector})=>{const k=selector.match(/superficie-([ab])/)[1],canvas=document.querySelector(selector),paint=canvas?.__apkcTrazaPintado,model=paint?.modelo;
+    return {package:model?.paquete||"",activity:model?.actividad||"",text:document.querySelector("#lectura-"+k)?.textContent||"",
+     session:paint?.sesion||null,phase:paint?.fase||null,occupied:paint?.ocupada===true,paintAt:paint?.instante??null,
+     click:window.__apkcTouchTrace?.at(-1)||null,canvas:canvas?{rect:(()=>{const r=canvas.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),space:canvas.__espacio||null}:null};},{selector});
    throw Error(`toque no completó una acción del huésped: ${JSON.stringify({target,before,diagnostic,error:e.message})}`);
   }
-  const after=await p.evaluate(()=>({pulsos:PREVIA_PANEL.estado().pulsos.length,guion:PREVIA_PANEL.estado().guion.slice(-2),
-   paquete:PREVIA_PANEL.modeloCrudo()?.paquete||""}));
+  const after=await p.evaluate(({selector})=>{const k=selector.match(/superficie-([ab])/)[1],paint=document.querySelector(selector)?.__apkcTrazaPintado,model=paint?.modelo;
+   return {package:model?.paquete||"",activity:model?.actividad||"",session:paint?.sesion||null,phase:paint?.fase||null,occupied:paint?.ocupada===true,
+    paintAt:paint?.instante??null,text:document.querySelector("#lectura-"+k)?.textContent||""};},{selector});
   const trace=await p.evaluate(()=>window.__apkcTouchTrace?.at(-1)||null);
   assert.equal(trace?.trusted,true,"el evento canvas no fue un clic confiable: "+JSON.stringify({target,before,after,trace}));
-  assert.equal(after.paquete,before.paquete,"cambió el huésped durante el toque");
+  assert.equal(after.package,before.package,"cambió el huésped durante el toque");
+  assert.equal(after.session,before.session,"cambió la sesión de transporte durante el toque");
   return {target,before,after,trace,completed:true};
  }
  async function cerrar(p){await p.locator("#finalizar").click();await p.locator("#laboratorio").waitFor({state:"hidden"});assert.match(await p.locator("#estado-lab").innerText(),/Archivos temporales eliminados/);
