@@ -26,11 +26,16 @@
 - `git diff --check`: limpio.
 - El runtime del gitlink tiene pruebas focales previas con APK DEX real: instancias A/B con el mismo id y C sin id; callback XML +1 → rebind de recursos +10 → eliminación; ubicaciones DEX 20/27/21/22. El hash del fixture histórico no forma parte de este commit.
 
-## Pendiente de calificación
+## Actualización del gate de navegador
 
-- Falta aceptar el UI en Chromium y Firefox con APK DEX real, editando XML por la ruta visible y comprobando navegación a fuente. No se declara esa calificación aquí.
-- Este entorno no permite arrancar Chromium con sandbox: su helper `/usr/lib/chromium/chrome-sandbox` está en modo setuid pero pertenece a `nobody`, no a `root`; el navegador abortó con el requisito de propietario root. No se desactivó el sandbox.
-- El APK de listener exacto de la prueba privada no está en este workspace. El entorno tampoco tiene `javac`; no se reconstruyó ni sustituyó ese APK.
-- El navegador nuevo generará una fixture equivalente con el compilador APKC real al ejecutarse en un host con esas dependencias fijadas.
-- El caso ampliado de no-id todavía no se ejecuta en navegador; Firefox sigue sin evidencia. El workflow anterior `53271471596` probó la suite genérica, no `prueba-pestana.js` ni este caso.
-- Los enlaces de fuente permanecen cerrados para artefactos importados, mapas ambiguos, fuentes incompletas o editadas. No se persiste un mapa entre recargas.
+- La revisión actual de Studio es `5b0f622131023270d7263d22d032bb828dd7a140`. El workflow enfocado `.github/workflows/listener-inspector-review.yml` compila la fixture Java first-party con APKC WASM, Go 1.24.0 fijado, `javac` 17 y `android.jar` oficial API 34 cuyo ZIP y JAR se verifican por SHA-256. Chromium y Firefox usan Playwright en hosted Linux con sandbox normal y el service worker normal del sitio.
+- `53278231450` alcanzó en ambos navegadores el SW controlado, compiló y abrió una APK nueva de 10,788 bytes y publicó nueve callbacks desde DEX. Las filas observadas incluían el programático `MainActivity$2.onClick` en línea 20, XML `MainActivity.xmlClick` en línea 27 y `TextWatcher MainActivity$4.onTextChanged` en línea 22. Se detuvo en la navegación a una pestaña de inspector oculta; no cuenta como gate verde.
+- Las ejecuciones siguientes corrigieron la entrada visible al inspector. `53279338006` alcanzó las mismas pruebas de APK/DEX y abrió la vista de callbacks, pero Firefox falló al encontrar la tarjeta mediante la etiqueta Java que el UI no muestra literalmente. El selector quedó ajustado para el descriptor DEX mostrado por Studio.
+- El gate actual de `5b0f622` es `53279587684` y estaba en cola al guardar este checkpoint. No se atribuye cobertura de navegador a los archivos privados exactos; la fuente recrea una fixture first-party equivalente y compilada por la ruta real.
+- Las últimas verificaciones locales de este branch fueron `node --check prueba-event-listener-browser.cjs`, `npm test` y `git diff --check`; todas pasan. El workflow navegador completo sigue rojo hasta que navegue a fuente y termine los escenarios reales en ambos navegadores.
+
+## Pendiente
+
+- Completar el gate Chromium/Firefox: navegación al método exacto, ruta/linea/caret y expansión de ancestros; pulsación real del listener efectivo; watcher de texto; edición visible de `android:onClick` en vista sin id, rebind en sesión viva y retirada; vistas duplicadas con el mismo id y vista dinámica sin id; rechazo de fuente cambiada.
+- Mantener el test de compilación acoplado al artefacto recién producido, no a un modelo previo ni a bytes inferidos. Registrar hashes/pines y salida de las dos tareas, y dejar explícito cualquier escenario que no corra.
+- El harness debe permanecer primero-party y sin APK/keystore privados. Los enlaces de fuente siguen rechazando APK importado, mapas ambiguos, fuentes incompletas o editadas; no se persiste el mapa entre recargas.
