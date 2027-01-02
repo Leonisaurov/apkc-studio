@@ -1,6 +1,6 @@
 # Synthetic preview write safety
 
-Review branch `work/synthetic-enter-session-safety-20270102`, based on Studio `565a1383684df0d38167b262f11411fc6e0a689a`. This is isolated from the multi-device/LAN review branch. Emulator submodule pin: `ceeab1732662a20d45aa96b437e203edbac8e62a`. Web compiler/materializer pin in the review workflow: `9656216604e617766a9079a48e917d8b30e4c8c0`.
+Review branch `work/synthetic-enter-session-safety-20270102`, based on Studio `565a1383684df0d38167b262f11411fc6e0a689a`. This is isolated from the multi-device/LAN review branch. Emulator submodule pin: `ceeab1732662a20d45aa96b437e203edbac8e62a` (61 preview files). Web compiler/materializer pin in the review workflow: `82e3113044801f9902b1e70ca4c5b4e192ea00bc`, whose 61-file gate matches this Emulator pin.
 
 ## Finding and change
 
