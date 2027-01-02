@@ -179,6 +179,29 @@ async function modelStatus(page) {
   });
 }
 
+async function previewProof(page) {
+  return page.evaluate(async () => {
+    const canvas = document.getElementById("previa-lateral-canvas");
+    const box = canvas?.getBoundingClientRect();
+    const model = canvas?.__modeloPintado;
+    return {
+      activity: document.body.dataset.vista,
+      paneVisible: !!document.getElementById("previa-lateral") && !document.getElementById("previa-lateral").hidden,
+      emulatorSelected: document.getElementById("previa-modo-emulador")?.getAttribute("aria-selected"),
+      renderHidden: document.getElementById("previa-render")?.hidden,
+      canvasBox: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
+      canvasModel: model ? { package: model.paquete, listeners: model.ejecucion?.oyentes_evento?.length || 0 } : null,
+      status: await (async () => {
+        const { modeloActual } = await import("/vista-previa.js");
+        const stack = modeloActual()?.raiz ? [modeloActual().raiz] : [];
+        while (stack.length) { const n = stack.pop(); if (n?.id === "id/status") return n.textoDinamico || n.texto || ""; stack.push(...(n?.hijos || [])); }
+        return "";
+      })(),
+      geometry: window.__geometriaLienzo ? { ...window.__geometriaLienzo } : null,
+    };
+  });
+}
+
 async function waitStatus(page, expected) {
   await page.waitForFunction(async (text) => {
     const { modeloActual } = await import("/vista-previa.js");
@@ -259,10 +282,12 @@ async function baselineScenario(browser, url) {
     if (!await previewPane.isVisible()) await page.locator("#previa-alternar").click();
     await previewPane.waitFor({ state: "visible" });
     await page.locator("#previa-modo-emulador").click();
-    await clickView(page, { id: "id/target", text: "Target" });
+    const beforeProgramClick = await previewProof(page);
+    const programClickPoint = await clickView(page, { id: "id/target", text: "Target" });
     const afterProgramClick = await waitStatus(page, "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0");
     assert("the effective programmatic click changes real guest state, not the overridden XML callback",
-      afterProgramClick === "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0", afterProgramClick);
+      afterProgramClick === "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0",
+      JSON.stringify({ afterProgramClick, beforeProgramClick, programClickPoint, after: await previewProof(page) }));
     await clickView(page, { text: "No ID" });
     assert("the static no-ID XML view dispatches through the actual DEX guest",
       await waitStatus(page, "FIRST 0 SECOND 1 XML 1 WATCHA 0 WATCHB 0") ===
