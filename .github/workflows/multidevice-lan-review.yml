@@ -69,7 +69,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor c78b039b2b35e9964b920c2f606d33c494b4b274 HEAD
+          # Pin integration source blobs directly because checkout is intentionally shallow.
+          test "$(git rev-parse HEAD:multi-emulador.mjs)" = 39224a52bcdfe75886c49119495b26fcbfa21176
+          test "$(git rev-parse HEAD:red-local-virtual.mjs)" = b70311a0577fb4707115b531eb247b6f7157fc92
+          test "$(git rev-parse HEAD:prueba-red-local-guest-browser.cjs)" = f8db9805dded66b2a9933d5206e96bf09d9d6509
           test "$(git ls-tree HEAD apkc-emulador | awk '{print $3}')" = d493e3b377bbf8d9f5546d0021de9db620c71431
           java -version
           javac -version
