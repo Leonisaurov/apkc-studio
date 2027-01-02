@@ -195,7 +195,9 @@ async function waitStatus(page, expected) {
 
 async function navigateSource(page, method, expectedLine, proto) {
   const cards = page.locator("#vista-oyentes .previa-evento-oyente");
-  const card = cards.filter({ hasText: method }).filter({ hasText: proto }).first();
+  const [className, methodName] = method.split(".");
+  const card = cards.filter({ hasText: className }).filter({ hasText: methodName })
+    .filter({ hasText: proto }).first();
   await card.scrollIntoViewIfNeeded();
   const button = card.locator("button.previa-evento-oyente-fuente");
   await button.click();
