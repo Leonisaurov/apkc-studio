@@ -1,0 +1,152 @@
+name: multi-device LAN review
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/multidevice-lan-integration-review-20270102
+    paths:
+      - '.github/workflows/multidevice-lan-review.yml'
+      - 'apkc-emulador/**'
+      - 'bluetooth-radio-virtual.mjs'
+      - 'hospedador.js'
+      - 'hospedador-copia.mjs'
+      - 'index.html'
+      - 'laboratorio-entornos.mjs'
+      - 'multi-emulador.mjs'
+      - 'prueba-laboratorio-entornos.mjs'
+      - 'prueba-multi-emulador-browser.cjs'
+      - 'prueba-radio-bluetooth-guest-fixtures/**'
+      - 'prueba-radio-bluetooth-guest-fixtures.sh'
+      - 'prueba-red-local-guest-browser.cjs'
+      - 'prueba-red-local-guest-fixtures/**'
+      - 'prueba-red-local-virtual.mjs'
+      - 'red-local-virtual-cliente.mjs'
+      - 'red-local-virtual.mjs'
+      - 'servidor.js'
+      - 'style.css'
+      - 'sw.js'
+
+permissions:
+  contents: read
+
+jobs:
+  guests:
+    name: ${{ matrix.browser }} normal service worker and real DEX guests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    env:
+      XDG_CACHE_HOME: ${{ runner.temp }}/apkc-cache
+      APKC_BROWSER: ${{ matrix.browser }}
+      APKC_LAN_PORT: '8872'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5, exact Web staging toolchain
+        with:
+          go-version: '1.24.0'
+
+      - name: verify exact recursive source pins and toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor c78b039b2b35e9964b920c2f606d33c494b4b274 HEAD
+          test "$(git ls-tree HEAD apkc-emulador | awk '{print $3}')" = d493e3b377bbf8d9f5546d0021de9db620c71431
+          java -version
+          javac -version
+          test -x "$JAVA_HOME/bin/javac"
+          echo "GOROOT=$(go env GOROOT)" >> "$GITHUB_ENV"
+          echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
+          test "$(go version)" = 'go version go1.24.0 linux/amd64'
+          mkdir -p "$RUNNER_TEMP/official-sdk"
+          curl -fLsS --max-time 180 https://dl.google.com/android/repository/platform-34-ext7_r03.zip \
+            -o "$RUNNER_TEMP/official-sdk/platform.zip"
+          echo '16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3  '"$RUNNER_TEMP/official-sdk/platform.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/official-sdk/platform.zip" android-34/android.jar -d "$RUNNER_TEMP/official-sdk"
+          APKC_ANDROID_JAR="$RUNNER_TEMP/official-sdk/android-34/android.jar"
+          echo "APKC_ANDROID_JAR=$APKC_ANDROID_JAR" >> "$GITHUB_ENV"
+          test "$(sha256sum "$APKC_ANDROID_JAR" | cut -d' ' -f1)" = 6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad
+          mkdir -p "$XDG_CACHE_HOME"
+
+      - name: checkout exact Web compiler source
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: 82e3113044801f9902b1e70ca4c5b4e192ea00bc
+          path: web-source
+
+      - name: verify and materialize exact runtime source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C web-source rev-parse HEAD)" = 82e3113044801f9902b1e70ca4c5b4e192ea00bc
+          test "$(sha256sum web-source/apkc/go.mod | cut -d' ' -f1)" = 6868c3584625185f1591b4d24bc42d48a2544d17c9602d027c8bdd7df5d0f925
+          test "$(sha256sum web-source/apkc/go.sum | cut -d' ' -f1)" = e16bb481e72c4651a3982db59fe7dd7bb252cc980ef9dc3f71ed0ba013e9d5b6
+          test -z "$(git -C web-source ls-tree HEAD apkc/previewinterprete.go apkc/previewsesion_js.go)"
+          sh web-source/tools/materializar-emulador.sh web-source apkc-emulador
+
+      - name: full native APKC Go tests
+        working-directory: web-source/apkc
+        run: go test -buildvcs=false ./...
+
+      - name: build exact native and WASM APKC
+        working-directory: web-source/apkc
+        run: |
+          mkdir -p "$RUNNER_TEMP/apkc"
+          go build -buildvcs=false -o "$RUNNER_TEMP/apkc/apkc-native" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/apkc/apkc.wasm" .
+          echo "APKC_NATIVE=$RUNNER_TEMP/apkc/apkc-native" >> "$GITHUB_ENV"
+          echo "APKC_WASM=$RUNNER_TEMP/apkc/apkc.wasm" >> "$GITHUB_ENV"
+          echo "APKC_WASM_EXEC=$(go env GOROOT)/lib/wasm/wasm_exec.js" >> "$GITHUB_ENV"
+
+      - name: supply synthetic API 34 fixtures with a temporary key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/apkc-test.keystore"
+          keytool -genkeypair -noprompt -keystore "$key" -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=APKC review test only' -keyalg RSA -keysize 2048 -validity 30
+          APKC_BIN="$APKC_NATIVE" APKC_TEST_KEYSTORE="$key" sh prueba-red-local-guest-fixtures/build.sh
+          mkdir -p "$RUNNER_TEMP/radio-guests"
+          APKC_NATIVE="$APKC_NATIVE" APKC_ANDROID_JAR="$APKC_ANDROID_JAR" \
+            sh prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-guests"
+          cp "$APKC_WASM" ./apkc.wasm
+          cp "$APKC_WASM_EXEC" ./wasm_exec.js
+
+      - name: focused pure Studio gates
+        run: |
+          node --check multi-emulador.mjs
+          node --check red-local-virtual.mjs
+          node --check red-local-virtual-cliente.mjs
+          APKC_WASM_EXEC="$APKC_WASM_EXEC" node prueba.js
+          node --test prueba-laboratorio-entornos.mjs prueba-red-local-virtual.mjs prueba-radio-bluetooth-virtual.mjs
+
+      - name: install real browsers
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          npx playwright install --with-deps chromium firefox
+
+      - name: qualify actual LAN sockets through normal Studio service worker
+        env:
+          APKC_LAN_FIXTURES: ${{ github.workspace }}/prueba-red-local-guest-fixtures
+        run: node prueba-red-local-guest-browser.cjs
+
+      - name: qualify ordinary multi-device Bluetooth UI through normal service worker
+        env:
+          APKC_SITE: ${{ github.workspace }}
+          APKC_GUEST_FIXTURES: ${{ runner.temp }}/radio-guests
+        run: node prueba-multi-emulador-browser.cjs

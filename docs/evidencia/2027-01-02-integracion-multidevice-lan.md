@@ -26,6 +26,14 @@ Toolchain/materialization: Go `go1.24.0`; API 34 `android.jar` SHA-256 `6cea1df3
 - PASS — syntax checks for new runtime/browser test modules and `git diff --check`.
 - FAIL — the broader existing `node prueba-navegador.js` gate ends at one pre-existing assertion, `se inventó una escritura sobre un modelo sintético`. I reran the same gate with the same current Web WASM/toolchain against the unmodified Studio base `8eee3024eb83812071afd13b3a18198befb04602`; it fails at the same assertion with the same observed write. Toast, HotSwap, WISP consent, and the other printed checks complete. This candidate did not introduce that failure.
 
+### Synthetic-write failure trace
+
+The failure is a real test-isolation hazard in the inherited test path, not a regression in this integration. `prueba-navegador.js` paints a hand-built `modeloCampo` at lines 1634–1644, focuses its synthetic EditText, and dispatches `input` plus Enter at 1673–1682. That invokes the production `previa-panel.js` input/Enter listeners (5395–5407): the input schedules `programarEscritura`, and Enter calls `escribirAhora`. `enviarEscritura` (5308–5325) appends an `escribir` command to the live `guion` and calls `ejecutaGuion` using the current `idSesion`. Painting the synthetic model does not create a matching guest or replace that running session. The assertion at 2296–2301 correctly detects the resulting command. The exact base has the same test and production code at these locations and reproduces the same failure. This candidate leaves that separate preview/test-isolation issue unchanged; before a future test fix, capture the guest/session identity and prove that no command reaches the old session when the synthetic model is active.
+
+### Narrow integration recipe for Web console fix `565a138`
+
+Keep this candidate based on Web `82e3113044801f9902b1e70ca4c5b4e192ea00bc`. When the console fix is ready, compare its merge base and touched paths against this candidate; apply only the reviewed console commit or its minimal patch to a new integration review ref. Preserve the current multi-device/LAN paths, recursive Studio/Emulator pins, WASM route and normal service-worker rules. Re-run this workflow’s Chromium and Firefox jobs and the existing console/HotSwap/WISP gates on the resulting exact Web+Studio+Emulator tuple. Do not update the candidate’s Web base or ship from this recipe.
+
 ## Not qualified
 
 - Firefox is **not qualified on this local worker**. Playwright Firefox 153.0 downloaded successfully, but launch hung and timed out. Logs include sandbox `writing /proc/self/uid_map: EROFS`, SWGL framebuffer mapping failure, and child-process crashes. The run used the disposable Playwright profile and default sandbox. No sandbox/security bypass was tried. Prior green Firefox evidence applies to the older LAN branch snapshot, not this integration candidate.
