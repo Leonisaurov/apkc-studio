@@ -107,6 +107,15 @@ jobs:
           test -z "$(git -C web-source ls-tree HEAD apkc/previewinterprete.go apkc/previewsesion_js.go)"
           sh web-source/tools/materializar-emulador.sh web-source apkc-emulador
 
+      - name: expose exact Studio checkout to sibling-path Go tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f cas-wisp.js
+          test ! -e web-source/studio
+          ln -s "$GITHUB_WORKSPACE" web-source/studio
+          test "$(sha256sum web-source/studio/cas-wisp.js | cut -d' ' -f1)" = "$(sha256sum cas-wisp.js | cut -d' ' -f1)"
+
       - name: full native APKC Go tests
         working-directory: web-source/apkc
         run: go test -buildvcs=false ./...
