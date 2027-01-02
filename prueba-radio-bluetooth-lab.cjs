@@ -13,7 +13,7 @@ const servidor=createServer(async(q,r)=>{
  try{const b=await readFile(f);r.writeHead(200,{"Content-Type":mime[extname(f)]||"application/octet-stream","Cache-Control":"no-cache"}).end(b);}catch{r.writeHead(404).end();}
 });
 await new Promise(ok=>servidor.listen(0,"127.0.0.1",ok));
-const url="http://127.0.0.1:"+servidor.address().port+base;let navegador,contexto,perfil;
+const url="http://127.0.0.1:"+servidor.address().port+base,origin=new URL(url).origin;let navegador,contexto,perfil;
 try{
  const opciones={headless:true,...(process.env.APKC_CHROME?{executablePath:process.env.APKC_CHROME}:{})};
  // WebKit's ephemeral context can expose OPFS but reject actual filesystem
@@ -26,7 +26,7 @@ try{
   contexto=await navegador.newContext({viewport:{width:1280,height:900}});
  }
  const page=await contexto.newPage(),errores=[],externas=[];
- contexto.on("request",r=>{if(!r.url().startsWith(url)&&!r.url().startsWith("data:")&&!r.url().startsWith("blob:"))externas.push(r.url());});
+ contexto.on("request",r=>{const u=new URL(r.url());if(u.origin!==origin&&!['data:','blob:'].includes(u.protocol))externas.push(r.url());});
  page.on("pageerror",e=>errores.push(e.message));
  await page.goto(url,{waitUntil:"domcontentloaded"});
  await page.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker?.controller,{},{timeout:120000});
