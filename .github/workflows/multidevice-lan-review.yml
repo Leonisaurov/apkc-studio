@@ -94,14 +94,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-web
-          ref: 82e3113044801f9902b1e70ca4c5b4e192ea00bc
+          ref: 9656216604e617766a9079a48e917d8b30e4c8c0
           path: web-source
 
       - name: verify and materialize exact runtime source
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C web-source rev-parse HEAD)" = 82e3113044801f9902b1e70ca4c5b4e192ea00bc
+          test "$(git -C web-source rev-parse HEAD)" = 9656216604e617766a9079a48e917d8b30e4c8c0
           test "$(sha256sum web-source/apkc/go.mod | cut -d' ' -f1)" = 6868c3584625185f1591b4d24bc42d48a2544d17c9602d027c8bdd7df5d0f925
           test "$(sha256sum web-source/apkc/go.sum | cut -d' ' -f1)" = e16bb481e72c4651a3982db59fe7dd7bb252cc980ef9dc3f71ed0ba013e9d5b6
           test -z "$(git -C web-source ls-tree HEAD apkc/previewinterprete.go apkc/previewsesion_js.go)"

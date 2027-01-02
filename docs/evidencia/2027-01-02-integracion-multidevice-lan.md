@@ -15,7 +15,7 @@ The branch also carries the focused test fix from `51d39ac95d35181c9c4a5c7156992
 
 ## Local evidence
 
-Toolchain/materialization: Go `go1.24.0`; API 34 `android.jar` SHA-256 `6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad`; `wasm_exec.js` SHA-256 `0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14`. The current Web `82e3113044801f9902b1e70ca4c5b4e192ea00bc` `apkc` sources were materialized with the Emulator `d493e3b` runtime and built locally. The resulting WASM SHA-256 is `9e5e48b955381248fe4c8e65458643e799e6e6d1489739b37fd4db98daf0a344`.
+Toolchain/materialization: Go `go1.24.0`; API 34 `android.jar` SHA-256 `6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad`; `wasm_exec.js` SHA-256 `0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14`. Local source builds were first run from Web base `82e3113044801f9902b1e70ca4c5b4e192ea00bc`. Hosted review now pins exact Web review commit `9656216604e617766a9079a48e917d8b30e4c8c0`, still based on that base; it carries the already reviewed 61→62 recursive materializer count correction required by Emulator `d493e3b377bbf8d9f5546d0021de9db620c71431`. The resulting WASM SHA-256 from the original local base build is `9e5e48b955381248fe4c8e65458643e799e6e6d1489739b37fd4db98daf0a344`.
 
 - PASS — `APKC_ANDROID_JAR=/tmp/apkc-sdk34/platforms/android-34/android.jar /tmp/go124/bin/go test -buildvcs=false -run 'TestLAN(SocketRequiresInternetAndExplicitAttachment|ConnectExceptionIsCaughtByJavaException)|TestUnconnectedSocketLifecycleDoesNotRequireInternetOrLAN' .` in the Web `apkc` module; 3 focused runtime tests passed.
 - PASS — native and `GOOS=js GOARCH=wasm CGO_ENABLED=0` APKC builds from that same Web source and Emulator pin.
