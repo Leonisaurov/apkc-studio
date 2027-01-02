@@ -194,7 +194,7 @@ async function waitStatus(page, expected) {
 }
 
 async function navigateSource(page, method, expectedLine, proto) {
-  const cards = page.locator(".previa-evento-oyente");
+  const cards = page.locator("#previa-oyentes .previa-evento-oyente");
   const card = cards.filter({ hasText: method }).filter({ hasText: proto }).first();
   await card.scrollIntoViewIfNeeded();
   const button = card.locator("button.previa-evento-oyente-fuente");
@@ -231,7 +231,8 @@ async function baselineScenario(browser, url) {
     assert("XML listener and TextWatcher callbacks carry DEX source locations", !!xml && xml.linea === 27 && !!watcher && watcher.linea === 22,
       JSON.stringify({ xml, watcher }));
 
-    await page.locator(".previa-eventos-oyentes:visible > summary").click();
+    await page.locator("#previa-seccion-pulsos").click();
+    await page.locator("#previa-oyentes .previa-eventos-oyentes > summary").click();
     await navigateSource(page, "MainActivity$2.onClick", 20, "(Landroid/view/View;)V");
     await navigateSource(page, "MainActivity$4.onTextChanged", 22, "(Ljava/lang/CharSequence;III)V");
     await navigateSource(page, "MainActivity.xmlClick", 27, "(Landroid/view/View;)V");
