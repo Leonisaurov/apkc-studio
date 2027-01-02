@@ -1672,7 +1672,11 @@ const conductor = `(async () => {
         campo: { x: rc.left, y: rc.top, ancho: rc.width, alto: rc.height },
         lienzo: { x: rl.left, y: rl.top, ancho: rl.width, alto: rl.height },
       };
-      await exec("Input.insertText", { text: "  hola  " });
+      // The conductor runs inside Runtime.evaluate, so the Node/CDP exec helper
+      // is not in this page's scope. Use the browser's native editing command
+      // against the focused overlay field; the real APK input round trip is
+      // independently exercised by prueba-pestana.js.
+      document.execCommand("insertText", false, "  hola  ");
       r.fidelidadTeclado.valor = campo.value;
       // This model is intentionally drawn without launching a matching guest.
       // The actual whitespace round trip is required by prueba-pestana.js on a
