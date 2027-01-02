@@ -574,10 +574,22 @@ async function wd(method, ruta, cuerpo) {
     await wd("POST", S+"/element/"+el["element-6066-11e4-a52e-4f735466cecf"]+"/click", {});
   };
   const compilarHot=async(hot,recursos=false)=>{
-    await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
-    const panelAbierto=await js(`return !!document.getElementById('panel-tab-compilar')?.offsetParent`);
-    if(!panelAbierto)await js(`return document.getElementById('alternar-panel')?.click()`);
-    await js(`return document.getElementById('panel-tab-compilar')?.click()`);
+    if(hot&&!recursos){
+      // Geometry is sampled in the actual visible emulator view. Establish the documented
+      // default console policy and a closed-panel baseline before starting the timer.
+      await js(`return document.querySelector('.pestana-vista[data-vista="vista"]')?.click()`);
+      await js(`return (()=>{const s=document.getElementById('vista-hotswap-consola');if(s){s.value='solo-errores';s.dispatchEvent(new Event('change',{bubbles:true}));}
+        const p=document.getElementById('panel-inferior');if(p&&!p.hidden)document.getElementById('vista-hotswap-consola-toggle')?.click();return true})()`);
+      await js(`return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+      const baseline=await js(`return (()=>{const c=document.getElementById('vista-previa'),p=document.getElementById('panel-inferior'),r=c?.getBoundingClientRect();
+        return {visible:document.body.dataset.vista==='vista',hidden:!!p?.hidden,width:r?.width||0,height:r?.height||0}})()`);
+      if(!baseline.visible||!baseline.hidden||baseline.width<1||baseline.height<1)throw new Error('HotSwap Firefox baseline is not a visible emulator with a collapsed console: '+JSON.stringify(baseline));
+    }else{
+      await js(`return document.querySelector('.pestana-vista[data-vista="pestana"]')?.click()`);
+      const panelAbierto=await js(`return !!document.getElementById('panel-tab-compilar')?.offsetParent`);
+      if(!panelAbierto)await js(`return document.getElementById('alternar-panel')?.click()`);
+      await js(`return document.getElementById('panel-tab-compilar')?.click()`);
+    }
     const before=await stateHot();
     if(hot&&!recursos)await js(`return (()=>{
       window.__firefoxHotGeometry=[];
@@ -594,8 +606,6 @@ async function wd(method, ruta, cuerpo) {
     let selected;
     if(hot&&!recursos){
       // Real user-visible controls, not a hidden panel or synthetic value change.
-      await js(`return document.querySelector('.pestana-vista[data-vista="vista"]')?.click()`);
-      await js(`return document.getElementById('vista-modo-emulador')?.click()`);
       if(!await js(`return document.getElementById('vista-hotswap-compilar').checked`))
         await clickControl("vista-hotswap-compilar");
       selected=await js(`return ['hotswap-compilar','previa-hotswap-compilar','vista-hotswap-compilar'].every(id=>document.getElementById(id).checked)`);
