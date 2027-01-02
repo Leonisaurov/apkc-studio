@@ -594,8 +594,10 @@ async function wd(method, ruta, cuerpo) {
     if(hot&&!recursos)await js(`return (()=>{
       window.__firefoxHotGeometry=[];
       const medir=()=>{const canvas=document.getElementById("vista-previa");const panel=document.getElementById("panel-inferior");
-        const button=document.getElementById("vista-compilar-debug"),toolbar=document.getElementById("vista-emulador-controles");
+        const button=document.getElementById("vista-compilar-debug"),toolbar=document.getElementById("vista-emulador-controles"),
+          progress=document.getElementById("vista-hotswap-progreso"),cancel=document.getElementById("vista-hotswap-cancelar");
         const r=canvas?.getBoundingClientRect(),p=panel?.getBoundingClientRect(),b=button?.getBoundingClientRect(),t=toolbar?.getBoundingClientRect();
+        const pr=progress?.getBoundingClientRect(),cr=cancel?.getBoundingClientRect(),ts=toolbar?getComputedStyle(toolbar):null;
         if(!r||r.width<1||r.height<1)return;const v=window.visualViewport;
         window.__firefoxHotGeometry.push({
           stage:document.getElementById("previa-hotswap-estado")?.textContent||"",
@@ -607,7 +609,12 @@ async function wd(method, ruta, cuerpo) {
             documentHeight:document.documentElement.scrollHeight,documentWidth:document.documentElement.scrollWidth},
           panel:{x:p?.x??null,y:p?.y??null,width:p?.width??null,height:p?.height??null,
             display:panel?getComputedStyle(panel).display:null},
-          toolbar:{x:t?.x??null,y:t?.y??null,width:t?.width??null,height:t?.height??null},
+          htmlClasses:document.documentElement.className,
+          toolbar:{x:t?.x??null,y:t?.y??null,width:t?.width??null,height:t?.height??null,
+            display:ts?.display??null,flexWrap:ts?.flexWrap??null,maxHeight:ts?.maxHeight??null,
+            overflowX:ts?.overflowX??null,overflowY:ts?.overflowY??null},
+          progress:{hidden:!!progress?.hidden,x:pr?.x??null,y:pr?.y??null,width:pr?.width??null,height:pr?.height??null},
+          cancel:{hidden:!!cancel?.hidden,x:cr?.x??null,y:cr?.y??null,width:cr?.width??null,height:cr?.height??null},
           compileButton:{x:b?.x??null,y:b?.y??null,width:b?.width??null,height:b?.height??null,
             disabled:!!button?.disabled,activeElement:document.activeElement?.id||""}});};
       medir();window.__firefoxHotMeasure=medir;
