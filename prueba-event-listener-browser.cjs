@@ -179,11 +179,18 @@ async function modelStatus(page) {
   });
 }
 
-async function previewProof(page) {
-  return page.evaluate(async () => {
+async function previewProof(page, point = null) {
+  return page.evaluate(async (point) => {
     const canvas = document.getElementById("previa-lateral-canvas");
     const box = canvas?.getBoundingClientRect();
     const model = canvas?.__modeloPintado;
+    const space = canvas?.__espacio;
+    const hit = point && box && space ? await import("/previa-panel.js").then(({ oyenteEnPunto }) => {
+      return oyenteEnPunto(model, space.ancho, space.alto,
+        (point.x - box.left) * (space.ancho / box.width),
+        (point.y - box.top) * (space.alto / box.height) - (canvas.__bajada || 0),
+        Number(canvas.dataset.desplazamiento || 0), 0);
+    }) : null;
     return {
       activity: document.body.dataset.vista,
       paneVisible: !!document.getElementById("previa-lateral") && !document.getElementById("previa-lateral").hidden,
@@ -191,6 +198,8 @@ async function previewProof(page) {
       renderHidden: document.getElementById("previa-render")?.hidden,
       canvasBox: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
       canvasModel: model ? { package: model.paquete, listeners: model.ejecucion?.oyentes_evento?.length || 0 } : null,
+      hit: hit ? { id: hit.id, idRef: hit.idRef, text: hit.texto, listener: hit.oyente, viewInstance: hit.instanciaVista } : null,
+      renderStatus: document.getElementById("previa-render-estado")?.textContent || "",
       status: await (async () => {
         const { modeloActual } = await import("/vista-previa.js");
         const stack = modeloActual()?.raiz ? [modeloActual().raiz] : [];
@@ -199,7 +208,7 @@ async function previewProof(page) {
       })(),
       geometry: window.__geometriaLienzo ? { ...window.__geometriaLienzo } : null,
     };
-  });
+  }, point);
 }
 
 async function waitStatus(page, expected) {
@@ -287,7 +296,7 @@ async function baselineScenario(browser, url) {
     const afterProgramClick = await waitStatus(page, "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0");
     assert("the effective programmatic click changes real guest state, not the overridden XML callback",
       afterProgramClick === "FIRST 0 SECOND 1 XML 0 WATCHA 0 WATCHB 0",
-      JSON.stringify({ afterProgramClick, beforeProgramClick, programClickPoint, after: await previewProof(page) }));
+      JSON.stringify({ afterProgramClick, beforeProgramClick, programClickPoint, after: await previewProof(page, programClickPoint) }));
     await clickView(page, { text: "No ID" });
     assert("the static no-ID XML view dispatches through the actual DEX guest",
       await waitStatus(page, "FIRST 0 SECOND 1 XML 1 WATCHA 0 WATCHB 0") ===
