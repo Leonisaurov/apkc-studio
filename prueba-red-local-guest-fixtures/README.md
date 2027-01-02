@@ -1,8 +1,8 @@
 # First-party guest LAN fixtures
 
-These two tiny synthetic apps are test code, not a third-party APK. Both target API 34 and declare `INTERNET`; the test keeps WISP off and observes no request outside the local Studio origin. `Server` binds TCP port 4100 through Java `ServerSocket`, accepts a client, records the three bytes it read, and replies with `21 22 23`. `Client` sends `11 12 13` (or marker `99` for the live-read removal case) to one of two explicit LAN addresses.
+These tiny synthetic apps are test code, not a third-party APK. All target API 34. `server` and `client` declare `INTERNET`; `client-no-internet` is the separate negative and omits it. The test keeps WISP off and observes no request outside the local Studio origin. `Server` binds TCP port 4100 through Java `ServerSocket`, accepts a client, records the three bytes it read, and replies with `21 22 23`. `Client` sends `11 12 13` (or marker `99` for the live-read removal case) to one of two explicit LAN addresses.
 
-The browser gate uses the built APKs from `server/build/app.apk` and `client/build/app.apk`. It exercises four independently running guest Workers, identical TCP ports on distinct LANs, allowed bidirectional exchange, cross-LAN refusal, removal during a blocked socket read and a blocked `accept`, and OPFS cleanup. Fixture source, not signed APK binaries or signing keys, is kept here.
+The browser gate uses the built APKs from `server/build/app.apk`, `client/build/app.apk` and `client-no-internet/build/app.apk`. It exercises independent guest Workers, identical TCP ports on distinct LANs, allowed bidirectional exchange, cross-LAN refusal, no-network-membership failure, missing-INTERNET failure, removal during a blocked socket read and a blocked `accept`, and OPFS cleanup. Fixture source, not signed APK binaries or signing keys, is kept here.
 
 To build with the qualified local APKC compiler and API 34 platform jar:
 

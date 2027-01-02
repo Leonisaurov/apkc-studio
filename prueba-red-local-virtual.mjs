@@ -5,7 +5,7 @@ import { crearRedLocalVirtual } from "./red-local-virtual.mjs";
 
 function registrar(red,nombre){
   const {port1,port2}=new MessageChannel();
-  const owner=red.registrar({port:port1,nombre});let id=0;
+  let owner;try{owner=red.registrar({port:port1,nombre});}catch(e){port1.close();port2.close();throw e;}let id=0;
   const llamar=(op,args={})=>new Promise((resolve,reject)=>{
     const actual=++id;
     const alMensaje=e=>{
@@ -46,8 +46,73 @@ test("LAN limits, invalid addresses and cleanup are enforced",async()=>{
     const socket=await a.llamar("conectar",{host:listener.ip,puerto:7});
     const accepted=await b.llamar("aceptar",{listener:listener.listener});
     await a.llamar("cerrar",{enlace:socket.enlace});
-    assert.deepEqual(red.estado(),{red:"aislada",cidr:"10.213.1.0/24",segmento:1,dispositivos:2,enlaces:1});
+    assert.deepEqual(red.estado(),{red:"aislada",cidr:`10.213.${red.segmento}.0/24`,segmento:red.segmento,dispositivos:2,escuchas:1,enlaces:1,handles:1});
     await b.llamar("cerrar",{enlace:accepted.enlace});
-    assert.equal(red.estado().enlaces,0);
+    assert.deepEqual(red.estado(),{red:"aislada",cidr:`10.213.${red.segmento}.0/24`,segmento:red.segmento,dispositivos:2,escuchas:1,enlaces:0,handles:0});
   }finally{a.cerrar();b.cerrar();red.cerrar();}
+});
+
+test("limits active listeners and connections and clears both endpoints on teardown",async()=>{
+  const red=crearRedLocalVirtual({nombre:"limited",maxDispositivos:3,maxEscuchas:2,maxEnlaces:2,maxPendientes:8,maxHandlesPorDispositivo:3});
+  const server=registrar(red,"server"),a=registrar(red,"a"),b=registrar(red,"b");
+  try{
+    const l1=await server.llamar("escuchar",{puerto:4100}),l2=await server.llamar("escuchar",{puerto:4101});
+    await assert.rejects(server.llamar("escuchar",{puerto:4102}),e=>e.codigo==="limite-listeners");
+    await a.llamar("conectar",{host:l1.ip,puerto:4100});
+    await b.llamar("conectar",{host:l2.ip,puerto:4101});
+    await assert.rejects(a.llamar("conectar",{host:l2.ip,puerto:4101}),e=>e.codigo==="limite-sockets");
+    assert.deepEqual(red.estado(),{red:"limited",cidr:`10.213.${red.segmento}.0/24`,segmento:red.segmento,dispositivos:3,escuchas:2,enlaces:2,handles:4});
+    await server.llamar("dejarDeEscuchar",{listener:l1.listener});
+    assert.deepEqual(red.estado(),{red:"limited",cidr:`10.213.${red.segmento}.0/24`,segmento:red.segmento,dispositivos:3,escuchas:1,enlaces:1,handles:2});
+    server.cerrar();
+    assert.deepEqual(red.estado(),{red:"limited",cidr:`10.213.${red.segmento}.0/24`,segmento:red.segmento,dispositivos:2,escuchas:0,enlaces:0,handles:0});
+  }finally{server.cerrar();a.cerrar();b.cerrar();red.cerrar();}
+});
+
+test("network and host allocation survive churn without cross-generation stale owners",()=>{
+  let stale=null;
+  for(let i=0;i<300;i++){
+    const red=crearRedLocalVirtual({nombre:`churn-${i}`});
+    const d=registrar(red,`device-${i}`);
+    assert.equal(d.owner.ip,`10.213.${red.segmento}.2`);
+    stale=d.owner;d.cerrar();red.cerrar();
+    const next=crearRedLocalVirtual({nombre:`next-${i}`});
+    const live=registrar(next,`live-${i}`);
+    stale.cerrar();
+    assert.equal(next.estado().dispositivos,1);
+    live.cerrar();next.cerrar();
+  }
+});
+
+test("host IPs are not recycled while another member can still hold a stale address",()=>{
+  const red=crearRedLocalVirtual({nombre:"address-lifetime",maxDispositivos:3});
+  const anchor=registrar(red,"anchor"),seen=new Set([anchor.owner.ip]);
+  try{
+    for(let i=0;i<252;i++){
+      const d=registrar(red,`churn-${i}`);
+      assert.ok(!seen.has(d.owner.ip),`duplicate live-generation address ${d.owner.ip}`);
+      seen.add(d.owner.ip);d.cerrar();
+    }
+    assert.equal(seen.size,253);
+    assert.throws(()=>registrar(red,"overflow"),e=>e.codigo==="limite-dispositivos");
+    assert.equal(red.estado().dispositivos,1);
+  }finally{anchor.cerrar();}
+  const replacement=registrar(red,"replacement");
+  try{assert.equal(replacement.owner.ip,anchor.owner.ip);}finally{replacement.cerrar();red.cerrar();}
+});
+
+test("segment slots have an explicit active bound and are returned only by close",()=>{
+  const reds=Array.from({length:250},(_,i)=>crearRedLocalVirtual({nombre:`cap-${i}`}));
+  const held=reds[17],segmento=held.segmento;
+  try{
+    assert.throws(()=>crearRedLocalVirtual({nombre:"over-cap"}),e=>e.codigo==="limite-redes");
+    held.cerrar();
+    const replacement=crearRedLocalVirtual({nombre:"replacement"});
+    try{
+      assert.equal(replacement.segmento,segmento);
+      held.cerrar();
+      assert.equal(replacement.estado().red,"replacement");
+      assert.throws(()=>held.registrar({port:null,nombre:"stale"}),e=>e.codigo==="red-cerrada");
+    }finally{replacement.cerrar();}
+  }finally{for(const red of reds)red.cerrar();}
 });

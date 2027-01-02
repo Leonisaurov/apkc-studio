@@ -107,10 +107,21 @@ const path=require("node:path");
     await tap(server2,48);await new Promise(r=>setTimeout(r,150));await remove(server2,9000);
     await remove(client1);await remove(client2b);
     assert.equal(await countTemps(),0,"all APK/session OPFS directories must be retired");
+
+    // INTERNET permission and LAN membership are independent gates, never inferred from WISP.
+    const noInternet=await add("Client without INTERNET","client-no-internet",lane2);await open(noInternet);
+    await tap(noInternet,48);
+    assert.match(await screen(noInternet,/Permission denied \(missing INTERNET permission\?\)/),/Permission denied \(missing INTERNET permission\?\)/);
+    await remove(noInternet);
+    const noLAN=await add("Client without LAN","client",null);await open(noLAN);
+    await tap(noLAN,48);
+    assert.match(await screen(noLAN,/Network is unreachable \(no LAN virtual attached\)/),/Network is unreachable \(no LAN virtual attached\)/);
+    await remove(noLAN);
+    assert.equal(await countTemps(),0,"permission and no-LAN negatives also leave no guest directories");
     await page.locator("#multi-emulador-lan").selectOption({label:lane1});await page.locator("#multi-emulador-lan-quitar").click();
     await page.locator("#multi-emulador-lan").selectOption({label:lane2});await page.locator("#multi-emulador-lan-quitar").click();
     assert.deepEqual(pageErrors,[]);assert.deepEqual(external,[]);
-    console.log(`PASS ${browserType.name()}: two signed target-34 DEX APKs, four real guest Workers, same port across separate LANs, ordered byte exchange on both LANs, cross-LAN denial, live-read close propagation on removal, blocked accept cleanup, zero OPFS orphans, no outside requests`);
+    console.log(`PASS ${browserType.name()}: real target-34 DEX Socket/ServerSocket guests, four concurrent Workers, same port across isolated LANs, ordered bytes both ways, cross-LAN denial, missing-INTERNET SecurityException, no-LAN ConnectException, live-read and blocked-accept cleanup, zero OPFS orphans, no outside requests`);
   } finally {
     try{await context?.close();await browser?.close();}finally{server.kill("SIGKILL");}
   }
