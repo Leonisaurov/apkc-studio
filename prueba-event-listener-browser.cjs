@@ -84,7 +84,7 @@ async function openIsolatedPage(browser, url) {
     controller: navigator.serviceWorker.controller?.scriptURL || "",
   }));
   assert(`${browserName} normal service worker and cross-origin isolation`,
-    isolation.isolated && isolation.controlled && /\/sw\.js$/.test(isolation.controller), JSON.stringify(isolation));
+    isolation.isolated && isolation.controlled && /\/sw\.js(?:\?|$)/.test(isolation.controller), JSON.stringify(isolation));
   return { context, page, browserErrors };
 }
 
