@@ -1,0 +1,91 @@
+name: guest LAN qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/multidevice-lan-qualification-20270102
+    paths:
+      - '.github/workflows/guest-lan-qualification.yml'
+      - 'apkc-emulador/**'
+      - 'prueba-red-local-guest-browser.cjs'
+      - 'prueba-red-local-guest-fixtures/**'
+      - 'prueba-red-local-virtual.mjs'
+      - 'red-local-virtual.mjs'
+      - 'servidor.js'
+      - 'shared-emulator.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: ${{ matrix.browser }} real DEX guests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5, Go 1.24.0
+        with:
+          go-version: '1.24.0'
+      - name: checkout exact APKC Web source
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: 26ab1230b2e49678967bbd31dde02fc0be752149
+          path: web-source
+      - name: materialize exact Studio guest runtime into pinned Web source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C web-source rev-parse HEAD)" = 26ab1230b2e49678967bbd31dde02fc0be752149
+          test "$(sha256sum web-source/apkc/previewinterprete.go | cut -d' ' -f1)" = 9651a1316afe85101465131bf89439b4f3d797d7210f895f0681a89e24171002
+          test "$(sha256sum web-source/apkc/previewsesion_js.go | cut -d' ' -f1)" = a2dc471725e31250c87621a5b6cc0cb7d5810e2a7e84f7137822275126765e0d
+          cp apkc-emulador/previewinterprete.go web-source/apkc/previewinterprete.go
+          cp apkc-emulador/previewsesion_js.go web-source/apkc/previewsesion_js.go
+          cp apkc-emulador/previewinterprete_lan_exception_test.go web-source/apkc/previewinterprete_lan_exception_test.go
+          cd web-source/apkc
+          go test -run 'TestLAN(SocketRequiresInternetAndExplicitAttachment|ConnectExceptionIsCaughtByJavaException)|TestUnconnectedSocketLifecycleDoesNotRequireInternetOrLAN' .
+          go build -o "$RUNNER_TEMP/apkc-lan-native" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc-lan.wasm" .
+      - name: install exact target SDK
+        uses: android-actions/setup-android@v3
+      - name: build synthetic API 34 APK fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+          key="$RUNNER_TEMP/apkc-lan-test.keystore"
+          keytool -genkeypair -noprompt -keystore "$key" -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=APKC LAN test only' -keyalg RSA -keysize 2048 -validity 30
+          APKC_BIN="$RUNNER_TEMP/apkc-lan-native" \
+          APKC_ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" \
+          APKC_TEST_KEYSTORE="$key" \
+            sh prueba-red-local-guest-fixtures/build.sh
+          sha256sum prueba-red-local-guest-fixtures/{server,client,client-no-internet}/build/app.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump permissions prueba-red-local-guest-fixtures/client-no-internet/build/app.apk
+      - name: focused virtual LAN and lifecycle tests
+        run: node --test prueba-laboratorio-entornos.mjs prueba-red-local-virtual.mjs prueba-radio-bluetooth-virtual.mjs
+      - name: install browser and Playwright
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          npx playwright install --with-deps chromium firefox
+      - name: qualify actual signed DEX guests through normal service worker
+        env:
+          APKC_LAN_FIXTURES: ${{ github.workspace }}/prueba-red-local-guest-fixtures
+          APKC_WASM: ${{ runner.temp }}/apkc-lan.wasm
+          APKC_BROWSER: ${{ matrix.browser }}
+          APKC_LAN_PORT: '8872'
+        run: node prueba-red-local-guest-browser.cjs

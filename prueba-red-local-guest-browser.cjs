@@ -97,7 +97,11 @@ const path=require("node:path");
     assert.match(await screen(server2,/RX 3 11 12 13 TX 3 21 22 23/),/RX 3 11 12 13 TX 3 21 22 23/);
     assert.match(await screen(client2b,/TX 3 11 12 13 RX 3 21 22 23/),/TX 3 11 12 13 RX 3 21 22 23/);
 
-    // A live guest read is interrupted by removing its server; the local socket gets a close error promptly.
+    // Graceful close preserves bytes already queued at the peer, then produces EOF.
+    await tap(client1,192);await tap(server1,48);
+    assert.match(await screen(server1,/RX 3 31 32 33 EOF -1/),/RX 3 31 32 33 EOF -1/);
+
+    // A live guest read is interrupted by removing its server; forced teardown is an abort.
     await tap(client1,144);await tap(server1,48);
     assert.match(await screen(server1,/RX 3 99 12 13 HOLD OPEN/),/RX 3 99 12 13 HOLD OPEN/);
     await remove(server1);
@@ -121,7 +125,7 @@ const path=require("node:path");
     await page.locator("#multi-emulador-lan").selectOption({label:lane1});await page.locator("#multi-emulador-lan-quitar").click();
     await page.locator("#multi-emulador-lan").selectOption({label:lane2});await page.locator("#multi-emulador-lan-quitar").click();
     assert.deepEqual(pageErrors,[]);assert.deepEqual(external,[]);
-    console.log(`PASS ${browserType.name()}: real target-34 DEX Socket/ServerSocket guests, four concurrent Workers, same port across isolated LANs, ordered bytes both ways, cross-LAN denial, missing-INTERNET SecurityException, no-LAN ConnectException, live-read and blocked-accept cleanup, zero OPFS orphans, no outside requests`);
+    console.log(`PASS ${browserType.name()}: real target-34 DEX Socket/ServerSocket guests, four concurrent Workers, same port across isolated LANs, ordered bytes both ways, orderly queued-bytes-before-EOF, cross-LAN denial, missing-INTERNET SecurityException, no-LAN ConnectException, forced-removal abort, blocked-accept cleanup, zero OPFS orphans, no outside requests`);
   } finally {
     try{await context?.close();await browser?.close();}finally{server.kill("SIGKILL");}
   }

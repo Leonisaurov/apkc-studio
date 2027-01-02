@@ -52,6 +52,25 @@ test("LAN limits, invalid addresses and cleanup are enforced",async()=>{
   }finally{a.cerrar();b.cerrar();red.cerrar();}
 });
 
+test("orderly close delivers queued bytes before EOF, unlike forced teardown",async()=>{
+  const red=crearRedLocalVirtual({nombre:"orderly-close"});
+  const client=registrar(red,"client"),server=registrar(red,"server");
+  try{
+    const listener=await server.llamar("escuchar",{puerto:4317});
+    const outgoing=await client.llamar("conectar",{host:listener.ip,puerto:4317});
+    const incoming=await server.llamar("aceptar",{listener:listener.listener});
+    const payload=[65,80,75,67,0,255];
+    await client.llamar("escribir",{enlace:outgoing.enlace,datos:payload});
+    await client.llamar("cerrar",{enlace:outgoing.enlace});
+    assert.deepEqual(await server.llamar("leer",{enlace:incoming.enlace,maximo:32}),{estado:"datos",datos:payload});
+    assert.deepEqual(await server.llamar("leer",{enlace:incoming.enlace,maximo:32}),{estado:"fin"});
+    assert.equal(red.estado().enlaces,1,"peer handle remains until its owner closes it");
+    await server.llamar("cerrar",{enlace:incoming.enlace});
+    assert.equal(red.estado().enlaces,0);
+    assert.equal(red.estado().handles,0);
+  }finally{client.cerrar();server.cerrar();red.cerrar();}
+});
+
 test("limits active listeners and connections and clears both endpoints on teardown",async()=>{
   const red=crearRedLocalVirtual({nombre:"limited",maxDispositivos:3,maxEscuchas:2,maxEnlaces:2,maxPendientes:8,maxHandlesPorDispositivo:3});
   const server=registrar(red,"server"),a=registrar(red,"a"),b=registrar(red,"b");
