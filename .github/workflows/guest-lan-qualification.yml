@@ -51,8 +51,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C web-source rev-parse HEAD)" = 26ab1230b2e49678967bbd31dde02fc0be752149
-          test "$(sha256sum web-source/apkc/previewinterprete.go | cut -d' ' -f1)" = 9651a1316afe85101465131bf89439b4f3d797d7210f895f0681a89e24171002
-          test "$(sha256sum web-source/apkc/previewsesion_js.go | cut -d' ' -f1)" = a2dc471725e31250c87621a5b6cc0cb7d5810e2a7e84f7137822275126765e0d
+          test "$(sha256sum web-source/apkc/go.mod | cut -d' ' -f1)" = 6868c3584625185f1591b4d24bc42d48a2544d17c9602d027c8bdd7df5d0f925
+          test "$(sha256sum web-source/apkc/go.sum | cut -d' ' -f1)" = e16bb481e72c4651a3982db59fe7dd7bb252cc980ef9dc3f71ed0ba013e9d5b6
+          test -z "$(git -C web-source ls-tree HEAD apkc/previewinterprete.go apkc/previewsesion_js.go)"
+          # The pinned Web tree intentionally omits the interpreter; the Studio submodule owns it.
           cp apkc-emulador/previewinterprete.go web-source/apkc/previewinterprete.go
           cp apkc-emulador/previewsesion_js.go web-source/apkc/previewsesion_js.go
           cp apkc-emulador/previewinterprete_lan_exception_test.go web-source/apkc/previewinterprete_lan_exception_test.go
